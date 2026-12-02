@@ -5,6 +5,18 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {createPlatform} from '../src/platform.js';
 import {defaultEmployees,designRole} from '../src/workforce/employees.js';
+import {employeeCategory} from '../public/employee-categories.js';
+
+test('legacy employees and code agents share the same department filters',()=>{
+ for(const id of ['product','insight'])assert.equal(employeeCategory({id}),'commerce');
+ assert.equal(employeeCategory({roleId:'service'}),'after-sales');
+ assert.equal(employeeCategory({roleId:'custom',name:'采购分析'}),'supply');
+ for(const roleId of ['custom','growth','service']){
+  assert.equal(employeeCategory({roleId,profile:{position:'客户运营'}}),'members');
+ }
+ assert.equal(employeeCategory({roleId:'custom',name:'法务档案员'}),'other');
+ assert.equal(employeeCategory({id:'product',department:'members'}),'members');
+});
 
 test('open job names survive clarification and a selected role family does not replace the title',()=>{
  for(const name of ['HRBP','海外 BD','数据标注','用户研究']){
@@ -68,6 +80,7 @@ test('saved jobs keep their confirmed positioning and assignments across old cli
  const retained=d.employees.find(e=>e.id===legacy.id);
  assert.equal(retained.enabled,false);
  assert.equal(retained.instructions,legacy.instructions);
+ assert.equal(retained.department,'after-sales');
  const description='项目档案员，每周为项目组整理会议纪要，输出会议摘要，不负责对外发布';
  const draft=p.workforce.designRole({description}),role=draft.employee;
  assert.equal(draft.question,null);
@@ -75,17 +88,23 @@ test('saved jobs keep their confirmed positioning and assignments across old cli
  role.profile.persona='先列本次会议的结论。';
  role.profile.strategy='按议题和责任人整理。';
  const created=await p.workforce.saveEmployee(null,role);
- const updated=await p.workforce.saveEmployee(created.id,{...created,profile:{audience:'两个项目组'}});
+ assert.equal(created.department,'other');
+ const updated=await p.workforce.saveEmployee(created.id,{...created,department:'supply',profile:{audience:'两个项目组'}});
  assert.equal(updated.profile.strategy,role.profile.strategy);
  assert.equal(updated.profile.audience,'两个项目组');
  await assert.rejects(()=>p.workforce.saveEmployee(created.id,{...created}),/已更新/);
  await assert.rejects(()=>p.workforce.saveEmployee(created.id,{...updated,profile:{channel:'invalid'}}),/平台策略/);
  await assert.rejects(()=>p.workforce.saveEmployee(created.id,{...updated,profile:{responsibilities:'字'.repeat(1601)}}),/1600/);
- const {profile,...oldForm}=updated;
+ await assert.rejects(()=>p.workforce.saveEmployee(created.id,{...updated,department:'all'}),/所属岗位/);
+ const {profile,department,...oldForm}=updated;
  await p.workforce.saveEmployee(created.id,{...oldForm,name:'交付档案员'});
  const restarted=await createPlatform(dir),restored=restarted.workforce.view().employees;
  assert.equal(restored.length,d.employees.length+1);
  assert.deepEqual(restored.find(e=>e.id===created.id).profile,profile);
+ assert.equal(restored.find(e=>e.id===created.id).department,department);
+ const copy=await restarted.workforce.saveEmployee(null,{...updated,name:'采购档案员 · 副本'});
+ assert.notEqual(copy.id,created.id);
+ assert.equal(copy.department,department);
  const g=await restarted.create({requestId:'intro-profile-after-upgrade',text:'讨论项目归档',kind:'analysis',permission:'draft',employeeIds:[created.id]});
  await restarted.action(g.id,{kind:'message',intent:'discuss',text:'介绍一下自己',target:created.id});
  await restarted.pump();

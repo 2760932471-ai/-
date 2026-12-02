@@ -1,3 +1,4 @@
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
@@ -45,7 +46,7 @@ test('four employees hand off real artifacts, recover missing facts and persist 
  const r=p.run(g.artifacts[0].runId);assert(r.trace.some(s=>s.phase==='verify'));assert.equal(r.result.executionType,'rules');assert.equal(r.config,undefined);
  await p.action(g.id,{kind:'message',text:'@价格与利润数字员工 核对价差',target:'employee-profit'});await p.pump();assert(p.goals()[0].messages.some(m=>m.role==='agent'&&m.replyTo));
  await assert.rejects(()=>p.action(g.id,{kind:'approve',expectedVersion:g.version}),/不支持/);
- await p.action(g.id,{kind:'complete',expectedVersion:g.version});assert.equal(p.goals()[0].stage,'completed');
+ await acceptRequiredArtifacts(p,g);await p.action(g.id,{kind:'complete',expectedVersion:g.version});assert.equal(p.goals()[0].stage,'completed');
 });
 test('model loop passes user question, exposes only assigned skills and verifies actual calls before completion',async()=>{
  const employee={...defaultEmployees()[0],mode:'model',skillIds:['product.validate'],maxSteps:3};let turn=0;

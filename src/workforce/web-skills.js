@@ -58,7 +58,7 @@ function readableHTML(html){
  return parts.join('');
 }
 export function readPageText(page){
- if(page.type?.startsWith('text/plain')||page.type?.startsWith('text/markdown'))return {title:new URL(page.url).hostname,body:page.text.trim().slice(0,15000)};
+ if(page.type?.startsWith('text/plain')||page.type?.startsWith('text/markdown'))return {title:new URL(page.url).hostname,body:page.text.trim()};
  const title=plain(page.text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]||'');
  if(/just a moment|verify you are human|access denied|人机验证|安全验证|访问受限|captcha/i.test(title))throw Error('网站要求完成访问验证，尚未取得页面正文。');
  const content=readableHTML(page.text);
@@ -66,7 +66,7 @@ export function readPageText(page){
  const end=main&&content.toLowerCase().indexOf('</'+main[1].toLowerCase()+'>',main.index+main[0].length);
  const section=main?content.slice(main.index+main[0].length,end===-1?undefined:end):content;
  const body=decodeText(section.replace(/<(?:br\b[^>]*|\/(?:p|div|section|li|tr|h[1-6]|blockquote))\s*\/?\s*>/gi,'\n').replace(/<[^<>]+>/g,' '))
-  .split(/\n+/).map(s=>s.replace(/\s+/g,' ').trim()).filter(Boolean).join('\n').slice(0,15000);
+  .split(/\n+/).map(s=>s.replace(/\s+/g,' ').trim()).filter(Boolean).join('\n');
  const passwordForm=/<input\b[^<>]*\btype\s*=\s*["']?password\b/i.test(section);
  const loginTitle=/^(?:用户登录|账号登录|会员登录|登录|登入|登錄|sign\s*in|log\s*in)(?:$|\s|[·:：|—–-])/i.test(title);
  const asksToLogin=/请先登录|请登录后|登录后(?:才|方)?可(?:见|查|读)|sign in to (?:continue|access|view)|log in to (?:continue|access|view)/i.test(body);
@@ -83,10 +83,12 @@ export async function runWebSkill(id,input={},options={}){
   if(id==='web.read'){
    if(typeof input.url!=='string'||!input.url.trim())return {...need(question),question};
    const url=webpageURL(input.url.trim());
-   const page=await readPage(url.href),{title,body}=readPageText(page);
+   const page=await readPage(url.href);
+   if(page.status===206)throw Error('网站只返回了部分内容，尚未取得完整正文。');
+   const {title,body}=readPageText(page);
    if(!body)throw Error('网页没有返回正文。');
    return {status:'succeeded',summary:'已读取「'+title.slice(0,120)+'」',missing:[],
-    artifacts:[{title:'网页摘录 · '+title.slice(0,100),body,evidence:page.url}],
+    artifacts:[{title:'网页正文 · '+title.slice(0,100),body,evidence:page.url,reading:{requestedUrl:input.url.trim(),characters:body.length}}],
     metrics:{sources:[{title:title.slice(0,180),url:page.url,snippet:body.slice(0,320)}]}};
   }
   if(id!=='web.search')throw Error('未知的网页技能。');

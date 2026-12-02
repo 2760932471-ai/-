@@ -1,4 +1,5 @@
 import {moneyRange,describeComparison} from '../../public/market-comparison.js';
+import {ensureArtifactReviews,supersedeArtifact} from '../artifact-reviews.js';
 
 export function selectionCheckpoint(row,basis){
  const {sku,url:source,cost,retail,expenses,margin,periodMargin}=row;
@@ -47,6 +48,7 @@ export function deliveryFiles(goal,node){
 
 // Invalidate the affected branches only after their outstanding external work is recorded.
 export function invalidateBranches(goal,roots,newId,keepSku){
+ ensureArtifactReviews(goal);
  const affected=new Set(roots);
  const nodes=goal.flow.nodes;
  for(let size=-1;size!==affected.size;){
@@ -57,7 +59,7 @@ export function invalidateBranches(goal,roots,newId,keepSku){
  if(branch.some(node=>node.status==='running'||node.status==='waiting_external'))return false;
  for(const node of branch){
   if(keepSku&&!roots.includes(node.id)&&node.status==='succeeded'&&/^(image|copy)\./.test(node.capability)&&node.preparation?.candidate?.sku===keepSku&&deliveryFiles(goal,node).length)continue;
-  for(const file of deliveryFiles(goal,node))file.status='superseded';
+  for(const file of deliveryFiles(goal,node))supersedeArtifact(goal,file,'生产步骤或其依赖已更新，等待本轮交付');
   if(node.imageJobId&&!node.imageUnconfirmed){delete node.imageJobId;node.imageRetryId=newId();}
   for(const key of ['selection','preparation','recall','investigation','detailDeadline','photoAttempts','nextPhotoTry','decisionCheck'])delete node[key];
   Object.assign(node,{status:node.imageUnconfirmed?'failed':'pending',error:node.imageUnconfirmed?node.error:null,missing:[],artifactIds:[]});

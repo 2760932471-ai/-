@@ -79,11 +79,10 @@ try{
   ['文档提要','周会记录.docx',/周五起调整夜间配送路线/],
   ['表格概览','配送统计.csv',/最小 13，最大 27，平均 20/]
  ]){
-  const card=page.locator('.artifact-card').filter({has:page.getByRole('heading',{name:title,exact:true})});
-  await card.locator('[data-preview]').click({timeout:30000});
-  assert.match(await page.locator('#artifact-body').innerText(),content);
-  assert.ok((await page.locator('#artifact-evidence').innerText()).includes(filename));
-  await page.locator('#close-artifact').click();
+  await page.getByRole('link',{name:'查看文件：'+title,exact:true}).click({timeout:30000});
+  assert.match(await page.locator('.delivery-body').innerText(),content);
+  assert.ok((await page.locator('.delivery-checks').innerText()).includes(filename));
+  await page.getByRole('button',{name:'返回交付文件'}).click();
  }
  assert.deepEqual(errors,[]);
  console.log('PASS '+(offline?'offline':'server')+' create with mixed attachments, remove, mobile layout, original downloads after reload, document and table results');

@@ -1,15 +1,20 @@
 import {validateDestination} from './agents/registry.js';
-export async function requestIntegration(endpoint,payload,{secretEnv='',headers={},fetch:request=fetch,resolve,allowEmpty=false}={}){
- const signal=AbortSignal.timeout(20000),abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('连接超时，请稍后重试')),{once:true}));
+function sseValues(raw){return raw.split(/\r?\n\r?\n/).flatMap(block=>{try{return [JSON.parse(block.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).replace(/^ /,'')).join('\n'))];}catch{return [];}});}
+export async function requestIntegration(endpoint,payload,{secretEnv='',headers={},fetch:request=fetch,resolve,allowEmpty=false,timeoutMs=20000}={}){
+ const timeout=Number(timeoutMs);if(!Number.isInteger(timeout)||timeout<1000||timeout>120000)throw new Error('连接超时配置无效');
+ const signal=AbortSignal.timeout(timeout),abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('连接超时，请稍后重试')),{once:true}));
  try{await Promise.race([validateDestination(endpoint,resolve),abort]);}catch{throw new Error('连接域名必须加入 AGENT_ALLOWED_HOSTS，并解析到公网地址');}
+ signal.throwIfAborted();
  const key=secretEnv?process.env[secretEnv]:'';if(secretEnv&&!key)throw new Error('服务端尚未配置密钥环境变量');
- const response=await request(endpoint,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',...(key?{Authorization:'Bearer '+key}:{}),...headers},body:JSON.stringify(payload)});
+ const response=await Promise.race([request(endpoint,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',...(key?{Authorization:'Bearer '+key}:{}),...headers},body:JSON.stringify(payload)}),abort]);
  if(!response.ok)throw new Error('连接服务返回 HTTP '+response.status);
- if(allowEmpty&&[202,204].includes(response.status))return {value:null,session:response.headers.get('mcp-session-id')};
- const chunks=[];let size=0;const reader=response.body.getReader();
- while(true){const {done,value}=await Promise.race([reader.read(),abort]);if(done)break;size+=value.length;if(size>256000){await reader.cancel();throw new Error('连接响应超过 256KB');}chunks.push(value);if(response.headers.get('content-type')?.includes('text/event-stream')){const text=Buffer.concat(chunks).toString('utf8');if(text.split(/\r?\n\r?\n/).slice(0,-1).some(block=>{try{return JSON.parse(block.replace(/^.*?data: ?/s,'')).id===payload.id;}catch{return false;}})){await reader.cancel();break;}}}
+ if(allowEmpty&&[202,204].includes(response.status)){await response.body?.cancel();return {value:null,session:response.headers.get('mcp-session-id')};}
+ if(!response.body)throw new Error('连接未返回有效 JSON 结果');
+ const chunks=[];let size=0;const reader=response.body.getReader(),sse=response.headers.get('content-type')?.includes('text/event-stream');
+ try{while(true){const {done,value}=await Promise.race([reader.read(),abort]);if(done)break;size+=value.length;if(size>256000)throw new Error('连接响应超过 256KB');chunks.push(value);if(sse&&payload.id!==undefined&&sseValues(Buffer.concat(chunks).toString('utf8').split(/\r?\n\r?\n/).slice(0,-1).join('\n\n')).some(x=>x.id===payload.id))break;}}
+ finally{await reader.cancel().catch(()=>{});}
  const raw=Buffer.concat(chunks).toString('utf8');if(key&&raw.includes(key))throw new Error('响应包含敏感凭证，已拒绝使用');
- let value;try{if(!raw.trim()&&allowEmpty)value=null;else if(response.headers.get('content-type')?.includes('text/event-stream'))value=raw.split(/\r?\n\r?\n/).flatMap(block=>{try{return [JSON.parse(block.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trim()).join('\n'))];}catch{return [];}}).find(x=>x.id===payload.id);else value=JSON.parse(raw);if(value===undefined)throw new Error();}catch{throw new Error('连接未返回有效 JSON 结果');}
+ let value;try{if(!raw.trim()&&allowEmpty)value=null;else if(sse)value=sseValues(raw).find(x=>x.id===payload.id);else value=JSON.parse(raw);if(value===undefined)throw new Error();}catch{throw new Error('连接未返回有效 JSON 结果');}
  return {value,session:response.headers.get('mcp-session-id')};
 }
 export async function searchTransport(config,{query,site},{request=requestIntegration}={}){

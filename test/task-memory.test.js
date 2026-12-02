@@ -1,3 +1,4 @@
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -37,7 +38,7 @@ test('sourcing switches to verified detail quotes and reuses the method with fre
  assert.equal(memory.selection.count,2);
  assert.equal(memory.selection.estimatedMargin,20.79);
  assert.match(memory.steps.find(s=>s.capability==='sourcing.1688').attempts.join(' '),/未能读取.*回查 3.*取得 2/);
- await p.action(first.id,{kind:'complete',expectedVersion:1});
+ await acceptRequiredArtifacts(p,first);await p.action(first.id,{kind:'complete',expectedVersion:1});
  p=await createPlatform(dir,options);
  const answer=await p.action(first.id,{kind:'message',text:'卖59.9元还能赚多少？'});
  assert.match(answer.messages.at(-1).text,/预计单件收益 ¥12.05/);

@@ -1,3 +1,4 @@
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
@@ -70,7 +71,7 @@ test('unfinished legacy plan recovers the missing profit deliverable without buy
  assert.equal(step(current,'sourcing.profit').selection.margin,37);
  assert.equal(step(current,'image.main').imageJobId,oldImage);
  assert.equal(searches(),1);assert.equal(imageRequests.length,1);
- await restored.action(g.id,{kind:'complete',expectedVersion:1});
+ await acceptRequiredArtifacts(restored,g);await restored.action(g.id,{kind:'complete',expectedVersion:1});
 });
 
 test('purchase constraints recheck supplier details and resume on a richer quote at the same price',async t=>{
@@ -100,7 +101,7 @@ test('acceptance detects an image from another SKU and reruns only that branch a
  assert.notEqual(step(healed,'image.main').imageJobId,main.imageJobId);
  assert.equal(step(healed,'copy.selling_points').runId,copy.runId);
  assert.equal(searches(),1);assert.equal(imageRequests.length,2);
- await restored.action(goal.id,{kind:'complete',expectedVersion:1});
+ await acceptRequiredArtifacts(restored,goal);await restored.action(goal.id,{kind:'complete',expectedVersion:1});
 });
 
 test('a missing external job leaves the image at an explicit checkpoint until the original request and costs are confirmed',async t=>{
@@ -162,5 +163,5 @@ test('a v1 profit and photo plan adds comparison research before acceptance and 
  assert.equal(step(current,'research.compare').selection.sku,pick.selection.sku);
  assert.equal(step(current,'image.main').imageJobId,image.imageJobId);
  assert.equal(imageRequests.length,1);
- await restored.action(goal.id,{kind:'complete',expectedVersion:1});
+ await acceptRequiredArtifacts(restored,goal);await restored.action(goal.id,{kind:'complete',expectedVersion:1});
 });

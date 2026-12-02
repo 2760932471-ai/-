@@ -14,6 +14,16 @@ test('only current outputs of the assigned task satisfy an artifact check',()=>{
  assert.deepEqual(result({}).failures,[]);
 });
 
+test('a text artifact needs a body before delivery',()=>{
+ const node={id:'copy',capability:'copy.titles',title:'标题',artifactIds:['a']};
+ const plan=attachAcceptanceChecks({nodes:[node]},null,{requirements:[node]});
+ const file={id:'a',version:1,taskId:'copy',status:'draft',title:'标题',body:'  '};
+ const goal={version:1,artifacts:[file]};
+ assert.equal(evaluatePlanChecks(goal,plan,[node]).failures.length,1);
+ file.body='实际交付的标题';
+ assert.deepEqual(evaluatePlanChecks(goal,plan,[node]).failures,[]);
+});
+
 test('planner checks use only the actual dependency branch and keep human review explicit',()=>{
  const read={id:'read',capability:'research.compare',dependsOn:[],investigation:{observations:[
   {url:'https://example.com/a'},{url:'https://example.com/a'}

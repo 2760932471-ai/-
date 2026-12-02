@@ -1,6 +1,18 @@
 import {readBusinessTable} from './business-csv.js';
 
-export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,knowledgeUI,sourcesUI,discussionUI,drafts}){
+// Match the connector contract: MCP accepts explicit object parameters; HTTP uses saved task material.
+export function flowTemplateToolInput(capability,raw='{}'){
+ if(!capability?.connectorId)return {};
+ const fields={connectorRevision:capability.revision};
+ if(!capability.id.startsWith('connector_tool_'))return fields;
+ if(typeof raw!=='string'||raw.length>64000)throw new Error('工具参数最多 64 KB，请缩小输入内容。');
+ let toolInput;
+ try{toolInput=JSON.parse(raw);}catch{throw new Error('工具参数必须是有效的 JSON 对象，请检查引号、逗号与括号。');}
+ if(!toolInput||Array.isArray(toolInput)||typeof toolInput!=='object')throw new Error('工具参数必须是 JSON 对象，例如 {"query":"待查询内容"}。');
+ return {...fields,toolInput};
+}
+
+export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,knowledgeUI,sourcesUI,discussionUI,drafts,currentWorkspace=()=>'default'}){
  const labels={awaiting_context:'等你补充任务信息',planning:'正在规划',planning_running:'模型规划中',planning_failed:'规划未完成',running:'执行中',pending:'等待前置任务',succeeded:'已完成',failed:'执行失败',needs_input:'需要处理',needs_capability:'新能力待验证',waiting_external:'等待图片结果',blocked:'存在阻塞',review:'待验收',completed:'已验收'};
  const label=s=>labels[s]||s;
  function researchProgress(n){
@@ -51,7 +63,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
   if(needsResearchSources(g,n))return '<button class="primary" data-view="knowledge">补充比较资料</button>'+retry;
   if(n.capability==='analysis.reason'&&!g.flow.model&&!g.flow.nodes.some(step=>step.capability==='research.compare'&&step.status==='succeeded')){
    if(state.flows?.modelReady)return retry;
-   return '<button class="primary" data-view="flows">选择分析模型</button><small>选择后回到这里，可继续当前步骤。</small>';
+   return '<button class="primary" data-view="flows" data-flow-open-settings>选择分析模型</button><small>选择后回到这里，可继续当前步骤。</small>';
   }
   if(n.capability==='market.offers')return '<button class="primary" data-view="ai-config/market" data-market-method="browser">在浏览器中处理</button><button class="text-button" data-view="ai-config/market" data-market-method="api">管理授权接口</button>'+retry;
   const images=n.capability.startsWith('image.')&&/服务|模型/.test(n.error||'');
@@ -72,7 +84,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
   }else if(f.status==='awaiting_context'){
    current=card('补充任务信息',f.question,'<button class="primary" data-tab="discussion" data-task-destination="reply">回复问题</button>');
   }else if(f.status==='planning_failed'){
-   current=card('规划未完成',f.error,`<button class="primary" data-flow-retry data-goal="${esc(g.id)}">重试规划</button><button class="text-button" data-view="flows">查看总控设置</button>`);
+   current=card('规划未完成',f.error,`<button class="primary" data-flow-retry data-goal="${esc(g.id)}">重试规划</button><button class="text-button" data-view="flows" data-flow-open-settings>查看总控设置</button>`);
   }else if(blocked.length){
    current=blocked.map((n,i)=>{
     const location=`data-flow-intervention="${esc(n.id)}" tabindex="-1" ${i===0?'data-current-task-action':''}`;
@@ -85,7 +97,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
   }else if(g.stage==='review'||g.stage==='completed'){
    const delivered=g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').length;
    const files='<button class="secondary" data-tab="artifacts">查看交付物</button>';
-   current=g.stage==='review'?card('交付物待验收',`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="review">查看并验收</button>'+files):card('任务已验收','',files);
+   current=g.stage==='review'?card('交付物待验收',`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收','',files);
   }else{
    const next=active.length?active:nodes.filter(n=>n.status==='pending'&&n.dependsOn.every(id=>nodes.some(parent=>parent.id===id&&parent.status==='succeeded')));
    const researching=next.length===1&&researchProgress(next[0]);
@@ -105,7 +117,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
    ${nodes.length?`<div class="task-steps-heading"><h3 class="flow-step-heading">执行步骤</h3><small>${done} / ${nodes.length} 步完成</small><progress value="${done}" max="${nodes.length}" aria-label="已完成步骤"></progress></div><ol class="execution-steps">${steps}</ol>`:''}
    ${pick?.status==='succeeded'?pickBrowser.panel(g):''}
    <details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/policy')}><summary>规划依据与执行设置</summary><p>${esc(f.plan?.rationale||'正在选择任务路径。')}</p>${(f.plan?.corrections?.length||0)>0?`<p>总控已校正计划</p><ul>${f.plan.corrections.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}<small>${f.plan?.planner==='model'?'模型参与规划':'工作台规划'} · 调用 ${f.calls} / ${f.policy?.maxCalls||24} 次 · 并行上限 ${f.policy?.parallel||3}</small>
-   <div class="action-buttons">${g.stage==='completed'?`<button class="secondary" data-flow-save="${esc(g.id)}">保存为可复用任务流</button>`:`<button class="secondary" data-flow-replan="${esc(g.id)}" ${g.paused||f.status==='planning_running'?'disabled':''}>重新规划</button>${!g.paused&&(blocked.length||['review','planning_failed','awaiting_context'].includes(f.status))?pause:''}`}<button class="text-button" data-view="flows">总控设置</button></div></details></section>`;
+   <div class="action-buttons">${g.stage==='completed'?`<button class="secondary" data-flow-save="${esc(g.id)}">保存为可复用任务流</button>`:`<button class="secondary" data-flow-replan="${esc(g.id)}" ${g.paused||f.status==='planning_running'?'disabled':''}>重新规划</button>${!g.paused&&(blocked.length||['review','planning_failed','awaiting_context'].includes(f.status))?pause:''}`}<button class="text-button" data-view="flows" data-flow-open-settings>总控设置</button></div></details></section>`;
  }
  function enterOffers(g,nodeId){
   const dialog=document.createElement('dialog');
@@ -188,9 +200,198 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const goal=state.goals.find(item=>item.id===button.dataset.crmImport);
   if(goal)openAudienceImport(goal);
  });
- function page(){const d=state.flows;if(!d)return '<p>正在加载任务流…</p>';const c=d.settings;
-  const header=`<div class="page-heading flow-page-heading"><div><h1>任务流与总控</h1></div><button class="primary" data-new>新建任务</button></div>`;
-  return header+`<div class="section-title"><h2>可复用任务流</h2><span>${d.templates.length} 个模板</span></div><div class="flow-template-grid">${d.templates.map(t=>`<article class="panel flow-template"><div class="template-heading"><h3>${esc(t.name)}</h3>${t.sourceGoal?'<small>来自已验收任务</small>':''}</div><p>${esc(t.description||t.rationale)}</p><div class="template-controls"><details><summary>${t.nodes.length} 个步骤</summary><ol>${t.nodes.map(n=>`<li>${esc(n.title)}</li>`).join('')}</ol></details><button class="secondary" data-flow-template="${esc(t.id)}">使用任务流 →</button></div></article>`).join('')}</div><section class="panel"><div class="section-title"><h2>总控执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="">基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.credentialConfigured&&m.lastTest?.status==='succeeded'?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">选择模型后，总控可判断模板适用性、生成新任务流与能力构想；业务数据只发给所选模型服务。</p><div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>每轮执行调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><p class="field-hint">上限控制运行资源，不限制可以提出什么方案；不是精确费用预算。已有执行使用创建时的设置快照。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form></section><section class="panel"><h3>开放构思，验证后执行</h3><p>允许新分析方法、新流程和新能力设计。当前能执行已连接工具、代码 Skill 与模型分析；新代码的自动隔离构建尚未接通，会保留方案并显示待验证。</p><p>真实店铺修改仍通过店铺操作入口授权。不会把任务流生成成功当成业务执行成功。</p></section>`;}
+ const builtinIds=new Set(['analysis','compare','content','images']);
+ const isBuiltin=template=>template.builtin===true||template.readOnly===true||builtinIds.has(template.id);
+ const catalogScopes={all:'全部任务流',builtin:'内置任务流',workspace:'工作空间'};
+ let catalogScope='all',catalogQuery='',settingsOpen=false;
+ const flowSource=template=>isBuiltin(template)?'内置任务流':template.sourceGoal?'来自已验收任务':'自建任务流';
+ function filteredTemplates(){
+  const query=catalogQuery.trim().toLowerCase();
+  return (state.flows?.templates||[]).filter(template=>{
+   if(catalogScope!=='all'&&(catalogScope==='builtin')!==isBuiltin(template))return false;
+   return [template.name,template.description,template.rationale,flowSource(template),
+    ...template.nodes.map(node=>node.title)].some(value=>String(value||'').toLowerCase().includes(query));
+  });
+ }
+ const detailRoute=id=>'flows/template/'+encodeURIComponent(id);
+ const editRoute=template=>detailRoute(template.id)+(isBuiltin(template)?'/copy':'/edit');
+ function templateRows(templates){
+  return templates.map(template=>{
+   const id=esc(template.id);
+   return `<tr><td><div class="flow-directory-name"><span class="flow-directory-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></svg></span><div><a class="flow-name-link" href="#${detailRoute(template.id)}" data-flow-template-detail="${id}" aria-label="查看${esc(template.name)}的步骤">${esc(template.name)}</a><small>${esc(template.description||template.rationale||'')}</small></div></div></td>
+    <td>${flowSource(template)}</td><td>${template.nodes.length} 个步骤</td>
+    <td><div class="flow-template-actions"><button type="button" class="text-button" data-flow-template="${id}">使用</button><a class="text-button" href="#${editRoute(template)}" data-flow-template-edit="${id}">${isBuiltin(template)?'复制并编辑':'编辑'}</a></div></td></tr>`;
+  }).join('')||`<tr><td colspan="4" class="emp-empty">${catalogQuery?'没有匹配的任务流，请调整搜索内容。':catalogScope==='workspace'?'工作空间还没有任务流，可新建任务流，或从已验收任务中保存。':'暂无任务流。'}</td></tr>`;
+ }
+ function page(){
+  const d=state.flows;if(!d)return '<p role="status">正在加载任务流…</p>';
+  if(state.flowPage){
+   const template=d.templates?.find(item=>item.id===state.flowTemplateId);
+   if(state.flowPage!=='new'&&!template)return flowHeading('找不到这条任务流','请返回任务流列表，查看当前工作空间的记录。')+backLink('flows','返回任务流');
+   if(state.flowPage==='detail')return templateDetail(template);
+   const title=state.flowPage==='new'?'新建任务流':state.flowPage==='copy'||isBuiltin(template)?'复制任务流':'编辑任务流';
+   return flowHeading(title,'定义可复用的工作步骤和交付要求。')+`<div class="flow-edit-page">${backLink(template?detailRoute(template.id):'flows',template?'返回任务流详情':'返回任务流')}<div id="flow-editor-slot"></div></div>`;
+  }
+  const c=d.settings,templates=filteredTemplates();
+  return `<header class="page-heading flow-page-heading"><div><h1>任务流</h1><p>保存可复用的执行方法，由总控根据任务目标选择和调整。</p></div></header>
+   <div class="config-sections flow-directory"><nav class="config-section-nav" aria-label="任务流范围">${Object.entries(catalogScopes).map(([key,name])=>`<button type="button" data-flow-scope="${key}" aria-pressed="${catalogScope===key}">${name}</button>`).join('')}</nav>
+   <section class="panel flow-template-table"><div class="section-title"><h2>任务流列表</h2><span id="flow-catalog-count" aria-live="polite">${templates.length} 项</span><div class="flow-directory-tools">
+    <label class="library-query"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="flow-catalog-search" aria-label="搜索任务流名称或内容" placeholder="搜索名称或内容" value="${esc(catalogQuery)}"></label>
+    <a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
+    <div class="flow-table-scroll" role="region" aria-label="任务流目录" tabindex="0"><table><thead><tr><th scope="col">任务流</th><th scope="col">来源</th><th scope="col">步骤</th><th scope="col">操作</th></tr></thead><tbody>${templateRows(templates)}</tbody></table></div></section>
+   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="">基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.credentialConfigured&&m.lastTest?.status==='succeeded'?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">选择模型后，总控可判断模板适用性、生成新任务流与能力构想；业务数据只发给所选模型服务。</p><div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>每轮执行调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><p class="field-hint">上限控制运行资源，不限制可以提出什么方案；不是精确费用预算。已有执行使用创建时的设置快照。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
+    <p class="field-hint">新能力设计可保留为待验证方案。真实店铺操作需要单独授权。</p></section></details></div>`;
+ }
+ document.addEventListener('input',event=>{
+  if(event.target.id!=='flow-catalog-search')return;
+  catalogQuery=event.target.value;
+  const templates=filteredTemplates();
+  document.getElementById('flow-catalog-count').textContent=templates.length+' 项';
+  document.querySelector('.flow-template-table tbody').innerHTML=templateRows(templates);
+ });
+ document.addEventListener('click',event=>{
+  const scope=event.target.closest('[data-flow-scope]')?.dataset.flowScope;
+  if(scope&&Object.hasOwn(catalogScopes,scope)){
+   catalogScope=scope;render(true);document.querySelector(`[data-flow-scope="${scope}"]`)?.focus({preventScroll:true});
+  }
+  if(event.target.closest('[data-flow-open-settings]')){
+   settingsOpen=true;
+   requestAnimationFrame(()=>document.querySelector('#flow-directory-settings summary')?.focus());
+  }
+ },true);
+ document.addEventListener('toggle',event=>{
+  if(event.target.id==='flow-directory-settings'&&event.target.isConnected)settingsOpen=event.target.open;
+ },true);
+ function flowHeading(title,description){
+  return `<header class="page-heading flow-page-heading"><div><h1>${esc(title)}</h1><p>${esc(description)}</p></div></header>`;
+ }
+ const backLink=(route,name)=>`<a class="flow-back" href="#${route}"><span aria-hidden="true">←</span> ${name}</a>`;
+ function templateDetail(template){
+  const nodes=template.nodes,ability=id=>state.flows.capabilities.find(item=>item.id===id)?.name||id;
+  const acceptance=nodes.find(node=>node.capability==='result.compile')?.acceptance;
+  const steps=nodes.map((node,index)=>`<li><span class="flow-step-index">${index+1}</span><div><h3>${esc(node.title)}</h3><p>${esc(node.objective)}</p><small>验收要求 · ${esc(node.acceptance)}</small><small>执行能力 · ${esc(ability(node.capability))}</small>${node.dependsOn?.length?`<small>前置步骤 · ${node.dependsOn.map(id=>esc(nodes.find(item=>item.id===id)?.title||id)).join('、')}</small>`:''}</div></li>`).join('');
+  return flowHeading(template.name,'查看任务流的输入、步骤与交付要求。')+`<div class="flow-detail-page">${backLink('flows','返回任务流')}<div class="flow-detail-grid">
+   <section class="flow-page-card"><header class="flow-card-title"><h2>执行步骤</h2><small>${nodes.length} 个步骤</small></header><ol class="flow-detail-steps">${steps}</ol>
+    <footer class="flow-page-actions"><button type="button" class="primary" data-flow-template="${esc(template.id)}">用此任务流创建任务</button><a class="secondary" href="#${editRoute(template)}" data-flow-template-edit="${esc(template.id)}">${isBuiltin(template)?'复制并编辑':'编辑步骤'}</a></footer></section>
+   <aside class="flow-page-card flow-properties"><h2>任务流信息</h2><dl><dt>适用场景</dt><dd>${esc(template.description||template.rationale||'未填写')}</dd>
+    <dt>负责岗位</dt><dd>总控根据步骤所需能力安排执行。</dd>
+    <dt>输入</dt><dd>任务目标，可随任务附上业务资料。</dd>
+    ${acceptance?`<dt>完成条件</dt><dd>${esc(acceptance)}</dd>`:''}
+    <dt>来源</dt><dd>${flowSource(template)}${template.revision?' · v'+esc(template.revision):''}</dd></dl></aside></div></div>`;
+ }
+ let activeEditor=null,lastFlowPage='';
+ function attachEditor(){
+  if(state.view!=='flows'){activeEditor=null;lastFlowPage='';return;}
+  const view=[currentWorkspace(),state.flowPage||'list',state.flowTemplateId||''].join('/');
+  if(lastFlowPage!==view){activeEditor=null;window.scrollTo(0,0);lastFlowPage=view;}
+  const slot=document.getElementById('flow-editor-slot');
+  if(!slot)return;
+  if(!activeEditor){
+   const template=state.flows.templates.find(item=>item.id===state.flowTemplateId);
+   activeEditor=editTemplate(template,state.flowPage==='edit'&&template&&!isBuiltin(template));
+  }
+  slot.append(activeEditor);
+ }
+ function editTemplate(template,updating){
+  let nodes=structuredClone(template?.nodes||[
+   {id:'evidence',title:'收集相关资料',capability:'evidence.collect',objective:'根据任务目标查找相关资料并保留来源',acceptance:'资料有可回查的来源，明确已知条件与缺口',dependsOn:[],required:true},
+   {id:'summary',title:'核验并汇总交付',capability:'result.compile',objective:'整合前序步骤的真实结果',acceptance:'覆盖任务要求，标明来源和未完成事项',dependsOn:['evidence'],required:true}
+  ]);
+  const form=document.createElement('form');form.className='flow-template-form flow-page-card';form.setAttribute('aria-label','任务流配置');
+  const back=template?detailRoute(template.id):'flows';
+  form.innerHTML=`<div class="flow-form-body"><label>任务流名称<input name="name" required maxlength="120" value="${esc(template?template.name+(updating?'':'（副本）'):'')}" placeholder="例如：供应商报价核验"></label>
+   <label>适用场景<textarea name="description" rows="2" required maxlength="2000" placeholder="说明这套工作步骤适合什么任务">${esc(template?.description||template?.rationale||'')}</textarea></label>
+   <div class="flow-step-title"><h2>步骤安排</h2><button type="button" class="text-button" data-template-add>＋ 添加步骤</button></div>
+   <div data-template-steps></div><p class="form-error" role="alert"></p></div>
+   <footer class="flow-page-actions"><span>总控按步骤所需能力安排执行</span><div><a class="secondary" href="#${back}" data-template-close>取消</a><button type="submit" class="primary">${template?'保存任务流':'创建任务流'}</button></div></footer>`;
+  const container=form.querySelector('[data-template-steps]'),error=form.querySelector('[role=alert]');
+  const capabilities=state.flows.capabilities||[];
+  const maxNodes=Number.isInteger(state.flows.settings?.maxNodes)?state.flows.settings.maxNodes:12;
+  const toolDrafts=new Map(nodes.map(node=>[node.id,JSON.stringify(node.toolInput||{},null,2)]));
+  function capture(strict=false){
+   const captured=[...container.querySelectorAll('[data-template-node]')].map(fieldset=>{
+    const previous=nodes.find(node=>node.id===fieldset.dataset.templateNode);
+    const value=name=>fieldset.querySelector('[data-node-field="'+name+'"]').value.trim();
+    const capability=value('capability'),definition=capabilities.find(item=>item.id===capability),changed=previous.capability!==capability;
+    const next={...previous,title:value('title'),capability,objective:value('objective'),acceptance:value('acceptance'),dependsOn:[...fieldset.querySelectorAll('[data-node-dependency]:checked')].map(box=>box.value)};
+    delete next.toolInput;delete next.connectorRevision;
+    if(definition?.connectorId){
+     const raw=changed?'{}':fieldset.querySelector('[data-node-field="toolInput"]')?.value??toolDrafts.get(previous.id)??'{}';
+     toolDrafts.set(previous.id,raw);
+     if(strict){
+      try{Object.assign(next,flowTemplateToolInput(definition,raw));}
+      catch(problem){throw new Error('「'+(next.title||'未命名步骤')+'」：'+problem.message);}
+     }else{
+      next.connectorRevision=definition.revision;
+      try{Object.assign(next,flowTemplateToolInput(definition,raw));}catch{if(!changed&&previous.toolInput)next.toolInput=previous.toolInput;}
+     }
+    }else if(changed)toolDrafts.delete(previous.id);
+    return next;
+   });
+   nodes=captured;
+  }
+  function toolFields(node){
+   const capability=capabilities.find(item=>item.id===node.capability);
+   if(!capability?.connectorId)return '';
+   if(!capability.id.startsWith('connector_tool_'))return '<p class="field-hint">此 HTTP 能力读取任务已保存的业务资料，使用连接器 v'+esc(capability.revision)+'。</p>';
+   const schema=capability.inputSchema||{type:'object'},required=schema.required||[];
+   return '<label>工具参数 JSON<textarea data-node-field="toolInput" rows="5" required maxlength="64000" spellcheck="false" autocapitalize="off" autocomplete="off">'+esc(toolDrafts.get(node.id)??JSON.stringify(node.toolInput||{},null,2))+'</textarea></label><p class="field-hint">连接器 v'+esc(capability.revision)+'。'+(required.length?'必填参数：'+required.map(name=>esc(name)).join('、')+'。':'按工具的输入结构填写参数。')+'</p><details><summary>查看工具参数结构</summary><pre>'+esc(JSON.stringify(schema,null,2))+'</pre></details>';
+  }
+  function drawSteps(reveal){
+   const expanded=new Set([...container.querySelectorAll('details[data-step-options][open]')].map(item=>item.dataset.stepOptions));
+   container.innerHTML=nodes.map((node,index)=>{
+    const options=capabilities.map(capability=>`<option value="${esc(capability.id)}" ${capability.id===node.capability?'selected':''}>${esc(capability.name)}</option>`).join('');
+    const legacy=capabilities.some(item=>item.id===node.capability)?'':`<option selected value="${esc(node.capability)}">${esc(node.capability)}（待验证）</option>`;
+    return `<fieldset class="flow-step-editor" data-template-node="${esc(node.id)}"><legend class="sr-only">步骤 ${index+1}</legend><span class="flow-step-index" aria-hidden="true">${index+1}</span>
+     <div class="flow-step-top"><label>步骤 ${index+1}<input data-node-field="title" required maxlength="120" value="${esc(node.title)}" placeholder="说明这一步要完成什么"></label>
+     <button type="button" class="icon-btn" data-template-remove="${esc(node.id)}" aria-label="移除步骤 ${index+1}" ${node.capability==='result.compile'?'disabled':''}>×</button></div>
+     <details class="flow-options" data-step-options="${esc(node.id)}" ${expanded.has(node.id)||reveal===node.id?'open':''}><summary>能力、目标与验收要求</summary>
+      <label>执行能力<select data-node-field="capability" required>${options}${legacy}</select></label><div data-template-tool>${toolFields(node)}</div>
+      <label>目标<textarea data-node-field="objective" required maxlength="1200" rows="2">${esc(node.objective)}</textarea></label>
+      <label>验收标准<textarea data-node-field="acceptance" required maxlength="1000" rows="2">${esc(node.acceptance)}</textarea></label>
+      <details class="flow-template-dependencies"><summary>前置步骤 · ${node.dependsOn?.length||0} 个</summary><div>${nodes.filter(other=>other.id!==node.id).map(other=>`<label><input type="checkbox" data-node-dependency value="${esc(other.id)}" ${node.dependsOn?.includes(other.id)?'checked':''}>${esc(other.title||other.id)}</label>`).join('')}</div></details></details></fieldset>`;
+   }).join('');
+   form.querySelector('[data-template-add]').disabled=nodes.length>=maxNodes;
+  }
+  form.addEventListener('invalid',event=>{
+   const section=event.target.closest('details[data-step-options]');if(section)section.open=true;
+  },true);
+  form.addEventListener('change',event=>{
+   if(!event.target.matches('[data-node-field="capability"]'))return;
+   capture();const fieldset=event.target.closest('[data-template-node]'),node=nodes.find(item=>item.id===fieldset.dataset.templateNode);
+   fieldset.querySelector('[data-template-tool]').innerHTML=toolFields(node);
+   fieldset.querySelector('[data-template-remove]').disabled=node.capability==='result.compile';error.textContent='';
+  });
+  form.addEventListener('click',event=>{
+   const button=event.target.closest('button');if(!button)return;
+   if(button.hasAttribute('data-template-add')){
+    capture();if(nodes.length>=maxNodes)return;
+    const id='step-'+Date.now().toString(36),last=nodes.findIndex(node=>node.capability==='result.compile');
+    const next={id,title:'新步骤',capability:'analysis.reason',objective:'',acceptance:'',dependsOn:[],required:true};
+    if(last>=0){nodes[last].dependsOn=[...new Set([...(nodes[last].dependsOn||[]),id])];nodes.splice(last,0,next);}else nodes.push(next);
+    drawSteps(id);[...container.querySelectorAll('[data-template-node]')].find(item=>item.dataset.templateNode===id)?.querySelector('input')?.focus();
+   }
+   if(button.dataset.templateRemove){capture();const id=button.dataset.templateRemove;nodes=nodes.filter(node=>node.id!==id).map(node=>({...node,dependsOn:node.dependsOn.filter(dep=>dep!==id)}));drawSteps();}
+  });
+  form.onsubmit=async event=>{
+   event.preventDefault();const button=event.submitter||form.querySelector('[type=submit]');if(button.disabled)return;error.textContent='';
+   try{capture(true);}catch(problem){error.textContent=problem.message;return;}
+   if(nodes.length>maxNodes){error.textContent='当前总控设置最多允许 '+maxNodes+' 个步骤，请减少步骤后保存。';return;}
+   if(!nodes.length){error.textContent='请至少添加一个执行步骤。';return;}
+   const input={name:form.elements.name.value.trim(),description:form.elements.description.value.trim(),nodes,...(updating?{revision:template.revision||1}:{})};
+   const submitLabel=button.textContent;button.disabled=true;button.textContent='正在保存…';
+   try{
+    const saved=await api('flows/templates'+(updating?'/'+encodeURIComponent(template.id):''),{method:updating?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+    if(activeEditor===form){
+     const list=state.flows.templates,index=list.findIndex(item=>item.id===saved.id);
+     if(index<0)list.push(saved);else list[index]=saved;
+     location.replace('#'+detailRoute(saved.id));toast('任务流已保存');
+    }
+    try{await refresh();}catch{toast('任务流已保存，请刷新查看最新名录。');}
+   }catch(problem){error.textContent=problem.message;}finally{button.disabled=false;button.textContent=submitLabel;}
+  };
+  drawSteps();return form;
+ }
  function remakeAction(g){
   if(g.paused||g.stage==='completed'||!g.flow?.nodes.some(n=>n.capability==='sourcing.1688'&&n.offers?.length))return '';
   const main=g.flow.nodes.find(n=>n.capability==='image.main'&&n.status==='succeeded');
@@ -242,6 +443,6 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  function facts(g,files=''){return `<div class="tab-scroll">${files}<h3>目标上下文与资料</h3><p>优先读取已接入的知识和来源；补充资料是可选入口，不要求重复整理卖点或受众。</p>${knowledgeUI.goal(g)}${sourcesUI.goal(g)}<details><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。保存后会新建计划版本。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存并重新规划</button></form></details></div>`;}
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
- document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：');return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
- return {panel,page,discussion,remakeAction,context,facts,label,nodeIssue,researchProgress,needsResearchSources};
+ document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
+ return {panel,page,attachEditor,discussion,remakeAction,context,facts,label,nodeIssue,researchProgress,needsResearchSources};
 }

@@ -1,3 +1,4 @@
+import {skillExperience} from './experience-use.js';
 import {serviceQuestionFromGoal} from '../../public/goal-language.js';
 import {readBusinessTable} from '../../public/business-csv.js';
 const missing=fields=>({status:'needs_input',summary:'业务数据尚不完整，请补齐后重试。',missing:fields,artifacts:[],metrics:{}});
@@ -65,10 +66,14 @@ export async function executeCommerce(id,input){
   const question=input.question||input.serviceQuestion||serviceQuestionFromGoal(input.goal),hits=input.knowledgeRecall?.hits||[];if(!question.trim())return missing(['客户具体问题']);if(!hits.length)return missing(['未召回政策依据，请补充或启用知识库；转人工确认']);
   const terms=[...question.matchAll(/[a-z0-9]+|[\p{Script=Han}]{2}/giu)].map(m=>m[0].toLowerCase());
   const useful=hits.filter(h=>terms.some(t=>(h.text||'').toLowerCase().includes(t))).slice(0,3);if(!useful.length)return missing(['召回片段与客户问题无词项匹配，请调整问题或转人工']);
-  const reply=input.employeeProfile?.tone==='concise'?'请提供订单编号及问题凭证，我会按上面的政策条款核对适用条件。':
-   input.employeeProfile?.tone==='empathetic'?'我理解您希望尽快弄清处理办法。我们找到了上面的政策说明，您可以先发订单编号和问题凭证，我来帮您核对哪一条适用。':
+  const preference=input[skillExperience]?.tone;
+  const tone=preference?.value||input.employeeProfile?.tone;
+  const reply=tone==='concise'?'请提供订单编号及问题凭证，我会按上面的政策条款核对适用条件。':
+   tone==='empathetic'?'我理解您希望尽快弄清处理办法。我们找到了上面的政策说明，您可以先发订单编号和问题凭证，我来帮您核对哪一条适用。':
    '您好，已找到与您问题相关的处理说明，以上政策需要结合您的订单与实际情况核对。请补充订单编号及问题凭证，我们确认适用条件后再说明处理方案。';
-  return report('售后答复草案（政策证据摘录）',`客户问题：${question}\n\n可供客服核对的原文：\n${useful.map(h=>`[${h.title} v${h.revision} / 切片 ${h.ordinal}]\n${h.text}\n来源：${h.source}`).join('\n\n')}\n\n建议答复：${reply}\n\n这是证据摘录与确认话术，未自动判断退款/换货资格、未承诺时效或金额、未向客户发送消息。存在政策冲突时必须交人工核对。`,useful.map(h=>`${h.title} v${h.revision} #${h.ordinal}`).join('；'),{citationIds:useful.map(h=>h.id),requiresHumanReview:true});
+  const result=report('售后答复草案（政策证据摘录）',`客户问题：${question}\n\n可供客服核对的原文：\n${useful.map(h=>`[${h.title} v${h.revision} / 切片 ${h.ordinal}]\n${h.text}\n来源：${h.source}`).join('\n\n')}\n\n建议答复：${reply}\n\n这是证据摘录与确认话术，未自动判断退款/换货资格、未承诺时效或金额、未向客户发送消息。存在政策冲突时必须交人工核对。`,useful.map(h=>`${h.title} v${h.revision} #${h.ordinal}`).join('；'),{citationIds:useful.map(h=>h.id),requiresHumanReview:true});
+  if(preference)result.artifacts[0].employeeExperienceIds=[preference.id];
+  return result;
  }
  throw new Error('业务 Skill 不存在');
 }

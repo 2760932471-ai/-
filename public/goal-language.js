@@ -199,11 +199,24 @@ export function resolveCatalogSkillRequests(text,definitions,{reportBlockedWeb=f
 
 // Derive only the search terms or explicit address. The transport should
 // never receive an entire conversation or the user's other task materials.
+export function requestedWebUrls(text,{requiredOnly=false}={}){
+ // Protect query strings from the punctuation handling used for prose, while
+ // retaining its exclusions for examples, quoted instructions and refusals.
+ const urls=[];
+ const masked=String(text||'').replace(/[⟦⟧]/g,' ').replace(/https?:\/\/[^\s<>"'“”「」《》、，。；（）)\]\\]+/gi,match=>{
+  urls.push(match.replace(/[.,;!:]+$/,''));
+  return '⟦'+urls.length+'⟧';
+ });
+ const clauses=requestParts(masked).requested.split('，');
+ const requested=clauses.filter(clause=>!requiredOnly||!/(?:可选|(?:也可|也可以|可以|可|供)参考|酌情(?:阅读|参考))/.test(clause)).join('，');
+ return [...new Set([...requested.matchAll(/⟦(\d+)⟧/g)].map(m=>urls[Number(m[1])-1]).filter(Boolean))];
+}
+
 export function webSkillInput(id,text,input={}){
  if(id!=='web.read'&&id!=='web.search')return input;
  const raw=String(text||'').trim();
  if(id==='web.read'){
-  const url=raw.match(/https?:\/\/[^\s<>"'“”「」《》、，。；（）)]+/i)?.[0].replace(/[.,;!?:]+$/,'');
+  const [url]=requestedWebUrls(raw);
   return {...input,url:input.url||url||''};
  }
  const {requested,excluded}=requestParts(raw);

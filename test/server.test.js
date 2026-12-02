@@ -7,6 +7,9 @@ test('HTTP platform protects configured access, runs agents and restores saved c
  const base=`http://127.0.0.1:${port}/api/`,headers={'X-Forwarded-Proto':'https','Content-Type':'application/json'};
  assert.equal((await fetch(base+'goals')).status,403);
  assert.equal((await fetch(base+'goals',{headers:{...headers,Authorization:'Bearer obsolete'}})).status,401);
+ const decisionUrl=base+'operations/experiences/nonexistent/decision';
+ const forged=JSON.stringify({decision:'accept',revision:1,actor:{role:'operator',id:'admin:1',name:'fixture'}});
+ assert.equal((await fetch(decisionUrl,{headers,method:'POST',body:forged})).status,401);
  const credentials={username:'fixture',password:'fixture-password-001'};
  const login=(user,requestHeaders=headers)=>fetch(base+'auth/login',{method:'POST',headers:requestHeaders,body:JSON.stringify(user)});
  assert.equal((await login(credentials,{'Content-Type':'application/json'})).status,403);
@@ -14,7 +17,18 @@ test('HTTP platform protects configured access, runs agents and restores saved c
  const logged=await login(credentials);assert.equal(logged.status,200);
  const cookie=logged.headers.get('set-cookie');assert.match(cookie,/HttpOnly; Secure; SameSite=Strict/);
  headers.Cookie=cookie.split(';')[0];
+ assert.equal((await fetch(base+'operations/experiences',{headers})).status,200);
+ assert.equal((await fetch(base+'employees/employee-service/experiences/nonexistent/review',{headers,method:'POST',body:forged})).status,403);
  assert.equal((await fetch(base+'health').then(r=>r.json())).authenticationRequired,true);
+ const codeSource='// draft-only source\n'+'x'.repeat(65000);
+ const newDraft=await fetch(base+'employees',{method:'POST',headers,body:JSON.stringify({name:'源码测试岗',mode:'code',codeLanguage:'javascript',codeSource})});
+ assert.equal(newDraft.status,200);
+ const draft=await newDraft.json(),sourceURL=base+'employees/'+draft.id+'/code';
+ assert.equal(draft.enabled,false);assert.ok(!Object.hasOwn(draft,'codeSource'));
+ assert.equal((await fetch(sourceURL,{headers:{'X-Forwarded-Proto':'https'}})).status,401);
+ const codeResponse=await fetch(sourceURL,{headers});
+ assert.equal(codeResponse.status,200);assert.equal((await codeResponse.json()).codeSource,codeSource);
+ assert.ok(!(await (await fetch(base+'workforce',{headers})).text()).includes('draft-only source'));
  assert.equal((await fetch(base+'goals',{method:'POST',headers:{...headers,Origin:'https://untrusted.example.com'},body:'{}'})).status,403);
  let agents=await fetch(base+'agents',{headers}).then(r=>r.json());let config=agents.find(a=>a.id==='insight');
  const saved=await fetch(base+'agents/insight',{method:'PUT',headers,body:JSON.stringify({...config,settings:{targetProfitRate:33}})});assert.equal(saved.status,200);config=await saved.json();

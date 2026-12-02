@@ -29,9 +29,11 @@ export async function accounts(dir,env=process.env,{reset=false}={}){
  // This installation has one administrator, so the bound applies across all supplied usernames.
  let failures=[],active=0;
  const cookieHeader=(value,seconds)=>cookie+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age='+seconds;
+ const accepts=header=>!!db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(cookieId(header),Date.now());
  return {
   ready:()=>!!get(),
-  accepts:header=>!!db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(cookieId(header),Date.now()),
+  accepts,
+  operator:header=>accepts(header)?{role:'operator',id:'admin:1',name:get().name}:null,
   async login(input){
    const user=get();if(!user)fail('管理员尚未初始化，请在部署环境设置初始账号密码后重启服务',503);
    failures=failures.filter(t=>t>Date.now()-60000);

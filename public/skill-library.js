@@ -34,14 +34,6 @@ function webSourceUrl(raw){
 
 export function createSkillLibrary({state,api,esc}){
  const definitions=()=>state.workforce?.skills||[];
- function page(){
-  const cards=quickSkills.map(config=>{
-   const skill=definitions().find(item=>item.id===config.id);
-   if(!skill)return '';
-   return `<article class="quick-skill"><div class="quick-skill-heading"><h3>${esc(skill.name)}</h3><span>${config.category}</span></div><p>${config.description}</p><div class="quick-skill-controls"><button type="button" class="secondary" data-launch-skill="${config.id}" aria-label="使用${esc(skill.name)}">使用技能</button><button type="button" class="text-button" data-skill-test="${config.id}" aria-label="测试${esc(skill.name)}">配置测试</button></div></article>`;
-  }).join('');
-  return `<section class="skill-library" aria-labelledby="quick-skills-title"><div class="section-title"><div><h2 id="quick-skills-title">常用内置技能</h2><p class="field-hint">可以直接运行，也可以在任务中由总控调用。</p></div></div><div class="quick-skills-grid">${cards}</div></section>`;
- }
  function fieldHtml(field){
   const required=field.optional?'':'required';
   let control;
@@ -157,5 +149,5 @@ export function createSkillLibrary({state,api,esc}){
   const definition=definitions().find(item=>item.id===config?.id);
   if(definition)open(config,definition);
  });
- return {page,includes:id=>quickSkills.some(skill=>skill.id===id)};
+ return {includes:id=>quickSkills.some(skill=>skill.id===id)};
 }

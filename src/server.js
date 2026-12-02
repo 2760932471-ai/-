@@ -19,6 +19,11 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = process.env.DATA_DIR || path.join(root, '.data');
 await mkdir(dataDir, { recursive: true });
 const auth=access.authenticationRequired?await (await import('./accounts.js')).accounts(dataDir):null;
+// The existing local and private Codespaces modes each have a single operator.
+function operator(req){
+ if(auth)return auth.operator(req.headers.cookie);
+ return {role:'operator',id:access.mode==='local'?'local-owner':'codespace-owner',name:access.mode==='local'?'本机运营负责人':'Codespace 运营负责人'};
+}
 const storeFile = path.join(dataDir, 'tasks.json');
 let tasks = [];
 try { tasks = JSON.parse(await readFile(storeFile, 'utf8')); if (!Array.isArray(tasks)) throw new Error('任务存储格式错误'); }
@@ -87,6 +92,16 @@ const server = http.createServer(async (req, res) => {
     }
     const marketOp=url.pathname.match(/^\/api\/integrations\/market\/(search|prepare|publish|confirmBrowser|readNotice)$/);
     if(marketOp&&req.method==='POST')return json(res,200,await platform.integrations.market[marketOp[1]](await body(req)));
+    if(url.pathname==='/api/connectors'&&req.method==='GET')return json(res,200,platform.connectors.view());
+    const connectorMatch=url.pathname.match(/^\/api\/connectors(?:\/([^/]+))?(?:\/(test|tools))?$/);
+    if(connectorMatch){const [,id,op]=connectorMatch;
+      if(op==='test'&&req.method==='POST')return json(res,200,await platform.connectors.test(id,await body(req,512000)));
+      if(op==='tools'&&req.method==='PUT')return json(res,200,await platform.connectors.updateTools(id,await body(req,512000)));
+      if(!op&&(id&&req.method==='PUT'||!id&&req.method==='POST'))return json(res,id?200:201,await platform.connectors.save(id||null,await body(req,512000)));
+      return json(res,405,{error:'请求方法无效'});
+    }
+    const flowEdit=url.pathname.match(/^\/api\/flows\/templates(?:\/([^/]+))?$/);
+    if(flowEdit&&(flowEdit[1]?req.method==='PUT':req.method==='POST'))return json(res,flowEdit[1]?200:201,await platform.flowTemplatesManager.save(flowEdit[1]||null,await body(req,512000)));
     if(url.pathname==='/api/flows'&&req.method==='GET')return json(res,200,platform.flows.view());
     if(url.pathname==='/api/flows/settings'&&req.method==='PUT')return json(res,200,await platform.flows.saveSettings(await body(req)));
     const flowTemplateMatch=url.pathname.match(/^\/api\/flows\/goals\/([^/]+)\/template$/);if(flowTemplateMatch&&req.method==='POST')return json(res,200,await platform.flows.saveTemplate(flowTemplateMatch[1],await body(req)));
@@ -131,14 +146,38 @@ const server = http.createServer(async (req, res) => {
       if(op==='test'&&req.method==='POST')return json(res,202,await platform.workforce.testExternal(id,(await body(req)).input));
       if(!op&&(req.method==='PUT'&&id||req.method==='POST'&&!id))return json(res,200,await platform.workforce.saveExternal(id,await body(req)));
     }
+    const statsRoute=url.pathname.match(/^\/api\/operations\/experiences\/([^/]+)\/(stats|trials\/(start|close|outcome))$/);
+    if(statsRoute){
+      const [,id,resource,action]=statsRoute;
+      const actor=operator(req);
+      if(resource==='stats'&&req.method==='GET')return json(res,200,platform.strategyAnalytics.stats(id,actor));
+      if(action&&req.method==='POST')return json(res,200,await platform.strategyAnalytics[action](id,await body(req),actor));
+      return json(res,405,{error:'请求方法无效'});
+    }
     if(url.pathname==='/api/workforce'&&req.method==='GET')return json(res,200,platform.workforce.view());
-    const workforceMatch=url.pathname.match(/^\/api\/(employees|models|skills)(?:\/([^/]+))?(?:\/(test|run))?$/);
+    const operationsExperiences=url.pathname.match(/^\/api\/operations\/experiences(?:\/([^/]+)\/(decision|publish))?$/);
+    if(operationsExperiences){
+      const [,id,op]=operationsExperiences,actor=operator(req);
+      if(req.method==='GET'&&!id)return json(res,200,platform.experiences.queue(actor));
+      if(req.method==='POST'&&op)return json(res,200,await platform.experiences[op==='decision'?'decide':'publishReviewed'](id,await body(req),actor));
+      return json(res,405,{error:'请求方法无效'});
+    }
+    const experiencesRoute=url.pathname.match(/^\/api\/employees\/([^/]+)\/experiences(?:\/(distill)|\/([^/]+)\/(review|publish))?$/);
+    if(experiencesRoute){
+      const [,employeeId,distill,id,op]=experiencesRoute;
+      if(req.method==='GET'&&!id&&!distill)return json(res,200,platform.experiences.list(employeeId));
+      if(req.method==='POST'&&distill)return json(res,200,await platform.distillEmployeeExperience(employeeId));
+      if(req.method==='POST'&&op)return json(res,403,{error:'请在运营工作台审核或发布这条策略'});
+      return json(res,405,{error:'请求方法无效'});
+    }
+    const workforceMatch=url.pathname.match(/^\/api\/(employees|models|skills)(?:\/([^/]+))?(?:\/(test|run|code))?$/);
     if(workforceMatch){const [,type,id,op]=workforceMatch;
+      if(type==='employees'&&op==='code'&&req.method==='GET')return json(res,200,platform.workforce.employeeCode(id));
       if(type==='employees'&&op==='test'&&req.method==='POST')return json(res,202,await platform.workforce.testEmployee(id));
       if(type==='models'&&op==='test'&&req.method==='POST')return json(res,202,await platform.workforce.testModel(id));
       if(type==='skills'&&op==='run'&&req.method==='POST')return json(res,202,await platform.workforce.runSkill(id,(await body(req)).input));
       if(type==='skills'&&op==='test'&&req.method==='POST')return json(res,202,await platform.workforce[id.startsWith('external_')?'testExternal':'testSkill'](id,(await body(req)).input));
-      if(!op&&(req.method==='PUT'&&id||req.method==='POST'&&!id)&&['employees','models'].includes(type))return json(res,200,await platform.workforce[type==='employees'?'saveEmployee':'saveModel'](id,await body(req)));
+      if(!op&&(req.method==='PUT'&&id||req.method==='POST'&&!id)&&['employees','models'].includes(type))return json(res,200,await platform.workforce[type==='employees'?'saveEmployee':'saveModel'](id,await body(req,type==='employees'?512000:undefined)));
     }
     if(url.pathname==='/api/goal-preview'&&req.method==='POST')return json(res,200,previewGoal((await body(req)).text));
     if(url.pathname==='/api/goals'&&req.method==='GET')return json(res,200,platform.goals());
@@ -160,7 +199,7 @@ const server = http.createServer(async (req, res) => {
       return json(res,200,await platform.action(photoMatch[1],{kind:'offerDetail',expectedVersion:input.expectedVersion,detail:input.detail}));
     }
     const goalMatch=url.pathname.match(/^\/api\/goals\/([^/]+)\/actions$/);
-    if(goalMatch&&req.method==='POST')return json(res,200,await platform.action(goalMatch[1],await body(req)));
+    if(goalMatch&&req.method==='POST'){const input=await body(req);if(input.kind==='artifact_review')input.reviewedBy=operator(req).name;return json(res,200,await platform.action(goalMatch[1],input));}
     if(url.pathname==='/api/agents'&&req.method==='GET')return json(res,200,platform.agents());
     const agentMatch=url.pathname.match(/^\/api\/agents\/([^/]+)(?:\/(test|sample))?$/);
     if(agentMatch&&req.method==='PUT'&&!agentMatch[2])return json(res,200,await platform.saveAgent(agentMatch[1],await body(req)));
@@ -185,7 +224,7 @@ const server = http.createServer(async (req, res) => {
       await save(); return json(res, 200, task);
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: '接口不存在' });
-    const files = { '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
+    const files = { '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
     const file = files[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
     res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" }); res.end(await readFile(path.join(root, 'public', file[0])));
   } catch (error) { json(res, error.status || 400, { error: error.message }); }

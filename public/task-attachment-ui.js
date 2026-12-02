@@ -90,6 +90,8 @@ export function createTaskAttachmentUI({api,esc,icon,toast}){
   });
   return {
    reset,
+   files:()=>selected.map(item=>item.file),
+   restore(files){reset();add(files);},
    setBusy(value){locked=value;choose.disabled=value;for(const button of list.querySelectorAll('button'))button.disabled=value;},
    async fields(){
     if(!selected.length)return {};

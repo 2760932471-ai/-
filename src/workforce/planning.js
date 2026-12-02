@@ -21,23 +21,23 @@ export function validatePlan(value,employees){
  return {summary:value.summary.trim(),steps,notes:value.notes};
 }
 export function planningSignature(d,g){
- return JSON.stringify(g.members.map(id=>{const e=d.employees.find(e=>e.id===id);return [id,e?.revision,e?.enabled,e?.modelId?d.models.find(m=>m.id===e.modelId)?.revision:null,...(e?.skillIds||[]).filter(s=>s.startsWith('external_')).map(s=>[s,d.externalSkills.find(x=>x.id===s)?.revision])];}));
+ return JSON.stringify(g.members.map(id=>{const e=d.employees.find(e=>e.id===id);return [id,e?.revision,e?.enabled,e?.modelId?d.models.find(m=>m.id===e.modelId)?.revision:null,...(e?.skillIds||[]).filter(s=>s.startsWith('external_')).map(s=>[s,d.externalSkills.find(x=>x.id===s)?.revision]),...(e?.skillIds||[]).filter(s=>s.startsWith('connector_tool_')).map(s=>{const connector=(d.connectors||[]).find(c=>c.tools?.some(t=>t.id===s));return [s,connector?.revision,connector?.enabled];})];}));
 }
 export function assertPlanCurrent(d,g){
  if(g.executionPlan&&g.executionPlan.signature!==planningSignature(d,g))fail('员工或能力配置已变化，请重新生成并采用分工');
 }
-export function createPlanningManager({getData,transaction,inputs,modelCall,event}){
+export function createPlanningManager({getData,transaction,inputs,modelCall,event,connectorDefinitions=()=>[]}){
  const pending=new Set();
  const find=(d,id)=>d.goals.find(g=>g.id===id)||fail('目标不存在');
  const editable=(g,version)=>{if(g.mode!=='team'||g.stage!=='plan'||g.paused)fail('仅可为未暂停、待确认的团队目标生成分工');if(g.version!==version)fail('目标资料已更新，请重新生成分工');};
- function definitions(d){return [...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal))];}
+ function definitions(d){return [...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal)),...connectorDefinitions().filter(s=>s.id.startsWith('connector_tool_'))];}
  async function propose(id,request){
   if(pending.has(id))fail('该目标正在生成分工，请稍候');
   pending.add(id);
   try{
    const d=structuredClone(getData()),g=find(d,id);editable(g,request.expectedVersion);
    const signature=planningSignature(d,g),employees=g.members.map(id=>d.employees.find(e=>e.id===id));
-   for(const e of employees){const ready=e&&employeeReadiness(e,d.models.map(publicModel),d.externalSkills.map(publicExternal));if(!ready?.ready)fail((e?.name||'员工')+'尚未就绪：'+(ready?.blockers.join('；')||'员工不存在'));}
+   for(const e of employees){const ready=e&&employeeReadiness(e,d.models.map(publicModel),d.externalSkills.map(publicExternal),connectorDefinitions());if(!ready?.ready)fail((e?.name||'员工')+'尚未就绪：'+(ready?.blockers.join('；')||'员工不存在'));}
    const defs=definitions(d);let raw,model=null;
    if(request.mode==='model'){
     model=d.models.find(m=>m.id===request.modelId);if(!model||!publicModel(model).credentialConfigured||model.lastTest?.status!=='succeeded'||model.lastTest.revision!==model.revision)fail('请先选择已配置凭据且当前版本测试通过的模型');
@@ -51,7 +51,7 @@ export function createPlanningManager({getData,transaction,inputs,modelCall,even
     const ordered=[...employees].sort((a,b)=>Number(a.roleId==='coordination')-Number(b.roleId==='coordination'));
     raw={summary:'按照已选员工的实际能力形成分工，专业处理在前、协调汇总在后。',steps:ordered.map(e=>({employeeId:e.id,objective:e.name+'：'+e.skillIds.map(id=>defs.find(s=>s.id===id).name).join('、'),deliverable:e.skillIds.map(id=>defs.find(s=>s.id===id).description).join('；').slice(0,600),skillIds:e.skillIds})),notes:['基础分工不理解任意复杂目标，请核对这些能力是否覆盖你的需求。','当前只准备分析或草案，不执行发布、采购、退款或客户消息发送。']};
    }else throw new Error('请选择基础分工或模型分工');
-   const plan=validatePlan(raw,employees),preflight=await checkTeamInputs(d,g,plan.steps,inputs);
+   const plan=validatePlan(raw,employees),preflight=await checkTeamInputs(d,g,plan.steps,inputs,connectorDefinitions());
    return await transaction(current=>{
     const latest=find(current,id);editable(latest,g.version);
     if(signature!==planningSignature(current,latest))fail('生成期间员工配置已变化，请重试');
@@ -64,10 +64,14 @@ export function createPlanningManager({getData,transaction,inputs,modelCall,even
  return {propose};
 }
 
-export async function checkTeamInputs(d,g,steps,inputs){
+export async function checkTeamInputs(d,g,steps,inputs,connectorDefinitions=[]){
   const input=inputs(g),list=[];
   for(const step of steps)for(const skillId of step.skillIds){
-   const definition=[...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal))].find(s=>s.id===skillId),base={employeeId:step.employeeId,employeeName:step.employeeName,skillId,name:definition?.name||skillId};
+   const definition=[...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal)),...connectorDefinitions].find(s=>s.id===skillId),base={employeeId:step.employeeId,employeeName:step.employeeName,skillId,name:definition?.name||skillId};
+   if(skillId.startsWith('connector_tool_')){
+    const scope=requestParts(input.goal||g.text),missing=workspaceSourcesOnly(scope.requested,scope.excluded)?['任务限定使用工作空间资料']:!definition?['连接器工具不存在或未就绪']:!definition.readOnly?['连接器工具没有明确只读声明']:definition.blockers||[];
+    list.push({...base,status:missing.length?'missing':'runtime',missing,detail:missing.length?missing.join('；'):'当前配置已测试；执行时按工具结构检查查询参数，不提前调用外部服务'});continue;
+   }
    if(skillId.startsWith('external_')){list.push({...base,status:'runtime',missing:[],detail:'配置已就绪；本次不调用外部服务，实际运行时验证业务资料'});continue;}
    if(skillId==='web.search'||skillId==='web.read'){
     const scope=requestParts(input.goal||g.text),args=webSkillInput(skillId,input.goal||g.text,input);

@@ -52,6 +52,7 @@ function sourceKeys(node){
   return row.documentId||bySource.get(source)||source;
  };
  return [
+  ...(node.readUrl&&node.status==='succeeded'?[node.readUrl]:[]),
   ...(node.investigation?.observations||[]).map(key),
   ...hits.map(key),
   ...(node.web?.results||[]).map(key),
@@ -63,13 +64,30 @@ function sourceKeys(node){
 
 export function evaluatePlanChecks(goal,plan,nodes){
  const failures=[],notes=[];
+ const readFiles=[];
+ for(const url of plan?.contract?.requiredReadUrls||[]){
+  const reader=nodes.find(n=>n.capability==='web.read'&&n.readUrl===url);
+  const complete=reader?.status==='succeeded'&&deliveryFiles(goal,reader).find(file=>
+   file.reading?.requestedUrl===url&&file.body?.length>0&&file.reading.characters===file.body.length);
+  if(!complete)failures.push('缺少这份指定来源的完整正文：'+url);
+  else readFiles.push(complete);
+ }
+ if(plan?.contract?.synthesizeReadings){
+  const current=nodes.filter(n=>n.capability==='analysis.reason'&&n.status==='succeeded')
+   .flatMap(n=>deliveryFiles(goal,n)).some(file=>file.body?.trim()&&Array.isArray(file.readingSources)&&readFiles.every(page=>{
+    const quote=file.readingQuotes?.[file.readingSources.indexOf(page.id)];
+    return typeof quote==='string'&&quote.trim()&&page.body.includes(quote)&&file.body.includes(quote);
+   }));
+  if(!current)failures.push('综合判断与本轮指定正文的引文尚未核对通过。');
+ }
  for(const check of plan?.checks||[]){
   const targets=nodes.filter(node=>node.capability===check.capability);
-  if(!targets.length)continue;
+  if(!targets.length){failures.push('缺少验收步骤：'+check.label);continue;}
   if(check.kind==='artifact'){
    for(const node of targets){
-    const present=deliveryFiles(goal,node).some(file=>!node.capability.startsWith('image.')||Boolean(file.imageJobId));
-    if(!present)failures.push('「'+node.title+'」还没有本轮交付物。');
+    const present=deliveryFiles(goal,node).some(file=>node.capability.startsWith('image.')?
+     Boolean(file.imageJobId):typeof file.body==='string'&&Boolean(file.body.trim()));
+    if(!present)failures.push('「'+node.title+'」缺少有内容的本轮交付物。');
    }
   }else if(check.kind==='human_review'){
    notes.push('人工核对：'+check.label);

@@ -1,3 +1,7 @@
+import {createConnectorManager} from './connectors.js';
+import {createFlowTemplateManager} from './taskflow-templates.js';
+import {ensureArtifactReviews,registerArtifact,reviewArtifact,assertArtifactsAccepted,checkArtifactCompletion,supersedeArtifact} from './artifact-reviews.js';
+import {prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from './workforce/experience-use.js';
 import {attachmentEvidence,withAttachmentMaterial} from '../public/task-attachment-context.js';
 import {attachmentLimits} from '../public/task-attachment-limits.js';
 import {inspectTaskAttachment} from '../public/task-attachment-content.js';
@@ -21,7 +25,11 @@ import {skillDefinitions} from './workforce/skills.js';
 import {knowledgeMediaFiles} from './knowledge-media.js';
 import {initialKnowledge,createKnowledgeManager} from './knowledge.js';
 import {initialSources,createSourceManager} from './sources.js';
-import {defaultEmployees} from './workforce/employees.js';
+import {defaultEmployees,codeDraftBlocker} from './workforce/employees.js';
+import {createExperienceManagement,migrateEmployeeExperiences} from './workforce/experience-management.js';
+import {createExperienceDistiller} from './workforce/experience-distill.js';
+import {createExperienceAnalytics} from './workforce/experience-analytics.js';
+import {interruptEmployeeLearning} from './workforce/experience-queue.js';
 import {createTeamManager} from './workforce/team.js';
 import {runEmployee} from './workforce/runtime.js';
 import {callModel,requireChatModel} from './workforce/model.js';
@@ -61,13 +69,14 @@ async function prepareGoalUploads(value){
  }
  return uploads;
 }
-export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,flowSkillCall,offerSearch,offerDetail,photoDownload}={}){
+export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload}={}){
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
- for(const e of defaultEmployees())if(!data.employees.some(x=>x.id===e.id||(!e.specialty&&x.roleId===e.roleId&&!x.specialty)))data.employees.push(e);
+ for(const e of defaultEmployees())if(!data.employees.some(x=>x.id===e.id||(!e.specialty&&x.mode!=='code'&&x.roleId===e.roleId&&!x.specialty)))data.employees.push(e);
  for(const doc of data.knowledge.documents)if(doc.index.status==='indexing')doc.index={status:'failed',error:'服务重启中断索引，请重试'};
  for(const s of data.sources)if(s.syncing){s.syncing=false;s.lastSync={status:"failed",at:now(),error:"服务重启中断同步，请重试"};}
+ migrateEmployeeExperiences(data);
  let chain=Promise.resolve(),pumping=false;
  async function transaction(fn){const op=chain.then(async()=>{const next=structuredClone(data);const result=await fn(next);await writeFile(file+'.tmp',JSON.stringify(next),{mode:0o600});await rename(file+'.tmp',file);data=next;return structuredClone(result);});chain=op.catch(()=>{});return op;}
  await transaction(d=>{for(const listing of d.channelListings||[])if(listing.status==='submitting')listing.status='unknown';for(const j of d.imageJobs||[])if(j.status==='running'){j.status='unknown';j.error='服务重启中断出图，结果未确认。不会自动重新提交或扣费';}for(const o of d.storeOperations||[])if(o.status==='submitting'){o.status='unknown';o.message='服务重启中断结果确认；请回查平台状态，不会重复提交';}for(const r of d.runs)if(r.status==='running'){r.status='interrupted';r.error='服务重启中断了本次调用，请确认后重试';r.finishedAt=now();const g=d.goals.find(g=>g.id===r.goalId);if(g?.runtime?.runId===r.id)g.runtime={...g.runtime,status:'failed',error:r.error};}});
@@ -76,13 +85,20 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  const sources=createSourceManager({getData:()=>data,transaction,transport:sourceTransport});
  const taskFiles=knowledgeMediaFiles(path.join(dataDir,'task-files'));
  const knowledge=createKnowledgeManager({getData:()=>data,transaction,mediaFiles:knowledgeMediaFiles(dataDir),embed,configuration:embeddingConfig});
+ const experiences=createExperienceManagement({getData:()=>data,transaction});
+ const employeeLearning=createExperienceDistiller({getData:()=>data,transaction,modelCall});
+ const strategyAnalytics=createExperienceAnalytics({getData:()=>data,transaction});
+ if(data.employeeLearningJobs?.some(job=>job.status==='running'))await transaction(interruptEmployeeLearning);
  const images=createImages({getData:()=>data,transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest});
- const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event});
+ const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true})});
  const integrations=createIntegrations({getData:()=>data,transaction,searchCall,storeCall,nativeStoreCall});
+ const connectors=createConnectorManager({getData:()=>data,transaction,integrations,externalCall,request:connectorRequest});
+ const flowTemplatesManager=createFlowTemplateManager({getData:()=>data,transaction,capabilityDefinitions:()=>connectors.definitions()});
  const storeOperations=createStoreOperations({getData:()=>data,transaction,nativeStoreCall});
  const research=createResearchManager({getData:()=>data,transaction,sources,event,integrations});
  const production=createProductionManager({getData:()=>data,transaction,images,event});
- function workspaceSkill(id,input){
+ function workspaceSkill(id,input,options={}){
+  if(id.startsWith('connector_tool_')||id.startsWith('external_'))return connectors.invoke(id,input,options);
   if(id==='web.search'||id==='web.read'){
    const {requested,excluded}=requestParts(input.goal);
    if(workspaceSourcesOnly(requested,excluded))return {status:'needs_input',summary:'任务限制了外部资料来源。',missing:['请提供内部资料。'],artifacts:[],metrics:{}};
@@ -91,9 +107,9 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   }
   return executeSkill(id,input);
  }
- const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillCall:flowSkillCall||workspaceSkill,offerSearch,offerDetail});
+ const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillCall:flowSkillCall||workspaceSkill,capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
  await transaction(d=>{for(const g of d.goals.filter(g=>g.mode==='flow')){flows.restoreImageEdit(g);for(const run of d.runs.filter(r=>r.goalId===g.id&&r.purpose==='flow_skill'&&r.status==='interrupted')){if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);}for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];}if(g.flow.status==='planning_running'){g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';}for(const n of g.flow.nodes)if(n.status==='running'){n.status='failed';n.error='服务重启中断执行，请核查后重试';}}});
- const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images});
+ const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true}),validateDelivery:validateDelivery});
  await transaction(async d=>{await team.syncPending(d);for(const g of d.goals)if(g.mode==='team'&&isResearchGoal(g)&&!g.research){g.research=collectResearch(d,g);if(['plan','draft'].includes(g.stage))g.researchRequest={id:randomUUID(),version:g.version,question:g.text};}});
  function enqueue(d,agentId,input,meta={},override){
   if(d.runs.filter(r=>['queued','running'].includes(r.status)).length>=100)throw new Error('运行队列已满，请稍后再试');
@@ -104,7 +120,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  function inputs(g){
   // CRM rows are evaluated locally by audience.select. Other workers receive the aggregate result.
   const {crmAudience,...shareableData}=g.skillData||{};
-  return {...shareableData,...(needsAutoContent(g)?{autoContent:prepareContent(data,g)}:{}),...researchInputs(data,g),knowledge:g.knowledge,references:sources.resolve(g),webResearch:g.webResearch?.goalVersion===g.version&&g.webResearch.revision===data.searchConfig?.revision?g.webResearch:undefined,goal:g.text,kind:g.kind,scope:g.scope,facts:g.facts,proposal:g.proposal,financials:g.financials||undefined,...(g.mode==='team'||g.discussionMode==='employees'?selectConversation(g,{text:g.text}):{conversation:g.messages.slice(-12).map(m=>({author:m.author,text:m.text}))}),observations:g.artifacts.filter(a=>a.version===g.version).map(a=>({id:a.id,agent:a.agent,agentName:a.agentName,runId:a.runId,version:a.version,title:a.title,body:a.summaryBody??a.body,evidence:a.evidence}))};}
+  return {...shareableData,...(needsAutoContent(g)?{autoContent:prepareContent(data,g)}:{}),...researchInputs(data,g),knowledge:g.knowledge,references:sources.resolve(g),webResearch:g.webResearch?.goalVersion===g.version&&g.webResearch.revision===data.searchConfig?.revision?g.webResearch:undefined,goal:g.text,revisionRequest:g.revisionRequest,kind:g.kind,scope:g.scope,facts:g.facts,proposal:g.proposal,financials:g.financials||undefined,...(g.mode==='team'||g.discussionMode==='employees'?selectConversation(g,{text:g.text}):{conversation:g.messages.slice(-12).map(m=>({author:m.author,text:m.text}))}),observations:g.artifacts.filter(a=>a.version===g.version&&!['superseded','revision_requested'].includes(a.status)).map(a=>({id:a.id,agent:a.agent,agentName:a.agentName,runId:a.runId,version:a.version,title:a.title,body:a.summaryBody??a.body,evidence:a.evidence}))};}
  function schedule(d,g){
   if(g.mode==='team')return team.schedule(d,g);
   if(g.mode!=='platform'||g.paused||g.stage!=='draft'||['queued','running','failed','needs_input','waiting_resume'].includes(g.runtime?.status))return;
@@ -134,9 +150,16 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   if(g.paused){r.status='waiting_resume';g.runtime.status='waiting_resume';return;}
   if(r.error){g.runtime={...g.runtime,status:'failed',error:r.error};const t=g.tasks.find(t=>t.status==='active');if(t)t.status='waiting';event(g,`${r.agentName}执行失败：${r.error}`,'draft');return;}
   if(r.result.status==='needs_input'){r.status='needs_input';g.runtime={...g.runtime,status:'needs_input',missing:r.result.missing,error:r.result.summary};const t=g.tasks.find(t=>t.status==='active');if(t)t.status='waiting';event(g,`${r.result.summary}\n需要补充：${r.result.missing.join('、')}`,'facts');return;}
+  const revision=g.revisionRequest,previousFile=revision?.agentId===r.agentId?g.artifacts.find(a=>a.id===revision.artifactId):null;
+  if(previousFile&&r.result.artifacts.some(a=>a.body?.trim()===previousFile.body?.trim())){
+   r.status='needs_input';r.error='当前代码 Agent 返回了原稿，尚未落实修改意见。请补充相关资料或调整该 Agent 的实现后重试。';
+   g.runtime={...g.runtime,status:'needs_input',missing:[revision.reason],error:r.error};
+   event(g,r.error+' 修改要求：'+revision.reason,'draft');return;
+  }
   r.status='succeeded';
   if(r.agentId==='insight'&&g.kind==='analysis')g.analysis=r.result.metrics;
-  for(const a of r.result.artifacts)g.artifacts.push({...a,id:randomUUID(),goalId:g.id,taskId:g.tasks[g.kind==='listing'?2:1].id,version:g.version,status:'draft',agent:r.agentId,runId:r.id,configVersion:r.configVersion});
+  for(const [slot,a] of r.result.artifacts.entries())registerArtifact(g,{...a,id:randomUUID(),goalId:g.id,taskId:g.tasks[g.kind==='listing'?2:1].id,version:g.version,status:'draft',agent:r.agentId,runId:r.id,configVersion:r.configVersion},{producerId:r.agentId,slot});
+  if(previousFile)delete g.revisionRequest;
   g.runtime={status:'idle',completed:[...(g.runtime.completed||[]),r.agentId]};
   event(g,`${r.agentName}：${r.result.summary}`,'draft');schedule(d,g);
  }
@@ -179,6 +202,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
    }else{
     employee=d.employees.find(e=>e.id===input.assignedEmployeeId);
     if(!employee)throw new Error('当前空间找不到这位数字员工');
+    if(employee.mode==='code')throw new Error(codeDraftBlocker);
     if(!employee.enabled)throw new Error('该数字员工已停用');
     if(!employee.skillIds.some(id=>id.startsWith('external_')) && imageOutputs(input.text).length && /(?:生图|出图|作图|做图|(?:生成|制作|做|输出).{0,10}(?:主图|详情图|图片|海报))/.test(input.text) && !/(?:方案|策划|文案|排版建议|构图方向)/.test(input.text)){
      throw new Error('本岗位按已配置的技能交付。需要图片文件时，请在数字员工中交给商品视觉设计师，或从「任务」交给总控。');
@@ -194,6 +218,14 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   if(!isFlow&&!isTeam&&!input.members?.includes(required))throw new Error(`请邀请${required==='product'?'商品运营':'经营分析'} Agent 参与此目标`);
   for(const id of isFlow||isTeam?[]:input.members){if(!findAgent(d,id).enabled)throw new Error('所选Agent已停用');}
   const g=isFlow?flows.create(d,input):isTeam?team.create(d,creationInput):createGoal(input);if(!isTeam&&!isFlow){g.mode='platform';g.runtime={status:'idle',completed:[]};}
+  if(input.modelId){if(!isFlow)throw new Error('此任务由员工自身模型配置执行');const model=requireChatModel(d,input.modelId);g.planningModelId=model.id;}
+  if(input.templateId){
+   if(!isFlow)throw new Error('请选择总控任务来使用任务流');
+   const template=flows.view().templates.find(t=>t.id===input.templateId);
+   if(!template)throw new Error('所选任务流不存在');
+   if(input.templateRevision!==(template.revision||1))throw conflict('任务流已更新，请重新选择');
+   g.requestedTemplate=structuredClone(template);
+  }
   if(attachments.length)g.attachments=attachments;
   if(employee){
    g.assignedEmployeeId=employee.id;g.assignedEmployeeName=employee.name;
@@ -218,6 +250,13 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
    throw error;
   }
  }
+ function validateDelivery(d,g){
+  sources.resolve(g,d);
+  const activeRuns=new Set((g.artifacts||[]).filter(a=>a.version===g.version&&!['superseded','revision_requested'].includes(a.status)).map(a=>a.runId).filter(Boolean));
+  for(const run of d.runs.filter(r=>activeRuns.has(r.id)&&r.goalId===g.id&&r.goalVersion===g.version&&r.purpose==='draft'&&r.status==='succeeded')){
+   knowledge.assertRecall(run.input.knowledgeRecall,d);assertResearch(d,run.input.candidateDiscovery);assertContentEvidence(d,run.input.autoContent);
+  }
+ }
  async function action(id,input){
   const goal=findGoal(data,id);
   if(goal.mode==='flow'&&input.kind==='message')input=await flows.routeMessage(goal,input);
@@ -227,7 +266,24 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   if(g.mode!=='team'&&(employeeMessage||['inviteDiscussion','chatContext'].includes(kind)||(kind==='pauseReplies'&&g.discussionMode==='employees'))){
    if(g.discussionMode!=='employees'&&g.queue.length)throw new Error('旧会话仍有待回复消息，请等回复完成后重试');g.discussionMode='employees';g.participants=discussionMembers(g);return team.action(d,g,input);
   }
-  if(g.mode==='team'){if(['plan','complete'].includes(kind))sources.resolve(g,d);if(kind==='complete')for(const r of d.runs.filter(r=>r.goalId===g.id&&r.goalVersion===g.version&&r.purpose==='draft'&&r.status==='succeeded')){knowledge.assertRecall(r.input.knowledgeRecall,d);assertResearch(d,r.input.candidateDiscovery);assertContentEvidence(d,r.input.autoContent);}team.action(d,g,input);if(g.stage==='plan'&&g.teamSelection==='auto'&&['inputs','facts','ledger','references','knowledge','revise','replan','kickoff'].includes(kind))team.autoAssign(d,g);if(g.stage==='plan'&&!g.paused&&(['kickoff','regroupSelection','setTeam'].includes(kind)||(g.collaboration&&['inputs','facts','ledger','references','knowledge','revise','adoptPlan','replan'].includes(kind))))await team.kickoff(d,g);return g;}
+  if(g.mode==='team'){if(kind==='plan')sources.resolve(g,d);team.action(d,g,input);if(g.stage==='plan'&&g.teamSelection==='auto'&&['inputs','facts','ledger','references','knowledge','revise','replan','kickoff'].includes(kind))team.autoAssign(d,g);if(g.stage==='plan'&&!g.paused&&(['kickoff','regroupSelection','setTeam'].includes(kind)||(g.collaboration&&['inputs','facts','ledger','references','knowledge','revise','adoptPlan','replan'].includes(kind))))await team.kickoff(d,g);return g;}
+  if(kind==='artifact_review'){
+   const {artifact,allAccepted}=reviewArtifact(g,input,{reviewedBy:input.reviewedBy||'工作空间负责人'});
+   if(input.decision==='revise'){
+    const order=g.kind==='listing'?['product',...(g.members.includes('insight')?['insight']:[])]:['insight'];
+    const index=order.indexOf(artifact.agent);
+    const affected=index>=0?order.slice(index):order;
+    for(const file of g.artifacts)if(file.version===g.version&&file.status!=='superseded'&&(index<0||affected.includes(file.agent)))supersedeArtifact(g,file,input.reason);
+    g.stage='plan';g.runtime={status:'idle',completed:order.slice(0,Math.max(0,index))};
+    g.revisionRequest={artifactId:artifact.id,agentId:artifact.agent,reason:input.reason,at:now()};
+    event(g,'已记录「'+artifact.title+'」的修改意见：'+input.reason+'。请核对相关资料后确认计划，重新执行受影响的步骤。','plan');
+   }else{
+    event(g,'「'+artifact.title+'」已通过文件验收。','review');
+    if(allAccepted&&checkArtifactCompletion(g,()=>{if(g.stage!=='review')throw new Error('尚未完成全部执行步骤');validateDelivery(d,g);}))goalAction(g,{kind:'complete'});
+   }
+   g.updatedAt=now();return g;
+  }
+  if(kind==='complete'){assertArtifactsAccepted(g);validateDelivery(d,g);}
   if(kind==='message'&&g.mode==='platform'){const mentioned=d.agents.filter(a=>g.members.includes(a.id)&&typeof input.text==='string'&&input.text.includes('@'+a.name.replace(' Agent','')));if(mentioned.length>1)throw new Error('本轮请选择一位接收者，或删除多个@交给数字员工协调');if(mentioned.length===1){if(input.target&&input.target!=='coordinator'&&input.target!==mentioned[0].id)throw new Error('@成员与接收者不一致，请确认发送给谁');input={...input,target:mentioned[0].id};}}
   if(g.mode!=='platform'){goalAction(g,input);return g;}
   if(['facts','ledger','plan','revise','reject','approve','retry','complete'].includes(kind)&&input.expectedVersion!==g.version)throw conflict('目标版本已改变，请重新检查当前内容');
@@ -276,7 +332,8 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   await flows.pump();
   const hasQueue=data.runs.some(r=>canClaim(r,data));
   const hasGoal=data.goals.some(g=>(g.researchRequest&&(!g.repliesPaused||!g.researchRequest.source))||team.needsMatching(data,g)||(!g.repliesPaused&&g.queue.length)||(['platform','team'].includes(g.mode)&&!g.paused&&g.stage==='draft'&&!['queued','running','failed','needs_input','waiting_resume'].includes(g.runtime?.status)));
-  if(!hasQueue&&!hasGoal&&!production.pending())return;pumping=true;
+  if(!hasQueue&&!hasGoal&&!production.pending())return employeeLearning.pump();
+  pumping=true;
   try{
    if(data.goals.some(g=>team.needsMatching(data,g)))await transaction(async d=>{await team.syncPending(d);for(const g of d.goals)if(g.mode==='team'&&isResearchGoal(g)&&!g.research){g.research=collectResearch(d,g);if(['plan','draft'].includes(g.stage))g.researchRequest={id:randomUUID(),version:g.version,question:g.text};}});
    await transaction(d=>{for(const g of d.goals){if(g.mode==='flow')continue;if(g.mode==='team'){schedule(d,g);team.pumpMessages(d,g);continue;}if(g.discussionMode==='employees'){schedule(d,g);team.pumpMessages(d,g);continue;}if(g.mode!=='platform'){tickGoal(g);continue;}schedule(d,g);
@@ -306,7 +363,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
 
      const attachments=data.goals.find(goal=>goal.id===run.goalId)?.attachments;
      const employeeInput=attachments?.length&&run.config.employee.mode==='model'?{...run.input,attachmentEvidence:attachmentEvidence(attachments)}:run.input;
-     result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal))],skillCall:async(id,input)=>{if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments));const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
+     result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments));const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
     }else if(run.config.externalTest){const current=data.externalSkills.find(s=>s.id===run.agentId);if(!current?.enabled||current.revision!==run.configVersion)throw new Error('外部配置已变化，请重新测试');result=await externalCall(run.config.external,run.input);}
     else if(run.config.modelTest){const answer=await modelCall(run.config.model,[{role:'user',content:'请回复：模型连接正常。'}],[]);result={status:'succeeded',summary:'模型连接测试通过',missing:[],artifacts:[{title:'连接测试',body:answer.message.content||'收到有效响应',evidence:'所配置模型接口实际响应'}],metrics:{}};}
     else if(run.config.skillId){
@@ -315,21 +372,23 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
       run.input.knowledgeRecall=await knowledge.search({...g.knowledge,mode:'bm25',query:run.input.question,sku:''});
       await transaction(d=>{d.runs.find(r=>r.id===run.id).input.knowledgeRecall=run.input.knowledgeRecall;});
      }
-     result=await workspaceSkill(run.config.skillId,withAttachmentMaterial(run.config.skillId,run.input,data.goals.find(g=>g.id===run.goalId)?.attachments));
+     const material=withAttachmentMaterial(run.config.skillId,run.input,data.goals.find(g=>g.id===run.goalId)?.attachments);
+     const skillInput=run.purpose==='flow_skill'?await prepareEmployeeSkill(run.config.skillId,material,data.employeeExperiences,run.agentId,employeeStrategyResolver(()=>data,transaction,run)):material;
+     result=await workspaceSkill(run.config.skillId,skillInput);
     }
     else{const currentConfig=data.agents.find(a=>a.id===run.agentId);if(!currentConfig?.enabled)throw new Error('Agent在运行前已停用');result=await invoke(run.config,run.input);}}catch(e){error=e.name==='TimeoutError'||e.name==='AbortError'?'Agent调用超时，可检查配置后重试':run.config.adapter==='http'?(String(e.message).startsWith('Agent')||String(e.message).startsWith('该Agent')||String(e.message).startsWith('服务端')?e.message:'外部Agent请求失败，请检查连接和服务端配置'):e.message;}
-    await transaction(d=>{const r=d.runs.find(r=>r.id===run.id);r.finishedAt=now();r.durationMs=Date.parse(r.finishedAt)-Date.parse(r.startedAt);r.status=error?'failed':result.status;r.error=error||null;r.result=result||null;if(!error&&r.goalId){try{if(r.chatModelId)requireChatModel(d,r.chatModelId,r.chatModelRevision);if(r.purpose==='draft')assertPlanCurrent(d,findGoal(d,r.goalId));sources.resolve(findGoal(d,r.goalId),d);knowledge.assertRecall(r.input.knowledgeRecall,d);assertResearch(d,r.input.candidateDiscovery);assertContentEvidence(d,r.input.autoContent);}catch(e){r.error=e.message;r.status='failed';r.result=null;}}applyRun(d,r);});
+    await transaction(d=>{const r=d.runs.find(r=>r.id===run.id);r.finishedAt=now();r.durationMs=Date.parse(r.finishedAt)-Date.parse(r.startedAt);r.status=error?'failed':result.status;r.error=error||null;r.result=result||null;if(!error&&r.goalId){try{if(r.chatModelId)requireChatModel(d,r.chatModelId,r.chatModelRevision);if(r.purpose==='draft')assertPlanCurrent(d,findGoal(d,r.goalId));sources.resolve(findGoal(d,r.goalId),d);knowledge.assertRecall(r.input.knowledgeRecall,d);assertResearch(d,r.input.candidateDiscovery);assertContentEvidence(d,r.input.autoContent);}catch(e){r.error=e.message;r.status='failed';r.result=null;}}applyRun(d,r);recordEmployeeStrategyDelivery(d,r);});
    }
   }finally{pumping=false;}
  }
  return {
   goals:()=>structuredClone(data.goals.map(goal=>{
-   const summary={...goal,autoContent:prepareContent(data,goal)};
+   const summary=ensureArtifactReviews(structuredClone({...goal,autoContent:prepareContent(data,goal)}));
    if(goal.attachments)summary.attachments=goal.attachments.map(({text,sheets,...file})=>file);
    return summary;
   })),agents:()=>data.agents.map(publicConfig),runs:()=>data.runs.map(({config,input,result,...r})=>r),
   run:id=>{const r=data.runs.find(r=>r.id===id);if(!r)throw Object.assign(new Error('运行记录不存在'),{status:404});const {config,...safe}=r;return structuredClone(safe);},
-  create,readGoalAttachment,action,pump,flows,workforce:team,sources,knowledge,planning,integrations,storeOperations,images,
+  create,readGoalAttachment,action,pump,flows,flowTemplatesManager,connectors,workforce:team,sources,knowledge,experiences,distillEmployeeExperience:employeeLearning.distill,strategyAnalytics,planning,integrations,storeOperations,images,
   saveAgent:(id,input)=>transaction(d=>{const prev=findAgent(d,id);const next=validateConfig(input,prev);d.agents[d.agents.indexOf(prev)]=next;return publicConfig(next);}),
   testAgent:(id,input)=>transaction(d=>{if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))throw new Error('测试输入必须为JSON对象');const run=enqueue(d,id,input??testSample(id),{purpose:'test'});return {id:run.id,status:run.status};}),
   sample:id=>{findAgent(data,id);return testSample(id);},

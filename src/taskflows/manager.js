@@ -1,3 +1,4 @@
+import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,serviceQuestionFromGoal,webSkillInput} from '../../public/goal-language.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
@@ -6,7 +7,7 @@ import {searchPublicOffers,fetchOfferDetail} from './offer-search.js';
 import {analyzeDecision,withSalesEvidence} from './decision.js';
 import {taskMemory,relatedMethods,recalledReply} from './memory.js';
 import {randomUUID} from 'node:crypto';
-import {flowDefaults,flowTemplates,flowCapabilities,flowEmployees,assignFlowCapability} from './catalog.js';
+import {flowDefaults,flowTemplates,flowEmployees,assignFlowCapability,availableFlowCapabilities} from './catalog.js';
 import {validateFlow,proposeFlow,reconcileFlow} from './planner.js';
 import {buildGoalContract,goalContractVersion} from './contract.js';
 import {audiencePreparation,inspectAudience,normalizeAudienceData} from './audience.js';
@@ -21,6 +22,8 @@ import {publicModel,requireChatModel} from '../workforce/model.js';
 import {executeSkill} from '../workforce/skills.js';
 import {prepareContent,assertContentEvidence,imageOutputs} from '../workforce/content-preparation.js';
 import {collectResearch,assertResearch} from '../workforce/research.js';
+import {learnFromEmployeeMessage,learnFromAcceptedDelivery} from '../workforce/experience.js';
+import {ensureArtifactReviews,registerArtifact,reviewArtifact,artifactProducer,artifactAcceptanceSummary,assertArtifactsAccepted,checkArtifactCompletion,supersedeArtifact} from '../artifact-reviews.js';
 const discussionReply=Symbol('discussionReply');
 const skillRequest=Symbol('skillRequest');
 const skillDataReply=Symbol('skillDataReply');
@@ -34,13 +37,15 @@ function readyDeliverables(goal){
  return goal.flow.nodes.filter(n=>n.status==='succeeded'&&n.capability!=='evidence.collect')
   .flatMap(n=>deliveryFiles(goal,n)).slice(-4);
 }
-export function createTaskflowManager({getData,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail}){
+export function createTaskflowManager({getData,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
  let pumping=false;
  const chatSkills=createDiscussionSkills({inputs,enqueue});
- const settings=()=>({...flowDefaults(),...getData().flowSettings});
+ const settings=()=>({...flowDefaults(),...getData().flowSettings,capabilityDefinitions:capabilityDefinitions()});
+ const capabilities=()=>availableFlowCapabilities(capabilityDefinitions());
  const find=(d,id)=>d.goals.find(g=>g.id===id&&g.mode==='flow')||fail('任务流目标不存在');
  const currentModel=()=>{const id=settings().modelId,m=getData().models.find(m=>m.id===id);return m&&publicModel(m).credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?m:null;};
- const view=()=>({settings:settings(),modelReady:!!currentModel(),employees:flowEmployees,templates:[...flowTemplates,...(getData().flowTemplates||[])],capabilities:flowCapabilities,limits:{codeExecution:'新能力设计可保存；任意生成代码的隔离执行器尚未接通',externalWrites:'任务流当前不直接写入店铺；请使用已授权的店铺操作入口'}});
+ const currentGoalModel=g=>g.planningModelId?requireChatModel(getData(),g.planningModelId):currentModel();
+ const view=()=>({settings:settings(),modelReady:!!currentModel(),employees:flowEmployees,templates:[...flowTemplates,...(getData().flowTemplates||[])],capabilities:capabilities(),limits:{codeExecution:'新能力设计可保存；任意生成代码的隔离执行器尚未接通',externalWrites:'任务流当前不直接写入店铺；请使用已授权的店铺操作入口'}});
  function create(d,input){
   if(typeof input.text!=='string'||!input.text.trim()||input.text.length>2000)throw new Error('请填写 1–2000 字目标');
   const id=randomUUID(),text=input.text.trim(),g={id,roomId:randomUUID(),text,kind:'analysis',mode:'flow',members:[],participants:[],createdAt:now(),updatedAt:now(),version:1,stage:'plan',paused:false,repliesPaused:false,scope:{store:'未关联店铺',sku:'目标范围',product:'',platform:'按目标选择资料来源'},criterion:'交付符合各任务验收标准的实际结果；说明来源、假设与限制',permission:'draft',owner:'你',coordinator:'目标总控',facts:{confirmed:false},proposal:null,messages:[{id:randomUUID(),role:'human',author:'你',text,at:now()}],queue:[],artifacts:[],audit:[],tasks:[],skillData:{},knowledge:{baseIds:d.knowledge.bases.filter(b=>b.enabled).map(b=>b.id),mode:'bm25',topK:8},runtime:{status:'idle',completed:[]},flow:{status:'planning',version:1,plan:null,nodes:[],calls:0,planningAttempts:0,history:[]}};
@@ -58,18 +63,23 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   return g;
  }
  function sync(g){
+  ensureArtifactReviews(g);
   const f=g.flow;g.tasks=f.nodes.map(n=>({id:n.id,goalId:g.id,title:n.title,owner:n.assignment?.employeeName||'任务实例',dependsOn:n.dependsOn,status:n.status==='succeeded'?'completed':n.status==='running'||n.status==='waiting_external'?'active':['failed','needs_input','needs_capability'].includes(n.status)?'waiting':'pending'}));
   if(f.status==='awaiting_context'||f.status==='planning'||f.status==='planning_running'||f.status==='planning_failed'){g.stage='plan';g.runtime.status=f.status;return;}
   const done=f.nodes.length&&f.nodes.every(n=>n.status==='succeeded');g.stage=done?'review':'draft';f.status=done?'review':f.nodes.some(n=>['running','waiting_external'].includes(n.status))?'running':f.nodes.some(n=>['failed','needs_input','needs_capability'].includes(n.status))?'blocked':'running';g.runtime={status:done?'completed':f.status==='blocked'?'needs_input':'running',completed:f.nodes.filter(n=>n.status==='succeeded').map(n=>n.id)};
  }
  function reset(g){
-  const old=g.flow;g.version++;g.artifacts.forEach(a=>{if(a.status==='draft')a.status='superseded';});
+  const old=g.flow;ensureArtifactReviews(g);g.artifacts.forEach(a=>{if(a.version===g.version&&a.status!=='superseded')supersedeArtifact(g,a,'目标或任务计划已更新');});g.version++;
   g.flow={status:'planning',version:g.version,plan:null,nodes:[],calls:0,planningAttempts:0,history:[...(old.history||[]),{version:old.version,plan:old.plan,nodes:old.nodes,calls:old.calls}].slice(-10)};g.stage='plan';g.tasks=[];g.runtime={status:'idle',completed:[]};
  }
  function validateEvidence(g,d=getData()){
   sources.resolve(g,d);
   const saved=g.flow.plan?.contract;
   const contract=saved?.version===goalContractVersion?saved:buildGoalContract(g);
+  if(contract!==saved&&contract.requiredReadUrls.length){
+   const review=evaluatePlanChecks(g,{...g.flow.plan,contract},g.flow.nodes);
+   if(review.failures.length)fail(review.failures.join('\n'));
+  }
   for(const requirement of contract.requirements){
    if(!g.flow.nodes.some(node=>node.capability===requirement.capability)&&!requirement.fallback)fail('缺少目标要求的交付：'+requirement.title);
   }
@@ -96,11 +106,28 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   if(g.flow.refreshNodes?.length)fail('业务依据已更新，请等待本轮重新核验');
  }
  function queueRefresh(g,roots,keepSku=null){
+  delete g.deliveryReview;
   if(g.flow.refreshNodes?.length&&g.flow.refreshKeepSku!==keepSku)keepSku=null;
   g.flow.refreshKeepSku=keepSku;
   g.flow.refreshNodes=[...new Set([...(g.flow.refreshNodes||[]),...roots])];
   if(invalidateBranches(g,g.flow.refreshNodes,randomUUID,keepSku)){delete g.flow.refreshNodes;delete g.flow.refreshKeepSku;}
   sync(g);
+ }
+ function validateCompletion(g,d){
+  if(g.stage!=='review'||!g.flow.nodes.length||g.flow.nodes.some(n=>n.status!=='succeeded'))fail('仍有未完成任务，不能验收');
+  validateEvidence(g,d);
+  const checked=evaluatePlanChecks(g,g.flow.plan,g.flow.nodes);
+  if(checked.failures.length)fail(checked.failures.join('\n'));
+  assertArtifactsAccepted(g);
+ }
+ function finishAccepted(d,g){
+  if(g.stage==='completed'||!artifactAcceptanceSummary(g).allAccepted)return;
+  if(g.flow.nodes.some(n=>n.status!=='succeeded'))return;
+  if(checkArtifactCompletion(g,()=>validateCompletion(g,d))){
+   g.stage='completed';g.flow.status='completed';
+   learnFromAcceptedDelivery(d,g);
+   event(g,'必需文件已逐份通过，整体交付复核通过，任务已完成。');
+  }else event(g,'文件验收已保存，但整体交付复核尚未通过：'+g.deliveryReview.blockers.join('；'));
  }
  function imageTarget(nodes,text){
   const images=nodes.filter(n=>n.capability.startsWith('image.'));
@@ -167,7 +194,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   const affected=new Set(edits.map(e=>e.nodeId));
   for(let i=0;i<g.flow.nodes.length;i++)for(const n of g.flow.nodes)if(n.dependsOn.some(id=>affected.has(id)))affected.add(n.id);
   for(const n of g.flow.nodes.filter(n=>affected.has(n.id))){
-   for(const a of g.artifacts.filter(a=>n.artifactIds.includes(a.id)))a.status='superseded';
+   for(const a of g.artifacts.filter(a=>n.artifactIds.includes(a.id)))supersedeArtifact(g,a,'画面要求已更新');
    const notes=edits.filter(e=>e.nodeId===n.id).map(e=>e.text);
    if(notes.length){n.imageEdits=[...(n.imageEdits||[]),...notes].slice(-5);n.imageRetryId=randomUUID();delete n.imageJobId;}
    Object.assign(n,{status:'pending',error:null,missing:[],artifactIds:[]});
@@ -180,11 +207,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   const old=g.flow.history?.at(-1),main=old&&imageTarget(old.nodes,last.text);
   if(!main||old.nodes.some(n=>['running','waiting_external'].includes(n.status))||messageRoute({flow:old},last.text)!=='image')return;
   const original=g.messages.find(m=>m.role==='human')?.text;if(!original)return;
-  for(const a of g.artifacts)if(a.version===g.version&&a.status==='draft')a.status='superseded';
+   for(const a of g.artifacts)if(a.version===g.version&&a.status==='draft')supersedeArtifact(g,a,'已恢复原商品任务');
   g.text=original;g.flow.nodes=structuredClone(old.nodes);g.flow.plan=old.plan;
   for(const n of g.flow.nodes){
    n.artifactIds=n.artifactIds.flatMap(id=>{const a=g.artifacts.find(a=>a.id===id);if(!a)return [];
-    const copy={...a,id:randomUUID(),status:'draft',version:g.version};g.artifacts.push(copy);return [copy.id];});
+    const copy={...a,id:randomUUID(),status:'draft',version:g.version};registerArtifact(g,copy,{producerId:n.id,slot:n.artifactIds.indexOf(id)});return [copy.id];});
   }
   g.flow.imageEdits=[{nodeId:main.id,text:last.text}];applyImageEdits(g);
   event(g,'已找回原商品和制图任务，继续按你的修改意见出图。');
@@ -202,8 +229,9 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
    const selected=input[chatModelRevision]!=null?requireChatModel(d,input.chatModelId,input[chatModelRevision]):null;
    const modelInfo=selected?{chatModelId:selected.id,chatModelRevision:selected.revision,chatModelName:selected.name}:{};
-   const m={id:randomUUID(),role:'human',author:'你',text:input.text.trim(),intent:input.intent||'discuss',replyTo:input.replyTo||null,...modelInfo,at:now()};g.messages.push(m);
+   const m={id:randomUUID(),role:'human',author:'你',text:input.text.trim(),intent:input.intent||'discuss',replyTo:input.replyTo||null,goalVersion:g.version,...modelInfo,at:now()};g.messages.push(m);
    if(input.routedVersion&&input.routedVersion!==g.version)fail('目标刚刚更新，请重新发送这条消息');
+   if(!input[skillDataReply]&&!['answerStep','scenario','offerLinks','blockedStatus'].includes(m.intent))learnFromEmployeeMessage(d,g,m);
    const target=imageTarget(g.flow.nodes,m.text);
    if(input.requestId)m.requestId=input.requestId;
    if(input[skillRequest]){
@@ -218,7 +246,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const steps=g.flow.nodes.filter(n=>['needs_input','needs_capability','failed'].includes(n.status));
     const resume=/^(?:请|那就)?(?:继续(?:执行)?|接着做)[吧啊呀啦。！!\s]*$/.test(m.text);
     const analysis=steps.find(n=>n.capability==='analysis.reason'&&n.status==='needs_input'&&n.error?.includes('连接总控模型'));
-    if(resume&&analysis&&!g.paused&&g.stage!=='completed'&&!g.flow.model&&g.flow.calls<g.flow.policy.maxCalls&&currentModel()){
+    if(resume&&analysis&&!g.paused&&g.stage!=='completed'&&!g.flow.model&&g.flow.calls<g.flow.policy.maxCalls&&currentGoalModel(g)){
      await action(d,g,{kind:'retry',expectedVersion:g.version,nodeId:analysis.id});
      event(g,'分析模型已就绪，正在从原步骤继续。');
      return g;
@@ -300,7 +328,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const missingResearch=n.capability==='analysis.reason'&&n.status==='needs_input'&&g.flow.nodes.find(step=>step.capability==='research.compare'&&step.status==='succeeded'&&!step.investigation?.observations?.length);
     if(missingResearch){queueRefresh(g,[missingResearch.id]);continue;}
     if(n.capability==='analysis.reason'&&!g.flow.model&&!g.flow.nodes.some(step=>step.capability==='research.compare'&&step.status==='succeeded')){
-     const model=currentModel();
+     const model=currentGoalModel(g);
      if(!model)fail('请先选择已通过连接测试的分析模型，再继续此步骤。');
      g.flow.model=structuredClone(model);
     }
@@ -382,7 +410,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    g.skillData={...g.skillData,...input.data};
    chatSkills.onInputs(d,g,changes);
    const affected=g.flow.nodes.filter(n=>{
-    const declared=flowCapabilities.find(cap=>cap.id===n.capability)?.inputs||[];
+    const declared=capabilities().find(cap=>cap.id===n.capability)?.inputs||[];
     const keys=declared.flatMap(path=>path.split(/\s+或\s+/)).map(path=>path.split(/[.\s]/)[0]);
     return n.capability==='analysis.reason'||changes.some(key=>keys.includes(key))||
      changes.includes('commerce')&&n.capability==='sourcing.1688'||
@@ -396,14 +424,23 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }else{event(g,'业务资料已保存。当前任务使用的输入未发生变化。');}
   }else if(kind==='knowledge'){g.knowledge=knowledge.validateScope(input);reset(g);}
   else if(kind==='references'){g.references=sources.select(d,g,input.references);reset(g);}
-  else if(kind==='complete'){
-   if(g.stage!=='review'||!g.flow.nodes.length||g.flow.nodes.some(n=>n.status!=='succeeded'))fail('仍有未完成任务，不能验收');
-   validateEvidence(g,d);
-   const checked=evaluatePlanChecks(g,g.flow.plan,g.flow.nodes);
-   if(checked.failures.length)fail(checked.failures.join('\n'));
-   g.stage='completed';g.flow.status='completed';
-   g.artifacts.filter(a=>a.version===g.version&&a.status==='draft'&&a.origin!=='discussion_skill').forEach(a=>a.status='accepted');
-   event(g,'目标已验收，任务流与结果已留存。');
+  else if(kind==='artifact_review'){
+   const {artifact,record}=reviewArtifact(g,input);
+   if(input.decision==='revise'){
+    const node=artifactProducer(g,artifact);
+    node.artifactFeedback=[...(node.artifactFeedback||[]),record];
+    if(node.capability.startsWith('image.'))node.imageEdits=[...(node.imageEdits||[]),record.reason].slice(-5);
+    queueRefresh(g,[node.id]);
+    event(g,'已记录「'+artifact.title+'」的修改意见，将从对应步骤重新交付，其他未受影响的文件保留验收结果。');
+   }else{
+    event(g,'「'+artifact.title+'」第 '+artifact.artifactRevision+' 版已通过验收。');
+    finishAccepted(d,g);
+   }
+  }else if(kind==='complete'){
+   if(g.stage!=='completed'){
+    validateCompletion(g,d);
+    finishAccepted(d,g);
+   }
   }else throw new Error('任务流模式不支持此操作');
   g.updatedAt=now();g.audit.push({id:randomUUID(),action:kind,at:now(),version:g.version});return g;
  }
@@ -415,7 +452,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  });}
  async function saveTemplate(id,input){return transaction(d=>{const g=find(d,id);if(g.version!==input.expectedVersion)fail('目标版本已变化');if(g.stage!=='completed')fail('验收目标后才可沉淀为复用模板');const plan=validateFlow(g.flow.plan,settings());d.flowTemplates??=[];const existing=d.flowTemplates.find(t=>t.sourceGoal===g.id&&t.sourceVersion===g.version);if(existing)return existing;const t={...plan,id:randomUUID(),description:plan.rationale,sourceGoal:g.id,sourceVersion:g.version,createdAt:now()};d.flowTemplates.push(t);return t;});}
  async function plan(id){
-  const snapshot=await transaction(d=>{const g=find(d,id);if(g.paused||g.flow.status!=='planning')return null;g.flow.status='planning_running';g.flow.planningAttempts++;g.flow.policy=structuredClone(settings());g.flow.model=currentModel()?structuredClone(currentModel()):null;sync(g);return g;});if(!snapshot)return;
+  const snapshot=await transaction(d=>{const g=find(d,id);if(g.paused||g.flow.status!=='planning')return null;g.flow.status='planning_running';g.flow.planningAttempts++;g.flow.policy=structuredClone(settings());
+   try{const model=currentGoalModel(g);g.flow.model=model?structuredClone(model):null;}
+   catch(error){g.flow.status='planning_failed';g.flow.error=error.message;event(g,'所选规划模型暂不可用：'+error.message);sync(g);return null;}
+   sync(g);return g;});if(!snapshot)return;
   let proposed,error,previousMethods;try{previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,modelCall,getData().flowTemplates||[],previousMethods,getData().employees);}catch(e){error=String(e.message).slice(0,800);}
   await transaction(d=>{const g=find(d,id);if(g.version!==snapshot.version)return;
    if(error){g.flow.status='planning_failed';g.flow.error=error;event(g,'任务流规划未完成：'+error);sync(g);return;}
@@ -423,7 +463,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     g.flow.question=proposed.question;g.flow.questionKind=proposed.questionKind;g.flow.clarificationVersion=goalContractVersion;g.flow.status='awaiting_context';
     event(g,proposed.question);sync(g);return;
    }
-   g.flow.previousMethods=previousMethods;g.flow.plan=proposed;g.flow.nodes=proposed.nodes.map(n=>({...n,assignment:assignFlowCapability(n.capability,d.employees,g.assignedEmployeeId,businessBrief(g)),status:'pending',attempts:0,artifactIds:[]}));const pick=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
+   g.flow.previousMethods=previousMethods;g.flow.plan=proposed;g.flow.nodes=proposed.nodes.map(n=>({...n,assignment:assignFlowCapability(n.capability,d.employees,g.assignedEmployeeId,businessBrief(g),capabilityDefinitions()),status:'pending',attempts:0,artifactIds:[]}));const pick=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
    if(pick&&g.flow.pickCheckpoint)Object.assign(pick,g.flow.pickCheckpoint);
    for(const text of g.flow.earlyImageEdits||[]){
     const n=imageTarget(g.flow.nodes,text);if(n)(n.imageEdits??=[]).push(text);
@@ -444,7 +484,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  }
  async function perform(g,n){
   const d=getData();
-  const taskSkill=(id,input)=>skillCall(id,withAttachmentMaterial(id,input,g.attachments));
+  const resolveExperience=employeeStrategyResolver(getData,transaction,{id:n.runId,goalId:g.id,goalVersion:g.version});
+  const taskSkill=async(id,input,options)=>id.startsWith('connector_tool_')?skillCall(id,input,options):skillCall(id,await prepareEmployeeSkill(id,withAttachmentMaterial(id,input,g.attachments),d.employeeExperiences,n.assignment?.employeeId,resolveExperience),options);
   const upstream=new Set();
   const visit=id=>{if(upstream.has(id))return;upstream.add(id);g.flow.nodes.find(step=>step.id===id)?.dependsOn.forEach(visit);};
   n.dependsOn.forEach(visit);
@@ -454,8 +495,12 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   const brief=businessBrief(g);
   const workspaceOnly=g.flow.plan.contract?.decision?.sources==='workspace';
   const researchStep=steps.find(step=>step.capability==='research.compare'&&step.status==='succeeded');
-  const input={...inputs(g),...(g.skillData?.financials?{financials:g.skillData.financials}:{}),observations,research:researchStep?.investigation,taskMemory:taskMemory(g,steps),question:n.objective,knowledgeRecall:g.flow.nodes.find(x=>x.recall)?.recall};
+  const revisionFeedback=(n.artifactFeedback||[]).map(({artifactId,artifactRevision,reason})=>({artifactId,artifactRevision,reason}));
+  const objective=[n.objective,...revisionFeedback.map(feedback=>'本文件修改要求：'+feedback.reason)].join('\n');
+  const input={...inputs(g),...(g.skillData?.financials?{financials:g.skillData.financials}:{}),observations,research:researchStep?.investigation,taskMemory:taskMemory(g,steps),question:objective,revisionFeedback,knowledgeRecall:g.flow.nodes.find(x=>x.recall)?.recall};
   input.employeeProfile=employeeProfileForTask(n.assignment?.profile,g.text);
+  if(workspaceOnly&&/^(connector_tool_|external_)/.test(n.capability))return blocked('本任务限定仅使用工作空间资料，未调用外部连接器。');
+  if(n.capability.startsWith('connector_tool_'))return taskSkill(n.capability,n.toolInput||{},{revision:n.connectorRevision});
   if(n.capability.startsWith('service.'))input.question=input.serviceQuestion||serviceQuestionFromGoal(g.text);
   if(n.capability==='web.search'||n.capability==='web.read'){
    if(workspaceOnly)return blocked('本任务限定仅使用工作空间资料，未访问公开网页。');
@@ -469,7 +514,13 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const sources=search&&d.runs.find(r=>r.id===search.runId)?.result?.metrics?.sources;
     if(sources?.length)material.url=sources[0].url;
    }
-   return skillCall(n.capability,material);
+   if(n.readUrl)material.url=n.readUrl;
+   const result=await skillCall(n.capability,material);
+   if(n.readUrl&&result.status!=='succeeded')return blocked(n.readUrl+' — '+result.summary);
+   if(n.readUrl&&!result.artifacts?.some(file=>file.reading?.requestedUrl===n.readUrl&&file.body?.length&&file.reading.characters===file.body.length)){
+    return blocked('读取结果缺少可核对的完整正文，请重试该网页：'+n.readUrl);
+   }
+   return result;
   }
   if(n.capability.startsWith('audience.')){
    const audience=g.flow.plan.contract?.decision?.audience;
@@ -657,7 +708,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
    const webSources=steps.filter(step=>step.status==='succeeded'&&step.capability==='web.search')
     .flatMap(step=>d.runs.find(run=>run.id===step.runId)?.result?.metrics?.sources||[]);
-   return analyzeDecision({goal:g,node:n,input:{...input,goalData,webSources},modelCall,knowledge,integrations,skillCall:taskSkill,toolCatalog:flowCapabilities});
+   return analyzeDecision({goal:g,node:n,input:{...input,goalData,webSources},modelCall,knowledge,integrations,skillCall:taskSkill,toolCatalog:capabilities()});
   }
   if(n.capability.startsWith('copy.')&&ranked.length){
    const prep=prepareContent(d,{...g,text:brief,research:discovery},{rankedCandidates});
@@ -709,8 +760,13 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     }
     prep.offerPhoto=saved.url;prep.downloadedPhoto=saved;
    }
-   const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description:[n.objective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400),mode:prep.attachmentId||prep.referenceId||prep.offerPhoto?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep});
-   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,preparation:prep,artifacts:[]};
+   const imageBrief=[brief,...(n.imageEdits||[])].join('，');
+   const visual=rows=>employeeVisualMethods(rows,n.assignment?.employeeId,n.capability,n.assignment?.profile,imageBrief);
+   const imageScope={employeeId:n.assignment?.employeeId,capabilities:[n.capability],channel:employeeProfileForTask(n.assignment?.profile,imageBrief)?.channel};
+   const visualMethods=visual(await resolveExperience(imageScope,rows=>visual(rows).map(method=>method.id)));
+   const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description:[n.objective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400),mode:prep.attachmentId||prep.referenceId||prep.offerPhoto?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep,visualMethods});
+   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,preparation:prep,artifacts:[],
+    ...(j.suppliedExperienceIds?.length?{trace:[{phase:'experience',status:'supplied',employeeExperienceIds:j.suppliedExperienceIds}]}:{})};
   }
   if(n.capability==='content.review'){
    const contentIds=new Set(steps.filter(step=>step.capability.startsWith('copy.')||['product.draft','content.outline'].includes(step.capability)).map(step=>step.id));
@@ -739,12 +795,16 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const evidenceIds=new Set(steps.filter(step=>step.capability==='evidence.collect').map(step=>step.id));
    const delivered=observations.filter(a=>!evidenceIds.has(a.taskId));
    const analysisIds=new Set(steps.filter(step=>step.capability==='analysis.reason').map(step=>step.id));
-   const sections=delivered.map(a=>a.imageJobId?a.title:a.title+'\n'+a.body.trim().slice(0,analysisIds.has(a.taskId)?3500:300));
+   const sections=delivered.map(a=>{
+    if(a.reading)return a.title+' · 已取得 '+a.reading.characters+' 字符\n'+a.reading.requestedUrl;
+    if(a.readingSources)return a.title+'\n'+a.body.trim();
+    return a.imageJobId?a.title:a.title+'\n'+a.body.trim().slice(0,analysisIds.has(a.taskId)?3500:300);
+   });
    if(/附件|图片|照片/.test(brief)&&g.attachments?.some(file=>file.kind==='image')&&steps.some(n=>['document.outline','table.profile'].includes(n.capability))&&!steps.some(n=>n.capability.startsWith('image.'))){
     sections.push('图片附件已保留原件，本次只分析了文档和表格中的可读内容。');
    }
    const summary=(sections.length?'本次交付如下。\n\n'+sections.join('\n\n'):'本次可交付的依据如下。\n\n'+observations.map(a=>a.body.trim().slice(0,300)).join('\n\n'))+notes;
-   const evidence=observations.map(a=>'## '+a.title+'\n'+a.body+'\n来源：'+a.evidence).join('\n\n');
+   const evidence=observations.filter(a=>!a.reading&&!a.readingSources).map(a=>'## '+a.title+'\n'+a.body+'\n来源：'+a.evidence).join('\n\n');
    return {...output('目标交付汇总',summary+'\n\n'+evidence),report:{text:summary,artifactIds:delivered.map(a=>a.id),imageIds:delivered.filter(a=>a.imageJobId).map(a=>a.id)}};
   }
   if(n.capabilityProposal){return {status:'needs_capability',summary:'新能力已提出，尚未完成隔离实现与验证；不会直接运行模型生成的代码。',artifacts:[{title:'新能力设计：'+n.capability,body:[n.capabilityProposal.description,n.capabilityProposal.implementation,'验证要求：'+n.capabilityProposal.tests].join('\n\n'),evidence:'总控提出的能力设计，尚未实现或执行'}]};}
@@ -783,7 +843,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
    // Keep the settings accepted in this plan. Reassign only when the previous
    // employee is no longer eligible, e.g. disabled or the skill was removed.
-   const assigned=assignFlowCapability(n.capability,d.employees,n.assignment?.employeeId||g.assignedEmployeeId,businessBrief(g));
+   const assigned=assignFlowCapability(n.capability,d.employees,n.assignment?.employeeId||g.assignedEmployeeId,businessBrief(g),capabilityDefinitions());
    if(!n.assignment?.profile||n.assignment.employeeId!==assigned.employeeId)n.assignment=assigned;
    n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment}});sync(g);return {g,n};});if(!snapshot)return;
   let result,error;try{const live=find(getData(),id);if(live.version!==snapshot.g.version||live.paused)throw new Error('目标暂停或已更新');sources.resolve(live);let goal=snapshot.g;
@@ -795,6 +855,14 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     }
    }
    result=await perform(goal,snapshot.n);if(!result||!['succeeded','needs_input','needs_capability','waiting_external'].includes(result.status)||!Array.isArray(result.artifacts))throw new Error('能力返回格式不正确');
+   if(result.status==='succeeded'&&snapshot.n.artifactFeedback?.length&&!snapshot.n.capability.startsWith('image.')){
+    const feedback=snapshot.n.artifactFeedback.at(-1),rejected=goal.artifacts.find(file=>file.id===feedback.artifactId);
+    const slot=Number(rejected?.deliveryKey?.split(':').at(-1)||0);
+    if(rejected&&result.artifacts[slot]?.body?.trim()===rejected.body?.trim()){
+     const reason='当前能力返回的文件与被退回版本相同，修改意见尚未落实：'+feedback.reason+'。请补充需要采用的资料或调整执行能力后重试。';
+     result={...result,status:'needs_input',summary:reason,missing:[reason]};
+    }
+   }
    if(result.status==='succeeded'&&!result.continueAnalysis&&(!result.artifacts.length||result.artifacts.some(file=>!file||typeof file.title!=='string'||!file.title.trim()||typeof file.body!=='string'||!file.body.trim())))throw new Error('执行已返回，但缺少可核验的交付物');
   }catch(e){error=String(e.message).slice(0,1000);result=null;}
   await transaction(d=>{const g=find(d,id),r=d.runs.find(r=>r.id===snapshot.n.runId);if(g.version!==snapshot.g.version){r.status='discarded';r.error='目标已变更，旧结果不应用';r.finishedAt=now();return;}
@@ -806,17 +874,21 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     if(pick)pick.offers=pick.offers.map(row=>row.sku===result.recheckedOffer.sku?result.recheckedOffer:row);
    }
    if(result)for(const key of ['recall','discovery','preparation','imageJobId','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
-   for(const a of result?.artifacts||[]){const artifact={...a,id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};g.artifacts.push(artifact);n.artifactIds.push(artifact.id);}
+   for(const [slot,a] of (result?.artifacts||[]).entries()){
+    const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
+    registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);
+   }
    if(result?.trace?.length)r.trace=result.trace;
-   Object.assign(r,{status:result?.continueAnalysis?'succeeded':n.status,result:result||null,error:n.error,finishedAt:n.finishedAt});if(result?.report&&!g.flow.refreshNodes?.length)g.messages.push({id:randomUUID(),role:'coordinator',author:'目标总控',at:now(),text:result.report.text,artifactIds:result.report.artifactIds||result.report.imageIds,links:result.report.source?[{title:'查看所选商品',url:result.report.source,snippet:''}]:[],reportVersion:g.version});
+   Object.assign(r,{status:result?.continueAnalysis?'succeeded':n.status,result:result||null,error:n.error,finishedAt:n.finishedAt});recordEmployeeStrategyDelivery(d,r);if(result?.report&&!g.flow.refreshNodes?.length)g.messages.push({id:randomUUID(),role:'coordinator',author:'目标总控',at:now(),text:result.report.text,artifactIds:result.report.artifactIds||result.report.imageIds,links:result.report.source?[{title:'查看所选商品',url:result.report.source,snippet:''}]:[],reportVersion:g.version});
    else if(!g.flow.refreshNodes?.length){
     const text=n.title+'：'+(n.error||result.summary);
     if(!n.error?.includes('所选商品的参考图')||snapshot.n.error!==n.error){
      event(g,text,n.status==='succeeded'||result?.continueAnalysis?'flow-activity':undefined);
+     if(n.status==='succeeded')Object.assign(g.messages.at(-1),{runId:n.runId,goalVersion:g.version});
      if(n.error)g.messages.at(-1).artifactIds=readyDeliverables(g).map(a=>a.id);
     }
    }
-   sync(g);
+   sync(g);finishAccepted(d,g);
   });
  }
  async function pollImages(){await transaction(d=>{for(const g of d.goals.filter(g=>g.mode==='flow'&&g.stage!=='completed'))for(const n of g.flow.nodes.filter(n=>n.status==='waiting_external')){
@@ -829,9 +901,9 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   else n.error=n.status==='failed'?job.error||'图片结果未确认，请核对后重试':null;
   if(!job||job.status==='unknown'||job.status==='succeeded'&&n.status==='failed')n.imageUnconfirmed=true;
   const r=d.runs.find(r=>r.id===n.runId);
-  if(r){r.status=n.status;r.error=n.error;r.finishedAt=now();r.result={status:n.status,summary:n.error||'图片已生成并交付',artifacts:deliveryFiles(g,n)};}
+  if(r){r.status=n.status;r.error=n.error;r.finishedAt=now();r.result={status:n.status,summary:n.error||'图片已生成并交付',artifacts:deliveryFiles(g,n)};recordEmployeeStrategyDelivery(d,r);}
   if(n.error)event(g,'「'+n.title+'」未能交付。'+n.error);
-  sync(g);
+  sync(g);finishAccepted(d,g);
  } });}
  function deliveryProblems(g,d=getData()){
   const {pick,research,rows,winner}=goalSelection(g);
@@ -871,7 +943,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     for(const step of flow.nodes.filter(node=>node.capability==='evidence.collect'))affected.add(step.id);
    }
    let updated;
-   try{updated=reconcileFlow(contract,{...flow.plan,nodes:flow.nodes},flow.policy);}
+   try{updated=reconcileFlow(contract,{...flow.plan,nodes:flow.nodes},{...flow.policy,capabilityDefinitions:capabilityDefinitions()});}
    catch(error){flow.status='planning_failed';flow.error=String(error.message);sync(g);return;}
    const previous=new Map(flow.nodes.map(n=>[n.id,n]));
    for(const node of flow.nodes.filter(n=>!updated.nodes.some(current=>current.id===n.id))){
@@ -879,11 +951,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
    flow.nodes=updated.nodes.map(spec=>{
     const old=previous.get(spec.id);
-    if(!old)return {...spec,assignment:assignFlowCapability(spec.capability,d.employees,g.assignedEmployeeId,businessBrief(g)),status:'pending',artifactIds:[],attempts:0};
-    const changed=spec.dependsOn.some(id=>!old.dependsOn.includes(id));
+    if(!old)return {...spec,assignment:assignFlowCapability(spec.capability,d.employees,g.assignedEmployeeId,businessBrief(g),capabilityDefinitions()),status:'pending',artifactIds:[],attempts:0};
+    const changed=spec.dependsOn.some(id=>!old.dependsOn.includes(id))||spec.readUrl!==old.readUrl;
     // A matching product photo or copy remains reusable after adding the profit calculation.
     if(changed&&!/^(image|copy)\./.test(spec.capability))affected.add(spec.id);
-    return {...old,...spec,assignment:old.assignment||assignFlowCapability(spec.capability,d.employees,g.assignedEmployeeId,businessBrief(g))};
+    return {...old,...spec,assignment:old.assignment||assignFlowCapability(spec.capability,d.employees,g.assignedEmployeeId,businessBrief(g),capabilityDefinitions())};
    });
    flow.plan=attachAcceptanceChecks({...flow.plan,...updated,contract},flow.plan,contract);
    if(updated.corrections.length){

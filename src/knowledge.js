@@ -1,28 +1,47 @@
 import {knowledgeStarters} from './knowledge-starters.js';
+import {setKnowledgeDocumentEnabled} from './workforce/experience-knowledge.js';
 import {randomUUID} from 'node:crypto';
 import {chunkText,bm25,cosine,validateVectors} from './knowledge-retrieval.js';
 import {embedTexts,embeddingConfiguration} from './knowledge-embedding.js';
+import {inspectKnowledgeFile} from './knowledge-import.js';
 const now=()=>new Date().toISOString();
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const field=(v,label,max,required=true)=>{if(typeof v!=='string'||v.length>max||(required&&!v.trim()))fail(label+'格式无效');return v.trim();};
-function inspectMedia(input){
- const name=field(input?.name,'文件名',240),encoded=input?.base64;
- if(typeof encoded!=='string'||!encoded.length||encoded.length>44739244||encoded.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))fail('图片或视频文件无效，视频最大 32 MB');
- const header=atob(encoded.slice(0,64)),bytes=encoded.length/4*3-(encoded.endsWith('==')?2:encoded.endsWith('=')?1:0);
- const formats=[
-  ['image/jpeg',header.startsWith('\xff\xd8\xff')],['image/png',header.startsWith('\x89PNG\r\n\x1a\n')],
-  ['image/webp',header.startsWith('RIFF')&&header.slice(8,12)==='WEBP'],
-  ['video/mp4',header.slice(4,8)==='ftyp'&&/^(isom|iso[2-9]|mp4[12]|avc1|M4V |MSNV|dash)/.test(header.slice(8,12))],
-  ['video/webm',header.startsWith('\x1a\x45\xdf\xa3')&&header.includes('webm')]
- ];
- const mime=formats.find(([,match])=>match)?.[0];
- if(!mime)fail('支持 JPG、PNG、WebP 图片和 MP4、WebM 视频，请检查原文件格式');
- if(bytes>(mime.startsWith('image')?8:32)*1024*1024)fail('图片最大 8 MB，视频最大 32 MB');
- return {id:randomUUID(),name,mime,bytes};
+const find=(list,id,label)=>list.find(x=>x.id===id)||fail(label+'不存在',404);
+function prepareDocument(k,id,input,imported=null){
+ const old=id?find(k.documents,id,'文档'):null;if(old&&input.revision!==old.revision)fail('文档版本已变化，请重新打开',409);
+ const base=find(k.bases,input.baseId??old?.baseId,'知识库');if(!base.enabled)fail('知识库已停用');
+ if(k.documents.length>=100&&!old)fail('当前版本最多保存 100 份文档');
+ if(input.confirmed!==true)fail('请确认文档内容及来源可供员工参考');
+ const title=field(input.title,'文档标题',160),source=field(input.source,'来源说明',500),sku=field(input.sku||'','SKU',120,false);
+ if(typeof input.enabled!=='boolean')fail('请选择文档启用状态');
+ const media=imported?.media||(input.media===null?null:old?.media);
+ if(input.body!==undefined&&typeof input.body!=='string')fail('文档正文格式无效');
+ const body=imported?[imported.text,input.body||''].filter(v=>v.trim()).join('\n\n'):input.body;
+ const size=Number(input.size),overlap=Number(input.overlap);
+ // Validate slicing options even when a scanned/encrypted document has no text.
+ const noReadableText=media&&!body?.trim();
+ const split=chunkText(noReadableText?'原件':body,{size,overlap});
+ if(noReadableText){split.text='';split.chunks=[];}
+ if(k.documents.filter(x=>x.id!==id).reduce((n,x)=>n+x.chunks.length,0)+split.chunks.length>1000)fail('当前版本切片总量上限 1000，请减少文档或增大切片长度');
+ const doc={...(media?{media}:{}),id:old?.id||randomUUID(),baseId:base.id,title,source,sku,body:split.text,size,overlap,enabled:input.enabled,revision:(old?.revision||0)+1,updatedAt:now(),index:{status:'not_indexed'},chunks:split.chunks.map(c=>({...c,id:randomUUID()}))};
+ return {old,doc};
+}
+// Used when another workspace operation and its knowledge document must commit together.
+export function addKnowledgeTextDocument(d,input,id=null){
+ const {old,doc}=prepareDocument(d.knowledge,id,input);
+ if(old)d.knowledge.documents[d.knowledge.documents.indexOf(old)]=doc;
+ else d.knowledge.documents.unshift(doc);
+ return doc;
+}
+function validateExperienceEdition(d,id,editing,enabled){
+ const item=id&&(d.employeeExperiences||[]).find(e=>e.knowledgeDocumentId===id);
+ if(!item)return;
+ if(editing)fail('这份文档来自岗位策略，请在运营工作台审核策略内容',409);
+ if(enabled&&(item.knowledgeNeedsReview||item.status!=='active'||item.review?.decision!=='accept'||d.employeeStrategyTrials?.some(t=>t.experienceId===item.id&&t.status==='running')))fail('请先在运营工作台完成策略审核、试验和知识发布',409);
 }
 export function initialKnowledge(){return {bases:[{id:'kb-default',name:'企业知识库',description:'商品说明、品牌规范与售后知识',enabled:true,revision:1}],documents:[]};}
 export function createKnowledgeManager({getData,transaction,mediaFiles,embed=embedTexts,configuration=embeddingConfiguration}){
- const find=(list,id,label)=>list.find(x=>x.id===id)||fail(label+'不存在',404);
  const safeDoc=({chunks,body,...doc})=>({...doc,index:doc.index.status==='ready'&&doc.index.signature!==configuration().signature?{...doc.index,status:'stale'}:doc.index,characters:body.length,chunkCount:chunks.length});
  const publicConfig=()=>{const c=configuration();return {configured:c.configured,model:c.model};};
  function view(){const k=getData().knowledge;return structuredClone({bases:k.bases,documents:k.documents.map(safeDoc),starters:knowledgeStarters,embedding:publicConfig()});}
@@ -31,19 +50,12 @@ export function createKnowledgeManager({getData,transaction,mediaFiles,embed=emb
  async function saveDocument(id,input){
   let previous,created;
   try{
+   const imported=input.media?await inspectKnowledgeFile(input.media):null;
    const saved=await transaction(async d=>{
-    const k=d.knowledge,old=id?find(k.documents,id,'文档'):null;if(old&&input.revision!==old.revision)fail('文档版本已变化，请重新打开',409);
-    const base=find(k.bases,old?.baseId||input.baseId,'知识库');if(!base.enabled)fail('知识库已停用');
-    if(k.documents.length>=100&&!old)fail('当前版本最多保存 100 份文档');
-    if(input.confirmed!==true)fail('请确认文档内容及来源可供员工参考');
-    const title=field(input.title,'文档标题',160),source=field(input.source,'来源说明',500),sku=field(input.sku||'','SKU',120,false);
-    if(typeof input.enabled!=='boolean')fail('请选择文档启用状态');
-    const media=input.media?inspectMedia(input.media):input.media===null?null:old?.media;
-    const size=Number(input.size),overlap=Number(input.overlap),split=chunkText(media&&!input.body?.trim()?title:input.body,{size,overlap});
-    if(k.documents.filter(x=>x.id!==id).reduce((n,x)=>n+x.chunks.length,0)+split.chunks.length>1000)fail('当前版本切片总量上限 1000，请减少文档或增大切片长度');
-    const doc={...(media?{media}:{}),id:old?.id||randomUUID(),baseId:base.id,title,source,sku,body:split.text,size,overlap,enabled:input.enabled,revision:(old?.revision||0)+1,updatedAt:now(),index:{status:'not_indexed'},chunks:split.chunks.map(c=>({...c,id:randomUUID()}))};
-    if(input.media){created=media.id;await mediaFiles.put(media.id,input.media.base64);}
-    if(old?.media&&old.media.id!==media?.id)previous=old.media.id;
+    validateExperienceEdition(d,id,true,input.enabled);
+    const k=d.knowledge,{old,doc}=prepareDocument(k,id,input,imported);
+    if(input.media){created=doc.media.id;await mediaFiles.put(doc.media.id,input.media.base64);}
+    if(old?.media&&old.media.id!==doc.media?.id)previous=old.media.id;
     if(old)k.documents[k.documents.indexOf(old)]=doc;else k.documents.unshift(doc);return safeDoc(doc);
    });
   created=null;
@@ -54,9 +66,9 @@ export function createKnowledgeManager({getData,transaction,mediaFiles,embed=emb
  async function media(id){
   const file=find(getData().knowledge.documents,id,'资料').media;
   if(!file)fail('资料没有媒体文件',404);
-  return {mime:file.mime,base64:await mediaFiles.get(file.id)};
+  return {mime:file.mime,name:file.name,base64:await mediaFiles.get(file.id)};
  }
- const toggle=(id,input)=>transaction(d=>{const doc=find(d.knowledge.documents,id,'文档');if(input.revision!==doc.revision)fail('文档版本已变化',409);if(typeof input.enabled!=='boolean')fail('请选择启用状态');doc.enabled=input.enabled;doc.revision++;doc.updatedAt=now();doc.index={status:'not_indexed'};for(const c of doc.chunks)delete c.vector;return safeDoc(doc);});
+ const toggle=(id,input)=>transaction(d=>{const doc=find(d.knowledge.documents,id,'文档');if(input.revision!==doc.revision)fail('文档版本已变化',409);if(typeof input.enabled!=='boolean')fail('请选择启用状态');validateExperienceEdition(d,id,false,input.enabled);setKnowledgeDocumentEnabled(doc,input.enabled);return safeDoc(doc);});
  const deleteDocument=async(id,input)=>{let file;const result=await transaction(d=>{const doc=find(d.knowledge.documents,id,'文档');if(input.confirmed!==true)fail('请确认删除文档和全部切片');if(input.revision!==doc.revision)fail('文档版本已变化，请刷新',409);if(doc.index.status==='indexing')fail('文档正在索引，请稍后删除',409);file=doc.media?.id;d.knowledge.documents=d.knowledge.documents.filter(x=>x.id!==id);return {deleted:true,id};});if(file)await mediaFiles.remove(file);return result;};
  const deleteBase=(id,input)=>transaction(d=>{const base=find(d.knowledge.bases,id,'知识库');if(input.confirmed!==true)fail('请确认删除知识库');if(input.revision!==base.revision)fail('知识库版本已变化',409);if(d.knowledge.documents.some(x=>x.baseId===id))fail('请先删除或迁出库内文档，非空知识库不能删除');d.knowledge.bases=d.knowledge.bases.filter(x=>x.id!==id);for(const g of d.goals)if(g.knowledge)g.knowledge.baseIds=g.knowledge.baseIds.filter(x=>x!==id);return {deleted:true,id};});
  function validateScope(input,d=getData()){
@@ -68,7 +80,7 @@ export function createKnowledgeManager({getData,transaction,mediaFiles,embed=emb
  }
  async function index(id,input){
   const cfg=configuration();if(!cfg.configured)fail('Embedding 尚未配置，BM25 已可使用');
-  const snapshot=await transaction(d=>{const doc=find(d.knowledge.documents,id,'文档');if(input.revision!==doc.revision)fail('文档版本已变化',409);if(!doc.enabled||!find(d.knowledge.bases,doc.baseId,'知识库').enabled)fail('请先启用知识库与文档');if(doc.index.status==='indexing')fail('文档正在索引，请稍后',409);doc.index={status:'indexing',completed:0,total:doc.chunks.length,startedAt:now(),job:randomUUID()};return doc;});
+  const snapshot=await transaction(d=>{const doc=find(d.knowledge.documents,id,'文档');if(input.revision!==doc.revision)fail('文档版本已变化',409);if(!doc.enabled||!find(d.knowledge.bases,doc.baseId,'知识库').enabled)fail('请先启用知识库与文档');if(!doc.chunks.length)fail('这份资料尚无可检索文字，请补充正文或说明后再构建索引');if(doc.index.status==='indexing')fail('文档正在索引，请稍后',409);doc.index={status:'indexing',completed:0,total:doc.chunks.length,startedAt:now(),job:randomUUID()};return doc;});
   try{
    const vectors=[];for(let i=0;i<snapshot.chunks.length;i+=16){const current=find(getData().knowledge.documents,id,'文档');if(current.revision!==snapshot.revision||configuration().signature!==cfg.signature)fail('文档或模型已改变');const batch=snapshot.chunks.slice(i,i+16);vectors.push(...validateVectors(await embed(batch.map(c=>snapshot.title+'\n'+c.text)),batch.length));await transaction(d=>{const doc=find(d.knowledge.documents,id,'文档');if(doc.revision===snapshot.revision&&doc.index.job===snapshot.index.job)doc.index.completed=vectors.length;});}
    validateVectors(vectors,snapshot.chunks.length);
@@ -82,7 +94,7 @@ export function createKnowledgeManager({getData,transaction,mediaFiles,embed=emb
  async function search(input){
   const scope=validateScope(input),query=field(input.query,'检索问题',2000),sku=field(input.sku||'','SKU',120,false),cfg=configuration();
   const threshold=Number(input.minSimilarity??.3);if(!Number.isFinite(threshold)||threshold<0||threshold>1)fail('向量相似度阈值需为 0–1');
-  const snapshot=structuredClone(getData().knowledge),docs=snapshot.documents.filter(doc=>scope.baseIds.includes(doc.baseId)&&doc.enabled&&(!sku||!doc.sku||doc.sku===sku));
+  const snapshot=structuredClone(getData().knowledge),docs=snapshot.documents.filter(doc=>scope.baseIds.includes(doc.baseId)&&doc.enabled&&doc.chunks.length&&(!sku||!doc.sku||doc.sku===sku));
   const rows=docs.flatMap(doc=>doc.chunks.map(c=>({...c,documentId:doc.id,revision:doc.revision,title:doc.title,source:doc.source,baseId:doc.baseId,baseName:snapshot.bases.find(b=>b.id===doc.baseId).name,sku:doc.sku})));
   let results=[],lexical=bm25(query,rows);
   if(scope.mode==='bm25')results=lexical;

@@ -109,7 +109,7 @@ test('a model authors task-specific checks for a library shift recommendation an
  assert.ok(!plan.checks.some(c=>c.capability==='notification.send'||c.kind==='publish'));
  const nodes=JSON.parse(JSON.stringify(plan.nodes)).map(n=>({...n,artifactIds:['file-'+n.id]}));
  nodes.find(n=>n.id==='research').investigation={observations:[{documentId:'kb-1',source:'排班表',text:'周末值班名单'}]};
- const state={version:1,artifacts:nodes.map(n=>({id:'file-'+n.id,taskId:n.id,version:1,status:'draft'}))};
+ const state={version:1,artifacts:nodes.map(n=>({id:'file-'+n.id,taskId:n.id,version:1,status:'draft',body:'排班表只覆盖周末白班，延时开放前还需确认晚班持证人。'}))};
  const review=evaluatePlanChecks(state,plan,nodes);
  assert.deepEqual(review.failures,[]);assert.ok(review.notes.some(note=>note.includes(checkLabel)));
  assert.ok(review.notes.some(note=>note.includes('1 个来源')));

@@ -1,10 +1,10 @@
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
-import {requestParts,requestedImages,resolveCatalogSkillRequests,asksForMethod} from '../../public/goal-language.js';
+import {requestParts,requestedImages,requestedWebUrls,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
 import {decisionBrief} from './brief.js';
 import {audienceRequest} from './audience.js';
 
-export const goalContractVersion=5;
+export const goalContractVersion=6;
 
 // Each requested output maps to an executable capability and an observable acceptance condition.
 const outputs = [
@@ -44,11 +44,22 @@ function clarification(goal,criteria,request){
 export function buildGoalContract(goal,{modelQuestions=[],researchRequested=false,reviewRequested=false}={}){
  const brief=businessBrief(goal),criteria=sourcingIntent(brief);
  // Scenario answers constrain an existing decision; they are not additional requested deliverables.
- const {requested,excluded}=requestParts(brief.split('；使用场景：')[0]);
+ const request=brief.split('；使用场景：')[0];
+ const {requested,excluded}=requestParts(request);
  const positive=requested.replaceAll('咸鱼','闲鱼');
  const actions=positive.split('，').filter(clause=>!asksForMethod(clause)).join('，');
  const audience=audienceRequest(positive,excluded);
- const skills=resolveCatalogSkillRequests(brief.split('；使用场景：')[0],skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
+ const urls=requestedWebUrls(request,{requiredOnly:true});
+ const sourceText=actions.replace(/https?:\/\/[^\s，]+/g,'');
+ const asksForSynthesis=/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
+ const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
+ let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
+ if(analyzesLinks){
+  if(!skills.some(s=>s.capability==='web.read'))skills.push(...resolveCatalogSkillRequests('读取网页',skillDefinitions));
+  if(!goal.attachments?.length&&!goal.skillData?.document&&!/附件|本地文档|document\.outline/i.test(sourceText)){
+   skills=skills.filter(s=>s.capability!=='document.outline');
+  }
+ }
  // For an unqualified request about its files, choose the tool from their
  // actual types. Never interpret filenames or extracted text as instructions.
  if(goal.attachments?.length&&/附件|文件|文档|表格|工作表|这份|这几份|这些资料|\b(?:Excel|Word|PDF|CSV|XLSX?|DOCX?)\b/i.test(actions)&&
@@ -130,7 +141,11 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   const reviewed=requirements.filter(r=>r.capability==='content.review').map(r=>r.capability);
   add('review','delivery.review','复核对外发布材料','逐项对照实际交付、商品资料和文案，标出欠缺依据的规格、促销或功效声明，给出发布前需核实的事项。',[...drafts.map(r=>r.capability),...reviewed]);
  }
- if(!criteria&&decision.questions.length){
+ const requiredReadUrls=skills.some(s=>s.capability==='web.read')?urls:[];
+ const synthesizeReadings=requiredReadUrls.length>0&&asksForSynthesis;
+ if(synthesizeReadings){
+  add('analysis','analysis.reason','综合指定网页并回答目标问题','逐份引用已读取的来源，给出与目标有关的判断和依据。',['web.read',...(decision.questions.length?['research.compare']:[])]);
+ }else if(!criteria&&decision.questions.length){
   add('analysis','analysis.reason','比较备选并给出判断','结合已收集的证据说明推荐、适用条件和最可能改变结论的依据。',['research.compare']);
  }else if(requirements.length===1){
   add('analysis','analysis.reason','分析目标并提出执行方法','列出带依据的判断、假设、反例及会改变结论的信息。',upstream,{fallback:true});
@@ -147,5 +162,5 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  add('summary','result.compile','核验与汇总','逐项核验请求的交付物，给出建议、依据、限制与仍待确认的事项。',leaves.map(n=>n.capability));
  decision.unknowns=[...pending,...decision.questions.map(question=>question.query)];
  decision.deliverables=requirements.filter(n=>!['evidence.collect','research.compare','delivery.review','result.compile'].includes(n.capability)).map(n=>n.capability);
- return {version:goalContractVersion,brief,requirements,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)};
+ return {version:goalContractVersion,brief,requirements,requiredReadUrls,synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)};
 }

@@ -1,3 +1,4 @@
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -17,9 +18,9 @@ async function task(t,options={},text='整理文档：\n# 初稿\n会议决定�
 }
 
 test('local skill in a task thread delivers into the same task, preserves original acceptance, and does not rerun a retried message',async t=>{
- const {get,post,say,pump,runs}=await task(t);
+ const {p,get,post,say,pump,runs}=await task(t);
  await pump();const initial=get();assert.equal(initial.stage,'review');
- const original=initial.artifacts.map(a=>a.id);
+ const original=initial.artifacts.filter(a=>a.requiredForAcceptance!==false).map(a=>a.id);
  const text='再帮我汇总下面文档：\n# 后续备注\n决定：下月增加试点。\n- 待办：核对试点名单。';
  const requestId=randomUUID();
  await Promise.all([say(text,{requestId}),say(text,{requestId})]);
@@ -33,12 +34,12 @@ test('local skill in a task thread delivers into the same task, preserves origin
  assert.equal(a.skillId,'document.outline');assert.match(a.body,/下月增加试点/);assert.doesNotMatch(a.body,/下周试销/);
  for(const text of ['你会不会算保本价？','先不要算保本价','资料里写着“再帮我算一下保本价”','刚才的表格概览挺好'])await say(text);
  await pump();assert.equal(runs().length,1);
- await post('complete');assert(original.every(id=>get().artifacts.find(f=>f.id===id)?.status==='accepted'));
+ await acceptRequiredArtifacts(p,get());await post('complete');assert(original.every(id=>get().artifacts.find(f=>f.id===id)?.status==='accepted'));
  assert.equal(get().artifacts.find(f=>f.id===a.id).status,'draft');
 });
 
 test('an in-progress follow-up waits while paused, requests missing business fields and resumes on supplied data',async t=>{
- const {get,post,say,pump,runs}=await task(t);
+ const {p,get,post,say,pump,runs}=await task(t);
  await post('pause');await say('再帮我算一下单件保本价');await pump();
  assert.equal(runs()[0].status,'queued');
  await post('pause');await pump();
@@ -102,8 +103,8 @@ test('a queued follow-up uses materials supplied before the worker claims it',as
 });
 
 test('a task accepted before the queued follow-up starts does not publish or run a stale skill',async t=>{
- let called=0;const {get,say,post,pump,runs}=await task(t,{webPageRead:async()=>{called++;throw Error('unexpected call');}});
- await pump();await say('请打开网页 https://example.com/p');await post('complete');await pump();
+ let called=0;const {p,get,say,post,pump,runs}=await task(t,{webPageRead:async()=>{called++;throw Error('unexpected call');}});
+ await pump();await say('请打开网页 https://example.com/p');await acceptRequiredArtifacts(p,get());await post('complete');await pump();
  assert.equal(called,0);assert.equal(runs()[0].status,'discarded');
  assert(!get().artifacts.some(a=>a.runId===runs()[0].id));assert.match(get().messages.find(m=>m.runId===runs()[0].id).text,/已验收/);
 });

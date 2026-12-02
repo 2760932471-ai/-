@@ -32,8 +32,12 @@ export const flowEmployees=[
  {id:'flow-visual',roleId:'creative',name:'商品视觉设计师',instructions:'使用已连接的图片服务制作商品主图与详情图，保留商品依据和图片版本。',profile:{tone:'standard',channel:'general',persona:'以商品实物和使用场景清楚表达卖点。',strategy:'先核对所选商品和素材，再决定画面重点和可以使用的文案。'},skillIds:['image.main','image.detail']}
 ].map(role=>({...role,enabled:true,mode:'flow',readiness:{ready:true,label:'任务流岗位',blockers:[]}}));
 
-export function assignFlowCapability(capability, employees=[], preferredEmployeeId=null,request=''){
- const definition=flowCapabilities.find(item=>item.id===capability);
+export function availableFlowCapabilities(definitions=[]){
+ const ids=new Set(flowCapabilities.map(c=>c.id));
+ return [...flowCapabilities,...definitions.filter(c=>c?.type==='connector'&&c.readOnly===true&&!c.blockers?.length&&!ids.has(c.id)&&ids.add(c.id)).map(c=>({...c,executor:'skill',roleIds:c.roleIds||[],inputs:c.requires||[],outputs:[],acceptance:'返回可审阅的真实工具结果，保留来源与限制'}))];
+}
+export function assignFlowCapability(capability, employees=[], preferredEmployeeId=null,request='',definitions=[]){
+ const definition=availableFlowCapabilities(definitions).find(item=>item.id===capability);
  if(!definition)return {employeeId:null,employeeName:'待验证能力',executor:'unverified',reason:'该能力尚未登记可用的执行方式'};
 
  // Code employees can carry out their equipped skill directly. Model employees have a separate runtime.

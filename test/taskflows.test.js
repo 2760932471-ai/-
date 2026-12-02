@@ -1,3 +1,4 @@
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
@@ -12,7 +13,7 @@ const get=(p,g)=>p.goals().find(x=>x.id===g.id);
 const act=(p,g,kind,extra={})=>p.action(g.id,{kind,expectedVersion:get(p,g).version,...extra});
 test('goals execute without employees, independent branches overlap, summary waits for both, and templates persist',async t=>{
  let active=0,peak=0;const {p,dir}=await make(t,{flowSkillCall:async id=>{active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,20));active--;return result(id);}});
- const g=await create(p);assert.deepEqual(g.members,[]);assert.equal(g.mode,'flow');await p.pump();await p.pump();assert.equal(peak,2);assert.equal(get(p,g).flow.nodes.at(-1).status,'pending');await p.pump();assert.equal(get(p,g).stage,'review');await act(p,g,'complete');const template=await p.flows.saveTemplate(g.id,{expectedVersion:1});assert(template.id);assert.equal((await p.flows.saveTemplate(g.id,{expectedVersion:1})).id,template.id);const restored=await createPlatform(dir);assert(restored.flows.view().templates.some(x=>x.id===template.id));assert.equal(get(restored,g).stage,'completed');
+ const g=await create(p);assert.deepEqual(g.members,[]);assert.equal(g.mode,'flow');await p.pump();await p.pump();assert.equal(peak,2);assert.equal(get(p,g).flow.nodes.at(-1).status,'pending');await p.pump();assert.equal(get(p,g).stage,'review');await acceptRequiredArtifacts(p,g);await act(p,g,'complete');const template=await p.flows.saveTemplate(g.id,{expectedVersion:1});assert(template.id);assert.equal((await p.flows.saveTemplate(g.id,{expectedVersion:1})).id,template.id);const restored=await createPlatform(dir);assert(restored.flows.view().templates.some(x=>x.id===template.id));assert.equal(get(restored,g).stage,'completed');
 });
 test('new capabilities are accepted as creative proposals, but cycles and incomplete final verification are rejected',()=>{
  const p=basicFlow({text:'分析市场'});p.nodes[1].capability='novel.market.method';p.nodes[1].capabilityProposal={description:'新方法',implementation:'new algorithm',tests:'交叉验证'};assert.equal(validateFlow(p).nodes[1].capabilityProposal.status,'unverified');

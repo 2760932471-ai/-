@@ -1,0 +1,147 @@
+// A file review records one deliverable decision. Overall task completion remains a server-side check.
+const names={draft:'待验收',accepted:'已通过',revision_requested:'待修改',superseded:'历史版本',verified:'已核验'};
+export function currentDeliveryFiles(goal){
+ return (goal.artifacts||[]).filter(file=>file.version===goal.version&&file.status!=='superseded'&&file.requiredForAcceptance!==false&&file.origin!=='discussion_skill');
+}
+export function artifactReviewState(goal,file){
+ const current=file.version===goal.version&&file.status!=='superseded';
+ const awaitingNewVersion=!current&&file.version===goal.version&&file.status==='superseded'&&file.review?.decision==='revise'&&goal.stage!=='completed'&&
+  !(goal.artifacts||[]).some(other=>other!==file&&other.version===file.version&&other.deliveryKey===file.deliveryKey&&(other.artifactRevision||1)>(file.artifactRevision||1));
+ const required=file.requiredForAcceptance!==false&&file.origin!=='discussion_skill';
+ const producer=goal.flow?.nodes?.find(node=>(node.artifactIds||[]).includes(file.id)||file.taskId===node.id||file.imageJobId&&file.imageJobId===node.imageJobId);
+ const ready=goal.flow?producer?.status==='succeeded':goal.stage==='review';
+ return {current,required,awaitingNewVersion,revision:file.artifactRevision||1,
+  canReview:current&&required&&file.status==='draft'&&ready&&!goal.paused&&goal.stage!=='completed',
+  label:awaitingNewVersion?'待修改':!current?'历史版本':file.status==='draft'&&!required?'参考资料':names[file.status]||file.status};
+}
+export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thumbnail,officeFormat,linkedText=esc}){
+ const working=new Set();
+ const key=(goal,file)=>goal.id+'/'+file.id;
+ const resolve=(goalId,fileId)=>{const goal=state.goals.find(item=>item.id===goalId);return {goal,file:goal?.artifacts?.find(item=>item.id===fileId)};};
+ function progress(goal){
+  const files=[...currentDeliveryFiles(goal),...goal.artifacts.filter(file=>artifactReviewState(goal,file).awaitingNewVersion&&file.requiredForAcceptance!==false)],passed=files.filter(file=>file.status==='accepted').length;
+  let label='待逐份验收';
+  if(goal.stage==='completed')label=files.length&&passed===files.length?'全部交付已验收':'任务已结束';
+  else if(goal.deliveryReview?.status==='blocked')label='整体复核需要处理';
+  else if(files.length&&passed===files.length)label='待总控复核';
+  else if(files.some(file=>file.status==='revision_requested'||file.review?.decision==='revise'))label='部分文件待修改';
+  else if(!files.length)label='暂无待验收文件';
+  return {total:files.length,passed,label};
+ }
+ function summary(goal){
+  const current=goal.artifacts.filter(file=>{const view=artifactReviewState(goal,file);return view.current||view.awaitingNewVersion;});
+  const {passed,total,label}=progress(goal);
+  const blockers=Array.isArray(goal.deliveryReview?.blockers)?goal.deliveryReview.blockers:[];
+  return `<header class="artifact-review-summary"><div><h2>交付文件 <small>${current.length} 份</small></h2><p>每份文件单独验收；全部必需文件通过后，总控再复核整体目标。</p></div>
+   <div class="delivery-count" aria-live="polite"><strong>${passed} / ${total}</strong> 已通过 <span>${esc(label)}</span></div>
+   ${blockers.length?`<ul class="artifact-review-blockers">${blockers.map(item=>'<li>'+esc(typeof item==='string'?item:item.message||item.reason||'有待处理事项')+'</li>').join('')}</ul>`:''}</header>`;
+ }
+ function feedback(goal,file){
+  if(file.review?.reason)return file.review.reason;
+  return [...(goal.artifactReviews||[])].reverse().find(review=>review.artifactId===file.id&&review.artifactRevision===(file.artifactRevision||1))?.reason;
+ }
+ function statusTag(view,file){
+  return `<span class="artifact-review-status" data-status="${esc(view.awaitingNewVersion?'revision_requested':view.current?file.status:'superseded')}"${view.required?'':' data-supporting'}>${esc(view.label)}</span>`;
+ }
+ const fileIcon='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l5 5v13H6z M14 3v5h5 M9.5 12.5h6 M9.5 16h5"/></svg>';
+ const chevron='<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
+ function fileRoute(goal,file){return '#overview/goal/'+encodeURIComponent(goal.id)+'/artifacts'+(file?'/'+encodeURIComponent(file.id):'');}
+ function format(file){return file.imageJobId?'PNG':officeFormat?.(file)||'Markdown';}
+ function producer(goal,file){
+  const node=goal.flow?.nodes?.find(node=>(node.artifactIds||[]).includes(file.id)||file.taskId===node.id);
+  return node?.assignment?.employeeName||file.agentName||(file.agent&&agentName?.(file.agent))||'';
+ }
+ function row(goal,file){
+  const view=artifactReviewState(goal,file),href=fileRoute(goal,file),note=feedback(goal,file);
+  const description=String(file.purpose||file.description||file.evidence||'').trim();
+  const media=file.imageJobId&&thumbnail?thumbnail(file.imageJobId):fileIcon;
+  return `<article class="artifact-card delivery-row"><span class="delivery-file-icon">${media}</span><div class="delivery-file-info">
+   <h3><a href="${href}">${esc(file.title)}</a></h3>${description?`<p class="delivery-description">${esc(description)}</p>`:''}
+   <small>v${view.revision} · ${esc(format(file))} · ${view.required?'必需交付':'补充资料'}</small>${note?`<p>修改要求：${esc(note)}</p>`:''}</div>
+   <div class="delivery-row-actions">${statusTag(view,file)}<a href="${href}" aria-label="查看文件：${esc(file.title)}">查看文件 ${chevron}</a></div></article>`;
+ }
+ function listing(goal){
+  const current=[],history=[];
+  for(const file of goal.artifacts){const view=artifactReviewState(goal,file);(view.current||view.awaitingNewVersion?current:history).push(file);}
+  const {total,passed,label}=progress(goal);
+  const footer=goal.stage==='completed'?'任务已结束，可查看各文件的验收结果。':total&&total===passed?label==='待总控复核'?'文件已全部通过，等待整体目标检查结果。':'查看上方的整体复核结果。':'内容发生变化的文件，需按新版本重新验收。';
+  return `<section class="delivery-sheet">${summary(goal)}<div class="delivery-rows">
+   ${current.map(file=>row(goal,file)).join('')||'<p class="delivery-empty">暂无当前版本的交付文件。</p>'}</div>${current.length?`<footer>${footer}</footer>`:''}</section>
+   ${history.length?`<details class="delivery-sheet delivery-history"><summary>历史版本 <small>${history.length} 份</small></summary><div class="delivery-rows">${history.map(file=>row(goal,file)).join('')}</div></details>`:''}`;
+ }
+ function controls(goal,file,context='inline'){
+  const view=artifactReviewState(goal,file),busy=working.has(key(goal,file)),note=feedback(goal,file);
+  const attr=`data-review-goal="${esc(goal.id)}" data-review-artifact="${esc(file.id)}" data-review-version="${esc(goal.version)}" data-review-revision="${view.revision}" data-review-context="${context}"`;
+  const meta=context==='page'?`<h3>本文件验收</h3><p>${view.required?'当前文件版本 v'+view.revision+'，验收结果单独记录。':'此文件为补充资料，无需单独验收。'}</p>`:`<div class="artifact-review-meta">${statusTag(view,file)}<small>文件 v${view.revision} · 任务 v${esc(file.version)}</small>${!view.required?'<small>参考资料，无需单独验收</small>':''}</div>`;
+  const accepted=file.review?.decision==='accept'&&file.review.reviewedBy?`<p>${esc(file.review.reviewedBy)}已通过 v${esc(file.review.artifactRevision)}</p>`:'';
+  return `<div class="artifact-review" ${attr}>${meta}${accepted}${note?`<p class="artifact-review-feedback"><strong>修改要求</strong> ${esc(note)}</p>`:''}
+   ${file.status==='revision_requested'||view.awaitingNewVersion?'<p class="field-hint">正在根据反馈修改。新版本生成后可以继续验收。</p>':''}
+   ${view.canReview?`<div class="artifact-review-actions"><button type="button" class="secondary" data-artifact-review="revise" ${busy?'disabled':''}>要求修改</button><button type="button" class="primary" data-artifact-review="accept" ${busy?'disabled':''}>${busy?'正在保存…':'通过此文件'}</button></div>`:''}</div>`;
+ }
+ function textBody(text){
+  // Keep source text intact while giving common Markdown headings a readable hierarchy.
+  return String(text||'').split(/(?:\r?\n){2,}/).map(block=>block.split(/\r?\n(?=#{1,6}\s)/).map(part=>{
+   const heading=part.match(/^#{1,6}\s+([^\n]+)(?:\r?\n([\s\S]*))?$/);
+   if(heading)return '<h3>'+esc(heading[1])+'</h3>'+(heading[2]?'<p>'+linkedText(heading[2])+'</p>':'');
+   return '<p>'+linkedText(part)+'</p>';
+  }).join('')).join('');
+ }
+ function detail(goal,file){
+  if(!file)return '<p class="delivery-sheet delivery-empty">找不到这份文件，请返回交付文件查看当前版本。</p>';
+  const view=artifactReviewState(goal,file),owner=producer(goal,file),target=`data-parent="${esc(goal.id)}"`;
+  const imageAction=`<button class="text-button" data-preview="${esc(file.id)}" ${target}>打开原图与下载 PNG</button>`;
+  const download=type=>`<button class="text-button" data-download="${esc(file.id)}" data-download-format="${type}" ${target}>下载 ${type}</button>`;
+  const media=file.imageJobId&&thumbnail?`<div class="delivery-image">${thumbnail(file.imageJobId)}${imageAction}</div>`:'';
+  return `<div class="delivery-columns"><section class="delivery-sheet delivery-paper"><div class="delivery-paper-title"><h2>${esc(file.title)}</h2>${statusTag(view,file)}</div>
+   <p class="delivery-caption">${esc([owner,'v'+view.revision,format(file)].filter(Boolean).join(' · '))}</p>${media}
+   <div class="delivery-body">${textBody(file.body)||(!media?'<p>这份文件没有正文。</p>':'')}</div>
+   ${!file.imageJobId?`<footer>${download('Markdown')}${officeFormat?.(file)?download(officeFormat(file)):''}</footer>`:''}</section>
+   <aside class="delivery-sheet delivery-checks">${controls(goal,file,'page')}<h3>交付检查摘要</h3>
+    <dl><div><dt>文件内容</dt><dd>${file.imageJobId?'图片交付':'文档交付'} · ${view.required?'必需交付':'补充资料'} · 任务 v${esc(file.version)}</dd></div>
+    <div><dt>来源依据</dt><dd>${file.evidence?linkedText(file.evidence):'此文件尚无来源记录。'}</dd></div>
+    ${goal.criterion?`<div><dt>任务验收要求</dt><dd>${esc(goal.criterion)}</dd></div>`:''}</dl></aside></div>`;
+ }
+ async function save(goal,file,decision,reason,version,revision){
+  const id=key(goal,file);if(working.has(id))return false;
+  working.add(id);
+  const affected=[...document.querySelectorAll('[data-review-artifact]')].filter(element=>element.dataset.reviewArtifact===file.id&&element.dataset.reviewGoal===goal.id).flatMap(element=>[...element.querySelectorAll('button')]);
+  for(const button of affected)button.disabled=true;
+  try{
+   await act('artifact_review',{expectedVersion:version,artifactId:file.id,artifactRevision:revision,decision,reason},goal.id);
+   if(refresh)await refresh();
+   toast(decision==='accept'?'此文件已通过验收，总控会继续核对整项任务。':'已记录修改意见，请查看执行步骤中的后续处理安排。');
+   return true;
+  }finally{
+   working.delete(id);
+   const latest=resolve(goal.id,file.id);
+   for(const holder of document.querySelectorAll('[data-review-artifact]')){
+    if(holder.dataset.reviewArtifact===file.id&&holder.dataset.reviewGoal===goal.id&&latest.goal&&latest.file)holder.outerHTML=controls(latest.goal,latest.file,holder.dataset.reviewContext);
+   }
+   for(const button of affected)button.disabled=false;
+  }
+ }
+ function revise(goal,file,version,revision){
+  const dialog=document.createElement('dialog');dialog.className='artifact-review-dialog';dialog.setAttribute('aria-labelledby','artifact-revise-title');
+  dialog.innerHTML='<form><header class="dialog-head"><h2 id="artifact-revise-title">修改这份文件</h2><button type="button" class="icon-btn" data-review-close aria-label="关闭">×</button></header><p>'+esc(file.title)+' · 文件 v'+esc(revision)+'</p><label>需要修改什么<textarea name="reason" rows="4" required maxlength="2000" placeholder="说明需要调整的内容，以及修改后的验收要求。"></textarea></label><p class="field-hint">仅返工相关文件，其他文件的验收结果会保留。</p><p class="form-error" role="alert"></p><footer class="dialog-footer"><button type="button" class="secondary" data-review-close>取消</button><button type="submit" class="primary">提交修改意见</button></footer></form>';
+  for(const button of dialog.querySelectorAll('[data-review-close]'))button.onclick=()=>dialog.close();
+  const form=dialog.querySelector('form');
+  form.onsubmit=async event=>{
+   event.preventDefault();const reason=form.elements.reason.value.trim(),button=event.submitter,error=form.querySelector('[role=alert]');
+   if(!reason){error.textContent='请说明需要修改的内容。';form.elements.reason.focus();return;}
+   if(button.disabled)return;button.disabled=true;error.textContent='';
+   try{if(await save(goal,file,'revise',reason,version,revision))dialog.close();}catch(problem){error.textContent=problem.message;}finally{button.disabled=false;}
+  };
+  document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+ }
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-artifact-review]');if(!button)return;
+  const holder=button.closest('[data-review-artifact]');if(!holder)return;
+  const {goal,file}=resolve(holder.dataset.reviewGoal,holder.dataset.reviewArtifact);if(!goal||!file)return;
+  const version=Number(holder.dataset.reviewVersion),revision=Number(holder.dataset.reviewRevision);
+  if(version!==goal.version||revision!==(file.artifactRevision||1)){toast('文件已更新，请重新打开最新版本。');return;}
+  if(!artifactReviewState(goal,file).canReview){toast('这份文件当前不能验收，请查看最新状态。');return;}
+  if(button.dataset.artifactReview==='revise'){revise(goal,file,version,revision);return;}
+  try{await save(goal,file,'accept','',version,revision);}catch(problem){toast(problem.message);}
+ });
+ return {summary,controls,listing,detail,progress};
+}

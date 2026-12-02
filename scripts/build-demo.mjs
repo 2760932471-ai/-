@@ -23,10 +23,32 @@ const planningModules={
  'src/workforce/role-design.js':'previewRoleDesign',
  'src/taskflows/discussion-skills.js':'previewDiscussionSkills',
  'public/workforce.js':'previewWorkforceUI',
+ 'public/employee-categories.js':'previewEmployeeCategories',
+ 'public/employee-code.js':'previewEmployeeCode',
+ 'public/employee-experiences.js':'previewEmployeeExperiences',
+ 'public/operation-effects.js':'previewOperationEffects',
+ 'public/operations.js':'previewOperations',
+ 'public/connectors.js':'previewConnectorsUI',
+ 'public/artifact-reviews.js':'previewArtifactReviewsUI',
+ 'public/knowledge-library.js':'previewKnowledgeLibrary',
+ 'public/knowledge.js':'previewKnowledgeUI',
+ 'src/artifact-reviews.js':'previewArtifactReviews',
+ 'src/connectors-mcp.js':'previewConnectorMcp',
+ 'src/connectors.js':'previewConnectors',
+ 'src/taskflow-templates.js':'previewFlowTemplates',
+ 'src/knowledge-import.js':'previewKnowledgeImport',
+ 'src/task-attachment-pdf.js':'({readPdfAttachment:undefined})',
  'src/workforce/catalog.js':'previewCatalog',
  'src/workforce/content.js':'previewContent',
  'src/workforce/conversation.js':'previewConversation',
  'src/workforce/employees.js':'previewEmployees',
+ 'src/workforce/experience.js':'previewExperience',
+ 'src/workforce/experience-use.js':'previewExperienceUse',
+ 'src/workforce/experience-knowledge.js':'previewExperienceKnowledge',
+ 'src/workforce/experience-queue.js':'previewExperienceQueue',
+ 'src/workforce/experience-management.js':'previewExperienceManagement',
+ 'src/workforce/experience-distill.js':'previewExperienceDistill',
+ 'src/workforce/experience-analytics.js':'previewExperienceAnalytics',
  'src/workforce/external.js':'previewExternal',
  'src/workforce/general-skills.js':'previewGeneralSkills',
  'src/workforce/matching.js':'previewMatching',
@@ -47,6 +69,7 @@ const planningModules={
  'public/pick-browser.js':'previewPickBrowser',
  'src/sources.js':'previewSources',
  'src/knowledge-retrieval.js':'previewKnowledgeRetrieval',
+ 'src/knowledge.js':'previewKnowledge',
  'src/workforce/content-preparation.js':'previewContentPreparation',
  'src/workforce/skills.js':'previewSkills',
  'src/workforce/commerce.js':'previewCommerce',
@@ -60,7 +83,7 @@ const planningModules={
  'src/taskflows/decision.js':'previewDecision',
  'src/taskflows/manager.js':'previewFlowManager',
  'src/taskflows/offer-search.js':'({searchPublicOffers:async()=>[],fetchOfferDetail:async()=>null})',
- 'node:crypto':'({randomUUID:previewUUID})',
+ 'node:crypto':'({randomUUID:previewUUID,createHash:previewCreateHash})',
 };
 function bindPreviewImport(file,names,specifier){
  const path=specifier.startsWith('.')?new URL(specifier,new URL(file,root)).href.slice(root.href.length):specifier;
@@ -87,6 +110,21 @@ const attachmentLimits=await planningBundle('public/task-attachment-limits.js');
 const attachmentContent=await planningBundle('public/task-attachment-content.js');
 const attachmentContext=await planningBundle('public/task-attachment-context.js');
 const attachmentUI=await planningBundle('public/task-attachment-ui.js');
+const experienceUse=await planningBundle('src/workforce/experience-use.js');
+const experienceKnowledge=await planningBundle('src/workforce/experience-knowledge.js');
+const experienceQueue=await planningBundle('src/workforce/experience-queue.js');
+const experience=await planningBundle('src/workforce/experience.js');
+const experienceManagement=await planningBundle('src/workforce/experience-management.js');
+const experienceDistill=await planningBundle('src/workforce/experience-distill.js');
+const experienceAnalytics=await planningBundle('src/workforce/experience-analytics.js');
+const employeeExperiences=await planningBundle('public/employee-experiences.js');
+const operationEffects=await planningBundle('public/operation-effects.js');
+const operations=await planningBundle('public/operations.js');
+const connectorsUI=await planningBundle('public/connectors.js');
+const artifactReviewsUI=await planningBundle('public/artifact-reviews.js');
+const artifactReviews=await planningBundle('src/artifact-reviews.js');
+const knowledgeLibrary=await planningBundle('public/knowledge-library.js');
+const knowledgeImport=await planningBundle('src/knowledge-import.js');
 const generalSkills=await planningBundle('src/workforce/general-skills.js');
 const commerce=await planningBundle('src/workforce/commerce.js');
 const external=moduleBundle('previewExternal',await read('src/workforce/external.js'),'const process={env:{}};');
@@ -106,6 +144,8 @@ const selectsUI=moduleBundle('previewSelects',await read('public/selects.js'));
 const contentUI=moduleBundle('previewContentUI',await read('public/content.js'));
 const skills=await planningBundle('src/workforce/skills.js');
 const roleDesign=await planningBundle('src/workforce/role-design.js');
+const employeeCategoriesModule=await planningBundle('public/employee-categories.js');
+const employeeCodeModule=await planningBundle('public/employee-code.js');
 const employees=await planningBundle('src/workforce/employees.js');
 const modelSource=await read('src/workforce/model.js');
 const model=moduleBundle('previewModel',modelSource.slice(modelSource.indexOf('export function validateModel'),modelSource.indexOf('export async function callModel'))+`export async function callModel(){throw new Error('静态预览不能调用模型，请运行完整后端并配置连接');}`,'const process={env:{}};const codexEnvironment=()=>({enabled:false,sdkInstalled:false,host:"静态预览"});');
@@ -120,8 +160,8 @@ const sources=moduleBundle('previewSources',await read('src/sources.js'),`const 
 const sourcesUI=moduleBundle('previewSourcesUI',await read('public/sources.js'));
 const knowledgeRetrieval=moduleBundle('previewKnowledgeRetrieval',await read('src/knowledge-retrieval.js'));
 const starters=moduleBundle('previewStarters',await read('src/knowledge-starters.js'));
-const knowledge=moduleBundle('previewKnowledge',await read('src/knowledge.js'),`const {knowledgeStarters}=previewStarters;const randomUUID=previewUUID;const {chunkText,bm25,cosine,validateVectors}=previewKnowledgeRetrieval;const embeddingConfiguration=()=>({configured:false,model:'',signature:''});const embedTexts=async()=>{throw new Error('静态预览不能调用 Embedding，请使用完整后端');};`);
-const knowledgeUI=moduleBundle('previewKnowledgeUI',await read('public/knowledge.js'));
+const knowledge=moduleBundle('previewKnowledge',await read('src/knowledge.js'),`const {inspectKnowledgeFile}=previewKnowledgeImport;const {setKnowledgeDocumentEnabled}=previewExperienceKnowledge;const {knowledgeStarters}=previewStarters;const randomUUID=previewUUID;const {chunkText,bm25,cosine,validateVectors}=previewKnowledgeRetrieval;const embeddingConfiguration=()=>({configured:false,model:'',signature:''});const embedTexts=async()=>{throw new Error('静态预览不能调用 Embedding，请使用完整后端');};`);
+const knowledgeUI=await planningBundle('public/knowledge.js');
 const businessUI=moduleBundle('previewBusinessUI',await read('public/business.js'));
 const storeOperations=moduleBundle('previewStoreOperations',await read('src/store-operations.js'),`const randomUUID=previewUUID;const nativeStoreTransport=async()=>{throw Object.assign(new Error('免安装预览不能操作真实店铺，请启动完整后端并配置应用授权'),{code:'PREVIEW_ONLY'});};`);
 const storeUI=moduleBundle('previewStoreUI',await read('public/store-operations.js'));
@@ -130,6 +170,8 @@ const images=moduleBundle('previewImages',await read('src/images.js'),`const {pu
 const imagesUI=moduleBundle('previewImagesUI',await read('public/images.js'));
 const market=moduleBundle('previewMarket',await read('src/market-connectors.js'),`const randomUUID=previewUUID;const requestIntegration=async()=>{throw new Error('静态预览不能连接销售平台，请运行完整后端');};`);
 const integrations=moduleBundle('previewIntegrations',await read('src/integrations.js'),`const {createMarketConnectors}=previewMarket;const nativeStoreTransport=async()=>{throw Object.assign(new Error('免安装预览不能核验店铺授权，请运行完整后端'),{code:'PREVIEW_ONLY'});};const randomUUID=previewUUID;const process={env:{}};const searchTransport=async()=>{throw Object.assign(new Error('免安装预览不调用外部搜索，请运行完整后端'),{code:'PREVIEW_ONLY'});};const storeTransport=async()=>{throw Object.assign(new Error('免安装预览不能核验店铺授权，请运行完整后端'),{code:'PREVIEW_ONLY'});};`);
+const connectorMcp=moduleBundle('previewConnectorMcp',await read('src/connectors-mcp.js'),`const createHash=previewCreateHash;const requestIntegration=async()=>{throw Object.assign(new Error('免安装预览不能连接 MCP 服务，请启动完整后端后测试。'),{code:'PREVIEW_ONLY'});};`);
+const connectors=moduleBundle('previewConnectors',await read('src/connectors.js'),`const randomUUID=previewUUID;const process={env:{}};const isIP=s=>s.includes(':')?6:/^\\d+(?:\\.\\d+){3}$/.test(s)?4:0;const {validateExternal,externalInputFields,externalDefinitions,publicExternal}=previewExternal;const {validateOutput}=previewRegistry;const {connectMcp,normalizeMcpTool,validateToolArguments}=previewConnectorMcp;const invokeExternal=async()=>{throw Object.assign(new Error('免安装预览不能测试 HTTP 接口，请启动完整后端。'),{code:'PREVIEW_ONLY'});};`);
 const voucherUI=moduleBundle('previewVoucherUI',await read('public/vouchers.js'));
 const cloudUI=moduleBundle('previewCloudUI',await read('public/cloud-browser.js'));
 const noticesUI=moduleBundle('previewNoticesUI',await read('public/stock-notices.js'));
@@ -146,13 +188,14 @@ const flowPlanner=await planningBundle('src/taskflows/planner.js');
 const flowMemory=await planningBundle('src/taskflows/memory.js');
 const decision=await planningBundle('src/taskflows/decision.js');
 const discussionSkills=await planningBundle('src/taskflows/discussion-skills.js');
+const flowTemplates=await planningBundle('src/taskflow-templates.js');
 const flowManager=await planningBundle('src/taskflows/manager.js');
 const officeExport=await planningBundle('public/office-export.js');
 const skillLibrary=await planningBundle('public/skill-library.js');
 const flowsUI=await planningBundle('public/flows.js');
-const platformSource=(await read('src/platform.js')).replace(/^import\s*\{([^}]+)\}\s*from\s*['"](\.\.\/public\/task-attachment-[^'"]+)['"];?/gm,
+const platformSource=(await read('src/platform.js')).replace(/^import\s*\{([^}]+)\}\s*from\s*['"]((?:(?:\.\.\/public\/task-attachment-|\.\/workforce\/experience)[^'"]*|\.\/(?:artifact-reviews|connectors|taskflow-templates)\.js))['"];?/gm,
  (_,names,specifier)=>bindPreviewImport('src/platform.js',names,specifier));
-const platform=moduleBundle('previewPlatform',platformSource,`const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel}=previewModel;const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;`);
+const platform=moduleBundle('previewPlatform',platformSource,`const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees,codeDraftBlocker}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel}=previewModel;const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;`);
 const workspaces=moduleBundle('previewWorkspaces',await read('src/workspaces.js'),`const randomUUID=previewUUID;const {readFile,writeFile,mkdir,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createPlatform}=previewPlatform;`);
 const bootstrap=`
 const workspaceManager=await previewWorkspaces.createWorkspaceManager('/preview');
@@ -167,6 +210,25 @@ const previewAPI=async(route,options={})=>{
  const method=options.method||'GET',input=options.body?JSON.parse(options.body):{};const [resource,id,action]=route.split('/');
  if(resource==='workspaces')return method==='GET'?workspaceManager.list():workspaceManager.save(id,input);
  const localPlatform=await workspaceManager.get(previewSession.getItem('workspaceId')||'default');
+ if(resource==='operations'&&id==='experiences'){
+  const [, ,experienceId,operation,trialAction]=route.split('/');
+  const actor={role:'operator',id:'preview',name:'本地预览运营员'};
+  if(!experienceId&&method==='GET')return {...localPlatform.experiences.queue(actor),previewOperator:actor.name};
+  if(operation==='decision'&&method==='POST')return localPlatform.experiences.decide(experienceId,input,actor);
+  if(operation==='publish'&&method==='POST')return localPlatform.experiences.publishReviewed(experienceId,input,actor);
+  if(operation==='stats'&&method==='GET')return localPlatform.strategyAnalytics.stats(experienceId,actor);
+  if(operation==='trials'&&['start','outcome','close'].includes(trialAction)&&method==='POST')return localPlatform.strategyAnalytics[trialAction](experienceId,input,actor);
+  throw new Error('运营操作无效');
+ }
+ if(resource==='connectors'){
+  if(!id&&method==='GET')return localPlatform.connectors.view();
+  if(!id&&method==='POST')return localPlatform.connectors.save(null,input);
+  if(id&&method==='GET')return localPlatform.connectors.get(id);
+  if(id&&method==='PUT')return localPlatform.connectors.save(id,input);
+  if(action==='test'&&method==='POST')return localPlatform.connectors.test(id,input);
+  if(action==='tools'&&method==='POST')return localPlatform.connectors.updateTools(id,input);
+  throw new Error('预览中未提供此连接器操作');
+ }
  if(resource==='stock-notices'){
   const market=localPlatform.integrations.market;
   if(method==='GET')return {preview:true,items:market.listNotices().map(n=>({...n,available:null}))};
@@ -198,11 +260,19 @@ const previewAPI=async(route,options={})=>{
   if(action==='review'&&method==='POST')return localPlatform.sources.review(id,input);
   if(['POST','PUT'].includes(method))return localPlatform.sources[resource==='sources'?'saveSource':'saveMaterial'](id,input);
  }
- if(resource==='flows'){if(!id)return localPlatform.flows.view();if(id==='settings')return localPlatform.flows.saveSettings(input);if(id==='goals')return localPlatform.flows.saveTemplate(action,input);}
+ if(resource==='flows'){if(!id)return localPlatform.flows.view();if(id==='settings')return localPlatform.flows.saveSettings(input);if(id==='goals')return localPlatform.flows.saveTemplate(action,input);if(id==='templates'&&method==='POST')return localPlatform.flowTemplatesManager.save(null,input);if(id==='templates'&&action&&method==='PUT')return localPlatform.flowTemplatesManager.save(action,input);}
  if(resource==='health')return {ok:true,authenticationRequired:false,accessMode:'preview'};
  if(resource==='workforce'){if(id==='role-design'&&method==='POST')return localPlatform.workforce.designRole(input);if(id==='install')return localPlatform.workforce.install(input.recipeId);if(id==='recommend')return localPlatform.workforce.recommend(input.text);return localPlatform.workforce.view();}
  if(resource==='external-skills'){if(action==='test')return localPlatform.workforce.testExternal(id,input.input);return localPlatform.workforce.saveExternal(id,input);}
  if(resource==='skills'&&action==='run'&&method==='POST')return localPlatform.workforce.runSkill(id,input.input);
+ if(resource==='employees'&&action==='experiences'){
+  const [,,,experienceId,operation]=route.split('/');
+  if(!experienceId&&method==='GET')return localPlatform.experiences.list(id);
+  if(experienceId==='distill'&&!operation&&method==='POST')return localPlatform.distillEmployeeExperience(id);
+  if(['review','publish'].includes(operation)&&method==='POST')throw Object.assign(new Error('请在运营工作台审核和发布经验'),{status:403});
+  throw new Error('员工经验操作无效');
+ }
+ if(resource==='employees'&&action==='code'&&method==='GET')return localPlatform.workforce.employeeCode(id);
  if(['employees','models','skills'].includes(resource)){
   if(action==='test')return resource==='employees'?localPlatform.workforce.testEmployee(id):resource==='models'?localPlatform.workforce.testModel(id):localPlatform.workforce[id.startsWith('external_')?'testExternal':'testSkill'](id,input.input);
   if(['POST','PUT'].includes(method)&&resource!=='skills')return localPlatform.workforce[resource==='employees'?'saveEmployee':'saveModel'](id,input);
@@ -230,12 +300,15 @@ let app=await read('public/app.js');
 if(!/^async function api\(route, options\).*$/m.test(app))throw new Error('API binding changed; review preview builder');
 app=app.replace(/^import .*;\n/gm,'').replace(/^async function api\(route, options\).*$/m,'async function api(route,options){return structuredClone(await previewAPI(route,options));}').replaceAll('sessionStorage','previewSession');
 const copyReplacements=[['外部 Agent 可通过 HTTP 适配器接入','完整版可通过 HTTP 适配器接入外部 Agent；预览仅运行内置能力'],['代码 Agent 与统一 HTTP 接口已接入；业务连接逐项建设。','此文件使用本地代码 Agent；真实服务请使用完整启动包。'],['在 Agent 配置中选择 HTTP 适配器，设置 HTTPS 地址、服务端密钥变量名与允许域名。','请运行完整后端，再设置 HTTPS 接口、密钥环境变量与允许域名。'],['服务已连接','本地预览已就绪'],['目标、任务与协作空间已保存到服务端','目标、任务与协作空间已保存到当前浏览器'],['服务端持久化','浏览器本地保存'],['使用服务端已保存的配置','使用当前浏览器已保存的配置'],['后端自动执行','浏览器规则执行'],['数据保存在后端','数据保存在当前浏览器'],['等待后端执行','等待本地执行'],['代码 / HTTP 能力','本地代码能力']];
-let code=[await read('scripts/preview-runtime.js'),builtins,goals,registry,catalog,goalLanguage,businessCsv,attachmentLimits,attachmentContent,attachmentContext,attachmentUI,generalSkills,commerce,external,starter,conversation,discussionUI,sources,knowledgeRetrieval,deliveryReview,contentPreparation,production,content,selectsUI,contentUI,skills,roleDesign,employees,model,runtime,planning,planningUI,matching,research,team,officeExport,skillLibrary,workforceUI,sourcesUI,starters,knowledge,knowledgeUI,businessUI,imageLayout,images,imagesUI,storeOperations,storeUI,market,integrations,voucherUI,cloudUI,noticesUI,setupUI,offerPhotoModule,marketComparison,sourcing,offerCards,pickBrowser,audience,flowCatalog,flowBrief,flowContract,flowDeliveries,flowAcceptance,flowPlanner,flowMemory,flowInquiry,decision,discussionSkills,flowManager,flowsUI,platform,workspaces,bootstrap,'const {createTaskAttachmentUI}=previewAttachmentUI;const {createOfficeExport}=previewOfficeExport;const {createPickBrowser}=previewPickBrowser;const {businessBrief,sourcingReport,sourcingIntent}=previewSourcing;const {createFlowsUI}=previewFlowsUI;const {createImagesUI}=previewImagesUI;const {initializeSelects}=previewSelects;const {createSetupUI}=previewSetupUI;const {createContentUI}=previewContentUI;const {createDiscussionUI}=previewDiscussionUI;const {createPlanningUI}=previewPlanningUI;const {createWorkforceUI}=previewWorkforceUI;const {createSourcesUI}=previewSourcesUI;const {createKnowledgeUI}=previewKnowledgeUI;const {createBusinessUI}=previewBusinessUI;',app].join('\n');
+let code=[await read('scripts/preview-runtime.js'),await read('scripts/preview-sha256.js'),builtins,goals,registry,catalog,employeeCategoriesModule,employeeCodeModule,goalLanguage,experienceKnowledge,experienceUse,businessCsv,attachmentLimits,attachmentContent,attachmentContext,attachmentUI,artifactReviews,knowledgeImport,generalSkills,commerce,external,starter,conversation,discussionUI,sources,knowledgeRetrieval,deliveryReview,contentPreparation,production,content,selectsUI,contentUI,skills,flowCatalog,model,experienceQueue,experience,roleDesign,employees,connectorMcp,runtime,planning,planningUI,matching,research,team,officeExport,skillLibrary,employeeExperiences,operationEffects,operations,connectorsUI,artifactReviewsUI,workforceUI,sourcesUI,starters,knowledge,knowledgeLibrary,knowledgeUI,businessUI,imageLayout,images,imagesUI,storeOperations,storeUI,market,integrations,connectors,voucherUI,cloudUI,noticesUI,setupUI,offerPhotoModule,marketComparison,sourcing,offerCards,pickBrowser,audience,flowBrief,flowContract,flowDeliveries,flowAcceptance,flowPlanner,flowMemory,flowInquiry,decision,discussionSkills,flowTemplates,flowManager,flowsUI,experienceManagement,experienceDistill,experienceAnalytics,platform,workspaces,bootstrap,'const {createConnectorsUI}=previewConnectorsUI;const {createArtifactReviews}=previewArtifactReviewsUI;const {createTaskAttachmentUI}=previewAttachmentUI;const {createOfficeExport}=previewOfficeExport;const {createPickBrowser}=previewPickBrowser;const {businessBrief,sourcingReport,sourcingIntent}=previewSourcing;const {createFlowsUI}=previewFlowsUI;const {createImagesUI}=previewImagesUI;const {initializeSelects}=previewSelects;const {createSetupUI}=previewSetupUI;const {createContentUI}=previewContentUI;const {createDiscussionUI}=previewDiscussionUI;const {createPlanningUI}=previewPlanningUI;const {createWorkforceUI}=previewWorkforceUI;const {createSourcesUI}=previewSourcesUI;const {createKnowledgeUI}=previewKnowledgeUI;const {createBusinessUI}=previewBusinessUI;',app].join('\n');
 for(const [from,to]of copyReplacements)code=code.replaceAll(from,to);
 code=code.replaceAll('href="/cloud-browser.zip"', 'href="data:application/zip;base64,'+(await readFile(new URL('public/cloud-browser.zip',root))).toString('base64')+'"');
-let html=await read('public/index.html');const css=[await read('public/style.css'),await read('public/shell.css'),await read('public/employees.css')].join('\n');
-html=html.replace('<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/shell.css"><link rel="stylesheet" href="/employees.css">',()=>`<style>${css}\n.preview-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 26px;background:#f6f8fc;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink)}.preview-bar p{color:var(--ink)}.preview-bar button{white-space:nowrap;min-height:44px}.preview-bar~main{min-height:calc(100dvh - 164px)}@media(max-width:760px){.preview-bar{padding:2px 12px;font-size:11px}.preview-bar p{line-height:1.7}}\n</style>`)
- .replace('<script type="module" src="/app.js"></script>','')
+let html=await read('public/index.html');
+html=html.replace('href="/favicon.svg"','href="data:image/svg+xml,'+encodeURIComponent(await read('public/favicon.svg'))+'"');
+const stylesheetLinks=[...html.matchAll(/<link\s+rel="stylesheet"\s+href="([^"]+)"\s*\/?>(?:\s*)/g)];
+const css=(await Promise.all(stylesheetLinks.map(([,href])=>{if(!/^\/[a-zA-Z0-9_.-]+\.css$/.test(href))throw Error('Unsupported preview stylesheet '+href);return read('public'+href);}))).join('\n');
+for(const [link]of stylesheetLinks)html=html.replace(link,'');
+html=html.replace('</head>',()=>`<style>${css}\n.preview-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 26px;background:#f6f8fc;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink)}.preview-bar p{color:var(--ink)}.preview-bar button{white-space:nowrap;min-height:44px}.preview-bar~main{min-height:calc(100dvh - 164px)}@media(max-width:760px){.preview-bar{padding:2px 12px;font-size:11px}.preview-bar p{line-height:1.7}}\n</style></head>`) .replace('<script type="module" src="/app.js"></script>','')
  .replace('</header><main','</header><div class="preview-bar"><p id="preview-status" role="status">正在打开本地预览…</p><button class="text-button" id="preview-reset">重置样例</button></div><main')
  .replace('服务端工作空间','免安装预览')
  .replace('团队目标交付草案 · 店铺上下架在商品管理中逐项确认','免安装预览 · 本地规则运行 · 模型连接需完整后端 · 无真实业务写入')

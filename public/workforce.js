@@ -1,9 +1,16 @@
+import {createEmployeeCode} from './employee-code.js';
+import {employeeCategories,employeeCategory} from './employee-categories.js';
+import {createOperations} from './operations.js';
 import {createSkillLibrary} from './skill-library.js';
+import {createEmployeeExperiences} from './employee-experiences.js';
 
-export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
+export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
+ const codeDrafts=createEmployeeCode({esc,api,refresh,render,navigate,toast,categories:employeeCategories});
  const skillLibrary=createSkillLibrary({state,api,esc});
+ const operations=createOperations({state,api,esc,render,navigate,logsPage});
+ const experiences=createEmployeeExperiences({state,api,esc,render});
  const $=s=>document.querySelector(s),post=(route,data)=>api(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});
- let roleFilter='',statusFilter='',query='',editing=null,editingModel=null;
+ let roleFilter='',statusFilter='',query='',editing=null;
  const data=()=>state.workforce||{employees:[],roles:[],capabilities:[],skills:[],models:[]};
  const roleName=id=>data().roles.find(r=>r.id===id)?.name||id;
  const statusName={planned:'规划中',partial:'部分实现',implemented:'已实现限定能力'};
@@ -16,14 +23,16 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   const connected=m.lastTest?.status==='succeeded'&&env.enabled&&env.sdkInstalled;
   return `<div class="bridge-check"><strong>${esc(env.host)}环境检查</strong><ul><li>官方 SDK · ${env.sdkInstalled?'已安装':'待安装'}</li><li>桥接开关 · ${env.enabled?'已启用':'待启用'}</li><li>账号调用 · ${connected?'上次测试成功':m.lastTest?.status==='failed'?'上次测试失败':'待测试'}</li></ul><details ${connected?'':'open'}><summary>连接当前服务端</summary><p>在运行工作台的同一个终端操作。Codespaces 请将 3000 端口设为 Private。</p><ol><li>安装项目依赖 <code>npm run setup:codex</code></li><li>检查登录 <code>npx --no-install codex login status</code>。需要登录时执行 <code>npx --no-install codex login --device-auth</code>，按终端提示完成授权。</li><li>停止旧服务，在 Bash 中执行 <code>ENABLE_CODEX_LOCAL=1 npm start</code>，刷新此页并测试连接。</li></ol></details></div>`;
  }
- let directorySection='staff',employeeSearch='',employeeFilter='all',employeeRole='all';
- let roleDesign=null;
+ let employeeSearch='',lastDirectory='employees',lastEmployeeView='';
+ const departmentNames=new Map(employeeCategories.map(group=>[group.id,group.label]));
+ let roleDesign=null,briefFromCode=null;
  const roleFields=[
   ['position','岗位定位',120],['audience','服务对象',300],['responsibilities','工作安排',1600],
   ['deliverable','交付要求',600],['boundaries','职责边界',800]
  ];
 
  function employeeMode(e){
+  if(e.mode==='code')return '代码实现 · 源码草稿';
   if(e.mode==='flow')return '任务流岗位';
   if(e.mode==='model')return '模型驱动';
   return (e.skillIds||[]).some(id=>id.startsWith('external_'))?'外部能力编排':'本地代码';
@@ -34,25 +43,6 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
  }
  function profileLabel(group,id){
   return data().profileOptions?.[group]?.find(option=>option.id===id)?.name||'';
- }
- function workStyle(e){
-  const profile=e.profile||{};
-  return [
-   profile.tone&&profile.tone!=='standard'?profileLabel('tones',profile.tone):'',
-   profile.channel&&profile.channel!=='general'?profileLabel('channels',profile.channel):''
-  ].filter(Boolean).join(' · ');
- }
- function profileDetail(e){
-  if(!e.profile)return '';
-  const {tone,channel,persona,strategy}=e.profile;
-  const rows=[...roleFields.map(([key,label])=>[label,e.profile[key]]),
-   ['沟通风格',tone!=='standard'&&profileLabel('tones',tone)],['运营平台',channel!=='general'&&profileLabel('channels',channel)],
-   ['人设说明',persona],['工作策略',strategy]
-  ].filter(([,value])=>value);
-  if(!rows.length)rows.push(['已装配技能',employeeSkills(e).map(s=>s.name).join('、')||'尚未装配']);
-  return '<section class="emp-section"><div class="emp-section-head"><h2>岗位安排</h2>'+
-   (e.mode==='flow'?'':'<button class="text-button" data-employee-edit="'+esc(e.id)+'">编辑岗位安排</button>')+
-   '</div><dl class="emp-profile">'+rows.map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl></section>';
  }
  function employeeWork(e){
   return state.goals.filter(g=>g.assignedEmployeeId===e.id||(g.members||[]).includes(e.id)||(g.tasks||[]).some(t=>t.owner===e.id)||(g.artifacts||[]).some(a=>a.agent===e.id));
@@ -66,36 +56,78 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
  function employeeAssignment(e){
   return '<button class="primary emp-assign" data-employee-goal="'+esc(e.id)+'" '+(e.readiness?.ready?'':'disabled')+'>交办任务</button>';
  }
- function employeeMark(e){
-  const paths={supply:'M3 8l9-5 9 5-9 5-9-5Zm0 0v9l9 5 9-5V8m-9 5v9m-5-17 9 5',service:'M3.5 12a8.5 8.5 0 0 1 17 0v2 M3.5 12h3.8v6H5a1.5 1.5 0 0 1-1.5-1.5V12Zm17 0h-3.8v6h2.2 M20.5 16.5v1.2a3.3 3.3 0 0 1-3.3 3.3h-4',growth:'M3.5 19.5h17 M6 16v-4 M11 16v-7 M16 16v-5 M4.5 8l5-3 4 1.5L20 3',selection:'m4 8 8-4 8 4-8 4-8-4Zm0 0v8l8 4 8-4V8m-8 4v8',creative:'M3.5 5.5h17v13h-17z M5 16l4-4 4 3 3-4 4 5 M8 9h.1',profit:'M3 19h18 M5 15l4-4 4 2 6-8 M16 5h3v3',coordination:'M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4H6v4 M12 12h6v4',default:'M4 5h16v15H4z M8 9h8 M8 13h6 M8 16h4'};
-  return '<span class="emp-mark '+(e.roleId==='creative'?'emp-violet':'')+'" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[e.roleId]||paths.default)+'"/></svg></span>';
+ function employeeMark(){
+  return '<span class="emp-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="7.5" r="3"/><path d="M3 20v-1.8a6.3 6.3 0 0 1 12.6 0V20M16 4.6a3.1 3.1 0 0 1 0 6M18 13a5.8 5.8 0 0 1 3 5.1V20"/></svg></span>';
  }
- function matchesEmployee(mode,role,search){
-  return (employeeFilter==='all'||mode===employeeFilter)&&(employeeRole==='all'||role===employeeRole)&&search.includes(employeeSearch.trim().toLowerCase());
+ function employeeStatus(e){
+  if(e.mode==='code')return '源码草稿';
+  return !e.enabled?'已停用':e.readiness?.ready===false?'待配置':'已启用';
  }
- function employeeSearchText(e){
-  return [e.name,roleName(e.roleId),e.instructions,employeeMode(e),workStyle(e),...roleFields.map(([key])=>e.profile?.[key]),e.profile?.persona,e.profile?.strategy,...employeeSkills(e).map(s=>s.name)].join(' ').toLowerCase();
+ function staffStatusTag(label){
+  return `<span class="staff-status ${label==='已启用'?'success':['待配置','源码草稿'].includes(label)?'warning':''}">${esc(label)}</span>`;
  }
- function employeeCard(e,runs){
-  const work=employeeWork(e),latest=employeeOutputs(e,work,runs)[0],search=employeeSearchText(e);
-  const style=workStyle(e),profile=e.profile||{};
-  const summary=profile.responsibilities||profile.position;
-  return '<article class="staff-card" data-staff-card '+(matchesEmployee(employeeMode(e),e.roleId,search)?'':'hidden')+' data-staff-mode="'+esc(employeeMode(e))+'" data-staff-role="'+esc(e.roleId)+'" data-staff-search="'+esc(search)+'"><div class="emp-card-line">'+employeeMark(e)+'<span class="emp-method">'+esc(employeeMode(e))+'</span></div>'+
-   '<h2><a href="'+employeeLink(e)+'">'+esc(e.name)+'</a></h2>'+
-   (style?'<span class="emp-style">'+esc(roleName(e.roleId).replace(/数字员工$/,''))+' · '+esc(style)+'</span>':'')+
-   '<p class="emp-description">'+esc(summary||e.instructions||employeeSkills(e).map(s=>s.name).join('、'))+'</p>'+
-   (latest?'<button class="emp-latest" data-preview="'+esc(latest.a.id)+'" data-parent="'+esc(latest.g.id)+'">最近交付 · '+esc(latest.a.title)+'</button>':'')+
-   (!e.readiness?.ready?'<p class="emp-muted">当前无法交办 · '+esc((e.readiness?.blockers||[]).join('、'))+'</p>':'')+
-   '<div class="emp-actions">'+employeeAssignment(e)+'<a href="'+employeeLink(e)+'">查看岗位 <span aria-hidden="true">→</span></a></div></article>';
+ function assignedWorkflows(){
+  const byEmployee=new Map();
+  for(const goal of state.goals){
+   const plan=goal.flow?.plan;
+   if(!plan?.name)continue;
+   const ids=new Set([goal.assignedEmployeeId,...(goal.flow.nodes||[]).map(node=>node.assignment?.employeeId)]);
+   for(const id of ids){
+    if(!id)continue;
+    if(!byEmployee.has(id))byEmployee.set(id,new Map());
+    if(!byEmployee.get(id).has(plan.name))byEmployee.get(id).set(plan.name,goal.id);
+   }
+  }
+  return byEmployee;
+ }
+ function directoryRecord(employee,workflows,code=false){
+  const department=employeeCategory(employee);
+  const label=departmentNames.get(department)||'其他岗位';
+  const description=code?employee.role:employee.profile?.responsibilities||employee.instructions;
+  const names=[...(workflows.get(employee.id)?.keys()||[])];
+  const status=employeeStatus(employee);
+  const search=[employee.name,description,label,...names,code?'代码实现':employeeMode(employee),roleName(employee.roleId),employee.profile?.position,employee.profile?.persona,employee.profile?.strategy,
+   ...(code?employee.capabilities||[]:employeeSkills(employee).map(skill=>skill.name))].join(' ').toLowerCase();
+  return {employee,department,label,description,names,status,search,code};
+ }
+ function directoryRow(row,query){
+  const {employee:e,description,names,label,status,code}=row;
+  const href=code?'#employees/agent/'+encodeURIComponent(e.id):employeeLink(e);
+  return `<tr data-staff-card data-staff-search="${esc(row.search)}" ${row.search.includes(query)?'':'hidden'}>
+   <td><a class="staff-identity" href="${href}">${employeeMark(e)}<span class="staff-copy"><strong>${esc(e.name)}</strong><small title="${esc(description||'')}">${esc(description||'')}</small></span></a></td>
+   <td>${esc(label)}</td><td title="${esc(names.join('、'))}">${names.length?esc(names.join('、')):'—'}</td>
+   <td>${staffStatusTag(status)}</td></tr>`;
  }
  function employeeDetails(e,runs){
   const work=employeeWork(e),outputs=employeeOutputs(e,work,runs),tab=state.employeeTab||'work',skills=employeeSkills(e);
-  const nav=[['work','工作'],['deliveries','交付记录'],['settings','岗位设置']].map(([key,label])=>'<a href="'+employeeLink(e,key)+'" '+(key===tab?'aria-current="page"':'')+'>'+label+'</a>').join('');
+  const nav=[['work','岗位概览'],['experiences','执行策略'],...(['deliveries','settings'].includes(tab)?[[tab,tab==='deliveries'?'交付记录':'岗位设置']]:[])].map(([key,label])=>'<a href="'+employeeLink(e,key)+'" '+(key===tab?'aria-current="page"':'')+'>'+label+'</a>').join('');
   let content;
   if(tab==='work'){
-   content=profileDetail(e)+'<section class="emp-section"><h2>负责的任务</h2>'+(work.length?'<div class="emp-rows">'+work.map(g=>'<button data-open="'+esc(g.id)+'" data-open-tab="discussion"><span>'+esc(g.text)+'</span><span>查看任务 →</span></button>').join('')+'</div>':'<div class="emp-empty">还没有负责的任务。点「交办任务」开始第一项工作。</div>')+'</section>';
+   const profile=e.profile||{},flows=assignedWorkflows().get(e.id);
+   const duties=profile.responsibilities||e.instructions;
+   const strategy=profile.strategy||[profile.persona,profile.channel!=='general'&&profileLabel('channels',profile.channel),profile.tone!=='standard'&&profileLabel('tones',profile.tone)].filter(Boolean).join(' · ');
+   const block=(title,value)=>value?`<section class="staff-overview-section"><h3>${title}</h3><p>${esc(value)}</p></section>`:'';
+   const link=(page,label)=>`<a class="staff-link" href="${employeeLink(e,page)}">${label}</a>`;
+   const model=data().models.find(m=>m.id===e.modelId);
+   const baseIds=new Set(work.flatMap(goal=>goal.knowledge?.baseIds||[]));
+   const knowledgeBases=(state.knowledge?.bases||[]).filter(base=>baseIds.has(base.id));
+   const flowLinks=flows&&[...flows].map(([name,goalId])=>goalId?`<a class="staff-link" href="#overview/goal/${encodeURIComponent(goalId)}/tasks">${esc(name)} ↗</a>`:esc(name)).join('、');
+   const resources=[['任务流',flowLinks||'尚无已分配的任务流'],['技能',esc(skills.map(skill=>skill.name).join('、')||'尚未装配')],
+    ['任务关联知识库',esc(knowledgeBases.map(base=>base.name).join('、')||'暂无关联资料')],['执行方式',esc(model?.name||employeeMode(e))]];
+   content=`<div class="staff-overview-grid"><section class="staff-overview-card">
+    <header class="staff-overview-profile">${employeeMark()}<div><h2>${esc(e.name)}</h2><p>${esc(departmentNames.get(employeeCategory(e)))}</p></div>${staffStatusTag(employeeStatus(e))}</header>
+    ${block('岗位职责',duties)||block('岗位职责','尚未填写职责')}
+    ${block('工作安排',[e.instructions!==duties?e.instructions:'',profile.deliverable&&'交付要求：'+profile.deliverable,profile.audience&&'服务对象：'+profile.audience].filter(Boolean).join(' · ')||e.readiness?.blockers?.join(' · ')||'尚未单独设置工作安排')}
+    <section class="staff-overview-section"><div class="staff-overview-heading"><h3>当前执行策略</h3>${link('experiences','查看策略 →')}</div><p>${esc(strategy||'尚未设置岗位策略')}</p></section>
+    ${block('职责边界',profile.boundaries)}
+    <footer class="staff-overview-footer">${e.revision?`<small>配置版本 v${esc(e.revision)}</small>`:''}${e.mode==='flow'?'':`<button class="secondary" data-employee-edit="${esc(e.id)}">编辑岗位</button>`}</footer>
+   </section><aside class="staff-overview-card"><h3>关联资源</h3><dl class="staff-resources">${resources.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+   <div class="staff-overview-footer">${link('settings','岗位设置 →')}${link('deliveries','交付记录 →')}</div></aside></div>`;
+   content+='<section class="emp-section staff-overview-card"><div class="staff-overview-heading"><h3>负责的任务</h3>'+employeeAssignment(e)+'</div>'+(work.length?'<div class="emp-rows">'+work.map(g=>'<button data-open="'+esc(g.id)+'" data-open-tab="discussion"><span>'+esc(g.text)+'</span><span>查看任务 →</span></button>').join('')+'</div>':'<p class="emp-muted">还没有负责的任务。</p>')+'</section>';
    const pack=(data().contentPacks||[]).find(p=>p.employeeId===e.id&&e.mode==='skills'&&e.readiness?.ready&&e.skillIds?.length===1&&p.skillId===e.skillIds[0]);
    if(pack)content+='<section class="emp-section"><h2>制作'+esc(pack.name)+'</h2><div class="emp-box"><p>'+esc(pack.output)+'</p><div class="emp-actions"><button class="secondary" data-content-start="'+esc(pack.id)+'">填写商品资料</button></div></div></section>';
+  }else if(tab==='experiences'){
+   content=experiences.page(e);
   }else if(tab==='deliveries'){
    content='<section class="emp-section"><h2>'+ (e.mode==='flow'?'负责的任务交付':'岗位交付')+'</h2>'+(outputs.length?'<div class="emp-rows">'+outputs.map(({g,a})=>'<button data-preview="'+esc(a.id)+'" data-parent="'+esc(g.id)+'"><span><b>'+esc(a.title)+'</b><small>'+esc(g.text)+'</small></span><span>查看交付 →</span></button>').join('')+'</div>':'<div class="emp-empty">完成工作后，可在这里查看交付内容。</div>')+'</section>';
   }else{
@@ -104,56 +136,132 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
    content='<section class="emp-section"><h2>执行方式</h2><div class="emp-box"><strong>'+esc(employeeMode(e))+'</strong><p>'+esc(e.mode==='flow'?'按照任务目标编排步骤，执行进展和阻塞原因在任务中展示。':e.mode==='model'?(model?.name||'待配置模型')+' · 最多 '+e.maxSteps+' 轮调用':e.readiness?.blockers?.join('、')||'按配置的顺序执行已装配的能力。')+'</p>'+settings+'</div></section>'+
     '<section class="emp-section"><h2>岗位能力</h2><div class="emp-rows">'+(skills.length?skills.map(s=>'<div><span><b>'+esc(s.name||s.id)+'</b><small>'+esc(s.description||s.scope||'')+'</small></span>'+(e.mode==='flow'||!data().skills.some(item=>item.id===s.id)?'':'<button class="text-button" data-skill-test="'+esc(s.id)+'">测试能力</button>')+'</div>').join(''):'<p class="emp-muted">尚未装配能力。</p>')+'</div></section>';
   }
-  return '<div class="staff-view"><a class="emp-back" href="#employees">← 数字员工</a><div class="emp-head"><div class="emp-detail-id">'+employeeMark(e)+'<div><h1>'+esc(e.name)+'</h1><p>'+esc(employeeMode(e))+'</p></div></div>'+employeeAssignment(e)+'</div>'+(e.instructions&&e.instructions!==e.profile?.responsibilities?'<p class="emp-intro">'+esc(e.instructions)+'</p>':'')+'<nav class="emp-tabs" aria-label="岗位详情">'+nav+'</nav>'+content+'</div>';
+  return `<div class="staff-view staff-detail"><header class="emp-head"><div><h1>${esc(e.name)}</h1><p>查看岗位定位、工作安排与关联资源。</p></div></header>
+   <nav class="emp-tabs" aria-label="岗位详情">${nav}</nav>
+   <a class="staff-page-back" href="#${lastDirectory}">← 返回数字员工</a>${content}</div>`;
+ }
+ function employeeResources(section){
+  const back=`<a class="emp-back" href="#${lastDirectory}">← 返回岗位名录</a>`;
+  if(section==='code')return `<div class="staff-view">${back}${legacyPage()}</div>`;
+  const roles=section==='roles';
+  const cards=roles?data().roles.map(r=>`<article class="staff-card"><h2>${esc(r.name)}</h2><p>${esc(r.responsibility)}</p><button class="secondary" data-role-new="${esc(r.id)}">从此岗位创建</button></article>`)
+   :(data().recipes||[]).map(r=>`<article class="staff-card"><h2>${esc(r.employeeName||r.name)}</h2><p>${esc(r.name)}</p><p class="emp-muted">需要 ${esc(r.input)}</p><p>交付 ${esc(r.output)}</p><button class="secondary" data-recipe="${esc(r.id)}">${r.employeeId?'使用工作包':'添加并交办'}</button></article>`);
+  return `<div class="staff-view">${back}<div class="emp-head"><h1>${roles?'岗位模板':'业务工作包'}</h1></div><div class="staff-grid">${cards.join('')}</div></div>`;
  }
  function employeesPage(){
-  const d=data(),staff=[...(state.flows?.employees||[]),...d.employees];
-  const runs=new Map((state.runs||[]).map(r=>[r.id,r.finishedAt||r.createdAt]));
+  if(state.employeeSection==='new'&&state.employeeSourceNew)return codeDrafts.page(null,lastDirectory,connectedCodeAgents());
+  if(state.employeeSection==='new'){
+   const second=roleDesign?.step===2;
+   return `<div class="staff-view staff-create-page"><header class="emp-head"><div><h1>${second?'工作安排':'创建数字员工'}</h1><p>${second?'确认职责、执行策略与可调用的能力。':'先明确这个岗位负责什么，再补充工作安排。'}</p></div></header>
+    <div class="staff-create-body"><a class="staff-page-back" href="#${lastDirectory}">← 返回数字员工</a><div id="staff-wizard-slot"></div></div></div>`;
+  }
+  const staff=[...(state.flows?.employees||[]),...data().employees];
   if(state.employeeId){
-   const e=staff.find(item=>item.id===state.employeeId);
-   return e?employeeDetails(e,runs):'<div class="staff-view"><h1>找不到这位员工</h1><p>当前工作空间中没有这项岗位。</p><a class="text-button" href="#employees">返回数字员工</a></div>';
+   if(state.employeeSection==='agent'){
+    const agent=state.agents.find(item=>item.id===state.employeeId);
+    if(agent)return `<div class="staff-view"><a class="emp-back" href="#${lastDirectory}">← 返回岗位名录</a>${legacyPage(agent)}</div>`;
+   }else{
+    const employee=staff.find(item=>item.id===state.employeeId);
+    if(employee?.mode==='code')return state.employeeTab==='source'?codeDrafts.page(employee,lastDirectory):codeDrafts.summary(employee,lastDirectory);
+    if(employee){const runs=new Map(state.runs.map(r=>[r.id,r.finishedAt||r.createdAt]));return employeeDetails(employee,runs);}
+   }
+   return '<div class="staff-view"><h1>找不到这位员工</h1><a class="text-button" href="#employees">返回岗位名录</a></div>';
   }
-  const tabs=[['staff','员工目录'],['roles','岗位模板'],['recipes','业务工作包']].map(([key,label])=>'<button data-staff-section="'+key+'" aria-pressed="'+String(key===directorySection)+'">'+label+'</button>').join('');
-  let body;
-  if(directorySection==='roles'){
-   body='<div class="staff-grid">'+d.roles.map(r=>'<article class="staff-card"><h2>'+esc(r.name)+'</h2><p>'+esc(r.responsibility)+'</p><div class="emp-actions"><button class="secondary" data-role-new="'+esc(r.id)+'">从此岗位创建</button></div></article>').join('')+'</div>';
-  }else if(directorySection==='recipes'){
-   body='<div class="staff-grid">'+(d.recipes||[]).map(r=>'<article class="staff-card"><h2>'+esc(r.employeeName||r.name)+'</h2><p>'+esc(r.name)+'</p><p class="emp-muted">需要 '+esc(r.input)+'</p><p>交付 '+esc(r.output)+'</p><div class="emp-actions"><button class="secondary" data-recipe="'+esc(r.id)+'">'+(r.employeeId?'使用工作包':'添加并交办')+'</button></div></article>').join('')+'</div>';
-  }else{
-   const methods=[...new Set(staff.map(employeeMode))];
-   if(!methods.includes(employeeFilter))employeeFilter='all';
-   const directoryRoles=[...new Set(staff.map(e=>e.roleId))];
-   if(!directoryRoles.includes(employeeRole))employeeRole='all';
-   const anyMatch=staff.some(e=>matchesEmployee(employeeMode(e),e.roleId,employeeSearchText(e)));
-   body='<div class="emp-tools"><label>搜索员工<input type="search" id="employee-search" value="'+esc(employeeSearch)+'" placeholder="姓名、职责或技能"></label><label>岗位<select id="staff-role-filter"><option value="all">全部岗位</option>'+directoryRoles.map(id=>'<option value="'+esc(id)+'" '+(id===employeeRole?'selected':'')+'>'+esc(roleName(id).replace(/数字员工$/,''))+'</option>').join('')+'</select></label><label>执行方式<select id="employee-filter"><option value="all">全部方式</option>'+methods.map(method=>'<option '+(method===employeeFilter?'selected':'')+'>'+esc(method)+'</option>').join('')+'</select></label></div><div class="staff-grid">'+staff.map(e=>employeeCard(e,runs)).join('')+'</div><p class="emp-empty" id="employee-empty" '+(anyMatch?'hidden':'')+'>没有匹配的员工，请调整搜索或筛选。</p>';
-  }
-  return '<div class="staff-view"><div class="emp-head"><div><h1>数字员工</h1><p>按岗位交办工作，也可以描述需求，创建自己的数字员工。</p></div><button class="primary" data-employee-new>＋ 创建员工</button></div><nav class="emp-tabs" aria-label="数字员工目录">'+tabs+'</nav>'+body+'</div>';
+  if(['roles','recipes','code'].includes(state.employeeSection))return employeeResources(state.employeeSection);
+  const department=state.employeeDepartment||'all';
+  const tabs=[{id:'all',label:'全部岗位'},...employeeCategories.filter(group=>group.id!=='other')];
+  const directoryRoute=id=>id==='all'?'employees':'employees/department/'+id;
+  lastDirectory=directoryRoute(department);
+  const workflows=assignedWorkflows();
+  const records=[...state.agents.map(e=>directoryRecord(e,workflows,true)),...staff.map(e=>directoryRecord(e,workflows))]
+   .filter(row=>department==='all'||row.department===department);
+  const query=employeeSearch.trim().toLowerCase();
+  const count=records.filter(row=>row.search.includes(query)).length;
+  return `<div class="staff-view staff-directory">
+   <header class="emp-head"><div><h1>数字员工</h1><p>管理岗位职责、执行策略与可调用的任务流。</p></div></header>
+   <nav class="emp-tabs" aria-label="按所属岗位筛选">${tabs.map(group=>`<a href="#${directoryRoute(group.id)}" ${group.id===department?'aria-current="page"':''}>${esc(group.label)}</a>`).join('')}</nav>
+   <section class="staff-list-panel" aria-labelledby="staff-directory-title"><div class="emp-tools">
+    <div class="staff-directory-count"><strong id="staff-directory-title">岗位名录</strong><small id="employee-visible-count" aria-live="polite">${count} 项</small></div>
+    <label class="staff-directory-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="employee-search" value="${esc(employeeSearch)}" aria-label="搜索岗位名录" placeholder="搜索名称或内容"></label>
+    <button type="button" class="primary" data-employee-new><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>创建岗位</button></div>
+    <div class="table-scroll"><table class="staff-table"><thead><tr><th scope="col">数字员工</th><th scope="col">所属岗位</th><th scope="col">任务流</th><th scope="col">状态</th></tr></thead><tbody>${records.map(row=>directoryRow(row,query)).join('')}</tbody></table></div>
+    <p class="emp-empty" id="employee-empty" ${count?'hidden':''}>${records.length?'没有符合搜索条件的员工。':'这个分类还没有员工。'}</p>
+   </section></div>`;
  }
  function filterEmployeeCards(){
-  const area=$('.staff-grid'),empty=$('#employee-empty');
-  if(!area||!empty)return;
-  let hits=0;
-  for(const card of area.querySelectorAll('[data-staff-card]')){
-   const visible=matchesEmployee(card.dataset.staffMode,card.dataset.staffRole,card.dataset.staffSearch);
-   card.hidden=!visible;if(visible)hits++;
+  const panel=$('.staff-list-panel');if(!panel)return;
+  const query=employeeSearch.trim().toLowerCase();let hits=0;
+  for(const row of panel.querySelectorAll('[data-staff-card]')){
+   row.hidden=!row.dataset.staffSearch.includes(query);if(!row.hidden)hits++;
   }
-  empty.hidden=hits>0;
+  $('#employee-visible-count').textContent=hits+' 项';$('#employee-empty').hidden=hits>0;
  }
  document.addEventListener('input',event=>{
   if(event.target.id==='employee-search'){employeeSearch=event.target.value;filterEmployeeCards();}
  });
- document.addEventListener('change',event=>{
-  if(event.target.id==='staff-role-filter'){employeeRole=event.target.value;filterEmployeeCards();}
-  if(event.target.id==='employee-filter'){employeeFilter=event.target.value;filterEmployeeCards();}
- });
- document.addEventListener('click',event=>{
-  const section=event.target.closest('[data-staff-section]')?.dataset.staffSection;
-  if(section){directorySection=section;render(true);filterEmployeeCards();}
- });
  function applicationsPage(){return head('工作应用','选择要完成的工作，提供资料，交给数字员工处理。')+'<div class=applications-page>'+imagesUI.card()+contentUI.page()+businessUI.page()+'</div>';}
- function knowledgePage(){return knowledgeUI.page();}
+ function knowledgePage(){return knowledgeUI.page({tab:state.knowledgeTab,sourcesContent:sourcesUI.page()});}
+ const capabilityQueries={skills:'',models:''};
+ function skillSource(s){return s.type==='external'||s.type==='connector'?'连接器':'内置';}
+ function skillStatus(s){return s.blockers?.length?'待配置':'可调用';}
+ function modelStatus(m){
+  if(m.lastTest?.revision===m.revision&&m.lastTest.status==='failed')return '测试失败';
+  if(!m.credentialConfigured)return '待配置';
+  return m.lastTest?.revision===m.revision&&m.lastTest.status==='succeeded'?'可调用':'待测试';
+ }
+ function abilityBadge(status){
+  const tone=status==='可调用'?'good':status==='测试失败'?'bad':'pending';
+  return `<span class="ability-status ${tone}">${esc(status)}</span>`;
+ }
+ function capabilityDirectory(tab){
+  const isSkill=tab==='skills',records=isSkill?data().skills:data().models;
+  const query=capabilityQueries[tab],needle=query.trim().toLowerCase();
+  const visible=records.filter(item=>[item.name,item.description,item.id,item.model,isSkill?skillSource(item):item.provider].join(' ').toLowerCase().includes(needle));
+  const rows=visible.map(item=>{
+   const id=esc(item.id),isLocal=item.provider==='codex-local';
+   const name=isSkill?`<a href="#ai-config/skills/${encodeURIComponent(item.id)}">${esc(item.name)}</a>`:`<button type="button" data-model-edit="${id}">${esc(item.name)}</button>`;
+   const glyph=isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
+   const description=isSkill?item.description:(isLocal?'本机 Codex':item.model||item.endpoint);
+   const action=isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
+    <td>${isSkill?'技能':'模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
+  }).join('');
+  const blank=query?'没有匹配的能力':isSkill?'当前没有可用技能':'尚未添加模型连接';
+  return `<section class="ability-directory"><div class="ability-toolbar"><h2>能力目录 <small id="ability-count">${visible.length} 项</small></h2>
+   <label class="ability-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="ability-search" data-catalog="${tab}" value="${esc(query)}" placeholder="搜索名称或内容" aria-label="搜索名称或内容"></label>
+   ${isSkill?'':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
+   <div class="table-scroll"><table class="ability-table"><thead><tr><th>能力名称</th><th>类型</th><th>来源</th><th>状态</th></tr></thead>
+    <tbody>${rows||`<tr><td colspan="4" class="ability-empty">${blank}</td></tr>`}</tbody></table></div></section>`;
+ }
+ document.addEventListener('input',event=>{
+  if(event.target.id!=='ability-search')return;
+  const tab=event.target.dataset.catalog;
+  if(!Object.hasOwn(capabilityQueries,tab))return;
+  capabilityQueries[tab]=event.target.value;
+  const template=document.createElement('template');template.innerHTML=capabilityDirectory(tab);
+  const panel=event.target.closest('.ability-directory');
+  panel.querySelector('tbody').replaceWith(template.content.querySelector('tbody'));
+  panel.querySelector('#ability-count').textContent=template.content.querySelector('#ability-count').textContent;
+ });
+ function skillDetailPage(id){
+  const skill=data().skills.find(item=>item.id===id);
+  const back='<a class="capability-back" href="#ai-config/skills">← 返回能力目录</a>';
+  if(!skill)return head('技能详情','')+back+'<div class="panel ability-empty">找不到这项技能。</div>';
+  const employees=data().employees.filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
+  const source=skillSource(skill);
+  return head(esc(skill.name),esc(skill.description))+back+`<div class="ability-detail"><section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
+   <dl><dt>技能标识</dt><dd>${esc(skill.id)}</dd><dt>来源</dt><dd>${source} · v${esc(skill.version||1)}</dd>
+   <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
+   ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
+   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}</dl></section>
+   <section class="panel"><h2>使用技能</h2>${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
+   <div class="action-buttons">${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button></div>
+   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||'尚无岗位装配'}</p></section></div>`;
+ }
  function capabilityPage(){const d=data(),tab=state.configTab||'models';let body='';
- if(tab==='market')body=setupUI.marketPage();
+ if(tab==='models'&&state.modelForm)return modelPage();
+ if(tab==='connectors')body=connectorsUI.page();
+ else if(tab==='market')body=setupUI.marketPage();
  else if(tab==='images')body=imagesUI.configPage();
  else if(tab==='search')body=setupUI.searchPage();
  else if(tab==='stores')body=setupUI.storesPage();
@@ -163,16 +271,13 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
  else if(tab==='catalog'){
  const entries=d.capabilities.filter(c=>(!roleFilter||c.roleId===roleFilter)&&(!statusFilter||c.state===statusFilter)&&(!query||(c.name+c.description).includes(query)));
  body=`<div class="catalog-filters"><label>搜索能力<input id="cap-search" type="search" placeholder="如：上架、利润、库存" value="${esc(query)}"></label><label>岗位<select id="cap-role"><option value="">全部岗位</option>${d.roles.map(r=>`<option value="${r.id}" ${r.id===roleFilter?'selected':''}>${esc(r.name)}</option>`).join('')}</select></label><label>实现状态<select id="cap-status"><option value="">全部状态</option>${Object.entries(statusName).map(([v,n])=>`<option value="${v}" ${v===statusFilter?'selected':''}>${n}</option>`).join('')}</select></label></div><p class="field-hint">匹配 ${entries.length} / ${d.capabilities.length} 项 · 对应 V2.4 §3.3，未去重</p><div class="catalog-list">${entries.map(c=>`<article class="catalog-row"><div><span class="eyebrow">${esc(c.id)} · ${esc(roleName(c.roleId))}</span><h3>${esc(c.name)}</h3><p>${esc(c.description)}</p></div><div>${badge(statusName[c.state],c.state==='implemented')}<p>${esc(c.scope)}</p>${c.skillIds.map(id=>`<button class="text-button" data-skill-test="${id}">测试相关 Skill →</button>`).join('')}</div></article>`).join('')||'<div class="note">没有匹配的能力，请调整筛选。</div>'}</div>`;
- }else if(tab==='skills'){
-  const list=items=>items.map(s=>`<article class="panel"><div class="artifact-top"><h3>${esc(s.name)}</h3>${badge((s.type==='external'?'外部协议 · v':'代码 · v')+s.version,true)}</div><p>${esc(s.description)}</p><p class="field-hint">输入：${esc(s.requires.join(' / '))}</p><button class="secondary" data-skill-test="${esc(s.id)}">输入数据并测试</button></article>`).join('');
-  const other=d.skills.filter(s=>s.type!=='external'&&!skillLibrary.includes(s.id));
-  const external=d.skills.filter(s=>s.type==='external');
-  body=skillLibrary.page()
-   +(other.length?`<section><div class="section-title"><h2>其他内置技能</h2></div><div class="employee-grid">${list(other)}</div></section>`:'')
-   +(external.length?`<section><div class="section-title"><h2>已接入的外部技能</h2></div><div class="employee-grid">${list(external)}</div></section>`:'');
+ }else if(tab==='skills'||tab==='models'){
+  if(tab==='skills'&&state.skillDetail)return skillDetailPage(state.skillDetail);
+  body=capabilityDirectory(tab);
  }
- else body=`<div class="section-title"><div><h2>模型连接</h2><p class="field-hint">支持兼容 API，以及在个人电脑使用 ChatGPT 套餐登录的 Codex。</p></div><button class="primary" data-model-new>＋ 添加模型连接</button></div><div class="note">API 模式需要服务器密钥；本机 Codex 模式使用你在电脑上登录的 ChatGPT 套餐内 Codex 配额，不是 API 余额。两种方式都需测试后才能装配。GitHub Pages 预览不能调用模型。</div>${d.models.length?`<div class="employee-grid">${d.models.map(m=>`<article class="panel"><div class="artifact-top"><h2>${esc(m.name)}</h2>${badge(m.lastTest?.status==='succeeded'?'上次测试成功':m.lastTest?.status==='failed'?'上次测试失败':'待测试',m.lastTest?.status==='succeeded')}</div><p>${esc(m.model||'Codex默认模型')}</p><p class="field-hint">${m.provider==='codex-local'?'本机 Codex · ChatGPT 套餐':esc(m.endpoint)}</p><p class="field-hint">配置 v${m.revision} · ${m.provider==='codex-local'?'本机桥接':'密钥'}${m.credentialConfigured?'已配置':'未配置'}</p>${bridgeCard(m)}<div class="action-buttons"><button class="secondary" data-model-edit="${m.id}">编辑连接</button><button class="primary" data-model-test="${m.id}">测试连接</button></div></article>`).join('')}</div>`:'<div class="empty-state"><h2>还没有模型连接</h2><p>先添加连接，再选择员工的“模型驱动”模式。</p></div>'}`;
- const sections=[['models','模型连接'],['images','图片生成'],['search','搜索连接'],['skills','Skill'],['external','外部 Agent'],['market','跨平台连接器'],['stores','店铺连接'],['sources','供应商接入'],['catalog','建设进度'],['legacy','旧版适配器']];
+ const sections=[['skills','技能'],['models','模型'],['connectors','连接器']];
+ const primaryTab=['images'].includes(tab)?'models':['market','stores','search','external'].includes(tab)?'connectors':['catalog'].includes(tab)?'skills':tab;
+ const related=tab==='models'?'<button class="text-button" data-cap-tab="images">图片生成配置 →</button>':tab==='skills'?'<button class="text-button" data-cap-tab="catalog">能力建设进度 →</button>':'';
  const previous=$('.config-section-nav');
  const sameTab=previous?.dataset.active===tab&&previous.dataset.positioned==='true';
  const left=previous?.scrollLeft||0;
@@ -182,6 +287,7 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   if(!nav||nav.dataset.active!==tab)return;
   nav.dataset.positioned='true';
   const button=nav.querySelector('[aria-pressed=true]');
+  if(!button)return;
   if(focused)button.focus({preventScroll:true});
   if(sameTab){nav.scrollLeft=left;return;}
   const bounds=nav.getBoundingClientRect(),item=button.getBoundingClientRect();
@@ -189,7 +295,7 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   else if(item.left<bounds.left)nav.scrollLeft+=item.left-bounds.left-8;
  });
  const progress=tab==='catalog'?`<div class="note">查看能力的实现进度，或前往 <button class="text-button" data-view="flows">任务流 →</button></div><div class="workforce-metrics">${metric('规划能力条目',d.capabilities.length)}${metric('限定能力已实现',d.capabilities.filter(c=>c.state==='implemented').length)}${metric('部分实现',d.capabilities.filter(c=>c.state==='partial').length)}${metric('仍在规划',d.capabilities.filter(c=>c.state==='planned').length)}</div>`:'';
- return head('AI基础能力配置','配置模型、执行工具与业务数据连接。')+`<div class="config-sections"><nav class="config-section-nav" data-active="${esc(tab)}" aria-label="AI基础能力配置分类">${sections.map(([id,name])=>`<button type="button" data-cap-tab="${id}" aria-pressed="${tab===id}">${name}</button>`).join('')}</nav><div class="settings-body">${progress}${body}</div></div>`;
+ return head('AI 基础能力配置','配置总控和数字员工可以调用的技能、模型与连接器。')+`<div class="config-sections"><nav class="config-section-nav" data-active="${esc(tab)}" aria-label="AI基础能力配置分类">${sections.map(([id,name])=>`<button type="button" data-cap-tab="${id}" aria-pressed="${primaryTab===id}">${name}</button>`).join('')}</nav><div class="settings-body">${progress}${body}${related}</div></div>`;
 
 
  }
@@ -197,15 +303,21 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
  function mount(){document.body.insertAdjacentHTML('beforeend',`
  <dialog id="role-brief-dialog" aria-labelledby="role-brief-title"><form id="role-brief-form">
   <div class="dialog-head"><h2 id="role-brief-title">创建数字员工</h2><button type="button" class="icon-btn" data-close-workforce="role-brief-dialog" aria-label="关闭创建员工">×</button></div>
-  <label>希望这位员工负责什么？<textarea id="role-brief" required maxlength="1600" rows="4" placeholder="例如，给华东门店设一个补货专员，每周检查库存和销量，把补货清单交给区域经理。"></textarea></label>
+  <fieldset class="staff-create-method"><legend>创建方式</legend><label><input name="staff-create-method" type="radio" value="brief" checked>描述岗位</label><label><input name="staff-create-method" type="radio" value="code">代码构建</label></fieldset>
+  <div id="role-inputs"><label>岗位名称<input id="role-name" maxlength="80" placeholder="例如，售后分诊客服"></label>
+  <label>这个岗位负责什么<textarea id="role-brief" required maxlength="1600" rows="4" placeholder="例如，处理店铺售后咨询，核实订单并准备退换货或补发建议。"></textarea><small>可以说明服务对象、工作内容，以及希望它交付什么。</small></label></div>
   <label id="role-followup" hidden><span id="role-question"></span><textarea id="role-answer" rows="2" maxlength="800"></textarea></label>
   <p id="role-brief-error" class="form-error" role="alert"></p>
-  <div class="dialog-footer"><button id="role-current-draft" type="button" class="text-button" hidden>查看当前草案</button><button id="role-design-submit" class="primary" type="submit">梳理岗位安排</button></div>
+  <div class="emp-create-path"><button type="button" class="text-button" data-employee-resource="roles">岗位模板</button><button type="button" class="text-button" data-employee-resource="recipes">业务工作包</button></div>
+  <div class="dialog-footer" id="role-brief-footer"><span>下一步可以继续调整职责和策略</span><button id="role-current-draft" type="button" class="text-button" hidden>查看当前草案</button><button id="role-design-submit" class="primary" type="submit">继续设置 →</button></div>
  </form></dialog>
  <dialog id="employee-dialog" aria-labelledby="employee-title"><form id="employee-form">
   <div class="dialog-head"><h2 id="employee-title">创建数字员工</h2><button type="button" class="icon-btn" data-close-workforce="employee-dialog" aria-label="关闭员工配置">×</button></div>
-  <div class="data-fields"><label>岗位名称<input id="employee-name" required maxlength="80"></label><label>岗位方向<select id="employee-role">${data().roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></label></div>
-  <div class="employee-scope-fields">${roleFields.map(([key,label,limit])=>`<label>${esc(label)}<textarea id="employee-${key}" rows="2" maxlength="${limit}"></textarea></label>`).join('')}</div>
+  <label>岗位名称<input id="employee-name" required maxlength="80"></label>
+  <label>岗位职责<textarea id="employee-responsibilities" rows="3" maxlength="1600"></textarea></label>
+  <label>执行策略<textarea id="employee-strategy" maxlength="800" rows="3" placeholder="例如，优先核对客户已提供的凭据，再补收缺少的资料。"></textarea></label>
+  <div class="data-fields"><label>所属岗位<select id="employee-department">${employeeCategories.map(category=>`<option value="${category.id}">${esc(category.label)}</option>`).join('')}</select></label><label>岗位方向<select id="employee-role">${data().roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></label></div>
+  <details id="employee-scope-details"><summary>岗位定位与交付要求</summary><div class="employee-scope-fields">${roleFields.filter(([key])=>key!=='responsibilities').map(([key,label,limit])=>`<label>${esc(label)}<textarea id="employee-${key}" rows="2" maxlength="${limit}"></textarea></label>`).join('')}</div></details>
   <p class="employee-skill-summary"><b>已选技能</b> <span id="employee-skill-summary"></span> <button type="button" class="text-button" id="employee-adjust-skills">调整</button></p>
   <p id="employee-design-gaps" class="field-hint" hidden></p>
   <details id="employee-profile-details"><summary>沟通风格与工作策略</summary>
@@ -215,7 +327,6 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
    <details id="employee-custom-profile"><summary>人设与策略说明</summary>
     <p class="field-hint">模型员工执行任务时会参考这些说明。</p>
     <label>人设说明<textarea id="employee-persona" maxlength="300" rows="2" placeholder="例如，接到售后咨询时，先向客户确认诉求。"></textarea></label>
-    <label>工作策略<textarea id="employee-strategy" maxlength="800" rows="2" placeholder="例如，优先分析自然搜索带来的成交。"></textarea></label>
    </details>
   </div></details>
   <details id="employee-execution"><summary>执行方式与装配技能</summary>
@@ -224,15 +335,66 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
    <label>模型循环上限<input id="employee-steps" type="number" min="1" max="8" required></label>
   </details>
   <label class="confirm-check"><input id="employee-enabled" type="checkbox">启用该员工</label><p id="employee-error" class="form-error" role="alert"></p>
-  <div class="dialog-footer"><button id="role-revise" type="button" class="text-button" hidden>修改岗位需求</button><button id="employee-save" type="submit" class="primary">保存员工</button><button id="employee-delegate" type="submit" class="primary" hidden>创建并交办</button></div></form></dialog>
- <dialog id="model-dialog" aria-labelledby="model-title"><form id="model-form"><div class="dialog-head"><h2 id="model-title">模型连接</h2><button type="button" class="icon-btn" data-close-workforce="model-dialog" aria-label="关闭模型连接">×</button></div><label>接入方式<select id="model-provider"><option value="codex-local">本机 Codex · ChatGPT Plus / Pro 套餐</option><option value="api">OpenAI 兼容 API · 独立 API 额度</option></select></label><p id="model-provider-hint" class="field-hint"></p><label>连接名称<input id="model-name" required maxlength="80" placeholder="例如：团队通用模型"></label><label>模型标识<input id="model-id" required maxlength="120" placeholder="供应商提供的模型 ID"></label><label>完整 Chat Completions 地址<input id="model-endpoint" type="url" required placeholder="https://供应商域名/v1/chat/completions"></label><label>服务器密钥环境变量名<input id="model-secret" required pattern="MODEL_SECRET_[A-Z0-9_]+" placeholder="MODEL_SECRET_PRIMARY"></label><p id="model-api-note" class="field-hint">不要填写密钥值。管理员在服务器环境中设置同名变量，并将域名加入 AGENT_ALLOWED_HOSTS。</p><label>调用超时（毫秒）<input id="model-timeout" type="number" min="1000" max="60000" required value="30000"></label><p id="model-error" role="alert"></p><div class="dialog-footer"><span>修改连接后必须重新测试</span><button class="primary" type="submit">保存连接</button></div></form></dialog>
+  <div class="dialog-footer"><button id="role-revise" type="button" class="text-button" hidden>修改岗位需求</button><button id="employee-save" type="submit" class="primary">保存员工</button><button id="employee-delegate" type="submit" class="secondary" hidden>创建并交办</button></div></form></dialog>
  <dialog id="skill-dialog" aria-labelledby="skill-title"><div class="dialog-head"><h2 id="skill-title">Skill 测试</h2><button class="icon-btn" data-close-workforce="skill-dialog" aria-label="关闭Skill测试">×</button></div><p class="field-hint">下方为虚构测试输入，可修改后运行。缺少字段时会返回待补充项。</p><label>测试输入（JSON）<textarea id="skill-input" rows="12" class="code-input"></textarea></label><p id="skill-error" role="alert"></p><div class="dialog-footer"><span>只读计算，不执行业务写入</span><button class="primary" id="skill-run">运行并查看记录</button></div></dialog>`);}
  function modeHint(){const model=$('#employee-mode').value==='model';$('#employee-model').disabled=!model;$('#employee-steps').disabled=!model;$('#employee-mode-hint').textContent=model?'使用真实模型选择Skill并依据结果生成说明；缺连接或测试未通过时阻止运行。':'按装配列表顺序执行代码与外部能力；本平台不做模型规划，外部服务可能调用模型。';}
- function openRoleBrief(roleId){
+ function resetRoleBrief(roleId){
   const role=data().roles.find(r=>r.id===roleId);
-  roleDesign={roleId,description:role?.name.replace(/数字员工$/,'')||'',answers:{},result:null};
-  $('#role-brief').value=roleDesign.description;
+  roleDesign={roleId,step:1,department:state.employeeDepartment,answers:{},result:null};
+  $('#role-name').value=role?.name.replace(/数字员工$/,'')||'';
+  $('#role-brief').value=role?.responsibility||'';
+  $('[name=staff-create-method][value=brief]').checked=true;
+  showCreateMethod();
   showRoleBrief();
+ }
+ function openRoleBrief(roleId){resetRoleBrief(roleId);navigate('employees/new');$('#role-name')?.focus();}
+ function connectedCodeAgents(){
+  if(!state.agents.length)return '';
+  return `<details class="staff-connected-agents"><summary>使用已接入的代码 Agent</summary>${state.agents.map(agent=>`<a class="staff-code-option" href="#employees/agent/${encodeURIComponent(agent.id)}"><span><strong>${esc(agent.name)}</strong><small>${esc(agent.role)}</small></span><span aria-hidden="true">→</span></a>`).join('')}</details>`;
+ }
+ function restoreBrief(draft){
+  roleDesign.department=draft.department;
+  const brief=$('#role-brief');
+  if(brief.value!==draft.instructions){brief.value=draft.instructions;brief.dispatchEvent(new Event('input'));}
+  $('#role-name').value=draft.name;
+  $('[name=staff-create-method][value=brief]').checked=true;
+  showCreateMethod();
+ }
+ function showCreateMethod(){
+  if($('[name=staff-create-method]:checked')?.value==='code'){
+   const name=$('#role-name').value.trim(),department=employeeCategory({name,department:roleDesign.department});
+   codeDrafts.start({name,instructions:$('#role-brief').value,department});navigate('employees/new/code');
+   return;
+  }
+  $('#role-followup').hidden=!roleDesign.result?.question;
+  $('#role-brief').required=true;$('#role-answer').required=!!roleDesign.result?.question;
+  $('#role-current-draft').hidden=!roleDesign.result;
+  $('#role-design-submit').textContent=roleDesign.result?.question?'更新岗位安排':'继续设置 →';
+ }
+ function detachEditor(){
+  const source=$('#employee-code-form');
+  if(source&&state.view==='employees'&&state.employeeSection==='new'&&!state.employeeSourceNew){
+   briefFromCode={name:source.elements.name.value,instructions:source.elements.instructions.value,department:source.elements.department.value};
+  }
+  const inline=$('#staff-wizard-slot dialog');
+  if(inline){inline.close();document.body.append(inline);}
+  if(state.view!=='employees'||state.employeeSection!=='new'){roleDesign=null;briefFromCode=null;}
+ }
+ function attachEditor(){
+  const current=state.view==='employees'?[state.employeeSection,state.employeeDepartment,state.employeeId,state.employeeTab,state.employeeSourceNew,roleDesign?.step].join('/'):'';
+  if(!(state.view==='employees'&&(state.employeeSection==='new'||state.employeeTab==='source')))codeDrafts.clear();
+  if(current!==lastEmployeeView&&(state.employeeId||state.employeeSection==='new'))window.scrollTo(0,0);
+  lastEmployeeView=current;
+  const slot=$('#staff-wizard-slot');
+  if(!slot||!state.workforce)return;
+  initialize();
+  if(!roleDesign)resetRoleBrief();
+  if(briefFromCode){restoreBrief(briefFromCode);briefFromCode=null;}
+  const second=roleDesign.step===2;
+  const dialog=$(second?'#employee-dialog':'#role-brief-dialog');
+  const steps=document.createElement('ol');steps.className='staff-wizard-steps';steps.setAttribute('aria-label','创建进度');
+  steps.innerHTML=['岗位定位','工作安排','完成'].map((name,i)=>`<li ${i===(second?1:0)?'aria-current="step"':''}><span>${i+1}</span>${name}</li>`).join('');
+  slot.append(steps,dialog);dialog.show();
  }
  function showRoleBrief(){
   const question=roleDesign.result?.question;
@@ -243,13 +405,16 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   $('#role-answer').value=question?roleDesign.answers[question.key]||'':'';
   $('#role-question').textContent=question?.text||'';
   $('#role-current-draft').hidden=!roleDesign.result;
-  $('#role-design-submit').textContent=question?'更新岗位安排':'梳理岗位安排';
-  if(!$('#role-brief-dialog').open)$('#role-brief-dialog').showModal();
-  $(question?'#role-answer':'#role-brief').focus();
+  $('#role-design-submit').textContent=question?'更新岗位安排':'继续设置 →';
+  if(question)$('#role-answer').focus();
  }
  function reviewRole(){
-  $('#role-brief-dialog').close();
-  openEmployee(roleDesign.result.employee,null,false,true);
+  roleDesign.step=2;
+  const proposal=roleDesign.result.employee;
+  if(roleDesign.reviewed===proposal){render(true);return;}
+  roleDesign.reviewed=proposal;
+  const name=$('#role-name').value.trim();
+  openEmployee(name?{...proposal,name,profile:{...proposal.profile,position:name}}:proposal,null,false,true);
  }
  async function requestRoleDesign(e){
   e.preventDefault();
@@ -258,6 +423,7 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   const description=brief.value.trim();
   if(!description){$('#role-brief-error').textContent='请描述这个岗位要负责的工作。';brief.focus();return;}
   const question=session.result?.question;
+  if(!question&&session.reviewed&&description===session.description){reviewRole();return;}
   if(question){
    if(!answer.value.trim()){answer.focus();return;}
    session.answers[question.key]=answer.value.trim();
@@ -265,7 +431,7 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   session.description=description;button.disabled=true;brief.readOnly=true;answer.readOnly=true;
   try{
    const result=await post('workforce/role-design',{description,roleId:session.roleId,answers:session.answers});
-   if(session!==roleDesign||!$('#role-brief-dialog').open)return;
+   if(session!==roleDesign||state.employeeSection!=='new'||state.view!=='employees')return;
    session.result=result;
    if(result.question)showRoleBrief();else reviewRole();
   }catch(err){$('#role-brief-error').textContent=err.message;}
@@ -277,15 +443,18 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
  }
  function openEmployee(item,roleId,clone=false,proposed=false){
  const role=data().roles.find(r=>r.id===(roleId||item?.roleId))||data().roles[2];editing=clone||proposed?null:item;
- $('#employee-title').textContent=proposed?'确认岗位安排':editing?'编辑数字员工':'复制数字员工';
+ $('#employee-title').textContent=proposed?'工作安排':editing?'编辑数字员工':'复制数字员工';
  $('#employee-delegate').hidden=!!editing;$('#role-revise').hidden=!proposed;
- $('#employee-save').textContent=editing?'保存修改':'创建员工';$('#employee-save').className=editing?'primary':'secondary';
+ $('#employee-save').textContent=editing?'保存修改':'创建数字员工';$('#employee-save').className='primary';
  const gaps=proposed?roleDesign.result.gaps||[]:[];
  $('#employee-design-gaps').textContent=gaps.join(' ');$('#employee-design-gaps').hidden=!gaps.length;
  $('#employee-name').value=item?item.name+(clone?' · 副本':''):role.name;$('#employee-role').value=role.id;$('#employee-instructions').value=item?.instructions||role.responsibility;$('#employee-mode').value=item?.mode||'skills';$('#employee-steps').value=item?.maxSteps||5;$('#employee-enabled').checked=item?.enabled??true;
  const profile=item?.profile||{};
- for(const [key] of roleFields)$('#employee-'+key).value=profile[key]||'';
- $('#employee-profile-details').open=false;
+ const department=proposed?roleDesign.department:state.employeeDepartment;
+ const fromTab=(proposed||!item)&&employeeCategories.some(category=>category.id===department);
+ $('#employee-department').value=fromTab?department:employeeCategory(item||{roleId:role.id});
+ for(const [key] of roleFields)$('#employee-'+key).value=profile[key]||(key==='responsibilities'?item?.instructions||'':'');
+ $('#employee-scope-details').open=false;$('#employee-profile-details').open=false;
  for(const [field,group,fallback] of [['tone','tones','standard'],['channel','channels','general']]){
   const select=$('#employee-'+field);
   select.innerHTML=(data().profileOptions?.[group]||[]).map(option=>'<option value="'+esc(option.id)+'">'+esc(option.name)+'</option>').join('');
@@ -296,22 +465,85 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
  $('#employee-execution').open=false;
  $('#employee-model').innerHTML='<option value="">尚未选择模型</option>'+data().models.map(m=>`<option value="${m.id}">${esc(m.name)} · ${m.lastTest?.status==='succeeded'?'已测试':'待测试'}</option>`).join('');$('#employee-model').value=item?.modelId||'';
  $('#employee-dialog .skill-options').innerHTML=data().skills.map(s=>`<label><input type="checkbox" name="employee-skills" value="${s.id}"><span><strong>${esc(s.name)}${s.type==='external'?' · 外部':''}</strong><small>${esc(s.description)}${s.blockers?.length?' · '+s.blockers.map(esc).join('；'):''}</small></span></label>`).join('');
- const ids=item?.skillIds||role.defaultSkillIds||[];document.querySelectorAll('[name=employee-skills]').forEach(c=>c.checked=ids.includes(c.value));$('#employee-error').textContent='';modeHint();updateSkillSummary();$('#employee-dialog').showModal();
+ const ids=item?.skillIds||role.defaultSkillIds||[];document.querySelectorAll('[name=employee-skills]').forEach(c=>c.checked=ids.includes(c.value));$('#employee-error').textContent='';modeHint();updateSkillSummary();if(proposed)render(true);else $('#employee-dialog').showModal();
  }
- function openModel(item){editingModel=item;$('#model-provider').value=item?.provider||'codex-local';for(const [key,value]of Object.entries({name:item?.name||'',id:item?.model||'',endpoint:item?.endpoint||'',secret:item?.secretEnv||'MODEL_SECRET_PRIMARY',timeout:item?.timeoutMs||120000}))$('#model-'+key).value=value;$('#model-error').textContent='';modelProviderHint();$('#model-dialog').showModal();}
- function modelProviderHint(){const local=$('#model-provider').value==='codex-local';for(const id of ['model-endpoint','model-secret']){$('#'+id).required=!local;$('#'+id).disabled=local;$('#'+id).closest('label').hidden=local;}$('#model-api-note').hidden=local;$('#model-id').required=!local;$('#model-id').placeholder=local?'可留空，使用本机 Codex 默认模型':'供应商提供的模型 ID';$('#model-timeout').max=local?'300000':'60000';if(!local&&Number($('#model-timeout').value)>60000)$('#model-timeout').value='30000';$('#model-provider-hint').textContent=local?'在运行工作台的机器上安装 Codex SDK、登录 ChatGPT 并启用桥接。保存后可查看服务端环境检查与登录命令。':'此方式使用独立 API 额度；ChatGPT Plus / Pro 订阅不能当作 API Key。';}
+ let modelRouteKey='',modelDraft=null;
+ function routeModelForm(key){
+  if(key!==modelRouteKey){modelRouteKey=key;modelDraft=null;}
+ }
+ function modelValues(model){
+  return {name:model?.name||'',provider:model?.provider||'codex-local',model:model?.model||'',endpoint:model?.endpoint||'',secretEnv:model?.secretEnv||'MODEL_SECRET_PRIMARY',timeoutMs:String(model?.timeoutMs||120000)};
+ }
+ function modelPage(){
+  const back='<a class="emp-back" href="#ai-config/models">← 返回模型列表</a>';
+  const title='<header class="model-heading"><h1>配置模型</h1><p>测试通过后，可在新建任务和对话中选择这个模型。</p></header>';
+  const item=data().models.find(model=>model.id===state.modelEdit);
+  if(state.modelEdit&&!item)return title+'<div class="model-config-content">'+back+'<p>'+(!state.workforce?'正在读取模型…':'找不到这条模型连接。')+'</p></div>';
+  if(!modelDraft)modelDraft={id:item?.id,revision:item?.revision,values:modelValues(item),dirty:false,busy:false,error:''};
+  const draft=modelDraft,v=draft.values,local=v.provider==='codex-local';
+  const input=(id,name,value,attributes='')=>`<input id="model-${id}" name="${name}" value="${esc(value)}" ${attributes}>`;
+  const status=item?modelStatus(item):'待保存';
+  return title+`<div class="model-config-content">${back}<form id="model-config-form" class="model-config-sheet">
+   <div class="model-fields"><div class="model-pair"><label>显示名称${input('name','name',v.name,'required maxlength="80" placeholder="例如：运营分析模型"')}</label>
+   <label>接口类型<select name="provider" id="model-provider"><option value="api" ${local?'':'selected'}>兼容 OpenAI API</option><option value="codex-local" ${local?'selected':''}>本机 Codex</option></select></label></div>
+   ${local?'':`<label>接口地址${input('endpoint','endpoint',v.endpoint,'required type="url" placeholder="https://api.example.com/v1/chat/completions"')}<small>填写模型服务提供的完整 HTTPS Chat Completions 地址。</small></label>
+   <label>密钥环境变量名${input('secret','secretEnv',v.secretEnv,'required maxlength="73" pattern="MODEL_SECRET_[A-Z0-9_]{1,60}" placeholder="MODEL_SECRET_PRIMARY"')}<small>填写服务器保存密钥的变量名。接口域名须加入 AGENT_ALLOWED_HOSTS。</small></label>`}
+   <label>模型标识${input('id','model',v.model,(local?'':'required ')+'maxlength="120" placeholder="'+(local?'留空使用本机 Codex 默认模型':'填写服务商提供的模型 ID')+'"')}</label>
+   <label>调用超时（毫秒）${input('timeout','timeoutMs',v.timeoutMs,'required type="number" min="1000" step="1" max="'+(local?'300000':'60000')+'"')}</label>
+   ${local&&item?.bridge?bridgeCard(item):local?'<p class="model-help">本机 Codex 使用服务端已登录的账号。保存后可查看桥接环境并测试。</p>':''}
+   <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
+   <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
+   <footer><span>先保存当前配置，再测试连接。</span><div>${item?`<button type="button" class="secondary" data-model-test="${esc(item.id)}" ${draft.dirty||draft.busy?'disabled':''}>测试连接</button>`:'<button type="button" class="secondary" disabled>测试连接</button>'}
+   <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form></div>`;
+ }
+ document.addEventListener('input',event=>{
+  const input=event.target,form=input.closest('#model-config-form');
+  if(!modelDraft||!form||!Object.hasOwn(modelDraft.values,input.name))return;
+  modelDraft.values[input.name]=input.value;modelDraft.dirty=true;modelDraft.error='';
+  form.querySelector('.model-connection-state').textContent='有未保存的修改';
+  form.querySelector('#model-error').textContent='';
+  form.querySelector('[type=submit]').disabled=modelDraft.busy;
+  form.querySelector('footer [type=button]').disabled=true;
+ });
+ document.addEventListener('change',event=>{
+  if(event.target.id!=='model-provider'||!modelDraft)return;
+  modelDraft.values.provider=event.target.value;modelDraft.dirty=true;
+  if(modelDraft.values.provider==='api'&&Number(modelDraft.values.timeoutMs)>60000)modelDraft.values.timeoutMs='30000';
+  render(true);
+ });
+ document.addEventListener('submit',async event=>{
+  const form=event.target;
+  if(form.id!=='model-config-form'||!modelDraft)return;
+  event.preventDefault();const draft=modelDraft;if(draft.busy)return;
+  draft.busy=true;
+  form.inert=true;
+  try{
+   const result=await api('models'+(draft.id?'/'+encodeURIComponent(draft.id):''),{method:draft.id?'PUT':'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...draft.values,timeoutMs:Number(draft.values.timeoutMs),revision:draft.revision})});
+   await refresh();
+   if(draft===modelDraft){modelDraft=null;navigate('ai-config/models/edit/'+encodeURIComponent(result.id));toast('模型已保存，可以测试当前配置。');}
+  }catch(error){
+   draft.error=error.message;
+   if(draft===modelDraft)render(true);
+  }finally{
+   draft.busy=false;form.inert=false;
+   if(draft===modelDraft)render(true);
+  }
+ });
  let skillId;
- async function initialize(){if($('#employee-dialog'))return;mount();$('#employee-mode').onchange=modeHint;$('#model-provider').onchange=modelProviderHint;
+ async function initialize(){if($('#employee-dialog'))return;mount();$('#employee-mode').onchange=modeHint;
  $('#role-brief-form').onsubmit=requestRoleDesign;
+ $('#role-brief-form').onchange=e=>{if(e.target.name==='staff-create-method')showCreateMethod();};
  $('#role-current-draft').onclick=reviewRole;
+ $('#role-name').oninput=()=>{roleDesign.reviewed=null;};
  $('#role-brief').oninput=()=>{
   if(roleDesign.result){
-   roleDesign.result=null;roleDesign.answers={};
+   roleDesign.result=null;roleDesign.reviewed=null;roleDesign.answers={};
    $('#role-followup').hidden=true;$('#role-answer').required=false;$('#role-current-draft').hidden=true;
-   $('#role-design-submit').textContent='梳理岗位安排';
+   $('#role-design-submit').textContent='继续设置 →';
   }
  };
- $('#role-revise').onclick=()=>{$('#employee-dialog').close();showRoleBrief();};
+ $('#role-revise').onclick=()=>{roleDesign.step=1;render(true);showRoleBrief();};
  $('#employee-role').onchange=()=>{
   const role=data().roles.find(r=>r.id===$('#employee-role').value);
   document.querySelectorAll('[name=employee-skills]').forEach(c=>c.checked=role.defaultSkillIds.includes(c.value));
@@ -330,7 +562,7 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   try{
    const profile=Object.fromEntries([...roleFields.map(([key])=>key),'tone','channel','persona','strategy'].map(key=>[key,$('#employee-'+key).value]));
    const employee=await api('employees'+(editing?'/'+editing.id:''),{method:editing?'PUT':'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({revision:editing?.revision,name:$('#employee-name').value,roleId:$('#employee-role').value,instructions:$('#employee-instructions').value,
+    body:JSON.stringify({revision:editing?.revision,name:$('#employee-name').value,roleId:$('#employee-role').value,department:$('#employee-department').value,instructions:$('#employee-instructions').value,
      profile,mode:$('#employee-mode').value,modelId:$('#employee-model').value||null,skillIds:[...document.querySelectorAll('[name=employee-skills]:checked')].map(c=>c.value),
      enabled:$('#employee-enabled').checked,maxSteps:Number($('#employee-steps').value)})});
    $('#employee-dialog').close();await refresh();
@@ -342,16 +574,16 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   }catch(err){$('#employee-error').textContent=err.message;}
   finally{save.disabled=false;delegate.disabled=false;}
  };
- $('#model-form').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('models'+(editingModel?'/'+editingModel.id:''),{method:editingModel?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:editingModel?.revision,provider:$('#model-provider').value,name:$('#model-name').value,model:$('#model-id').value,endpoint:$('#model-endpoint').value,secretEnv:$('#model-secret').value,timeoutMs:Number($('#model-timeout').value)})});$('#model-dialog').close();await refresh();toast('连接已保存，请测试当前配置');}catch(err){$('#model-error').textContent=err.message;}finally{b.disabled=false;}};
  $('#skill-run').onclick=async()=>{const b=$('#skill-run');b.disabled=true;try{let input;try{input=JSON.parse($('#skill-input').value);}catch{throw new Error('请输入有效JSON');}const r=await post(`skills/${skillId}/test`,{input});$('#skill-dialog').close();await refresh();await openRun(r.id);}catch(err){$('#skill-error').textContent=err.message;}finally{b.disabled=false;}};
  }
  document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{
  if(b.dataset.closeWorkforce)$('#'+b.dataset.closeWorkforce).close();
+ if(b.dataset.employeeResource){$('#role-brief-dialog')?.close();navigate('employees/'+b.dataset.employeeResource);}
  if(b.hasAttribute('data-employee-new')){await initialize();openRoleBrief();}
  if(b.dataset.roleNew){await initialize();openRoleBrief(b.dataset.roleNew);}
  if(b.dataset.employeeEdit||b.dataset.employeeClone){await initialize();openEmployee(data().employees.find(x=>x.id===(b.dataset.employeeEdit||b.dataset.employeeClone)),null,!!b.dataset.employeeClone);}
  if(b.dataset.capTab)navigate('ai-config/'+b.dataset.capTab);
- if(b.hasAttribute('data-model-new')||b.dataset.modelEdit){await initialize();openModel(data().models.find(m=>m.id===b.dataset.modelEdit));}
+ if(b.hasAttribute('data-model-new')||b.dataset.modelEdit)navigate('ai-config/models/'+(b.dataset.modelEdit?'edit/'+encodeURIComponent(b.dataset.modelEdit):'new'));
  if(b.dataset.skillTest){await initialize();skillId=b.dataset.skillTest;const s=data().skills.find(s=>s.id===skillId);$('#skill-title').textContent=s.name+' · 测试';$('#skill-input').value=JSON.stringify(s.sample,null,2);$('#skill-error').textContent='';$('#skill-dialog').showModal();}
  if(b.dataset.employeeTest||b.dataset.modelTest){b.disabled=true;try{const route=b.dataset.employeeTest?'employees/'+b.dataset.employeeTest:'models/'+b.dataset.modelTest;const r=await post(route+'/test');await refresh();await openRun(r.id);}finally{b.disabled=false;}}
  }catch(err){toast(err.message);}});
@@ -380,5 +612,5 @@ export function createWorkforceUI({imagesUI,setupUI,contentUI,businessUI,knowled
   }catch(err){$('#skill-data-error').textContent=err.message;}finally{b.disabled=false;}
  });
 
- return {employeesPage,filterEmployeeCards,applicationsPage,knowledgePage,capabilityPage,memberOptions,businessFacts};
+ return {detachEditor,attachEditor,routeModelForm,directoryDepartments:employeeCategories.filter(group=>group.id!=='other').map(group=>group.id),operations,employeesPage,experienceRoute:experiences.route,refreshExperiences:experiences.refresh,filterEmployeeCards,applicationsPage,knowledgePage,capabilityPage,memberOptions,businessFacts};
 }

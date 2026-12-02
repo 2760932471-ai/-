@@ -1,8 +1,14 @@
 import {imageOutputs,prepareContent} from './content-preparation.js';
+import {ensureArtifactReviews} from '../artifact-reviews.js';
 const now=()=>new Date().toISOString();
 const managed=g=>g&&g.mode==='team'&&!g.assignedEmployeeId&&!g.contentDraft&&imageOutputs(g.text).length>0&&g.stage!=='completed'&&!g.paused;
 export function createProductionManager({getData,transaction,images,event}){
- const signature=g=>{const d=getData();return JSON.stringify([g.version,g.text,g.skillData,g.knowledge,d.knowledge.documents.map(x=>[x.id,x.revision,x.enabled]),d.knowledge.bases.map(x=>[x.id,x.enabled]),d.materials.map(x=>[x.id,x.revision,x.status]),d.sources.map(x=>[x.id,x.revision,x.enabled]),g.research?.at,!!g.researchRequest,images.view().config,d.imageJobs?.filter(j=>j.goalId===g.id).map(j=>[j.id,j.status])]);};
+ const revisionRequest=(g,kind,jobs)=>g.production?.revisionRequests?.filter(request=>request.goalVersion===g.version&&jobs.some(job=>job.id===request.imageJobId&&job.goalId===g.id&&job.outputKind===kind)).at(-1);
+ const requestId=(g,kind,jobs)=>{
+  const revision=revisionRequest(g,kind,jobs);
+  return 'auto-image-'+g.id+'-'+g.version+'-'+kind+(revision?'-review-'+revision.id:'');
+ };
+ const signature=g=>{const d=getData();return JSON.stringify([g.version,g.text,g.skillData,g.knowledge,d.knowledge.documents.map(x=>[x.id,x.revision,x.enabled]),d.knowledge.bases.map(x=>[x.id,x.enabled]),d.materials.map(x=>[x.id,x.revision,x.status]),d.sources.map(x=>[x.id,x.revision,x.enabled]),g.research?.at,!!g.researchRequest,images.view().config,g.production?.revisionRequests?.map(row=>[row.id,row.artifactId,row.reason]),d.imageJobs?.filter(j=>j.goalId===g.id).map(j=>[j.id,j.status])]);};
  const pending=()=>getData().goals.some(g=>managed(g)&&g.production?.signature!==signature(g));
  async function run(){
   const original=getData().goals.find(g=>managed(g)&&g.production?.signature!==signature(g));if(!original)return;
@@ -23,16 +29,28 @@ export function createProductionManager({getData,transaction,images,event}){
   });
   if(!blocked)for(const kind of outputs){
    const live=getData().goals.find(x=>x.id===id);if(!managed(live)||live.version!==version)break;
-   const requestId='auto-image-'+id+'-'+version+'-'+kind;if(jobs.some(j=>j.requestId===requestId))continue;
-   const description=[kind==='main'?'制作 1 张商品主图，主体清晰，方形构图。':'制作 1 张竖版商品详情页图片模块，包含商品展示与有依据的特点；不是整张详情长图。','商品：'+prep.productName,'发布渠道：'+prep.channel+'；采用通用构图，发布前按实际平台裁切。','建议受众：'+prep.audience,'来源陈述：'+prep.facts.join('；'),'来源：'+prep.source,prep.boundary].join('\n');
-   try{await images.create({requestId,goalId:id,outputKind:kind,description,mode:prep.referenceId?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep});}
+   const request=requestId(live,kind,jobs);if(jobs.some(j=>j.requestId===request))continue;
+   const revision=revisionRequest(live,kind,jobs);
+   const description=[kind==='main'?'制作 1 张商品主图，主体清晰，方形构图。':'制作 1 张竖版商品详情页图片模块，包含商品展示与有依据的特点；不是整张详情长图。','商品：'+prep.productName,'发布渠道：'+prep.channel+'；采用通用构图，发布前按实际平台裁切。','建议受众：'+prep.audience,'来源陈述：'+prep.facts.join('；'),'来源：'+prep.source,prep.boundary,revision?'本文件验收修改要求：'+revision.reason:''].filter(Boolean).join('\n');
+   try{await images.create({requestId:request,goalId:id,outputKind:kind,description,editNotes:revision?[revision.reason]:undefined,mode:prep.referenceId?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep});}
    catch(error){blocked=String(error.message);break;}
   }
   await transaction(d=>{const g=d.goals.find(x=>x.id===id);if(!g||g.version!==version||g.paused)return;
-   const rows=outputs.map(kind=>d.imageJobs?.find(j=>j.requestId==='auto-image-'+id+'-'+version+'-'+kind));
+   const rows=outputs.map(kind=>d.imageJobs?.find(j=>j.requestId===requestId(g,kind,d.imageJobs||[])));
    const failure=rows.find(j=>['failed','unknown'].includes(j?.status));if(failure)blocked=failure.error;
    const invalid=[];for(const j of rows.filter(j=>j?.status==='succeeded'))try{images.assertDelivery(j.id);}catch(error){invalid.push(j.id);blocked=error.message;}
    const done=rows.every(j=>j?.status==='succeeded')&&!invalid.length;g.production.phase=done?'delivered':blocked?'blocked':'generating';g.production.blocked=blocked;g.production.jobIds=rows.filter(Boolean).map(j=>j.id);
+   for(const [index,job] of rows.entries()){
+    if(!job)continue;
+    for(const artifact of g.artifacts.filter(file=>file.version===version&&file.imageJobId===job.id&&file.status!=='superseded')){
+     const key='image-'+outputs[index]+':0';
+     if(artifact.deliveryKey!==key){
+      artifact.deliveryKey=key;artifact.taskId='image-'+outputs[index];
+      artifact.artifactRevision=1+Math.max(0,...g.artifacts.filter(file=>file!==artifact&&file.deliveryKey===key).map(file=>file.artifactRevision||1));
+     }
+    }
+   }
+   ensureArtifactReviews(g);
    g.stage=done?'review':'draft';g.runtime={status:done?'completed':blocked?'needs_input':'running',completed:[],missing:blocked?[blocked]:[]};
    g.tasks[0].status=prep.productName&&!original.researchRequest&&(!searching||prep.candidate)?'completed':'waiting';
    outputs.forEach((kind,i)=>{const j=rows[i];g.tasks[i+1].status=j?.status==='succeeded'&&!invalid.includes(j.id)?'completed':blocked?'waiting':'active';});g.tasks.at(-1).status=done?'acceptance':'pending';

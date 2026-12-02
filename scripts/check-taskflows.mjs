@@ -63,7 +63,7 @@ try{
   await action.getByRole('button',{name:'补充比较资料'}).click();
   await page.getByRole('heading',{name:'知识库',exact:true}).waitFor();
  }
- await page.locator('.sidebar [data-view=flows]').click();await page.getByRole('heading',{name:'任务流与总控',exact:true}).waitFor();assert.equal(await page.locator('#flow-settings-form').count(),1);await page.locator('[name=parallel]').fill('2');await page.locator('#flow-settings-form button[type=submit]').click();await page.waitForTimeout(400);assert.equal(await page.locator('[name=parallel]').inputValue(),'2');
+ await page.locator('.sidebar [data-view=flows]').click();await page.getByRole('heading',{name:'任务流',exact:true}).waitFor();await page.locator('#flow-directory-settings > summary').click();assert.equal(await page.locator('#flow-settings-form').count(),1);await page.locator('[name=parallel]').fill('2');await page.locator('#flow-settings-form button[type=submit]').click();await page.waitForTimeout(400);assert.equal(await page.locator('[name=parallel]').inputValue(),'2');
  await page.locator('.sidebar-create').click();await page.locator('#goal').fill('找一款划算的水龙头，选品后直接上架');await page.locator('#submit-task').click();await page.locator('#task-dialog').waitFor({state:'hidden'});
  const quoteAction=page.locator('.discussion-task[data-task-destination="intervention"]');
  await quoteAction.waitFor({timeout:16000});
@@ -94,6 +94,7 @@ try{
   await page.locator('.inbox-row').filter({hasText:'四名员工协作准备角阀上新资料'}).click();
  }else{
   await primaryNav.locator('[data-view=employees]').click();
+  await page.locator('#main a[href="#employees/employee-coordination"]').first().click();
   await page.locator('[data-employee-goal="employee-coordination"]').click();
   await page.locator('#goal').fill('整理本轮任务交付摘要');await page.locator('#submit-task').click();
   await page.locator('#task-dialog').waitFor({state:'hidden'});
@@ -108,10 +109,10 @@ try{
  await assignment.getByRole('button',{name:/^预览/}).first().click();
  await page.locator('#artifact-dialog').waitFor();assert((await page.locator('#artifact-body').innerText()).trim());
  await page.locator('#close-artifact').click();
- const reviewAction=page.locator('.discussion-task[data-tab=review]');
+ const reviewAction=page.locator('.discussion-task[data-tab=artifacts]');
  await reviewAction.click();
- await page.getByRole('tab',{selected:true,name:'复盘'}).waitFor();
- assert(await page.locator('#task-section [data-action=complete]').isEnabled());
+ await page.locator('.delivery-row').filter({hasText:'必需交付'}).first().getByRole('link',{name:/^查看文件/}).click();
+ assert(await page.locator('.delivery-checks [data-artifact-review=accept]').isEnabled());
  // Opening the review leaves acceptance to the task owner.
  await page.locator('.sidebar [data-view=flows]').click();
  await page.setViewportSize({width:375,height:812});await page.locator('[data-nav-more]').click();
@@ -123,5 +124,5 @@ try{
  await drawer.locator('[data-view=flows]').click();
  await drawer.waitFor({state:'hidden'});
  await page.screenshot({path:'/tmp/taskflows-mobile.png'});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await page.reload();await page.getByRole('heading',{name:'任务流与总控',exact:true}).waitFor();assert.equal(await page.locator('[name=parallel]').inputValue(),'2');await page.locator('#nav-open').click();await page.locator('#navigation-dialog [data-view=overview]').click();await page.locator('.inbox-row').filter({hasText:'找一款划算的水龙头'}).click();await page.locator('.goal-tabs [data-tab=tasks]').click();await page.locator('.flow-panel').waitFor();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);console.log('PASS '+(offline?'offline':'server')+' employee navigation and goal-first flow creation, task graph, unsent context preservation, settings persistence, 375px layout');
+ await page.reload();await page.getByRole('heading',{name:'任务流',exact:true}).waitFor();assert.equal(await page.locator('[name=parallel]').inputValue(),'2');await page.locator('#nav-open').click();await page.locator('#navigation-dialog [data-view=overview]').click();await page.locator('.inbox-row').filter({hasText:'找一款划算的水龙头'}).click();await page.locator('.goal-tabs [data-tab=tasks]').click();await page.locator('.flow-panel').waitFor();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);console.log('PASS '+(offline?'offline':'server')+' employee navigation and goal-first flow creation, task graph, unsent context preservation, settings persistence, 375px layout');
 }finally{await browser?.close();if(child&&child.exitCode===null){child.kill();await once(child,'exit');}await rm(dir,{recursive:true,force:true});}

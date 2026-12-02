@@ -16,7 +16,7 @@ try{
  if(!offline){await page.waitForFunction(()=>document.querySelector('.flow-panel')?.innerText.includes('待验收'));await page.locator('.goal-tabs [data-tab=artifacts]').click();await page.waitForFunction(()=>document.querySelectorAll('.image-thumbnail img').length>=2);assert.equal(await page.locator('.image-thumbnail img').count(),2);const goals=await page.request.get(base+'/api/goals').then(r=>r.json());const g=goals.find(g=>g.mode==='flow');assert(g.flow.nodes.some(n=>n.capability==='image.main'&&n.status==='succeeded'));assert(g.flow.nodes.some(n=>n.capability==='image.detail'&&n.status==='succeeded'));}
  else{await page.waitForFunction(()=>document.querySelector('.flow-panel')?.innerText.includes('图片服务未就绪'));}
  if(!offline){
-  await page.locator('.goal-tabs [data-tab=discussion],.goal-tabs [data-tab=chat]').first().click();
+  await page.getByRole('button',{name:'返回任务讨论'}).click();
   await page.locator('[data-product-upload]').click();
   const dialog=page.getByRole('dialog',{name:'上传商品图出图'});
   await dialog.locator('input[type=file]').setInputFiles('public/product-demo.png');

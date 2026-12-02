@@ -1,3 +1,4 @@
+import {applyFirstPreference,selectFirstEvidence,skillExperience} from './experience-use.js';
 import {serviceQuestionFromGoal} from '../../public/goal-language.js';
 export const starterDefinitions=[
  {id:'traffic.funnel',aliases:['流量漏斗','转化漏斗'],name:'推广漏斗核算',description:'根据曝光、点击、订单和广告费用计算 CTR、转化率、CPC、CPA 与 ROAS，列出可核查的断点。',roleIds:['growth','analysis'],requires:['traffic'],version:1},
@@ -15,15 +16,19 @@ export function executeStarter(id,input){
   const basis=followup&&previousText?previousText:q;
   const groups=[['物流','快递|物流|未收到|破损|发货',['订单编号','物流单号和轨迹','包裹及商品照片']],['安装与漏水','漏水|安装|接口|尺寸',['订单与 SKU','接口尺寸和安装环境','问题照片或视频']],['退换与退款','退款|退货|换货|售后',['订单编号和收货时间','问题描述与凭证','适用的店铺售后政策']]].filter(x=>new RegExp(x[1]).test(basis));
   const checklist=[...new Set(groups.length?groups.flatMap(g=>g[2]):['商品或订单信息','具体问题和期望处理方式'])];
+  const preferences=input[skillExperience];
+  const firstId=selectFirstEvidence(checklist,preferences?.first);
+  const ids=[...new Set([firstId,preferences?.tone?.id].filter(Boolean))];
+  const tone=preferences?.tone?.value||input.employeeProfile?.tone;
   let reply='您好，已收到您的问题。请提供'+checklist.join('、')+'，我们核对商品情况和适用政策后再确认处理方案。';
-  if(input.employeeProfile?.tone==='concise'){
+  if(tone==='concise'){
    reply='请先提供'+checklist[0]+'。还需核对'+checklist.slice(1).join('、')+'，核对后再确认处理方式。';
-  }else if(input.employeeProfile?.tone==='empathetic'){
+  }else if(tone==='empathetic'){
    const acknowledgement=groups.some(([name])=>name==='物流')?'包裹遇到状况，您一定想知道接下来怎么办。':
     groups.some(([name])=>name==='安装与漏水')?'使用时遇到这个问题，确实会让人担心。':'理解您想尽快得到明确答复。';
    reply=acknowledgement+'您可以先把'+checklist[0]+'发给我，我来帮您核对。之后我们再一起确认'+checklist.slice(1).join('、')+'和适用的处理方式。';
   }
-  return {status:'succeeded',summary:'客户问题分诊与接待草案',missing:[],artifacts:[{title:'售后分诊单',body:`客户问题：${q}${basis!==q?'\n参考上一轮客户问题：'+basis:''}\n识别类别：${groups.map(g=>g[0]).join('、')||'一般咨询，需进一步确认'}\n建议收集：\n${checklist.map(s=>'- '+s).join('\n')}\n\n接待草案：${reply}\n\n关键词分诊，不构成故障判定；未承诺退款、换货资格或金额，未向客户发送消息。`,evidence:'用户提供的客户原话；本地分诊规则'}],metrics:{categories:groups.map(g=>g[0]),checklist,requiresHumanReview:true}};
+  return {status:'succeeded',summary:'客户问题分诊与接待草案',missing:[],artifacts:[{title:'售后分诊单',...(ids.length?{employeeExperienceIds:ids}:{}),body:`客户问题：${q}${basis!==q?'\n参考上一轮客户问题：'+basis:''}\n识别类别：${groups.map(g=>g[0]).join('、')||'一般咨询，需进一步确认'}\n建议收集：\n${checklist.map(s=>'- '+s).join('\n')}\n\n接待草案：${reply}\n\n关键词分诊，不构成故障判定；未承诺退款、换货资格或金额，未向客户发送消息。`,evidence:'用户提供的客户原话；本地分诊规则'}],metrics:{categories:groups.map(g=>g[0]),checklist,requiresHumanReview:true}};
  }
  const d=input.traffic,keys=['impressions','clicks','orders','revenue','spend'];
  if(!d||keys.some(k=>d[k]===''||d[k]==null||typeof d[k]==='boolean'||!Number.isFinite(Number(d[k]))||Number(d[k])<0||Number(d[k])>1e12)||!d.source?.trim()||!d.period?.trim())return missing(['曝光、点击、订单、归因成交额、广告费用、来源与期间']);
@@ -48,5 +53,9 @@ export function executeStarter(id,input){
    '按素材和直播场次拆分商品点击与成交，比较同商品的开场展示，复核归因后再决定放大哪组素材。';
   channelPlan='\n抖音运营建议：'+next+' 当前汇总表无法验证内容表现，需要同期间的素材或直播场次明细。';
  }
- return {status:'succeeded',summary:'推广漏斗指标报告',missing:[],artifacts:[{title:'推广漏斗核算',body:`期间：${d.period}\n点击率 CTR：${value('ctr','%')}\n点击到订单转化率：${value('cvr','%')}\n点击成本 CPC：${value('cpc',' 元')}\n订单成本 CPA：${value('cpa',' 元')}\n广告投入产出 ROAS：${value('roas','')}\n\n排查建议：${notes}${channelPlan}\nROAS 不是利润，未扣商品、履约与售后成本。依赖提供的归因口径，未连接广告账户或自动调整预算。`,evidence:d.source}],metrics};
+ const lines=[['ctr','点击率 CTR','%'],['cvr','点击到订单转化率','%'],['cpc','点击成本 CPC',' 元'],['cpa','订单成本 CPA',' 元'],['roas','广告投入产出 ROAS','']];
+ const priority=input[skillExperience]?.first;
+ const experienceId=applyFirstPreference(lines,priority,([key])=>key);
+ const measures=lines.map(([key,label,unit])=>label+'：'+value(key,unit)).join('\n');
+ return {status:'succeeded',summary:'推广漏斗指标报告',missing:[],artifacts:[{title:'推广漏斗核算',...(experienceId?{employeeExperienceIds:[experienceId]}:{}),body:`期间：${d.period}\n${measures}\n\n排查建议：${notes}${channelPlan}\nROAS 不是利润，未扣商品、履约与售后成本。依赖提供的归因口径，未连接广告账户或自动调整预算。`,evidence:d.source}],metrics};
 }
