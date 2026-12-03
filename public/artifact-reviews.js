@@ -87,12 +87,12 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   }).join('')).join('');
  }
  function detail(goal,file){
-  if(!file)return '<p class="delivery-sheet delivery-empty">找不到这份文件，请返回交付文件查看当前版本。</p>';
+  if(!file)return '<section class="delivery-sheet delivery-paper"><h2 data-delivery-title tabindex="-1">找不到这份交付文件</h2><p class="delivery-caption">可返回交付文件清单查看当前版本。</p></section>';
   const view=artifactReviewState(goal,file),owner=producer(goal,file),target=`data-parent="${esc(goal.id)}"`;
   const imageAction=`<button class="text-button" data-preview="${esc(file.id)}" ${target}>打开原图与下载 PNG</button>`;
   const download=type=>`<button class="text-button" data-download="${esc(file.id)}" data-download-format="${type}" ${target}>下载 ${type}</button>`;
   const media=file.imageJobId&&thumbnail?`<div class="delivery-image">${thumbnail(file.imageJobId)}${imageAction}</div>`:'';
-  return `<div class="delivery-columns"><section class="delivery-sheet delivery-paper"><div class="delivery-paper-title"><h2>${esc(file.title)}</h2>${statusTag(view,file)}</div>
+  return `<div class="delivery-columns"><section class="delivery-sheet delivery-paper"><div class="delivery-paper-title"><h2 data-delivery-title tabindex="-1">${esc(file.title)}</h2>${statusTag(view,file)}</div>
    <p class="delivery-caption">${esc([owner,'v'+view.revision,format(file)].filter(Boolean).join(' · '))}</p>${media}
    <div class="delivery-body">${textBody(file.body)||(!media?'<p>这份文件没有正文。</p>':'')}</div>
    ${!file.imageJobId?`<footer>${download('Markdown')}${officeFormat?.(file)?download(officeFormat(file)):''}</footer>`:''}</section>
@@ -131,7 +131,10 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
    if(button.disabled)return;button.disabled=true;error.textContent='';
    try{if(await save(goal,file,'revise',reason,version,revision))dialog.close();}catch(problem){error.textContent=problem.message;}finally{button.disabled=false;}
   };
-  document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+  const leaveFile=()=>dialog.close();
+  window.addEventListener('hashchange',leaveFile);
+  dialog.onclose=()=>{window.removeEventListener('hashchange',leaveFile);dialog.remove();};
+  document.body.append(dialog);dialog.showModal();
  }
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-artifact-review]');if(!button)return;

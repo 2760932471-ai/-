@@ -12,7 +12,7 @@ export function flowTemplateToolInput(capability,raw='{}'){
  return {...fields,toolInput};
 }
 
-export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,knowledgeUI,sourcesUI,discussionUI,drafts,currentWorkspace=()=>'default'}){
+export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
  const labels={awaiting_context:'等你补充任务信息',planning:'正在规划',planning_running:'模型规划中',planning_failed:'规划未完成',running:'执行中',pending:'等待前置任务',succeeded:'已完成',failed:'执行失败',needs_input:'需要处理',needs_capability:'新能力待验证',waiting_external:'等待图片结果',blocked:'存在阻塞',review:'待验收',completed:'已验收'};
  const label=s=>labels[s]||s;
  function researchProgress(n){
@@ -433,16 +433,19 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function context(g){
   const f=g.flow,blocked=f.nodes.filter(n=>['failed','needs_input','needs_capability'].includes(n.status));
   const done=f.nodes.filter(n=>n.status==='succeeded').length;
-  return `<div class="tab-scroll task-detail-view">
-   <section class="context-section"><h3>执行进度</h3><p class="progress-readout"><strong>${done}</strong> / ${f.nodes.length} 项任务完成</p><progress class="progress-bar" max="${f.nodes.length||1}" value="${done}" aria-label="目标执行进度"></progress>
-   ${blocked.length?`<p>待处理 · ${blocked.map(n=>esc(n.title)).join('、')}</p><button class="text-button" data-tab="tasks">查看阻塞与处理方式 →</button>`:''}</section>
-   <section class="context-section"><h3>任务范围</h3><div class="scope-row"><span>店铺</span><strong>${esc(g.scope.store)}</strong></div><div class="scope-row"><span>范围</span><strong>${esc(g.scope.sku)}</strong></div><div class="scope-row"><span>计划版本</span><strong>v${g.version}</strong></div></section>
-   ${g.artifacts.some(a=>a.version===g.version&&a.status!=='superseded')?`<section class="context-section"><h3>本轮交付</h3><ul class="context-deliveries">${g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').slice(-3).reverse().map(a=>`<li><button class="text-button" data-preview="${esc(a.id)}" data-parent="${esc(g.id)}">${esc(a.title)} ↗</button></li>`).join('')}</ul><button class="text-button" data-tab="artifacts">全部交付物 →</button></section>`:''}
+  return `<section class="context-section task-progress-section"><h3>执行进度</h3>
+    <p class="progress-readout"><strong>${done}</strong> / ${f.nodes.length} 项任务完成</p>
+    <progress class="progress-bar" max="${f.nodes.length||1}" value="${done}" aria-label="目标执行进度"></progress>
+    ${blocked.length?`<p>待处理 · ${blocked.map(n=>esc(n.title)).join('、')}</p><button class="text-button" data-tab="tasks">查看阻塞与处理方式 →</button>`:''}</section>
+   <div class="task-info-columns"><section class="context-section"><h3>任务范围</h3><div class="scope-row"><span>店铺</span><strong>${esc(g.scope.store)}</strong></div><div class="scope-row"><span>范围</span><strong>${esc(g.scope.sku)}</strong></div><div class="scope-row"><span>计划版本</span><strong>v${g.version}</strong></div></section>
+   ${g.artifacts.some(a=>a.version===g.version&&a.status!=='superseded')?`<section class="context-section"><h3>本轮交付</h3><ul class="context-deliveries">${g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').slice(-3).reverse().map(a=>`<li><button class="text-button" data-preview="${esc(a.id)}" data-parent="${esc(g.id)}">${esc(a.title)} ↗</button></li>`).join('')}</ul><button class="text-button" data-tab="artifacts">全部交付物 →</button></section>`:''}</div>
    ${/上架|铺货/.test(g.text)?`<section class="context-section"><h3>店铺上架</h3><p>此流程尚未向店铺提交上架。已有商品可在授权店铺中核对并提交。</p><button class="text-button" data-view="ai-config/stores">打开店铺商品管理 →</button></section>`:''}
-   ${g.stage!=='completed'?`<section class="context-section"><h3>运行控制</h3><button class="secondary" data-action="pause">${g.paused?'恢复执行':'暂停后续执行'}</button></section>`:''}</div>`;
+   ${g.stage!=='completed'?`<section class="context-section task-control-section"><h3>运行控制</h3><button class="secondary" data-action="pause">${g.paused?'恢复执行':'暂停后续执行'}</button></section>`:''}`;
  }
- function facts(g,files=''){return `<div class="tab-scroll">${files}<h3>目标上下文与资料</h3><p>优先读取已接入的知识和来源；补充资料是可选入口，不要求重复整理卖点或受众。</p>${knowledgeUI.goal(g)}${sourcesUI.goal(g)}<details><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。保存后会新建计划版本。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存并重新规划</button></form></details></div>`;}
+ function extraFacts(g){
+  return `<details class="task-extra-facts"><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。保存后会新建计划版本。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存并重新规划</button></form></details>`;
+ }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
- return {panel,page,attachEditor,discussion,remakeAction,context,facts,label,nodeIssue,researchProgress,needsResearchSources};
+ return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,nodeIssue,researchProgress,needsResearchSources};
 }

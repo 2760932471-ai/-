@@ -75,15 +75,37 @@ try{
  }
  assert.equal(await page.locator('[data-download-task-file]').count(),3);
  await page.locator('#task-tab-artifacts').click();
+ const listUrl=page.url(),filesTab=page.locator('#task-tab-artifacts');
+ assert.equal(await filesTab.getAttribute('aria-selected'),'true');
+ assert.equal(await page.getByRole('tabpanel').getAttribute('aria-labelledby'),'task-tab-artifacts');
  for(const [title,filename,content] of [
   ['文档提要','周会记录.docx',/周五起调整夜间配送路线/],
   ['表格概览','配送统计.csv',/最小 13，最大 27，平均 20/]
  ]){
-  await page.getByRole('link',{name:'查看文件：'+title,exact:true}).click({timeout:30000});
+  const fileLink=page.getByRole('link',{name:'查看文件：'+title,exact:true});
+  await fileLink.waitFor({timeout:30000});
+  await fileLink.focus();await fileLink.press('Enter');
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-delivery-title]'));
+  assert.equal(await filesTab.getAttribute('aria-selected'),'true');
+  await page.reload();
   assert.match(await page.locator('.delivery-body').innerText(),content);
   assert.ok((await page.locator('.delivery-checks').innerText()).includes(filename));
   await page.getByRole('button',{name:'返回交付文件'}).click();
+  await page.waitForFunction(title=>document.activeElement?.matches('.delivery-file-info a')&&document.activeElement.textContent===title,title);
+  assert.equal(page.url(),listUrl);
  }
+ await page.goto(listUrl+'/missing-file');
+ await page.getByRole('heading',{name:'找不到这份交付文件'}).waitFor();
+ assert.equal(await filesTab.getAttribute('aria-selected'),'true');
+ await page.getByRole('button',{name:'返回交付文件'}).click();
+ await page.locator('.delivery-row').first().waitFor();
+ await page.getByRole('tab',{name:'详情',exact:true}).click();
+ const filePreview=page.locator('.context-deliveries [data-preview]').first();
+ await filePreview.click();
+ await page.locator('#artifact-dialog[open]').waitFor();
+ await page.goBack();
+ await page.locator('.delivery-row').first().waitFor();
+ assert.equal(await page.locator('#artifact-dialog[open]').count(),0);
  assert.deepEqual(errors,[]);
  console.log('PASS '+(offline?'offline':'server')+' create with mixed attachments, remove, mobile layout, original downloads after reload, document and table results');
 }finally{

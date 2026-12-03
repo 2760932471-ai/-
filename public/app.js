@@ -73,7 +73,22 @@ function toast(text){$('#toast').textContent=text;$('#toast').classList.add('vis
 function heading(title,desc){return `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div><button class="primary" data-new>＋ 新建任务</button></div>`;}
 function empty(text,desc){return `<div class="empty-state"><h2>${text}</h2><p>${desc}</p><button class="primary" data-new>新建目标 ↗</button></div>`;}
 function scopeRow(label,value){return `<div class="scope-row"><span>${label}</span><strong>${esc(value)}</strong></div>`;}
-function context(g){if(g.mode==='flow')return flowsUI.context(g);const done=g.tasks.filter(t=>t.status==='completed').length;return `<div class="tab-scroll task-detail-view"><section class="context-section"><div class="context-title"><h3>目标进展</h3>${badge(g.paused?'已暂停':stageNames[g.stage],true)}</div><progress class="progress-bar" value="${done}" max="${g.tasks.length||1}" aria-label="已完成任务">${done} / ${g.tasks.length}</progress><p>${done} / ${g.tasks.length} 项任务完成 · 计划 v${g.version}</p><p>当前进度代表任务步骤，不代表经营收益。</p></section><section class="context-section"><h3 class="context-heading">业务范围</h3>${scopeRow('店铺',g.scope.store)}${scopeRow('平台',g.scope.platform)}${scopeRow('SKU',g.scope.sku)}${scopeRow('执行边界',g.permission==='approval'?'发布前审批':'只准备草案')}<p>${esc(g.criterion)}</p></section><section class="context-section"><h3 class="context-heading">协作成员</h3><div class="member"><span class="avatar">你</span><div><strong>你</strong><small>目标负责人 · 审批与验收</small></div></div><div class="member"><span class="avatar">AI</span><div><strong>${esc(g.coordinator)}</strong><small>统一协调目标与任务</small></div></div>${discussionUI.people(g).map(id=>`<button class="member" data-mention="${id}"><span class="avatar">${esc(shortName(id).slice(0,1))}</span><div><strong>${esc(agentName(id))}</strong><small>${g.mode==='team'?esc(state.workforce?.employees.find(e=>e.id===id)?.readiness.label||'员工'):g.mode==='platform'?'代码 / HTTP 能力':'历史演示能力'}</small></div><span>@</span></button>`).join('')}</section><section class="context-section"><h3>运行控制</h3><p>暂停目标会阻止后续推进；已提交的动作不能撤回。任务讨论可以继续。</p>${g.stage!=='completed'?`<button class="secondary" data-action="pause">${g.paused?'恢复目标推进':'暂停目标推进'}</button>`:'<p>目标已结束，历史成果已保留。</p>'}</section></div>`;}
+function taskInfoPanel(view, contents){
+ return `<div class="tab-scroll task-detail-panel task-info-page ${view}"><div class="task-info-card">${contents}</div></div>`;
+}
+function context(g){
+ if(g.mode==='flow')return taskInfoPanel('task-detail-view',flowsUI.context(g));
+ const done=g.tasks.filter(t=>t.status==='completed').length;
+ const members=`<div class="member"><span class="avatar">你</span><div><strong>你</strong><small>目标负责人 · 审批与验收</small></div></div><div class="member"><span class="avatar">AI</span><div><strong>${esc(g.coordinator)}</strong><small>统一协调目标与任务</small></div></div>${discussionUI.people(g).map(id=>`<button class="member" data-mention="${id}"><span class="avatar">${esc(shortName(id).slice(0,1))}</span><div><strong>${esc(agentName(id))}</strong><small>${g.mode==='team'?esc(state.workforce?.employees.find(e=>e.id===id)?.readiness.label||'员工'):g.mode==='platform'?'代码 / HTTP 能力':'历史演示能力'}</small></div><span>@</span></button>`).join('')}`;
+ return taskInfoPanel('task-detail-view',`
+  <section class="context-section task-progress-section"><div class="context-title"><h3>目标进展</h3>${badge(g.paused?'已暂停':stageNames[g.stage],true)}</div>
+   <p class="progress-readout"><strong>${done}</strong> / ${g.tasks.length} 项任务完成 · 计划 v${g.version}</p>
+   <progress class="progress-bar" value="${done}" max="${g.tasks.length||1}" aria-label="已完成任务"></progress></section>
+  <div class="task-info-columns"><section class="context-section"><h3>业务范围</h3>${scopeRow('店铺',g.scope.store)}${scopeRow('平台',g.scope.platform)}${scopeRow('SKU',g.scope.sku)}${scopeRow('执行边界',g.permission==='approval'?'发布前审批':'只准备草案')}<p>${esc(g.criterion)}</p></section>
+   <section class="context-section"><h3>协作成员</h3>${members}</section></div>
+  <section class="context-section task-control-section"><div><h3>运行控制</h3><p>${g.stage==='completed'?'目标已结束，历史成果已保留。':'暂停后将停止推进后续步骤，任务讨论仍可继续。'}</p></div>
+   ${g.stage!=='completed'?`<button class="secondary" data-action="pause">${g.paused?'恢复目标推进':'暂停目标推进'}</button>`:''}</section>`);
+}
 let inboxFilter='all', historySearch='', historySort='updated', historyReturn=null;
 const blockedStep=n=>['needs_input','failed','needs_capability'].includes(n.status);
 function goalInboxState(g){
@@ -148,7 +163,6 @@ function workspace(){
  if(state.creating)return '';
  const g=current();
  if(state.home||!g)return workspaceHome();
- if(state.tab==='artifacts')return goalArtifacts(g);
  const sections={discussion,tasks:goalTasks,artifacts:goalArtifacts,review:reviewView,facts:factsView,details:context};
  const status=g.paused?'已暂停':g.mode==='flow'?flowsUI.label(g.flow.status):stageNames[g.stage];
  const tabs=Object.entries(tabNames).map(([key,label])=>{
@@ -365,16 +379,15 @@ function goalTasks(g){
 }
 function artifactCard(a,g){return `<article class="artifact-card"><div class="artifact-top">${icon('file')}${badge(artNames[a.status],a.status==='draft')}</div><h3>${esc(a.title)}</h3>${a.imageJobId?imagesUI.thumbnail(a.imageJobId):''}<p>${esc(g.text)}</p><small>v${a.version} · ${esc(g.scope.sku)}</small><p>${esc(a.evidence)}</p>${artifactReviews.controls(g,a)}<div class="artifact-actions"><button class="text-button" data-preview="${a.id}" data-parent="${g.id}">预览完整内容 ↗</button><button class="text-button" data-download="${a.id}" data-parent="${g.id}">下载${officeFormat(a)?' '+officeFormat(a):''} ↓</button></div></article>`;}
 function goalArtifacts(g){
- const showingFile=Boolean(state.deliveryFile);
- const file=showingFile?g.artifacts.find(item=>encodeURIComponent(item.id)===state.deliveryFile):null;
- const progress=artifactReviews.progress(g);
- const heading=showingFile?'交付文件':g.text;
- const intro=showingFile?'验收只作用于当前文件的当前版本。':'逐份查看交付文件、验收结果与修改反馈。';
- const back=showingFile?'返回交付文件':'返回任务讨论';
- const body=showingFile?artifactReviews.detail(g,file):artifactReviews.listing(g)+deliveryReport(g);
- return `<div class="delivery-workspace"><header class="delivery-heading"><h1>${esc(heading)}</h1><p>${intro}</p></header>
-  <div class="delivery-content"><div class="delivery-backrow"><button class="text-button" data-tab="${showingFile?'artifacts':'discussion'}">${icon('back')} ${back}</button>
-  ${showingFile?`<small>${progress.passed} / ${progress.total} 份已通过 · ${esc(progress.label)}</small>`:''}</div>${body}</div></div>`;
+ let content;
+ if(state.deliveryFile){
+  const file=g.artifacts.find(item=>encodeURIComponent(item.id)===state.deliveryFile);
+  const {passed,total,label}=artifactReviews.progress(g);
+  content=`<div class="delivery-backrow"><button class="text-button" data-tab="artifacts">${icon('back')} 返回交付文件</button><small>${passed} / ${total} 份已通过 · ${esc(label)}</small></div>${artifactReviews.detail(g,file)}`;
+ }else{
+  content=artifactReviews.listing(g)+deliveryReport(g);
+ }
+ return `<div class="tab-scroll task-detail-panel delivery-content">${content}</div>`;
 }
 function deliveryReport(g){
  const report=['review','completed'].includes(g.stage)?sourcingReport(g):null;
@@ -385,8 +398,20 @@ function deliveryReport(g){
  }
  return '';
 }
-function factsView(g){const files=attachmentUI.materials(g);if(g.mode==='flow')return flowsUI.facts(g,files);if(g.production)return '<div class="tab-scroll">'+files+contentUI.facts(g)+knowledgeUI.goal(g)+sourcesUI.goal(g)+'</div>';if(g.mode==='team')return '<div class="tab-scroll">'+files+contentUI.facts(g)+businessUI.facts(g)+knowledgeUI.goal(g)+sourcesUI.goal(g)+workforceUI.businessFacts(g,platformFacts(g))+'</div>';if(g.mode==='platform')return platformFacts(g,files);if(g.kind!=='listing')return `<div class="tab-scroll">${files}<h3>经营资料范围</h3><table class="fact-table"><tr><th>店铺</th><td>${esc(g.scope.store)}</td></tr><tr><th>数据范围</th><td>商品、订单、平台费用与广告费用</td></tr><tr><th>接入状态</th><td>未接入。分析建议仅展示格式，不能据此作出经营决策。</td></tr></table><div class="note">生产接入后，每项分析结论需关联可追溯的数据来源和观察时间。</div><button class="secondary" data-tab="tasks">返回任务计划 →</button></div>`;
- const f=g.facts;return `<div class="tab-scroll">${files}<div class="section-title"><h3>商品事实卡</h3>${badge(f.confirmed?'已确认样例':'待核验',true)}</div><p class="field-hint">商品规格必须来自权威资料，不能由模型猜测补全。</p><table class="fact-table"><caption>${esc(g.scope.product)} · ${esc(g.scope.sku)}</caption>${[['材质',f.material],['接口',f.connector],['采购成本',f.cost===null?'待确认':money(f.cost)],['可售库存',f.stock===null?'待确认':f.stock+' 件'],['资料来源',f.source],['确认记录',f.confirmed?f.confirmedBy+' · '+date(f.confirmedAt):'尚未确认']].map(([k,v])=>`<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table><div class="note">全部为虚构样例。原型不会将聊天中的规格直接写入此卡；真实上传、ERP对接与来源冲突处理后续接入。</div>${!f.confirmed?actionButton('facts','载入并确认演示资料',false,g.paused?'disabled':''):'<button class="primary" data-tab="tasks">查看任务计划 →</button>'}${g.paused?'<p class="field-hint">目标暂停中，请从目标详情恢复后再确认。</p>':''}</div>`;}
+function factsView(g){
+ const files=attachmentUI.materials(g);
+ let content;
+ if(g.mode==='flow'||g.production||g.mode==='team'){
+  const sources=`<div class="task-info-columns">${knowledgeUI.goal(g)}${sourcesUI.goal(g)}</div>`;
+  if(g.mode==='flow')content=sources+flowsUI.extraFacts(g);
+  else if(g.production)content=contentUI.facts(g)+sources;
+  else content=contentUI.facts(g)+businessUI.facts(g)+sources+workforceUI.businessFacts(g,platformFacts(g));
+ }else content=g.mode==='platform'?platformFacts(g):legacyFacts(g);
+ return taskInfoPanel('task-facts-view',files+content);
+}
+function legacyFacts(g){
+ if(g.kind!=='listing')return `<section class="task-record-facts"><h3>经营资料范围</h3><table class="fact-table"><tr><th>店铺</th><td>${esc(g.scope.store)}</td></tr><tr><th>数据范围</th><td>商品、订单、平台费用与广告费用</td></tr><tr><th>接入状态</th><td>未接入。分析建议仅展示格式，不能据此作出经营决策。</td></tr></table><div class="note">生产接入后，每项分析结论需关联可追溯的数据来源和观察时间。</div><button class="secondary" data-tab="tasks">返回任务计划 →</button></section>`;
+ const f=g.facts;return `<section class="task-record-facts"><div class="section-title"><h3>商品事实卡</h3>${badge(f.confirmed?'已确认样例':'待核验',true)}</div><p class="field-hint">商品规格必须来自权威资料，不能由模型猜测补全。</p><table class="fact-table"><caption>${esc(g.scope.product)} · ${esc(g.scope.sku)}</caption>${[['材质',f.material],['接口',f.connector],['采购成本',f.cost===null?'待确认':money(f.cost)],['可售库存',f.stock===null?'待确认':f.stock+' 件'],['资料来源',f.source],['确认记录',f.confirmed?f.confirmedBy+' · '+date(f.confirmedAt):'尚未确认']].map(([k,v])=>`<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table><div class="note">全部为虚构样例。原型不会将聊天中的规格直接写入此卡；真实上传、ERP对接与来源冲突处理后续接入。</div>${!f.confirmed?actionButton('facts','载入并确认演示资料',false,g.paused?'disabled':''):'<button class="primary" data-tab="tasks">查看任务计划 →</button>'}${g.paused?'<p class="field-hint">目标暂停中，请从目标详情恢复后再确认。</p>':''}</section>`;}
 function reviewView(g){const r=g.review||(g.kind==='analysis'?g.analysis:null);let body='';if(r){body=`<div class="section-title"><h3>经营复盘</h3>${badge(g.review?'虚构样例':'录入账单 · 代码计算')}</div><p class="field-hint">${esc(r.window)} · ${esc(r.source)}</p><div class="review-stats"><div><span>净销售额</span><strong>${money(r.netSales)}</strong></div><div><span>贡献利润</span><strong>${money(r.profit)}</strong></div><div><span>贡献利润率</span><strong>${r.rate===null?'—':esc(r.rate)+'%'}</strong></div></div><table class="fact-table"><caption>贡献利润 = 净销售额 − 全部归属可变成本</caption>${[['净销售额',r.netSales],['商品成本',r.goods],['平台与支付费用',r.fees],['履约费用',r.fulfillment],['归因广告费用',r.ads],['售后额外损失',r.returns],['其他可变费用',r.other],['贡献利润',r.profit]].map(([k,v])=>`<tr><th>${k}</th><td>${money(v)}</td></tr>`).join('')}</table><div class="note">净销售额已扣除退款本金；售后损失只记额外成本，避免重复扣减。<br>${esc(r.result)}</div>`;}
  else if(['review','completed'].includes(g.stage))body=`<h3>交付验收</h3><p class="field-hint">本目标仅准备${g.mode==='flow'?'任务流成果':g.production?'商品图片':g.contentDraft?'内容草稿':g.kind==='listing'?'上新草案':'分析建议'}，没有执行真实或模拟发布。</p><div class="note">验收标准：${esc(g.criterion)}</div>${g.artifacts.filter(a=>a.version===g.version).map(a=>artifactCard(a,g)).join('')}`;
  else {const next=taskDestination(g);body=`<h3>复盘等待中</h3><p class="field-hint">${g.permission==='approval'?'先完成发布核验，再观察7天数据。动作核验通过与经营达标是两个不同结果。':'完成交付物后，在这里确认验收。'}</p><div class="note">当前没有足够资料评估结果，不将缺失数据展示为零收入。</div><button class="secondary" ${taskLinkAttributes(next)}>${esc(next.label)}</button>`;}
@@ -859,7 +884,25 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
 $('#nav-open').setAttribute('aria-expanded','false');
 $('#navigation-dialog').addEventListener('close',()=>$('#nav-open').setAttribute('aria-expanded','false'));
 window.matchMedia('(min-width:761px)').addEventListener('change',e=>{if(e.matches&&$('#navigation-dialog').open)$('#navigation-dialog').close();});
-window.addEventListener('hashchange',()=>{const canonical=applyRoute(location.hash.slice(1));if(location.hash.slice(1)!==canonical)history.replaceState(null,'','#'+canonical);$('#navigation-dialog')?.close();render(true);});
+window.addEventListener('hashchange',event=>{
+ const canonical=applyRoute(location.hash.slice(1));
+ if(location.hash.slice(1)!==canonical)history.replaceState(null,'','#'+canonical);
+ $('#navigation-dialog')?.close();
+ for(const dialog of document.querySelectorAll('#artifact-dialog[open],#image-result-dialog[open]'))dialog.close();
+ render(true);
+ if(state.view!=='overview'||state.home||state.tab!=='artifacts')return;
+ if(state.deliveryFile){
+  $('[data-delivery-title]')?.focus({preventScroll:true});
+ }else{
+  const oldHash=new URL(event.oldURL).hash;
+  const fileLink=Array.from(document.querySelectorAll('.delivery-file-info a')).find(link=>link.hash===oldHash);
+  if(fileLink){
+   const historyGroup=fileLink.closest('details');
+   if(historyGroup)historyGroup.open=true;
+   fileLink.focus();
+  }
+ }
+});
 const runNames={queued:'排队中',running:'执行中',succeeded:'成功',needs_input:'等待资料',needs_capability:'等待能力',waiting_external:'等待外部结果',failed:'失败',interrupted:'已中断',discarded:'旧版本已丢弃',waiting_resume:'等待恢复'};
 let configEditing=null,testRunId=null,runPreviewId=null,createRequestId=null,createKindManual=false,createMembersTouched=false;
 function runRows(runs){return runs.length?runs.slice(0,100).map(r=>`<button class="task-row" data-run="${r.id}"><span class="avatar">${r.purpose==='test'?'测':'执'}</span><div class="task-text"><strong>${esc(r.agentName)} · ${['test','skill_test','model_test','employee_test','external_test'].includes(r.purpose)?'配置测试':r.purpose==='skill_run'?'技能运行':r.purpose==='chat'?'任务讨论':'目标执行'}</strong><small>${date(r.createdAt)}${r.configVersion!=null?' · 配置 v'+esc(r.configVersion):r.goalVersion!=null?' · 计划 v'+esc(r.goalVersion):''}${r.durationMs!=null?' · '+esc(r.durationMs)+' ms':['queued','running'].includes(r.status)?' · 等待完成':''}${r.error?' · '+esc(r.error):''}</small></div>${badge(runNames[r.status]||r.status,['queued','running'].includes(r.status))}</button>`).join(''):'<div class="note">暂无运行记录。可以在 Agent 配置中执行测试，或确认目标计划。</div>';}
@@ -949,10 +992,10 @@ document.addEventListener('click',e=>{
 
 function platformRuntime(g){const r=g.runtime||{};return `<section class="action-card"><div class="action-kicker">后端自动执行 · ${esc(runNames[r.status]||'等待调度')}</div><h3>${r.status==='failed'?'本步骤调用失败':r.status==='needs_input'?'需要补齐数据后继续':'数字员工正在按计划推进'}</h3><p>${esc(r.error||'无需反复点击生成。主协调器按顺序调用所选能力，并保存每一步的交付物。')}</p>${r.missing?.length?`<div class="note">待处理：${r.missing.map(esc).join('、')}</div>`:''}<div class="action-buttons">${['failed','needs_input'].includes(r.status)?`<button class="primary" data-tab="facts">检查并补充资料</button>${actionButton('retry','重试当前步骤',true)}${g.mode==='team'?actionButton('replan','重新安排分工',true):''}`:''}${g.kind==='listing'?'<button class="text-button" data-edit>调整发布内容</button>':''}${r.runId?`<button class="text-button" data-run="${r.runId}">查看本次调用 →</button>`:''}</div></section>`;}
 function field(name,label,value='',type='text',attrs=''){return `<div><label for="field-${name}">${label}</label><input id="field-${name}" name="${name}" type="${type}" value="${esc(value??'')}" ${attrs}></div>`;}
-function platformFacts(g,files=''){const locked=g.paused||!(g.kind==='listing'?['facts','plan','draft']:['plan','draft']).includes(g.stage);const f=g.facts||{},ledger=g.financials||{};
+function platformFacts(g){const locked=g.paused||!(g.kind==='listing'?['facts','plan','draft']:['plan','draft']).includes(g.stage);const f=g.facts||{},ledger=g.financials||{};
  const itemFields=g.kind==='listing'&&g.assignedEmployeeId?`${field('product','商品名称',g.scope.product,'text','required maxlength="120"')}${field('sku','SKU',g.scope.sku,'text','required maxlength="120"')}${field('price','售价（元）',g.proposal?.price,'number','required min="0.01" max="100000" step="0.01"')}`:'';
  const controls=g.kind==='listing'?`${itemFields}${field('material','材质',f.confirmed?f.material:'','text','required maxlength="500"')}${field('connector','接口 / 适用规格',f.confirmed?f.connector:'','text','required maxlength="500"')}${field('cost','采购成本（元）',f.cost,'number','required min="0" max="1000000000" step="0.01"')}${field('stock','可售库存（件）',f.stock,'number','required min="0" max="1000000000" step="1"')}${field('source','资料来源',f.confirmed?f.source:'','text','required maxlength="500"')}`:`${[['netSales','净销售额'],['goods','商品成本'],['fees','平台及支付费用'],['fulfillment','履约费用'],['ads','归因广告费用'],['returns','售后额外损失'],['other','其他可变成本']].map(([k,n])=>field(k,n+'（元，可留空）',ledger[k],'number','min="0" max="1000000000000" step="0.01"')).join('')}${field('window','统计期间',ledger.window,'text','required maxlength="120"')}${field('source','账单来源',ledger.source,'text','required maxlength="500"')}`;
- return `<div class="tab-scroll">${files}<div class="section-title"><div><h3>${g.kind==='listing'?'商品资料录入':'经营账单录入'}</h3><p class="field-hint">数据保存在后端，Agent 将据此校验或计算。缺失数值请留空，不以 0 代替未知。</p></div></div><div class="note">${esc(g.scope.store)} · ${esc(g.scope.sku)}${g.kind==='listing'&&g.proposal?.price!=null?' · 售价 '+money(g.proposal.price):''}</div><form id="${g.kind==='listing'?'facts-form':'ledger-form'}" data-goal="${g.id}"><fieldset ${locked?'disabled':''}><div class="data-fields">${controls}</div>${g.kind==='listing'?'<label class="confirm-check"><input name="confirmed" type="checkbox" required> 我已核对所填资料及来源</label>':'<p class="field-hint">净销售额已扣退款本金；售后损失只计额外成本，避免重复扣减。</p>'}<div class="action-buttons"><button type="submit" class="primary">保存${g.kind==='listing'?'并确认资料':'账单'}</button><button type="button" class="secondary" data-fill-data="${g.kind}">填入演示样例</button></div></fieldset><p class="form-error" id="data-error" role="alert"></p></form>${locked?'<div class="note">当前阶段不允许覆盖已确认输入。暂停时先恢复；已生成成果后，另建跟进目标或按内容变更重新审批。</div>':''}</div>`;
+ return `<section class="task-record-facts"><div class="section-title"><div><h3>${g.kind==='listing'?'商品资料录入':'经营账单录入'}</h3><p class="field-hint">数据保存在后端，Agent 将据此校验或计算。缺失数值请留空，不以 0 代替未知。</p></div></div><div class="note">${esc(g.scope.store)} · ${esc(g.scope.sku)}${g.kind==='listing'&&g.proposal?.price!=null?' · 售价 '+money(g.proposal.price):''}</div><form id="${g.kind==='listing'?'facts-form':'ledger-form'}" data-goal="${g.id}"><fieldset ${locked?'disabled':''}><div class="data-fields">${controls}</div>${g.kind==='listing'?'<label class="confirm-check"><input name="confirmed" type="checkbox" required> 我已核对所填资料及来源</label>':'<p class="field-hint">净销售额已扣退款本金；售后损失只计额外成本，避免重复扣减。</p>'}<div class="action-buttons"><button type="submit" class="primary">保存${g.kind==='listing'?'并确认资料':'账单'}</button><button type="button" class="secondary" data-fill-data="${g.kind}">填入演示样例</button></div></fieldset><p class="form-error" id="data-error" role="alert"></p></form>${locked?'<div class="note">当前阶段不允许覆盖已确认输入。暂停时先恢复；已生成成果后，另建跟进目标或按内容变更重新审批。</div>':''}</section>`;
 }
 async function openConfig(id){const a=state.agents.find(a=>a.id===id);configEditing=structuredClone(a);testRunId=null;$('#test-agent').disabled=false;$('#config-title').textContent=a.name+' · 配置与测试';for(const key of ['name','role','adapter','timeoutMs','endpoint','secretEnv','instructions'])$('#cfg-'+key).value=a[key];$('#cfg-enabled').checked=a.enabled;$('#cfg-threshold').value=a.id==='product'?a.settings.minGrossMargin:a.settings.targetProfitRate;$('#threshold-label').textContent=a.id==='product'?'最低采购价差率（%）':'贡献利润率目标（%）';$('#config-revision').textContent='当前已保存版本 v'+a.revision;$('#config-error').textContent='';$('#agent-test-result').textContent='测试使用服务端已保存的配置。修改后请先保存。';$('#agent-test-input').value=JSON.stringify(await api(`agents/${id}/sample`),null,2);updateAdapterFields();$('#agent-config-dialog').showModal();}
 function updateAdapterFields(){const remote=$('#cfg-adapter').value==='http';$('#remote-config').hidden=!remote;$('#cfg-instructions').disabled=!remote;$('#builtin-note').hidden=remote;}
@@ -1036,6 +1079,6 @@ const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentNa
 const workforceUI=createWorkforceUI({connectorsUI,logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render});
-const flowsUI=createFlowsUI({expandedPanels,readQuotes:setupUI.readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,knowledgeUI,sourcesUI,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
+const flowsUI=createFlowsUI({expandedPanels,readQuotes:setupUI.readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
 const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);
