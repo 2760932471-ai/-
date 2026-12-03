@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
+import {deliveryCoverageIssues} from '../src/taskflows/delivery-coverage.js';
+import {buildGoalContract} from '../src/taskflows/contract.js';
 import {randomUUID} from 'node:crypto';
 
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=';
@@ -19,13 +21,147 @@ async function drive(p,g){
 async function setup(t){
  const dir=await mkdtemp('/tmp/flow-checkpoint-');
  t.after(()=>rm(dir,{recursive:true,force:true}));
- let searches=0;const imageRequests=[];
+ let searches=0;const imageRequests=[],photoDownloads=[];
  const options={offerSearch:async()=>{searches++;return offers;},offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg',facts:['颜色：白色']}),
-  photoDownload:async()=>png,imageReady:()=>true,imageCall:async(_,request)=>{imageRequests.push(request);return {base64:png,width:1,height:1};}};
+  photoDownload:async url=>{photoDownloads.push(url);return png;},imageReady:()=>true,imageCall:async(_,request)=>{imageRequests.push(request);return {base64:png,width:1,height:1};}};
  const p=await createPlatform(dir,options);
  await p.images.save({revision:0,enabled:true,provider:'codex_local'});
- return {dir,p,options,imageRequests,searches:()=>searches};
+ return {dir,p,options,imageRequests,photoDownloads,searches:()=>searches};
 }
+
+test('final review independently catches an omitted product and two deliveries bound to the same SKU',async t=>{
+ const {dir,p,options}=await setup(t);
+ const g=await create(p,'在1688找两款露营灯，每款各做一张淘宝主图');
+ const ready=await drive(p,g);
+ const requirements=buildGoalContract(ready).requirements;
+ const pictures=ready.flow.nodes.filter(n=>n.capability==='image.main');
+ const [first,second]=pictures;
+ const wrong=structuredClone(ready),wrongNode=wrong.flow.nodes.find(n=>n.id===second.id);
+ wrongNode.productSku=first.productSku;wrongNode.preparation.candidate.sku=first.productSku;
+ wrong.artifacts.find(file=>file.imageJobId===second.imageJobId).sku=first.productSku;
+ assert.match(deliveryCoverageIssues(wrong,requirements).join('\n'),/SKU 绑定冲突/);
+
+ const path=dir+'/platform.json',data=JSON.parse(await readFile(path,'utf8'));
+ const saved=data.goals.find(goal=>goal.id===g.id);
+ for(const nodes of [saved.flow.nodes,saved.flow.plan.nodes]){
+  nodes.splice(nodes.findIndex(node=>node.id===second.id),1);
+  for(const node of nodes)node.dependsOn=node.dependsOn.filter(id=>id!==second.id);
+ }
+ saved.flow.plan.contract.requirements=saved.flow.plan.contract.requirements.filter(req=>req.deliverableKey!==second.deliverableKey);
+ saved.artifacts=saved.artifacts.filter(file=>file.imageJobId!==second.imageJobId);
+ await writeFile(path,JSON.stringify(data));
+ const restored=await createPlatform(dir,options);
+ await assert.rejects(restored.action(g.id,{kind:'complete',expectedVersion:g.version}),/尚未独立完成/);
+ assert.notEqual(state(restored,g).stage,'completed');
+});
+
+test('two product main images use their own SKU photos and a revision preserves the accepted sibling',async t=>{
+ const {p,imageRequests,photoDownloads}=await setup(t);
+ const g=await create(p,'在1688找两款露营灯，每款各做一张淘宝主图');
+ const ready=await drive(p,g);
+ const pictures=ready.flow.nodes.filter(n=>n.capability==='image.main').sort((a,b)=>a.productOrdinal-b.productOrdinal);
+ assert.deepEqual(pictures.map(n=>n.productSku),['101','202']);
+ assert.deepEqual(pictures.map(n=>n.preparation.candidate.sku),['101','202']);
+ assert.deepEqual(new Set(imageRequests.map(r=>r.referenceUrl)),new Set(['101','202'].map(sku=>'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg')));
+ assert.equal(new Set(pictures.map(n=>n.imageJobId)).size,2);
+ const [a,b]=pictures.map(n=>ready.artifacts.find(f=>f.imageJobId===n.imageJobId));
+ assert.equal(a.sku,'101');assert.equal(b.sku,'202');
+ for(const image of pictures)assert.equal((await p.images.image(image.imageJobId)).base64,png);
+ const review=(file,decision,reason)=>p.action(g.id,{kind:'artifact_review',expectedVersion:g.version,artifactId:file.id,artifactRevision:file.artifactRevision,decision,reason});
+ await review(a,'accept');
+ const downloadsBeforeRevision=photoDownloads.length;
+ await review(b,'revise','第二款改成白色背景');
+ const revised=await drive(p,g),first=revised.artifacts.find(f=>f.id===a.id),second=revised.flow.nodes.find(n=>n.productSku==='202');
+ assert.equal(imageRequests.length,3);assert.match(imageRequests.at(-1).prompt,/第二款改成白色背景/);
+ assert.equal(photoDownloads.length,downloadsBeforeRevision);
+ assert.equal(first.status,'accepted');assert.equal(first.imageJobId,a.imageJobId);assert.equal(first.artifactRevision,a.artifactRevision);
+ assert.equal(revised.artifacts.find(f=>f.id===b.id).status,'superseded');
+ assert.notEqual(second.imageJobId,b.imageJobId);
+ await acceptRequiredArtifacts(p,g);
+ assert.equal(state(p,g).stage,'completed');
+});
+
+test('unresolved product ordinals wait without submitting generic images',async t=>{
+ const {p,imageRequests}=await setup(t);
+ const g=await create(p,'给第一款和第二款露营灯各做一张主图，每款单独交付');
+ for(let i=0;i<5;i++){await p.pump();await p.images.pump();}
+ const nodes=state(p,g).flow.nodes.filter(n=>n.capability==='image.main');
+ assert.equal(nodes.length,2);
+ for(const node of nodes){assert.equal(node.status,'needs_input');assert.match(node.error,/SKU/);}
+ assert.equal(imageRequests.length,0);
+});
+
+test('individual image review checks stored bytes and final review reopens the accepted files',async t=>{
+ const {p,dir,imageRequests}=await setup(t);
+ const goal=await create(p,'在1688找两款露营灯，每款各做一张淘宝主图');
+ const ready=await drive(p,goal),files=ready.artifacts.filter(a=>a.requiredForAcceptance);
+ const [first,second]=files.filter(a=>a.imageJobId);
+ const review=file=>p.action(goal.id,{kind:'artifact_review',decision:'accept',expectedVersion:goal.version,artifactId:file.id,artifactRevision:file.artifactRevision});
+ const target=dir+'/generated-images/'+first.imageJobId+'.png',original=await readFile(target);
+ await rm(target);
+ await assert.rejects(review(first),/图片文件缺失/);
+ assert.equal(state(p,goal).artifacts.find(a=>a.id===first.id).status,'draft');
+ await writeFile(target,original.subarray(0,original.length-12));
+ await assert.rejects(p.images.image(first.imageJobId),/图片文件损坏/);
+ const changed=Buffer.from(original);changed[changed.length-13]^=1;
+ await writeFile(target,changed);
+ await assert.rejects(review(first),/内容与生成记录不一致/);
+ await writeFile(target,original);
+ for(const file of files.filter(a=>a.id!==second.id))await review(file);
+ await rm(target);
+ await review(second);
+ const blocked=state(p,goal);
+ assert.equal(blocked.stage,'review');
+ assert.equal(blocked.artifacts.find(a=>a.id===second.id).status,'accepted');
+ assert.match(blocked.deliveryReview.blockers.join(' '),/图片文件缺失/);
+ await assert.rejects(p.action(goal.id,{kind:'complete',expectedVersion:goal.version}),/图片文件缺失/);
+ await writeFile(target,original);
+ await p.action(goal.id,{kind:'complete',expectedVersion:goal.version});
+ assert.equal(state(p,goal).stage,'completed');assert.equal(imageRequests.length,2);
+});
+
+test('uploading reference photos for blocked products requires a matching SKU',async t=>{
+ const dir=await mkdtemp('/tmp/flow-product-photos-');t.after(()=>rm(dir,{recursive:true,force:true}));
+ const requests=[];
+ const p=await createPlatform(dir,{offerSearch:async()=>offers,offerDetail:async()=>null,imageReady:()=>true,
+  imageCall:async(_,request)=>{requests.push(request);return {base64:png,width:1,height:1};}});
+ await p.images.save({revision:0,enabled:true,provider:'codex_local'});
+ const g=await create(p,'在1688找两款露营灯，每款各做一张淘宝主图');
+ for(let i=0;i<5;i++)await p.pump();
+ const upload=productSku=>p.images.fromUpload({goalId:g.id,requestId:randomUUID(),description:'按本款实拍生成',kinds:['main'],base64:png,productSku});
+ await assert.rejects(upload(),/选择本次上传对应的商品/);
+ const [second]=await upload('202');
+ assert.equal(second.contentEvidence.candidate.sku,'202');
+ assert.equal(state(p,g).flow.nodes.find(n=>n.productSku==='101').status,'needs_input');
+ await upload('101');const ready=await drive(p,g);
+ assert.equal(ready.artifacts.filter(f=>f.imageJobId).length,2);
+ const secondFile=ready.artifacts.find(f=>f.imageJobId===second.id&&f.sku==='202');
+ assert(secondFile);
+ await p.action(g.id,{kind:'artifact_review',decision:'revise',reason:'第二款换成白色背景',expectedVersion:g.version,
+  artifactId:secondFile.id,artifactRevision:secondFile.artifactRevision});
+ const revised=await drive(p,g),updated=revised.artifacts.find(f=>f.sku==='202'&&f.status==='draft');
+ assert(updated&&updated.imageJobId!==second.id);
+ assert.equal(requests.length,3);assert.equal(requests.at(-1).referenceUrl,null);
+ assert.deepEqual(requests.at(-1).upload.buffer,Buffer.from(png,'base64'));
+ assert.match(updated.evidence,/客户上传的商品图/);
+});
+
+test('legacy image jobs without a digest still verify the actual PNG before acceptance',async t=>{
+ const {p,dir,options}=await setup(t);
+ const goal=await create(p,'在1688找露营灯，做一张主图'),ready=await drive(p,goal);
+ const file=ready.artifacts.find(a=>a.imageJobId),database=dir+'/platform.json';
+ const saved=JSON.parse(await readFile(database,'utf8'));
+ delete saved.imageJobs.find(job=>job.id===file.imageJobId).sha256;
+ await writeFile(database,JSON.stringify(saved));
+ const restored=await createPlatform(dir,options);
+ const target=dir+'/generated-images/'+file.imageJobId+'.png';
+ await writeFile(target,Buffer.from(png,'base64').subarray(0,30));
+ const accept={kind:'artifact_review',decision:'accept',expectedVersion:goal.version,artifactId:file.id,artifactRevision:file.artifactRevision};
+ await assert.rejects(restored.action(goal.id,accept),/图片文件损坏/);
+ await writeFile(target,Buffer.from(png,'base64'));
+ await acceptRequiredArtifacts(restored,goal);
+ assert.equal(state(restored,goal).stage,'completed');
+});
 
 test('changing SKU economics preserves evidence, only replaces product assets when the winner changes',async t=>{
  const {p,imageRequests,searches}=await setup(t);

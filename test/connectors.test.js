@@ -32,6 +32,26 @@ function fixture(initial={},dependencies={}){
 }
 async function enabledMcp(f){let row=await f.manager.save(null,mcpInput);row=await f.manager.test(row.id,{revision:row.revision});row=await f.manager.updateTools(row.id,{revision:row.revision,tools:[{name:readTool.name,enabled:true}]});return f.manager.test(row.id,{revision:row.revision});}
 
+test('a declared quote output schema requires a verifiable structured result from the connector',async()=>{
+ const outputSchema={type:'object',required:['amount'],properties:{amount:{type:'number',minimum:0}}};
+ let reply={content:[{type:'text',text:'报价为 20 元'}]};
+ const f=fixture({},transport({tools:[{...readTool,outputSchema}],call:()=>reply}));
+ await enabledMcp(f);
+ const invoke=()=>f.manager.invoke(f.manager.definitions()[0].id,{query:'报价'});
+ await assert.rejects(invoke,error=>error.failureKind==='invalid_result');
+ reply.structuredContent={amount:-2};
+ await assert.rejects(invoke,error=>error.failureKind==='invalid_result');
+ reply.structuredContent={amount:20};
+ assert.equal((await invoke()).status,'succeeded');
+});
+
+test('an unvalidated constraint inside oneOf cannot turn an ambiguous MCP output into a valid quote',async()=>{
+ const outputSchema={type:'object',properties:{sku:{oneOf:[{type:'string'},{type:'string',pattern:'^SKU-'}]}}};
+ const f=fixture({},transport({tools:[{...readTool,outputSchema}],call:()=>({structuredContent:{sku:'SKU-A'}})}));
+ await enabledMcp(f);
+ await assert.rejects(()=>f.manager.invoke(f.manager.definitions()[0].id,{query:'报价'}),error=>error.failureKind==='invalid_result');
+});
+
 test('MCP discovers tool schema but only explicitly selected read-only tools become schedulable',async()=>{
  const remote=transport(),f=fixture({},remote);
  let row=await f.manager.save(null,mcpInput);

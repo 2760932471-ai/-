@@ -37,7 +37,7 @@ export function taskImageReference(files=[],request='',sku=''){
  const named=images.filter(f=>request.includes(f.name));
  // At selection time the exact product might not have been known when the
  // files were uploaded. Only a file tied to the selected SKU may represent it.
- const eligible=sku?images.filter(f=>f.name.includes(sku)):images;
+ const eligible=sku?images.filter(f=>/^\d+$/.test(sku)?f.name.match(/\d+/g)?.includes(sku):f.name.includes(sku)):images;
  const candidates=named.length?eligible.filter(f=>named.includes(f)):eligible;
  if(!candidates.length)return {};
  if(candidates.length>1)return {issue:'本任务有多张候选参考图，请说明这张图片要使用的附件全名：'+candidates.map(f=>f.name).join('、')+'。'};

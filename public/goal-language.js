@@ -4,7 +4,7 @@ export function requestParts(text) {
   .replace(/(?:(?:资料|附件|旧版|文档|记录|邮件|案例)(?:里|中|上|的)?(?:写着|写道|提到|原文|记载|注明|要求|建议)(?:是|为)?|引用(?:原文|资料)?)[：:\s]*[“「『"][^”」』"]*[”」』"]/gu, '')
   .replace(/(?:举例|例如|比如|示例)[：:\s]*[“「『][^”」』]*[”」』]/g, '')
   .replace(/(?:不用|不必|无需|不要)(?:再)?(?:询问|问我|追问|提问|问)/g, '')
-  .replace(/(?=但是|而是|改为|改成|仅(?:需|做|要)|只(?:需|做|要|生成|制作)|(?:同时|并且)?(?:不要|不需要|暂不|无需|不用|先不|不做|不生成|不(?=发送|发通知|发邮件|发布|外发|导出|上架|下单|联网|上网)|别再|别(?:做|出|生成|选|找|搜|发|导出|上架|下单|联网)))/g, '；');
+  .replace(/(?=但是|而是|改为|改成|仅(?:需|做|要)|只(?:需|做|要|生成|制作)|(?:同时|并且)?(?:不要|不需要|暂不|无需|不用|先不|不做|不生成|不(?=发送|发通知|发邮件|发布|外发|导出|上架|下单|联网|上网)|(?<!分)别再|(?<!分)别(?:做|出|生成|选|找|搜|发|导出|上架|下单|联网)))/g, '；');
  const positive = [], negative = [];
  for (const clause of input.split(/[，,；;。！？!?\n]+/).map(value => value.trim()).filter(Boolean)) {
   if (/^(?:举例|例如|比如|示例|举个例子)/.test(clause)) continue;
@@ -199,7 +199,7 @@ export function resolveCatalogSkillRequests(text,definitions,{reportBlockedWeb=f
 
 // Derive only the search terms or explicit address. The transport should
 // never receive an entire conversation or the user's other task materials.
-export function requestedWebUrls(text,{requiredOnly=false}={}){
+function maskedWebRequest(text){
  // Protect query strings from the punctuation handling used for prose, while
  // retaining its exclusions for examples, quoted instructions and refusals.
  const urls=[];
@@ -207,9 +207,48 @@ export function requestedWebUrls(text,{requiredOnly=false}={}){
   urls.push(match.replace(/[.,;!:]+$/,''));
   return '⟦'+urls.length+'⟧';
  });
- const clauses=requestParts(masked).requested.split('，');
- const requested=clauses.filter(clause=>!requiredOnly||!/(?:可选|(?:也可|也可以|可以|可|供)参考|酌情(?:阅读|参考))/.test(clause)).join('，');
+ return {urls,...requestParts(masked)};
+}
+const optionalSource=/(?:可选|(?:也可|也可以|可以|可|供)参考|酌情(?:阅读|参考))/;
+export function requestedWebUrls(text,{requiredOnly=false}={}){
+ if(requiredOnly)return requestedReadSources(text).primaryUrls;
+ const {urls,requested}=maskedWebRequest(text);
  return [...new Set([...requested.matchAll(/⟦(\d+)⟧/g)].map(m=>urls[Number(m[1])-1]).filter(Boolean))];
+}
+
+// Only an alternative explicitly supplied for the preceding source can satisfy that
+// source. Other named documents, including an explicitly required second copy, stay required.
+export function requestedReadSources(text){
+ const {urls,requested,excluded}=maskedWebRequest(text);
+ const denied=new Set([...excluded.matchAll(/⟦(\d+)⟧/g)].map(m=>urls[Number(m[1])-1]));
+ const required=[],alternatives=new Map();
+ const material=requested.split('，').map(clause=>optionalSource.test(clause)?'可选来源':clause).join('，');
+ const unavailable='(?:(?:如果|若|如)?(?:主(?:链接|来源|渠道)|首选(?:来源|渠道)?)?(?:访问|读取)?(?:失败|超时|不可用|打不开|无法访问|无法打开)(?:时|后)?(?:则|就)?)';
+ const alternate='(?:备用|备选)(?:链接|来源|地址|网页)?';
+ const change='(?:改读|改用|换用|换读|改为(?:读取|阅读|使用)|退回到|转到|转读|使用|读取|用)';
+ const fallback=new RegExp('^(?:或(?:者)?(?:读取|使用|阅读)?|'+alternate+'|'+unavailable+'(?:'+change+'(?:'+alternate+')?|'+alternate+'))$');
+ let primary=null,end=0;
+ for(const match of material.matchAll(/⟦(\d+)⟧/g)){
+  const url=urls[Number(match[1])-1],between=material.slice(end,match.index).replace(/[\s，：:（）()\[\]]/g,'');
+  end=match.index+match[0].length;
+  if(denied.has(url)){primary=null;continue;}
+  if(primary&&fallback.test(between)){
+   const list=alternatives.get(primary)||[];
+   if(url!==primary&&!list.includes(url))list.push(url);
+   alternatives.set(primary,list);
+  }else{
+   if(!required.includes(url))required.push(url);
+   primary=url;
+  }
+ }
+ const owners=new Map();
+ for(const entries of alternatives.values())for(const url of entries)owners.set(url,(owners.get(url)||0)+1);
+ const readFallbacks={};
+ for(const [primary,entries] of alternatives){
+  const unique=entries.filter(url=>!required.includes(url)&&owners.get(url)===1);
+  if(unique.length)readFallbacks[primary]=unique;
+ }
+ return {primaryUrls:required,readFallbacks};
 }
 
 export function webSkillInput(id,text,input={}){

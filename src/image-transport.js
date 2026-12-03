@@ -19,7 +19,25 @@ export function productUpload(base64){
 }
 export function imageFiles(root){const dir=path.join(root,'generated-images');const file=id=>{if(!/^[a-zA-Z0-9_-]{8,100}$/.test(id))throw safe('图片标识无效');return path.join(dir,id+'.png');};return {save:async(id,base64)=>{await mkdir(dir,{recursive:true});const target=file(id),temp=target+'.'+randomUUID()+'.tmp';await writeFile(temp,Buffer.from(base64,'base64'),{mode:0o600});await rename(temp,target);},read:async id=>(await readFile(file(id))).toString('base64')};}
 async function bytes(response,limit,signal){if(!response.body)throw safe('服务未返回图片内容','unknown');const chunks=[],reader=response.body.getReader();let size=0;const abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(safe('图片请求超时','unknown')),{once:true}));while(true){const {done,value}=await Promise.race([reader.read(),abort]);if(done)break;size+=value.length;if(size>limit){await reader.cancel();throw safe('图片服务响应超过大小上限','unknown');}chunks.push(value);}return Buffer.concat(chunks);}
-export function validPNG(base64){if(typeof base64!=='string'||base64.length>28000000||!base64.length||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))throw safe('服务未返回有效的 PNG 图片','unknown');const b=Buffer.from(base64,'base64');if(b.length<24||b.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||b.toString('ascii',12,16)!=='IHDR')throw safe('服务返回的内容不是 PNG 图片','unknown');return {width:b.readUInt32BE(16),height:b.readUInt32BE(20)};}
+export function validPNG(base64){
+ if(typeof base64!=='string'||base64.length>28000000||!base64.length||!/^[A-Za-z0-9+/]+={0,2}$/.test(base64))throw safe('服务未返回有效的 PNG 图片','unknown');
+ const bytes=Buffer.from(base64,'base64');
+ if(bytes.length<33||bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a'||bytes.readUInt32BE(8)!==13||bytes.toString('ascii',12,16)!=='IHDR')throw safe('服务返回的内容不是完整 PNG 图片','unknown');
+ const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
+ if(!width||!height||width>8192||height>8192)throw safe('返回图片尺寸无效','unknown');
+ let hasPixels=false;
+ for(let offset=33;offset+12<=bytes.length;){
+  const length=bytes.readUInt32BE(offset),type=bytes.toString('ascii',offset+4,offset+8);
+  offset+=12+length;
+  if(offset>bytes.length)break;
+  if(type==='IDAT'&&length>0)hasPixels=true;
+  if(type==='IEND'){
+   if(hasPixels&&length===0&&offset===bytes.length)return {width,height};
+   break;
+  }
+ }
+ throw safe('服务返回的 PNG 图片不完整','unknown');
+}
 function imageProvider(config){const p=config.provider||'openai';if(!['openai','gemini'].includes(p))throw safe('图片服务类型无效');if(p==='gemini'&&(config.endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(config.model)))throw safe('Gemini 需使用官方 v1beta 地址与有效模型名称');return p;}
 function geminiResult(out){
  if(out.promptFeedback?.blockReason)throw safe('Gemini 未生成图片：请求被内容审核拦截，请调整描述');

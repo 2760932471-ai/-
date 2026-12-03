@@ -2,12 +2,12 @@ import {validateDestination} from './agents/registry.js';
 function sseValues(raw){return raw.split(/\r?\n\r?\n/).flatMap(block=>{try{return [JSON.parse(block.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).replace(/^ /,'')).join('\n'))];}catch{return [];}});}
 export async function requestIntegration(endpoint,payload,{secretEnv='',headers={},fetch:request=fetch,resolve,allowEmpty=false,timeoutMs=20000}={}){
  const timeout=Number(timeoutMs);if(!Number.isInteger(timeout)||timeout<1000||timeout>120000)throw new Error('连接超时配置无效');
- const signal=AbortSignal.timeout(timeout),abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('连接超时，请稍后重试')),{once:true}));
- try{await Promise.race([validateDestination(endpoint,resolve),abort]);}catch{throw new Error('连接域名必须加入 AGENT_ALLOWED_HOSTS，并解析到公网地址');}
+ const signal=AbortSignal.timeout(timeout),abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(new Error('连接超时，请稍后重试'),{name:'TimeoutError'})),{once:true}));
+ try{await Promise.race([validateDestination(endpoint,resolve),abort]);}catch(error){if(signal.aborted)throw error;throw new Error('连接域名必须加入 AGENT_ALLOWED_HOSTS，并解析到公网地址');}
  signal.throwIfAborted();
  const key=secretEnv?process.env[secretEnv]:'';if(secretEnv&&!key)throw new Error('服务端尚未配置密钥环境变量');
  const response=await Promise.race([request(endpoint,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',...(key?{Authorization:'Bearer '+key}:{}),...headers},body:JSON.stringify(payload)}),abort]);
- if(!response.ok)throw new Error('连接服务返回 HTTP '+response.status);
+ if(!response.ok)throw Object.assign(new Error('连接服务返回 HTTP '+response.status),{status:response.status});
  if(allowEmpty&&[202,204].includes(response.status)){await response.body?.cancel();return {value:null,session:response.headers.get('mcp-session-id')};}
  if(!response.body)throw new Error('连接未返回有效 JSON 结果');
  const chunks=[];let size=0;const reader=response.body.getReader(),sse=response.headers.get('content-type')?.includes('text/event-stream');

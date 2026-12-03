@@ -51,6 +51,15 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>
   document.body.append(dialog);const form=dialog.querySelector('form');
   form.elements.brief.value=document.querySelector('#chat-input')?.value||'';
   const id=trigger.dataset.productUpload, requestId=crypto.randomUUID();
+  const waiting=(state.goals.find(g=>g.id===id)?.flow?.nodes||[]).filter(n=>n.status==='needs_input'&&!n.imageJobId&&n.preparation?.candidate&&n.error?.includes('参考图'));
+  const products=new Map(waiting.map(n=>[n.preparation.candidate.sku,n.preparation.candidate.name]));
+  if(products.size){
+   const label=document.createElement('label'),field=document.createElement('select');
+   label.textContent='参考图对应的商品';field.name='productSku';field.required=true;
+   if(products.size>1)field.add(new Option('选择图片对应的商品',''));
+   for(const [sku,name] of products)field.add(new Option(name+' · '+sku,sku));
+   label.append(field);form.elements.photo.closest('label').before(label);
+  }
   const workspace=sessionStorage.getItem('workspaceId');
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   dialog.querySelector('[type=button]').onclick=()=>dialog.close();
@@ -64,7 +73,7 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>
    try{
     const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('商品图读取失败'));reader.readAsDataURL(file);});
     if(sessionStorage.getItem('workspaceId')!==workspace)throw new Error('工作空间已变更，请重新打开');
-    await post('images/upload',{goalId:id,requestId,description:form.elements.brief.value.trim(),kinds,base64});
+    await post('images/upload',{goalId:id,requestId,description:form.elements.brief.value.trim(),kinds,base64,productSku:form.elements.productSku?.value});
     dialog.close();await refresh();toast('已提交 '+kinds.length+' 张图片，完成后会发回本目标');
    }catch(err){error.textContent=err.message;}finally{busy=false;controls.forEach(el=>el.disabled=false);}
   };

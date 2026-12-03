@@ -77,4 +77,5 @@ test('an image goal uses its selected original as actual reference bytes and cit
  const files=[{name:'1234-front.png',mime:'image/png',kind:'image'},{name:'1234-back.png',mime:'image/png',kind:'image'},{name:'wrong.png',mime:'image/png',kind:'image'}];
  assert.equal(taskImageReference(files,'使用 1234-back.png','1234').file.name,'1234-back.png');
  assert.equal(taskImageReference(files,'使用 wrong.png','1234').file,undefined);
+ assert.equal(taskImageReference(files,'','123').file,undefined);
 });

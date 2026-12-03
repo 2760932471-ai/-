@@ -6,9 +6,8 @@ export function selectionCheckpoint(row,basis){
  return {sku,source,cost,retail,expenses,margin,periodMargin,basis};
 }
 
-export function profitComparison(rows,selected,basis){
+export function productProfitDetail(row,basis){
  const money=value=>Number.isFinite(value)?'¥'+value.toFixed(2):'待核实';
- const comparisons=rows.map(row=>{
   const saleSource=basis.retail!=null?'目标售价假设':row.salesBasis?.source;
   const lines=[row.title+' · SKU '+row.sku,'采购报价 '+money(row.price)+' '+row.terms+'，折合销售单位成本 '+money(row.cost),
    '售价 '+money(row.retail)+(saleSource?'（'+saleSource+'）':''),'单件其他费用 '+money(row.expenses)];
@@ -31,7 +30,10 @@ export function profitComparison(rows,selected,basis){
   if(basis.periodGoal)lines.push('同期间贡献 '+money(row.periodMargin)+(row.salesBasis?'（'+row.salesBasis.period+'，'+row.salesBasis.units+' 件）':''));
   if(row.eligibilityReasons?.length)lines.push(row.eligibilityReasons.join('，'));
   return lines.join(' · ')+'\n'+row.url;
- });
+}
+
+export function profitComparison(rows,selected,basis){
+ const comparisons=rows.map(row=>productProfitDetail(row,basis));
  const comparable=rows.filter(row=>row.eligibility!=='excluded');
  const metric=basis.periodGoal?'periodMargin':'margin';
  const complete=comparable.every(row=>row.eligibility!=='unverified'&&!row.assumedSaleUnit&&row[metric]!=null&&(!basis.periodGoal||row.salesBasis?.period===selected.salesBasis?.period));
@@ -46,6 +48,24 @@ export function deliveryFiles(goal,node){
   (node.imageJobId?file.imageJobId===node.imageJobId:file.taskId===node.id));
 }
 
+// Ordinals refer to the published order at the time of the request. Once
+// resolved, a change in ranking must never silently select another product.
+export function resolveImageProduct(goal,node,selection){
+ if(!node.productOrdinal&&!node.productSku)return selection.winner;
+ let rows=selection.rows;
+ if(!selection.pick){
+  const supplied=goal.skillData?.candidates;
+  rows=Array.isArray(supplied)?supplied.map(row=>({
+   sku:row?.sku,title:row?.name||row?.title||row?.sku,url:row?.source,price:row?.price,
+   photo:row?.photo,photos:row?.photos,facts:row?.facts
+  })):[];
+ }
+ const row=node.productSku?rows.find(item=>item.sku===node.productSku):rows[node.productOrdinal-1];
+ if(typeof row?.sku!=='string'||!row.sku.trim()||!row.title||!row.url||row.eligibility&&row.eligibility!=='eligible')return null;
+ if(!selection.pick&&rows.filter(other=>other.sku===row.sku).length!==1)return null;
+ return row;
+}
+
 // Invalidate the affected branches only after their outstanding external work is recorded.
 export function invalidateBranches(goal,roots,newId,keepSku){
  ensureArtifactReviews(goal);
@@ -58,7 +78,7 @@ export function invalidateBranches(goal,roots,newId,keepSku){
  const branch=nodes.filter(node=>affected.has(node.id));
  if(branch.some(node=>node.status==='running'||node.status==='waiting_external'))return false;
  for(const node of branch){
-  if(keepSku&&!roots.includes(node.id)&&node.status==='succeeded'&&/^(image|copy)\./.test(node.capability)&&node.preparation?.candidate?.sku===keepSku&&deliveryFiles(goal,node).length)continue;
+  if(keepSku&&!roots.includes(node.id)&&node.status==='succeeded'&&/^(image|copy)\./.test(node.capability)&&node.preparation?.candidate?.sku===(node.productSku||keepSku)&&deliveryFiles(goal,node).length)continue;
   for(const file of deliveryFiles(goal,node))supersedeArtifact(goal,file,'生产步骤或其依赖已更新，等待本轮交付');
   if(node.imageJobId&&!node.imageUnconfirmed){delete node.imageJobId;node.imageRetryId=newId();}
   for(const key of ['selection','preparation','recall','investigation','detailDeadline','photoAttempts','nextPhotoTry','decisionCheck'])delete node[key];

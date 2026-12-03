@@ -1,6 +1,6 @@
 import {createConnectorManager} from './connectors.js';
 import {createFlowTemplateManager} from './taskflow-templates.js';
-import {ensureArtifactReviews,registerArtifact,reviewArtifact,assertArtifactsAccepted,checkArtifactCompletion,supersedeArtifact} from './artifact-reviews.js';
+import {ensureArtifactReviews,requiredArtifacts,registerArtifact,reviewArtifact,assertArtifactsAccepted,checkArtifactCompletion,supersedeArtifact} from './artifact-reviews.js';
 import {prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from './workforce/experience-use.js';
 import {attachmentEvidence,withAttachmentMaterial} from '../public/task-attachment-context.js';
 import {attachmentLimits} from '../public/task-attachment-limits.js';
@@ -261,12 +261,25 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   const goal=findGoal(data,id);
   if(goal.mode==='flow'&&input.kind==='message')input=await flows.routeMessage(goal,input);
   return transaction(async d=>{
-  const g=findGoal(d,id);const kind=input.kind;if(g.mode==='flow')return flows.action(d,g,input);
+  const g=findGoal(d,id),kind=input.kind;
+  let storageError;
+  if(g.stage!=='completed'&&input.expectedVersion===g.version){
+   if(kind==='artifact_review'&&input.decision==='accept'){
+    const required=requiredArtifacts(g),file=g.artifacts.find(a=>a.id===input.artifactId);
+    if(file?.status==='draft'&&file.version===g.version&&file.artifactRevision===input.artifactRevision){
+     await images.verifyArtifacts(g,[file]);
+     if(g.mode!=='flow'&&required.every(a=>a.id===file.id||a.status==='accepted')){
+      try{await images.verifyArtifacts(g,required.filter(a=>a.id!==file.id));}catch(error){storageError=error;}
+     }
+    }
+   }else if(kind==='complete'&&g.mode!=='flow')await images.verifyArtifacts(g);
+  }
+  if(g.mode==='flow')return flows.action(d,g,input);
   const employeeMessage=kind==='message'&&(input.workforceChat===true||g.discussionMode==='employees'||(input.chatModelId!=null&&input.chatModelId!==''));
   if(g.mode!=='team'&&(employeeMessage||['inviteDiscussion','chatContext'].includes(kind)||(kind==='pauseReplies'&&g.discussionMode==='employees'))){
    if(g.discussionMode!=='employees'&&g.queue.length)throw new Error('旧会话仍有待回复消息，请等回复完成后重试');g.discussionMode='employees';g.participants=discussionMembers(g);return team.action(d,g,input);
   }
-  if(g.mode==='team'){if(kind==='plan')sources.resolve(g,d);team.action(d,g,input);if(g.stage==='plan'&&g.teamSelection==='auto'&&['inputs','facts','ledger','references','knowledge','revise','replan','kickoff'].includes(kind))team.autoAssign(d,g);if(g.stage==='plan'&&!g.paused&&(['kickoff','regroupSelection','setTeam'].includes(kind)||(g.collaboration&&['inputs','facts','ledger','references','knowledge','revise','adoptPlan','replan'].includes(kind))))await team.kickoff(d,g);return g;}
+  if(g.mode==='team'){if(kind==='plan')sources.resolve(g,d);team.action(d,g,input,storageError);if(g.stage==='plan'&&g.teamSelection==='auto'&&['inputs','facts','ledger','references','knowledge','revise','replan','kickoff'].includes(kind))team.autoAssign(d,g);if(g.stage==='plan'&&!g.paused&&(['kickoff','regroupSelection','setTeam'].includes(kind)||(g.collaboration&&['inputs','facts','ledger','references','knowledge','revise','adoptPlan','replan'].includes(kind))))await team.kickoff(d,g);return g;}
   if(kind==='artifact_review'){
    const {artifact,allAccepted}=reviewArtifact(g,input,{reviewedBy:input.reviewedBy||'工作空间负责人'});
    if(input.decision==='revise'){
@@ -279,7 +292,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
     event(g,'已记录「'+artifact.title+'」的修改意见：'+input.reason+'。请核对相关资料后确认计划，重新执行受影响的步骤。','plan');
    }else{
     event(g,'「'+artifact.title+'」已通过文件验收。','review');
-    if(allAccepted&&checkArtifactCompletion(g,()=>{if(g.stage!=='review')throw new Error('尚未完成全部执行步骤');validateDelivery(d,g);}))goalAction(g,{kind:'complete'});
+    if(allAccepted&&checkArtifactCompletion(g,()=>{if(storageError)throw storageError;if(g.stage!=='review')throw new Error('尚未完成全部执行步骤');validateDelivery(d,g);}))goalAction(g,{kind:'complete'});
    }
    g.updatedAt=now();return g;
   }

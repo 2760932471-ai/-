@@ -2,7 +2,7 @@ import {createTaskAttachmentUI} from './task-attachment-ui.js';
 import {createOfficeExport} from './office-export.js';
 import {createPickBrowser} from './pick-browser.js';
 import {businessBrief,sourcingReport,sourcingIntent} from './sourcing.js';
-import {createFlowsUI} from './flows.js';
+import {createFlowsUI,hasPartialFlowDelivery} from './flows.js';
 import {createImagesUI} from './images.js';
 import {initializeSelects} from './selects.js';
 import {createSetupUI} from './setup.js';
@@ -97,6 +97,7 @@ function goalInboxState(g){
  if(g.paused)return {label:'已暂停',group:'paused',tab:'tasks',action:'查看断点'};
  if(g.stage==='review')return {label:'待验收',group:'review',tab:'artifacts',action:'查看交付物'};
  if(status==='awaiting_context')return {label:'等你回复',group:'attention',tab:'discussion',action:'回复问题'};
+ if(hasPartialFlowDelivery(g))return {label:'部分完成',group:'attention',tab:'tasks',action:'查看进度'};
  if(['blocked','planning_failed','approval','facts'].includes(status)||g.flow?.nodes?.some(blockedStep)||['needs_input','failed'].includes(g.runtime?.status)||(!g.flow&&g.tasks?.some(t=>['approval','waiting','confirmation'].includes(t.status))))return {label:'待处理',group:'attention',tab:'tasks',action:'去处理'};
  return {label:'进行中',group:'active',tab:'tasks',action:'查看进度'};
 }
@@ -108,7 +109,7 @@ function historyDetail(g,status){
  const blocked=g.flow?.nodes?.find(blockedStep);
  if(blocked){
   const issue=flowsUI.nodeIssue(blocked);
-  return issue&&issue!==blocked.title?blocked.title+(blocked.missing?.length?' · 待补资料：':' · ')+issue:blocked.title;
+  return issue&&issue!==blocked.title?blocked.title+(blocked.missing?.length&&(!blocked.failureKind||blocked.failureKind==='missing_input')?' · 待补资料：':' · ')+issue:blocked.title;
  }
  const tasks=g.tasks||[];
  const step=tasks.find(t=>['waiting','approval','confirmation','acceptance','active'].includes(t.status))||tasks.find(t=>t.status!=='completed');
@@ -204,7 +205,7 @@ function taskDestination(g){
   if(blocked){
    if(blocked.question)return {...base,title:blocked.question,status:'等你回复',tab:'discussion',focus:'reply',node:blocked.id,label:'回复问题'};
    const label=flowsUI.needsResearchSources(g,blocked)?'查看缺少的资料':blocked.capability==='sourcing.1688'?'查看采集进度':blocked.capability==='product.compare'?'核对候选报价':'处理这一步';
-   return {...base,title:blocked.title,status:flowsUI.label(blocked.status),focus:'intervention',node:blocked.id,label,icon:'task-hold'};
+   return {...base,title:blocked.title,status:flowsUI.stepLabel(blocked),focus:'intervention',node:blocked.id,label,icon:'task-hold'};
   }
   const running=flow.nodes.find(n=>['running','waiting_external'].includes(n.status));
   const next=running||flow.nodes.find(n=>n.status==='pending'&&(n.dependsOn||[]).every(id=>flow.nodes.some(step=>step.id===id&&step.status==='succeeded')));

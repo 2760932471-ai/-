@@ -60,7 +60,7 @@ function readableHTML(html){
 export function readPageText(page){
  if(page.type?.startsWith('text/plain')||page.type?.startsWith('text/markdown'))return {title:new URL(page.url).hostname,body:page.text.trim()};
  const title=plain(page.text.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]||'');
- if(/just a moment|verify you are human|access denied|人机验证|安全验证|访问受限|captcha/i.test(title))throw Error('网站要求完成访问验证，尚未取得页面正文。');
+ if(/just a moment|verify you are human|access denied|人机验证|安全验证|访问受限|captcha/i.test(title))throw Object.assign(Error('网站要求完成访问验证，尚未取得页面正文。'),{failureKind:'authorization'});
  const content=readableHTML(page.text);
  const main=content.match(/<(article|main)\b[^<>]*>/i);
  const end=main&&content.toLowerCase().indexOf('</'+main[1].toLowerCase()+'>',main.index+main[0].length);
@@ -70,7 +70,7 @@ export function readPageText(page){
  const passwordForm=/<input\b[^<>]*\btype\s*=\s*["']?password\b/i.test(section);
  const loginTitle=/^(?:用户登录|账号登录|会员登录|登录|登入|登錄|sign\s*in|log\s*in)(?:$|\s|[·:：|—–-])/i.test(title);
  const asksToLogin=/请先登录|请登录后|登录后(?:才|方)?可(?:见|查|读)|sign in to (?:continue|access|view)|log in to (?:continue|access|view)/i.test(body);
- if(loginTitle||((passwordForm||body.length<450)&&asksToLogin)||(passwordForm&&body.length<300&&!/<article\b/i.test(section)))throw Error('该页面需要登录，尚未取得要阅读的正文。');
+ if(loginTitle||((passwordForm||body.length<450)&&asksToLogin)||(passwordForm&&body.length<300&&!/<article\b/i.test(section)))throw Object.assign(Error('该页面需要登录，尚未取得要阅读的正文。'),{failureKind:'authorization'});
  if(body.length<25||body.length<400&&/enable javascript|requires? javascript|请启用\s*javascript/i.test(body))throw Error('页面没有返回足够的可读正文，可能需要登录或由浏览器动态加载。');
  return {title:title||new URL(page.url).hostname,body};
 }
@@ -84,6 +84,7 @@ export async function runWebSkill(id,input={},options={}){
    if(typeof input.url!=='string'||!input.url.trim())return {...need(question),question};
    const url=webpageURL(input.url.trim());
    const page=await readPage(url.href);
+   if(page.status>=400)throw Object.assign(Error('网站返回 HTTP '+page.status+'。'),{status:page.status});
    if(page.status===206)throw Error('网站只返回了部分内容，尚未取得完整正文。');
    const {title,body}=readPageText(page);
    if(!body)throw Error('网页没有返回正文。');
@@ -122,7 +123,19 @@ export async function runWebSkill(id,input={},options={}){
   return {status:'succeeded',summary:'找到 '+sources.length+' 条公开网页线索',missing:[],
    artifacts:[{title:'网页搜索 · '+query.slice(0,100),body:sources.map((s,i)=>(i+1)+'. '+s.title+'\n'+s.url+(s.snippet?'\n'+s.snippet:'')).join('\n\n'),evidence:provider}],
    metrics:{query,provider,sources}};
- }catch(error){return need((id==='web.read'?'网页读取未完成。':'网页搜索未完成。')+publicFailure(error));}
+ }catch(error){
+  const result=need((id==='web.read'?'网页读取未完成。':'网页搜索未完成。')+publicFailure(error));
+  if(id==='web.read')result.failureKind=readFailureKind(error);
+  return result;
+ }
+}
+function readFailureKind(error){
+ const status=error?.status;
+ if(status===401||status===403||error?.failureKind==='authorization'||error?.code==='ERR_PROXY_TUNNEL')return 'authorization';
+ if(status===404||status===410||error?.code==='ENOTFOUND')return 'unavailable';
+ if(status===408||status===429||status>=500&&status<600||['TimeoutError','AbortError'].includes(error?.name)||
+  ['ETIMEDOUT','ECONNRESET','ECONNREFUSED','EAI_AGAIN','ABORT_ERR'].includes(error?.code))return 'transient';
+ return 'execution';
 }
 function publicFailure(error){
  if(error?.name==='TimeoutError'||error?.name==='AbortError'||error?.code==='ABORT_ERR')return '请求超时';

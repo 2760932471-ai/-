@@ -37,3 +37,20 @@ export function readBusinessTable(raw,{maxRows=200,maxChars=80000,keepEmptyRecor
  }
  return {header,rows};
 }
+
+export function readAudienceRecords(text){
+ const {header,rows}=readBusinessTable(text,{maxRows:2000,maxChars:100000});
+ const aliases=new Map([['脱敏编号','id'],['标签','tags'],['可触达','contactable'],['id','id'],['tags','tags'],['contactable','contactable']]);
+ const columns=header.map(name=>aliases.get(name.toLowerCase()));
+ if(columns.includes(undefined)||new Set(columns).size!==columns.length||!columns.includes('id')||!columns.includes('tags')){
+  throw new Error('请仅保留「脱敏编号、标签、可触达」三列，其中可触达可以省略。');
+ }
+ return rows.map((values,index)=>{
+  const cell=name=>values[columns.indexOf(name)]||'';
+  const id=cell('id'),tags=cell('tags').split(/[|｜]/u).map(value=>value.trim()).filter(Boolean);
+  const allowed=cell('contactable').toLowerCase();
+  if(!allowed)return {id,tags};
+  if(!['是','否','true','false'].includes(allowed))throw new Error('第 '+(index+2)+' 行的可触达应为「是」「否」或空白。');
+  return {id,tags,contactable:allowed==='是'||allowed==='true'};
+ });
+}

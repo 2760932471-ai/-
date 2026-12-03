@@ -1,8 +1,9 @@
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
-import {requestParts,requestedImages,requestedWebUrls,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly} from '../../public/goal-language.js';
+import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
 import {decisionBrief} from './brief.js';
 import {audienceRequest} from './audience.js';
+import {requestedProductOrdinals,discussesImageDesign,productImageQuestion,imageChoiceQuestion,imageCountQuestion} from './product-images.js';
 
 export const goalContractVersion=6;
 
@@ -49,7 +50,7 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  const positive=requested.replaceAll('咸鱼','闲鱼');
  const actions=positive.split('，').filter(clause=>!asksForMethod(clause)).join('，');
  const audience=audienceRequest(positive,excluded);
- const urls=requestedWebUrls(request,{requiredOnly:true});
+ const {primaryUrls:urls,readFallbacks}=requestedReadSources(request);
  const sourceText=actions.replace(/https?:\/\/[^\s，]+/g,'');
  const asksForSynthesis=/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
@@ -79,7 +80,7 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  const requirements=[],pending=[],excludedCapabilities=new Set();
  const replaced=new Set(skills.flatMap(skill=>skill.supersedes));
  function add(id,capability,title,acceptance,dependsOn,extra={}){
-  if(replaced.has(capability)||requirements.some(req=>req.capability===capability))return;
+  if(replaced.has(capability)||requirements.some(req=>req.capability===capability&&req.deliverableKey===extra.deliverableKey))return;
   requirements.push({id,capability,title,objective:title,acceptance,dependsOn,...extra});
  }
  add('evidence','evidence.collect','收集相关证据','记录本次查到的资料及其来源，标记缺失或矛盾的信息。',[]);
@@ -87,9 +88,14 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  if(audience){
   decision.audience=audience;
   decision.sources='workspace';
-  add('audiencePrepare','audience.prepare',audience.wantsCopy?'准备客户筛选条件与营销资料':'准备客户筛选条件','列出可核对的人群条件、所需字段和本次可先交付的资料。',[]);
+  add('audiencePrepare','audience.prepare',audience.wantsCopy&&!audience.smsDraftCount?'准备客户筛选条件与营销资料':'准备客户筛选条件','列出可核对的人群条件、所需字段和本次可先交付的资料。',[]);
+  if(audience.smsDraftCount>16)throw new Error('所需短信份数超过任务流的节点上限，请拆分任务。');
+  for(let ordinal=1;ordinal<=audience.smsDraftCount;ordinal++){
+   add('audienceSms'+ordinal,'audience.sms_draft','撰写短信草稿第 '+ordinal+' 版','提交第 '+ordinal+' 版独立短信文件，供用户审阅。',['audience.prepare'],{deliverableKey:'audience.sms_draft:'+ordinal});
+  }
   if(audience.wantsSelection)add('audienceSelect','audience.select','筛选 CRM 客户','仅从本工作空间可用的客户数据筛选，并注明筛选依据、数量和缺失字段。',['audience.prepare']);
   if(audience.wantsOutreach)add('audienceContact','audience.contact','核实客户触达结果','确认可用渠道、接收范围与真实发送结果。',['audience.select']);
+  else excludedCapabilities.add('audience.contact');
   excludedCapabilities.add('analysis.reason');
  }
  if(criteria){
@@ -111,12 +117,41 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   if(criteria.periodGoal)pending.push('核对各款同一期间的可归属销量。');
  }
  const selected=profitDecision?'sourcing.profit':!criteria&&decision.questions.length?'analysis.reason':investigated;
+ for(const target of goal.productProfitRevision||[]){
+  const index=target.productOrdinal;
+  if(!Number.isSafeInteger(index)||index<1)continue;
+  add('profit_product_'+index,'sourcing.product_profit','重算第 '+index+' 款商品利润','按第 '+index+' 款商品的 SKU、报价、单位与费用重新计算利润。',[selected],
+   {productOrdinal:index,...(target.productSku?{productSku:target.productSku}:{}),deliverableKey:'sourcing.product_profit:product:'+index});
+ }
  if(crossPlatform.test(actions))add('offers','market.offers','检索货源并核对销售条件','列出可追溯的候选，并核对销售渠道与履约条件。',[selected]);
  else if(!criteria&&!compare&&comparison.test(actions))add('compare','product.compare','比较候选参数与报价','逐项列出有来源的报价和参数，写明缺项与比较口径。',upstream);
  if(!criteria&&!compare&&(financialCalculation.test(actions)||/利润|盈利|成本/.test(actions)&&!/比较|对比|分析|评估|调研|为什么/.test(actions)))add('finance','finance.calculate','核算利润与成本','保留成本与售价的来源，说明测算口径与缺失项。',upstream);
- const images=requestedImages(requested),excludedImages=requestedImages(excluded);
+ const images=discussesImageDesign(requested)?[]:requestedImages(requested),excludedImages=requestedImages(excluded);
+ const revisedMain=Array.isArray(goal.mainImageRevision);
+ let imageQuestion=null;
  const imagesOnly=/(?:仅|只)(?:需要|需|要|做|改|生成|制作).{0,6}(?:主图|海报|详情图)/.test(requested);
  for(const output of outputs){
+  if(output.imageKind==='main'&&(revisedMain||images.includes('main'))){
+   const answering=[imageChoiceQuestion,imageCountQuestion].includes(goal.scenario?.question);
+   let targets=revisedMain?goal.mainImageRevision:requestedProductOrdinals(answering?goal.scenario.answer:requested).map(productOrdinal=>({productOrdinal}));
+   if(!targets.length){
+    if(revisedMain)excludedCapabilities.add(output.capability);
+    else{
+     imageQuestion=productImageQuestion(requested);
+     if(!imageQuestion)targets=[{}];
+    }
+   }
+   for(const target of targets){
+    const index=target.productOrdinal;
+    const sku=target.productSku?{productSku:target.productSku}:{};
+    if(index===undefined)add(output.id,output.capability,output.title,output.acceptance,[selected],sku);
+    else if(Number.isSafeInteger(index)&&index>0){
+     add('main_product_'+index,output.capability,'生成第 '+index+' 款商品主图','交付第 '+index+' 款商品可预览的独立主图文件，并核对该款 SKU。',[selected],
+      {...sku,productOrdinal:index,deliverableKey:output.capability+':product:'+index});
+    }
+   }
+   continue;
+  }
   const audienceCopy=audience&&audience.wantsCopy&&output.id==='selling'&&!/卖点|商品文案|产品文案/.test(actions);
   const wanted=output.imageKind?images.includes(output.imageKind):!audienceCopy&&output.matches.test(actions);
   if(wanted)add(output.id,output.capability,output.title,output.acceptance,[selected]);
@@ -162,5 +197,5 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  add('summary','result.compile','核验与汇总','逐项核验请求的交付物，给出建议、依据、限制与仍待确认的事项。',leaves.map(n=>n.capability));
  decision.unknowns=[...pending,...decision.questions.map(question=>question.query)];
  decision.deliverables=requirements.filter(n=>!['evidence.collect','research.compare','delivery.review','result.compile'].includes(n.capability)).map(n=>n.capability);
- return {version:goalContractVersion,brief,requirements,requiredReadUrls,synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)};
+ return {version:goalContractVersion,brief,requirements,requiredReadUrls,...(requiredReadUrls.length&&Object.keys(readFallbacks).length?{readFallbacks}:{}),synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)||imageQuestion};
 }

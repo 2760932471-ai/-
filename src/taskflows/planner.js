@@ -13,6 +13,18 @@ function normalizeNodes(entries,maxNodes,capabilityDefinitions=[]){
   const definition=catalog.find(c=>c.id===n.capability),known=!!definition,connector=definition?.type==='connector';
   if(n.capability.startsWith('connector_tool_')&&!connector)throw new Error('所选连接器工具尚未就绪或已停用，请重新测试');
   let params={};
+  if(n.deliverableKey!==undefined){
+   if(!text(n.deliverableKey,160)||!n.deliverableKey.startsWith(n.capability+':'))throw Error('交付标识与能力不匹配');
+   params.deliverableKey=n.deliverableKey;
+  }
+  if(n.productOrdinal!==undefined){
+   if(!Number.isSafeInteger(n.productOrdinal)||n.productOrdinal<1)throw Error('引用的商品序号无效');
+   params.productOrdinal=n.productOrdinal;
+  }
+  if(n.productSku!==undefined){
+   if(!text(n.productSku,240))throw Error('绑定的商品 SKU 无效');
+   params.productSku=n.productSku;
+  }
   if(connector){
    if(n.connectorRevision!==undefined&&n.connectorRevision!==definition.revision)throw new Error('连接器工具版本已变化，请重新规划');
    if(n.capability.startsWith('connector_tool_'))params={toolInput:validateToolArguments(n.toolInput??{},definition.inputSchema)};
@@ -58,6 +70,37 @@ function freeId(preferred,used){
  return id;
 }
 
+function deliverableFields(requirement){
+ const fields={};
+ for(const key of ['deliverableKey','productOrdinal','productSku']){
+  if(requirement[key]!==undefined)fields[key]=requirement[key];
+ }
+ return fields;
+}
+
+// Only the user's contract can authorize distinct product images or draft variants.
+// Match already-bound nodes first when a current plan is reconciled a second time.
+function bindDeliverables(nodes,requirements){
+ const capabilities=new Set(requirements.filter(req=>req.deliverableKey||req.productSku).map(req=>req.capability));
+ const scoped=requirements.filter(req=>capabilities.has(req.capability));
+ const reservedIds=new Set(scoped.map(req=>req.id));
+ const remaining=new Set(nodes.filter(node=>capabilities.has(node.capability)));
+ const matches=new Map();
+ for(const req of scoped){
+  const candidates=[...remaining].filter(node=>node.capability===req.capability);
+  const node=candidates.find(n=>req.deliverableKey&&n.deliverableKey===req.deliverableKey)||
+   candidates.find(n=>!n.deliverableKey&&n.id===req.id)||
+   candidates.find(n=>!n.deliverableKey&&!reservedIds.has(n.id));
+  if(node){matches.set(node,req);remaining.delete(node);}
+ }
+ for(const node of nodes){
+  delete node.deliverableKey;delete node.productOrdinal;delete node.productSku;
+  const req=matches.get(node);
+  if(req)Object.assign(node,deliverableFields(req),{title:req.title,objective:req.objective,acceptance:req.acceptance});
+ }
+ return remaining;
+}
+
 // Requirements describe capabilities. Only a compiled plan may refer to step IDs.
 export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitions=[]}={}){
  const catalogById=new Map(availableFlowCapabilities(capabilityDefinitions).map(entry=>[entry.id,entry])),isRegistered=capability=>catalogById.has(capability);
@@ -67,10 +110,11 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  // Image jobs use a billable service. Only an explicitly requested image
  // deliverable can authorize adding one to a plan.
  for(const node of original){
-  const validatedOnly=catalogById.get(node.capability)?.executor==='image'||['research.compare','delivery.review','audience.prepare','audience.select','audience.contact'].includes(node.capability);
+  const validatedOnly=catalogById.get(node.capability)?.executor==='image'||node.capability.startsWith('audience.')||['research.compare','delivery.review','sourcing.product_profit'].includes(node.capability);
   if((validatedOnly&&!contract.requirements.some(req=>req.capability===node.capability))||excludedProposal(node,contract,isRegistered))excluded.add(node.capability);
  }
- const active=original.filter(node=>!excluded.has(node.capability));
+ const unrequestedInstances=bindDeliverables(original,contract.requirements);
+ const active=original.filter(node=>!excluded.has(node.capability)&&!unrequestedInstances.has(node));
  const nodes=new Map();
  const corrections=[];
  const alias=new Map();
@@ -94,11 +138,12 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
    acceptance:'接入并验证对应能力后，按要求提交可核验的实际成果',dependsOn:['evidence.collect']});
  }
  const matching=capability=>[...nodes.values()].filter(node=>node.capability===capability);
+ const satisfying=req=>matching(req.capability).filter(node=>node.deliverableKey===req.deliverableKey);
  const prerequisites=new Map();
  for(const requirement of requirements){
-  if(matching(requirement.capability).length)continue;
+  if(satisfying(requirement).length)continue;
   const id=freeId(requirement.id,nodes);
-  const node={id,title:requirement.title,objective:requirement.objective,acceptance:requirement.acceptance,capability:requirement.capability,dependsOn:[]};
+  const node={id,title:requirement.title,objective:requirement.objective,acceptance:requirement.acceptance,capability:requirement.capability,dependsOn:[],...deliverableFields(requirement)};
   nodes.set(id,node);
   // A model can propose an unimplemented method for this exact step. Keep it
   // for review and gate the original deliverable on that method's resolution.
@@ -136,7 +181,7 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
   if(!node.dependsOn.includes(dependency))node.dependsOn.push(dependency);
  }
  for(const req of requirements){
-  for(const node of matching(req.capability)){
+  for(const node of satisfying(req)){
    if(!node.acceptance.includes(req.acceptance)){
     node.acceptance=(req.acceptance+' '+node.acceptance).slice(0,1000);
     corrections.push('补齐验收要求：'+node.title);
@@ -172,7 +217,7 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  }
  // Keep advisory model edges unless they contradict a platform prerequisite.
  // Missing IDs are never silently interpreted as completed prerequisites.
- const discarded=new Set(original.filter(node=>excluded.has(node.capability)).map(node=>node.id));
+ const discarded=new Set(original.filter(node=>excluded.has(node.capability)||unrequestedInstances.has(node)).map(node=>node.id));
  for(const originalNode of active){
   const node=nodes.get(alias.get(originalNode.id)||originalNode.id);
   for(const originalDep of originalNode.dependsOn){
@@ -202,7 +247,11 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
   ordered.push(next);done.add(next.id);
  }
  for(const node of ordered){
-  if(bindings.has(node.id))node.readUrl=bindings.get(node.id);
+  if(bindings.has(node.id)){
+   node.readUrl=bindings.get(node.id);
+   const alternatives=contract.readFallbacks?.[node.readUrl];
+   if(alternatives?.length)node.readFallbacks=[...alternatives];
+  }
   const before=active.find(other=>other.id===node.id);
   if(before&&node.dependsOn.some(dep=>!before.dependsOn.includes(dep)))corrections.push('补齐前置步骤：'+node.title);
  }

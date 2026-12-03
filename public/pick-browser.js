@@ -1,13 +1,15 @@
 import {offerPhoto,offerPhotos} from './offer-photos.js';
-import {businessBrief,sourcingIntent,sourcingURL,decisionOrder,selectedOffer} from './sourcing.js';
+import {businessBrief,sourcingIntent,sourcingURL,decisionOrder,selectedOffer,quoteCoverage} from './sourcing.js';
 import {readOfferCards} from './offer-cards.js';
 
 export function createPickBrowser({state,act,esc,render}){
  const extension='mbbgfpiakdofbpceibocmbbnenocfdeb',jobs=new Map();
  const estimates=new Map(),lifetime=12*60*60*1000;
+ const workspaceOnly=g=>g.flow.plan?.contract?.decision?.sources==='workspace';
  const storageKey=g=>'pick1688-'+g.id+'-'+g.version;
  function session(g){try{return JSON.parse(sessionStorage.getItem(storageKey(g)));}catch{return null;}}
  function openSearch(g,tab){
+  if(workspaceOnly(g)){tab?.close();return;}
   const query=sourcingIntent(businessBrief(g))?.query;if(!query){tab?.close();return;}
   const key=crypto.randomUUID(),url=sourcingURL(query)+'#pick-'+key;
   jobs.delete(storageKey(g));
@@ -58,7 +60,7 @@ export function createPickBrowser({state,act,esc,render}){
     if(res.phase==='unavailable'&&Date.now()-s.at>12000&&g.id===state.goal&&!document.hidden)autoOpen(g,entry,s);
     return;
    }
-   if(rows.every(r=>node.offers?.some(o=>o.url===r.url&&o.price===r.price&&o.terms===r.terms&&o.repurchase===r.repurchase))){entry.message=res.message||'当前报价已保存，继续检测搜索页。';return;}
+   if(rows.every(r=>node.offers?.some(o=>o.url===r.url&&o.price===r.price&&o.terms===r.terms&&o.repurchase===r.repurchase&&(!r.supplierName||r.supplierName===o.supplierName)&&(!r.supplierId||r.supplierId===o.supplierId)))){entry.message=res.message||'当前报价已保存，继续检测搜索页。';return;}
    if(rows.length+(node.offers?.length||0)>=2&&g.flow.nodes.some(n=>/^(copy|image)\./.test(n.capability))){
     const chosen=selectedOffer([...rows,...(node.offers||[])],sourcingIntent(businessBrief(g)),businessBrief(g));
     if(chosen){
@@ -84,12 +86,14 @@ export function createPickBrowser({state,act,esc,render}){
    return `<section class="pick-results"><h3>${esc(intent.query)} · ${sorted.length} 个候选</h3>${prep?`<p><strong>本次制图商品</strong> · ${esc(prep.productName)}<br>${esc(prep.selectionReason)}</p>`:''}<p>按本目标的比较口径排列。报价规格与起订量可在商品详情页核对。</p><details><summary>按我的售价试算收益</summary><form novalidate data-pick-estimate="${esc(g.id)}"><div class="data-fields"><label>预计售价（元）<input name="retail" type="number" min="0.01" step="0.01" value="${basis.retail??''}"></label><label>每件其他成本（元）<input name="expenses" type="number" min="0" step="0.01" value="${basis.expenses??''}"></label></div><p>其他成本包括运费、平台费等。试算只更新当前页面。</p><button class="secondary">计算单件收益</button><span role="status"></span></form></details>${sorted.map(r=>`<article><div><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${r.sku===selectedSku?'本次首选 · ':''}${esc(r.title)} ↗</a><small>${esc(r.terms)} · ${r.repurchase===null?'回购率未披露':'回购率 '+r.repurchase +'%'}${r.eligibilityReasons.length?' · '+esc((r.eligibility==='excluded'?'已排除：':'待核实：')+r.eligibilityReasons.join('；')):''}</small></div><div><strong>¥${esc(r.price)}</strong><small>${r.margin===null?'利润待算':'估算单件收益 ¥'+r.margin.toFixed(2)}</small></div></article>`).join('')}</section>`;
   }
   if(n.status!=='needs_input'||g.paused)return '';
+  if(workspaceOnly(g))return '<section class="pick-import"><h3>等待工作空间报价</h3><p>'+esc(n.error||'请在工作空间补充已授权的报价资料。')+'</p></section>';
   const key=storageKey(g);if(!jobs.has(key))jobs.set(key,{last:0});const entry=jobs.get(key);
   const attached=session(g),expired=attached&&Date.now()-attached.at>lifetime;
   const phase=expired?'expired':entry.phase||'scanning',count=n.offers?.length||0;
-  const headline=count>=2?'正在核对采购条件':{unpaired:'等待商品来源',scanning:'正在自动收集报价',install:'需要连接浏览器',verify:'等待 1688 页面验证',login:'等待 1688 登录',unavailable:'等待搜索页就绪',exhausted:'当前结果中的报价不足',expired:'本次浏览器采集已结束'}[phase]||'正在接收商品报价';
+  const gap=quoteCoverage(n.offers,intent.minimums);
+  const headline=!gap?'正在核对采购条件':{unpaired:'等待商品来源',scanning:'正在自动收集报价',install:'需要连接浏览器',verify:'等待 1688 页面验证',login:'等待 1688 登录',unavailable:'等待搜索页就绪',exhausted:'当前结果中的报价不足',expired:'本次浏览器采集已结束'}[phase]||'正在接收商品报价';
   const install=phase==='install';
-  return `<section class="pick-import" tabindex="-1"><h3>${esc(headline)} · ${esc(intent.query)}</h3><p><strong>${count<2?'已保存 '+count+'/2 件':'已保存 '+count+' 件'}</strong> · ${count<2?'收齐两件不同商品的名称、报价和详情链接后，总控会自动比较。':esc(n.error||'请核实这些报价是否满足本次采购条件。')}</p>${count?`<p>已保存：${n.offers.map(r=>esc(r.title)+' · ¥'+esc(r.price)).join('、')}</p>`:''}
+  return `<section class="pick-import" tabindex="-1"><h3>${esc(headline)} · ${esc(intent.query)}</h3><p><strong>已保存 ${count} 件</strong> · ${esc(gap||n.error||'请核实这些报价是否满足本次采购条件。')}</p>${count?`<p>已保存：${n.offers.map(r=>esc(r.title)+' · ¥'+esc(r.price)).join('、')}</p>`:''}
   <p role="status">${esc(entry.message||(!attached||expired?'正在连接当前窗口，准备打开品类搜索。':'正在检测搜索页与浏览器连接器。'))}</p>
   ${phase==='unavailable'||(!attached&&!globalThis.chrome?.runtime?.sendMessage)||expired?`<button class="primary" data-pick-open="${esc(g.id)}">打开本目标的 1688 搜索 ↗</button>`:''}
   ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。保持 1688 搜索页打开，采集会自动继续。</p>`:''}
@@ -113,7 +117,7 @@ export function createPickBrowser({state,act,esc,render}){
   t.innerHTML=html;const rows=readOfferCards(t.content);
   if(!rows.length){notice.textContent='这次粘贴未识别到完整商品。请在搜索结果中选中并复制含商品名、价格和详情链接的整张卡片。';return;}
   const saved=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers||[];
-  if(rows.every(r=>saved.some(o=>o.url===r.url&&o.price===r.price))){notice.textContent='这件商品的报价已经保存，请复制另一件商品。';return;}
+  if(rows.every(r=>saved.some(o=>o.url===r.url&&o.price===r.price&&(!r.supplierName||r.supplierName===o.supplierName)&&(!r.supplierId||r.supplierId===o.supplierId)))){notice.textContent='这件商品的报价已经保存，请复制另一件商品。';return;}
   field.disabled=true;try{await act('browserOffers',{expectedVersion:g.version,query:sourcingIntent(businessBrief(g)).query,rows},g.id);}
   catch(error){notice.textContent=error.message;}finally{field.disabled=false;}
  });
@@ -140,9 +144,10 @@ export function createPickBrowser({state,act,esc,render}){
  }
  function checkGoals(){
   for(const g of state.goals){
-   if(g.mode!=='flow'||g.paused)continue;
-   const missing=g.flow.nodes.find(n=>n.status==='needs_input'&&(n.error?.includes('所选商品的参考图')||n.detailDeadline)&&n.preparation?.candidate);
-   if(missing&&(g.id===state.goal||session(g))){
+   if(g.mode!=='flow'||g.paused||workspaceOnly(g))continue;
+   const waiting=g.flow.nodes.filter(n=>n.status==='needs_input'&&(n.error?.includes('所选商品的参考图')||n.detailDeadline)&&n.preparation?.candidate);
+   for(const missing of waiting){
+    if(g.id!==state.goal&&!session(g))break;
     const sku=missing.preparation.candidate.sku,key=storageKey(g)+'-detail-'+sku;
     const previous=jobs.get(key);
     if(!previous?.busy&&(!previous||previous.attempt!==missing.attempts||Date.now()>=previous.next)){

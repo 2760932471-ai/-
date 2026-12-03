@@ -22,6 +22,65 @@ function decisionPriority(text){
  return best?.[0];
 }
 
+// Preserve explicit comparison quantities independently from the number of
+// source links or products returned by an individual search.
+export function comparisonMinimums(text){
+ const {requested}=requestParts(text);
+ if(!/比较|对比|比价|筛选|选取|选择|搜索|挑选|找到?|推荐|核对|报价/.test(requested))return {};
+ const minima={};
+ for(const clause of requested.split('，').filter(c=>!asksForMethod(c))){
+  for(const match of clause.matchAll(/(\d+|[一二两三四五六七八九十]+)\s*(家(?:不同的?|独立的?)?(?:供应商|供货商|卖家|商家|厂家|店铺|报价)|款|种(?:备选)?方案|个(?:备选)?方案)/g)){
+   if(/(?:最多|至多|不超过|第|不必|不用)\s*$/.test(clause.slice(0,match.index)))continue;
+   const raw=match[1].replaceAll('两','二'),digits='零一二三四五六七八九';
+   const [tens,ones]=raw.split('十');
+   const count=/^\d+$/.test(raw)?Number(raw):ones===undefined?digits.indexOf(tens):
+    (tens?digits.indexOf(tens):1)*10+(ones?digits.indexOf(ones):0);
+   if(!Number.isSafeInteger(count)||count<2)continue;
+   const field=match[2].startsWith('家')?'suppliers':match[2]==='款'?'products':'alternatives';
+   minima[field]=Math.max(count,minima[field]||0);
+  }
+ }
+ return minima;
+}
+
+export function supplierIdentity(row){
+ const text=value=>typeof value==='string'||Number.isSafeInteger(value)?String(value).normalize('NFKC').trim():'';
+ const id=text(row?.supplierId),name=text(row?.supplierName).replace(/\s+/g,' ');
+ if(row?.supplierConflict)return {supplierConflict:true};
+ return {...(/^[\p{L}\d._:@-]{1,120}$/u.test(id)?{supplierId:id}:{}),
+  ...(name&&name.length<=160&&!/[<>\u0000-\u001f]/.test(name)&&!/^(?:未知|待核实|不详|供应商|店铺|unknown|null|n\/a)$/i.test(name)?{supplierName:name}:{})};
+}
+
+// Product URLs and SKUs identify offers. An independent supplier needs an
+// explicit seller identifier or name. Link aliases observed on the same row.
+export function supplierCount(rows){
+ const groups=[];
+ for(const row of rows){
+  const {supplierId,supplierName}=supplierIdentity(row);
+  const keys=[supplierId&&'id:'+supplierId.toLowerCase(),supplierName&&'name:'+supplierName.toLowerCase()].filter(Boolean);
+  if(!keys.length)continue;
+  const merged=new Set(keys);
+  for(let i=groups.length-1;i>=0;i--)if(keys.some(k=>groups[i].has(k))){
+   for(const alias of groups[i])merged.add(alias);
+   groups.splice(i,1);
+  }
+  groups.push(merged);
+ }
+ // An ID-only row and an unrelated name-only row could still be the same seller.
+ const withKey=prefix=>groups.filter(group=>[...group].some(key=>key.startsWith(prefix))).length;
+ return Math.max(withKey('id:'),withKey('name:'));
+}
+
+export function quoteCoverage(rows=[],minimums={}){
+ const required=minimums.products||2;
+ const products=new Set(rows.map(row=>row.sku).filter(Boolean)).size;
+ const suppliers=minimums.suppliers?supplierCount(rows):0;
+ const gaps=[];
+ if(products<required)gaps.push('已保存 '+products+'/'+required+' 件不同商品的有效报价，还需 '+(required-products)+' 件。每件须包含商品名称、页面报价和 1688 商品详情链接。');
+ if(minimums.suppliers&&suppliers<minimums.suppliers)gaps.push('已核实 '+suppliers+'/'+minimums.suppliers+' 家不同供应商。请补充含供应商名称或店铺编号的报价。');
+ return gaps.join(' ');
+}
+
 export function businessBrief(goal){
  let text=goal.text;
  // An answer that specifies the task changes what is to be executed. A
@@ -57,6 +116,7 @@ export function sourcingIntent(text){
  if(selection<0)return null;
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
+  .replace(/(?:至少|不少于)?\s*(?:\d+|[一二两三四五六七八九十]+)家(?:不同的?|独立的?)?(?:供应商|供货商|商家|厂家|店铺|卖家)(?:的)?/g,'')
   .replace(/(?:适合|面向)?(?:新店|老店)?小批量(?:试卖|测款|试单)的?|最(?:赚钱|有利润)的?|性价比最高的?/g,'')
   .replace(/(?:再|并且|并|然后|之后|后|同时)?(?:直接|自动)?(?:作图|做图|出图|生图|(?:生成|制作|做)(?:商品|淘宝)?(?:主图|详情图)|(?:比较|计算|测算)(?:各款|单件|每件)?(?:利润|收益)|(?:给我|给出)(?:选品)?清单).*$/,'')
   .replace(/(?:预计售价|目标售价|零售价|售价|每件其他成本|单件其他成本|其他成本|预算|进价上限|起订量|采购单价)\s*(?:为|约|是|按|不超过)?[：:¥￥ ]*\d+.*$/,'')
@@ -74,6 +134,8 @@ export function sourcingIntent(text){
  const retail=money('预计售价|目标售价|零售价|售价');
  const expenses=money('单件其他成本|每件其他成本|其他成本');
  const basis={query:(category||'').slice(0,60),retail,expenses};
+ const minimums=comparisonMinimums(requested);
+ if(Object.keys(minimums).length)basis.minimums=minimums;
  const season=demandPeriod(text);
  const demandRequest=/畅销|热销|卖得(?:比较)?好|卖得出去|卖出去|销量|动销|需求旺|好卖|卖得动|适销/.test(text);
  if(season)basis.season=season;
@@ -193,7 +255,13 @@ export function cleanOffers(rows){
   const terms=String(row.terms||'').slice(0,120);
   const record=seen.get(id);
   const notes=(Array.isArray(row.quoteNotes)?row.quoteNotes:[]).filter(t=>typeof t==='string'&&t.length<=150);
+  const seller=supplierIdentity(row);
   if(record){
+   const idConflict=record.supplierId&&seller.supplierId&&record.supplierId!==seller.supplierId;
+   const nameConflict=record.supplierName&&seller.supplierName&&record.supplierName!==seller.supplierName;
+   if(record.supplierConflict||seller.supplierConflict||idConflict||nameConflict&&!(record.supplierId&&record.supplierId===seller.supplierId)){
+    delete record.supplierId;delete record.supplierName;record.supplierConflict=true;
+   }else Object.assign(record,seller);
    const firstUnit=quoteUnit(record.terms),nextUnit=quoteUnit(terms);
    const firstLot=orderMinimum(record.terms),nextLot=orderMinimum(terms);
    const lotConflict=firstLot&&nextLot&&(firstLot.unit!==nextLot.unit||firstLot.count!==nextLot.count);
@@ -215,7 +283,7 @@ export function cleanOffers(rows){
   const salesBasis=sale&&Number.isFinite(sale.price)&&sale.price>0&&Number.isInteger(sale.units)&&sale.units>0&&typeof sale.source==='string'&&typeof sale.period==='string'?
    {price:sale.price,units:sale.units,source:sale.source.slice(0,200),period:sale.period.slice(0,100)}:null;
   const item={...(salesBasis?{salesBasis}:{}),...(photos.length?{photo:photos[0],photos}:{}),...(offerFacts(row.facts).length?{facts:offerFacts(row.facts)}:{}),sku:id,title:row.title.trim().slice(0,160),price:row.price,url:url.origin+'/offer/'+id+'.html',terms,...(notes.length?{quoteNotes:notes.slice(0,6)}:{}),repurchase:Number.isFinite(row.repurchase)&&row.repurchase>=0&&row.repurchase<=100?row.repurchase:null};
-  seen.set(id,item);out.push(item);
+  Object.assign(item,seller);seen.set(id,item);out.push(item);
  }
  return out.slice(0,40);
 }
@@ -322,8 +390,8 @@ export function sourcingReport(g){
  const brief=businessBrief(g);
  const eligible=rows.filter(row=>row.eligibility==='eligible');
  const completedImages=g.flow.nodes.filter(n=>n.capability.startsWith('image.')&&n.status==='succeeded');
- const imageSteps=completedImages.filter(n=>n.preparation?.candidate?.sku===selected.sku);
- const prep=imageSteps[0]?.preparation;
+ const imageSteps=completedImages.filter(n=>n.preparation?.candidate?.sku===(n.productSku||selected.sku));
+ const prep=imageSteps.find(n=>n.preparation?.candidate?.sku===selected.sku)?.preparation;
  const current=(g.artifacts||[]).filter(a=>a.version===g.version&&a.status!=='superseded');
  const pictures=current.filter(a=>a.imageJobId&&imageSteps.some(n=>n.imageJobId===a.imageJobId));
  const copyStep=g.flow.nodes.find(n=>n.capability==='copy.selling_points'&&n.status==='succeeded'&&n.preparation?.candidate?.sku===selected.sku);

@@ -1,6 +1,7 @@
 import {attachmentEvidence} from '../../public/task-attachment-context.js';
 import {parseBusinessCsv} from '../workforce/commerce.js';
 import {validateToolArguments} from '../connectors-mcp.js';
+import {completeReading,readSourceUrls} from './read-sources.js';
 
 // The optional units column is the number of sale units for the ledger period.
 // Match the actual SKU and requested pack size before deriving a retail price.
@@ -194,7 +195,7 @@ async function compareResearch(goal,node,study,modelCall,tools){
 }
 
 async function synthesizeReadings(goal,node,input,modelCall,urls){
- const pages=urls.map(url=>input.observations.find(a=>a.reading?.requestedUrl===url&&a.body?.length&&a.body.length===a.reading.characters));
+ const pages=urls.map(url=>input.observations.find(file=>completeReading(file,readSourceUrls(goal.flow.plan?.contract,url))));
  const missing=urls.filter((_,i)=>!pages[i]);
  if(missing.length)return needsInput('仍缺完整正文：'+missing.join('、'));
  if(!goal.flow.model||!modelCall)return needsInput('网页正文已保存，综合分析需要连接总控模型。');
@@ -227,8 +228,9 @@ async function synthesizeReadings(goal,node,input,modelCall,urls){
  if(typeof answer?.conclusion!=='string'||!answer.conclusion.trim()||!Array.isArray(answer.basis))throw Error('综合分析缺少结论或逐篇来源，请重试分析步骤。');
  const quotes=pages.map((page,i)=>answer.basis.find(row=>row?.source===i+1&&typeof row.quote==='string'&&row.quote.trim()&&page.body.includes(row.quote.trim())));
  if(quotes.some(q=>!q))throw Error('综合结论缺少可在指定正文中核对的引文，请重试分析步骤。');
- const body=answer.conclusion+'\n\n'+quotes.map((q,i)=>'['+(i+1)+'] '+q.quote.trim()+'\n'+urls[i]).join('\n\n');
- return {status:'succeeded',summary:node.title,artifacts:[{title:node.title,body,evidence:urls.join('\n'),
+ const actualUrls=pages.map(page=>page.reading.requestedUrl);
+ const body=answer.conclusion+'\n\n'+quotes.map((q,i)=>'['+(i+1)+'] '+q.quote.trim()+'\n'+actualUrls[i]).join('\n\n');
+ return {status:'succeeded',summary:node.title,artifacts:[{title:node.title,body,evidence:actualUrls.join('\n'),
   readingSources:sourceIds,readingQuotes:quotes.map(q=>q.quote.trim())}]};
 }
 

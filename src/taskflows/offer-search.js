@@ -1,5 +1,11 @@
 import {offerPhotos,embeddedOfferCandidates} from '../../public/offer-photos.js';
-import {sourcingURL,cleanOffers} from '../../public/sourcing.js';
+import {sourcingURL,cleanOffers,supplierIdentity} from '../../public/sourcing.js';
+
+function offerSeller(offer){
+ const seller=offer.seller;
+ if(typeof seller==='string')return supplierIdentity({supplierName:seller});
+ return supplierIdentity({supplierId:seller?.identifier?.value||seller?.identifier,supplierName:seller?.name});
+}
 
 // Keep quantities attached to the price that actually applies. A wholesale
 // aggregate's lowest tier is not evidence that the same price applies at MOQ.
@@ -30,7 +36,7 @@ export function publicProducts(html){
     const image=[item.image].flat()[0];
     const price=Number(o.price??o.lowPrice??o.priceSpecification?.price);
     if(o.priceSpecification?.priceCurrency&&o.priceSpecification.priceCurrency!=='CNY'&&o.price==null&&o.lowPrice==null)continue;
-    rows.push({url:o.url||item.url,title:item.name,photo:typeof image==='string'?image:image?.url,price,terms:publicQuoteTerms(o,price)});
+    rows.push({url:o.url||item.url,title:item.name,photo:typeof image==='string'?image:image?.url,price,terms:publicQuoteTerms(o,price),...offerSeller(o)});
    }
   }
   for(const key of ['@graph','itemListElement','item','mainEntity'])visit(item[key]);
@@ -45,7 +51,8 @@ export function publicProducts(html){
   if(Array.isArray(value)){value.slice(0,100).forEach(v=>visitListings(v,depth+1));return;}
   const id=String(value.offerId||''),price=value.priceInfo?.price??value.offerPrice??value.price;
   if(/^\d{1,24}$/.test(id)&&typeof value.subject==='string'&&/^\d+(?:\.\d{1,2})?$/.test(String(price))&&(!value.currency||value.currency==='CNY')){
-   rows.push({url:'https://detail.1688.com/offer/'+id+'.html',title:value.subject,photo:value.imageUrl||value.imageInfo?.originalImageURI,price:Number(price),terms:'搜索展示价；规格与起订量待核对'});return;
+   rows.push({url:'https://detail.1688.com/offer/'+id+'.html',title:value.subject,photo:value.imageUrl||value.imageInfo?.originalImageURI,price:Number(price),terms:'搜索展示价；规格与起订量待核对',
+    ...supplierIdentity({supplierId:value.sellerId,supplierName:value.companyName||value.sellerCompanyName})});return;
   }
   Object.values(value).forEach(v=>visitListings(v,depth+1));
  }
@@ -79,7 +86,7 @@ export function publicOfferDetail(html,sku){
      const currency=directPrice!=null?o.priceCurrency:spec?.priceCurrency;
      if(currency!=='CNY')continue;
      const price=Number(directPrice??spec?.price);
-     const [row]=cleanOffers([{url:new URL(url,'https://detail.1688.com').href,title:item.name,price,terms:publicQuoteTerms(o,price)}]);
+     const [row]=cleanOffers([{url:new URL(url,'https://detail.1688.com').href,title:item.name,price,terms:publicQuoteTerms(o,price),...offerSeller(o)}]);
      if(row?.sku===sku)quotes.push(row);
     }
     for(const p of [item.additionalProperty||[]].flat())facts.push(p.name+'：'+p.value);

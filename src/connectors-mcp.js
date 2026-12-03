@@ -8,6 +8,7 @@ export const connectorToolId = (connectorId, name) => 'connector_tool_' + create
 export function normalizeMcpTool(tool, connectorId, previous) {
  if (!tool || typeof tool.name !== 'string' || !/^[a-zA-Z0-9_.:/-]{1,128}$/.test(tool.name)) throw new Error('MCP 工具名称格式无效');
  if (!tool.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema) || tool.inputSchema.type !== 'object') throw new Error('MCP 工具缺少有效的对象输入结构');
+ if (tool.outputSchema!==undefined&&(!tool.outputSchema||typeof tool.outputSchema!=='object'||Array.isArray(tool.outputSchema))) throw new Error('MCP 工具声明了无效的输出结构');
  if (JSON.stringify(tool).length > 32000) throw new Error('MCP 工具定义超过大小限制');
  const readOnly = tool.annotations?.readOnlyHint === true && tool.annotations?.destructiveHint !== true;
  return {id:connectorToolId(connectorId,tool.name),name:tool.name,description:String(tool.description||tool.title||tool.name).slice(0,2000),inputSchema:structuredClone(tool.inputSchema),...(tool.outputSchema?{outputSchema:structuredClone(tool.outputSchema)}:{}),annotations:structuredClone(tool.annotations||{}),readOnly,enabled:readOnly&&previous?.enabled===true&&previous.fingerprint===toolFingerprint(tool),blockedReason:readOnly?'':'工具未明确声明只读，或包含写入行为，不能自动调度',fingerprint:toolFingerprint(tool)};
@@ -52,12 +53,43 @@ export async function connectMcp(config,{request=requestIntegration}={}) {
  return {listTools,callTool};
 }
 
-export function validateToolArguments(input,schema){
- if(!input||typeof input!=='object'||Array.isArray(input)||JSON.stringify(input).length>64000)throw new Error('工具参数需为不超过 64KB 的 JSON 对象');
+const supportedOutputKeywords=new Set(['type','properties','required','additionalProperties','items','minItems','maxItems','enum','const','minimum','maximum','minLength','maxLength','allOf','anyOf','oneOf','$ref','$defs','definitions','$schema','$comment','title','description','default','examples','readOnly','writeOnly','deprecated']);
+
+function checkOutputSchema(schema,root=schema,depth=0){
+ if(typeof schema==='boolean')return;
+ if(!schema||typeof schema!=='object'||Array.isArray(schema)||depth>30)throw new Error('MCP 输出结构无效或过于复杂');
+ if(Object.keys(schema).some(key=>!supportedOutputKeywords.has(key)))throw new Error('MCP 工具声明了当前不能验证的输出约束');
+ if(schema.$ref!==undefined)resolveSchemaRef(root,schema.$ref);
+ for(const key of ['properties','$defs','definitions']){
+  if(schema[key]!==undefined)for(const child of Object.values(schema[key]))checkOutputSchema(child,root,depth+1);
+ }
+ for(const key of ['oneOf','anyOf','allOf']){
+  if(schema[key]!==undefined)for(const child of schema[key])checkOutputSchema(child,root,depth+1);
+ }
+ for(const key of ['items','additionalProperties']){
+  if(schema[key]!==undefined)checkOutputSchema(schema[key],root,depth+1);
+ }
+}
+function resolveSchemaRef(root,ref){
+ if(typeof ref!=='string'||!ref.startsWith('#/'))throw new Error('工具不支持外部结构引用');
+ const target=ref.slice(2).split('/').reduce((value,part)=>{
+  const key=part.replaceAll('~1','/').replaceAll('~0','~');
+  return value&&Object.hasOwn(value,key)?value[key]:undefined;
+ },root);
+ if(target===undefined)throw new Error('工具结构引用不存在');
+ return target;
+}
+export function validateToolArguments(input,schema){return validateObject(input,schema,'参数');}
+export function validateToolOutput(output,schema){
+ try{checkOutputSchema(schema);return validateObject(output,schema,'输出');}
+ catch(error){error.failureKind='invalid_result';throw error;}
+}
+function validateObject(input,schema,label){
+ if(!input||typeof input!=='object'||Array.isArray(input)||JSON.stringify(input).length>64000)throw new Error('工具'+label+'需为不超过 64KB 的 JSON 对象');
  function check(value,s,path,depth=0){
-  if(depth>30)throw new Error('工具参数嵌套超过限制');
+  if(depth>30)throw new Error('工具'+label+'嵌套超过限制');
   if(s===false)throw new Error(path+' 不允许此值');if(s===true||!s)return;
-  if(s.$ref){if(!s.$ref.startsWith('#/'))throw new Error('工具参数不支持外部结构引用');const resolved=s.$ref.slice(2).split('/').reduce((v,k)=>v?.[k.replaceAll('~1','/').replaceAll('~0','~')],schema);if(!resolved)throw new Error('工具结构引用不存在');return check(value,resolved,path,depth+1);}
+  if(s.$ref)check(value,resolveSchemaRef(schema,s.$ref),path,depth+1);
   if(s.allOf)for(const branch of s.allOf)check(value,branch,path,depth+1);
   for(const key of ['anyOf','oneOf'])if(s[key]){let matches=0;for(const branch of s[key]){try{check(value,branch,path,depth+1);matches++;}catch{}}if(matches===0||(key==='oneOf'&&matches!==1))throw new Error(path+' 不符合工具结构');}
   const types=Array.isArray(s.type)?s.type:[s.type];
@@ -73,5 +105,5 @@ export function validateToolArguments(input,schema){
    for(const [key,v] of Object.entries(value)){if(['__proto__','constructor','prototype'].includes(key))throw new Error('工具参数字段无效');if(Object.hasOwn(s.properties||{},key))check(v,s.properties[key],path+'.'+key,depth+1);else if(s.additionalProperties===false)throw new Error(path+' 包含未声明字段 '+key);else if(typeof s.additionalProperties==='object')check(v,s.additionalProperties,path+'.'+key,depth+1);}
   }
  }
- check(input,schema,'参数');return structuredClone(input);
+ check(input,schema,label);return structuredClone(input);
 }

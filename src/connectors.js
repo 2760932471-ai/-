@@ -3,7 +3,7 @@ import {isIP} from 'node:net';
 import {validateExternal,externalInputFields,externalDefinitions,publicExternal} from './workforce/external.js';
 import {invokeExternal} from './workforce/external-transport.js';
 import {validateOutput} from './agents/registry.js';
-import {connectMcp,normalizeMcpTool,validateToolArguments} from './connectors-mcp.js';
+import {connectMcp,normalizeMcpTool,validateToolArguments,validateToolOutput} from './connectors-mcp.js';
 
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const now=()=>new Date().toISOString();
@@ -151,6 +151,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
    const before=checked(getData(),def.connectorId,snapshot.revision);
    if(!row(before.config,before.origin).ready)fail('调用前连接器已停用或测试已失效',409);
    const output=await client.callTool(tool.name,args);noCredentials(snapshot,output);
+   if(tool.outputSchema)validateToolOutput(output.structuredContent,tool.outputSchema);
    const parts=(output.content||[]).filter(c=>c.type==='text'&&typeof c.text==='string').map(c=>c.text);
    if(output.structuredContent!==undefined)parts.push(JSON.stringify(output.structuredContent,null,2));
    const body=parts.join('\n\n');

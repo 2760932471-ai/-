@@ -131,15 +131,15 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
   validateDelivery(d,g);
   assertArtifactsAccepted(g);
  }
- function finishAccepted(d,g){
+ function finishAccepted(d,g,storageError){
   if(g.stage!=='review'||!artifactAcceptanceSummary(g).allAccepted)return;
-  if(checkArtifactCompletion(g,()=>validateCompletion(d,g))){
+  if(checkArtifactCompletion(g,()=>{if(storageError)throw storageError;validateCompletion(d,g);})){
    g.stage='completed';event(g,'必需文件已逐份通过，整体交付复核通过，任务已完成。');
    (g.audit??=[]).push({id:randomUUID(),action:'complete',version:g.version,at:stamp()});
    learnFromAcceptedDelivery(d,g);
   }else event(g,'文件验收已保存，但整体交付复核尚未通过：'+g.deliveryReview.blockers.join('；'));
  }
- function action(d,g,input){
+ function action(d,g,input,storageError){
   const k=input.kind;
   if(['contentPreferences','knowledge','references','facts','ledger','inputs','plan','retry','complete','artifact_review','revise','adoptPlan','discardPlan','replan','kickoff','regroupSelection','setTeam','research'].includes(k)&&input.expectedVersion!==g.version)fail('目标版本已改变，请重新检查',409);
   if(k==='message'){
@@ -251,7 +251,7 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
      event(g,'已记录「'+artifact.title+'」的修改意见，只重做对应文件及受影响的后续成果。');
     }else{
      event(g,'「'+artifact.title+'」第 '+artifact.artifactRevision+' 版已通过验收。');
-     finishAccepted(d,g);
+     finishAccepted(d,g,storageError);
     }
    }else if(k==='complete'){
     if(g.stage!=='completed'){validateCompletion(d,g);finishAccepted(d,g);}

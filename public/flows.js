@@ -1,4 +1,10 @@
-import {readBusinessTable} from './business-csv.js';
+import {readAudienceRecords} from './business-csv.js';
+
+export function hasPartialFlowDelivery(goal){
+ return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
+  goal.artifacts?.some(file=>file.version===goal.version&&file.status!=='superseded'&&
+   (file.partial||file.requiredForAcceptance&&goal.flow.nodes.some(n=>n.status==='succeeded'&&n.artifactIds?.includes(file.id))));
+}
 
 // Match the connector contract: MCP accepts explicit object parameters; HTTP uses saved task material.
 export function flowTemplateToolInput(capability,raw='{}'){
@@ -15,6 +21,8 @@ export function flowTemplateToolInput(capability,raw='{}'){
 export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
  const labels={awaiting_context:'等你补充任务信息',planning:'正在规划',planning_running:'模型规划中',planning_failed:'规划未完成',running:'执行中',pending:'等待前置任务',succeeded:'已完成',failed:'执行失败',needs_input:'需要处理',needs_capability:'新能力待验证',waiting_external:'等待图片结果',blocked:'存在阻塞',review:'待验收',completed:'已验收'};
  const label=s=>labels[s]||s;
+ const issueLabels={authorization:'等待授权',unavailable:'等待能力',transient:'连接暂时中断',invalid_result:'结果待核验',unknown_outcome:'等待核对回执',budget:'本轮额度用完',missing_input:'待补资料'};
+ const stepLabel=n=>issueLabels[n.failureKind]||label(n.status);
  function researchProgress(n){
   const data=n?.investigation;
   if(!data)return null;
@@ -75,7 +83,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
   const blocked=nodes.filter(n=>['failed','needs_input','needs_capability'].includes(n.status));
   const active=nodes.filter(n=>['running','waiting_external'].includes(n.status));
   const pick=nodes.find(n=>n.capability==='sourcing.1688');
-  const status=g.paused?'已暂停':blocked.length?blocked.length+' 步待处理':label(f.status);
+  const status=g.paused?'已暂停':blocked.length?(hasPartialFlowDelivery(g)?'部分完成 · ':'')+blocked.length+' 步待处理':label(f.status);
   const pause='<button class="secondary" data-action="pause">暂停后续执行</button>';
   const card=(title,body='',actions='')=>`<section class="flow-current" data-current-task-action tabindex="-1"><h3>${esc(title)}</h3>${body?`<p>${esc(body)}</p>`:''}${actions?`<div class="action-buttons">${actions}</div>`:''}</section>`;
   let current;
@@ -109,8 +117,9 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
    const research=researchProgress(n);
    const assignment=n.assignment;
    const owner=assignment?'<p>'+esc(assignment.employeeName)+' · '+esc(assignment.reason)+'</p>':'';
-   const stateLabel=research&&['pending','running'].includes(n.status)?research.label:n.status==='pending'&&!waiting.length?'等待调度':label(n.status);
-   return `<li class="flow-node" data-flow-node="${esc(n.id)}" data-status="${esc(n.status)}" tabindex="-1"><span class="step-mark" aria-hidden="true">${n.status==='succeeded'?'✓':i+1}</span><div class="step-body"><details ${disclosure(g.id+'/'+g.version+'/step/'+n.id)}><summary aria-label="${esc(n.title)} · ${esc(stateLabel)} · 执行详情"><strong>${esc(n.title)}</strong>${badge(stateLabel,active.includes(n))}</summary>${waiting.length?`<p>等待「${waiting.map(x=>esc(x.title)).join('、')}」完成</p>`:''}${owner}${research?.detail?`<p>${esc(research.detail)}</p>`:''}<p>${esc(n.objective)} · ${esc(n.acceptance)}</p><small>${esc(state.flows?.capabilities.find(c=>c.id===n.capability)?.name||n.capability)} · 已执行 ${n.attempts||0} 次</small>${n.runId?`<button class="text-button" data-run="${esc(n.runId)}">查看本步运行记录</button>`:''}${n.capabilityProposal?`<p>${esc(n.capabilityProposal.description)}</p><pre>${esc(n.capabilityProposal.implementation)}</pre><p>验证要求：${esc(n.capabilityProposal.tests)}</p>`:''}</details></div></li>`;
+   const sourcePlan=n.readFallbacks?.length?`<p>首选来源 · ${esc(n.readUrl)}</p><p>不可用时依次读取 · ${n.readFallbacks.map(url=>esc(url)).join('、')}</p>`:'';
+   const stateLabel=research&&['pending','running'].includes(n.status)?research.label:n.status==='pending'&&!waiting.length?'等待调度':stepLabel(n);
+   return `<li class="flow-node" data-flow-node="${esc(n.id)}" data-status="${esc(n.status)}" tabindex="-1"><span class="step-mark" aria-hidden="true">${n.status==='succeeded'?'✓':i+1}</span><div class="step-body"><details ${disclosure(g.id+'/'+g.version+'/step/'+n.id)}><summary aria-label="${esc(n.title)} · ${esc(stateLabel)} · 执行详情"><strong>${esc(n.title)}</strong>${badge(stateLabel,active.includes(n))}</summary>${waiting.length?`<p>等待「${waiting.map(x=>esc(x.title)).join('、')}」完成</p>`:''}${owner}${sourcePlan}${research?.detail?`<p>${esc(research.detail)}</p>`:''}<p>${esc(n.objective)} · ${esc(n.acceptance)}</p><small>${esc(state.flows?.capabilities.find(c=>c.id===n.capability)?.name||n.capability)} · 已执行 ${n.attempts||0} 次</small>${n.runId?`<button class="text-button" data-run="${esc(n.runId)}">查看本步运行记录</button>`:''}${n.capabilityProposal?`<p>${esc(n.capabilityProposal.description)}</p><pre>${esc(n.capabilityProposal.implementation)}</pre><p>验证要求：${esc(n.capabilityProposal.tests)}</p>`:''}</details></div></li>`;
   }).join('');
   return `<section class="flow-panel" aria-label="任务流执行"><header class="flow-overview"><h2>${esc(f.plan?.name||'任务执行')}</h2>${badge(status,true)}</header>
    ${current}
@@ -172,20 +181,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     const file=fileInput.files[0];
     if(!file||file.size>400000)throw new Error('请选择小于 400 KB 的 UTF-8 CSV 文件。');
     const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
-    const {header,rows}=readBusinessTable(text,{maxRows:2000,maxChars:100000});
-    const aliases=new Map([['脱敏编号','id'],['标签','tags'],['可触达','contactable'],['id','id'],['tags','tags'],['contactable','contactable']]);
-    const columns=header.map(name=>aliases.get(name.toLowerCase()));
-    if(columns.includes(undefined)||new Set(columns).size!==columns.length||!columns.includes('id')||!columns.includes('tags')){
-     throw new Error('请仅保留「脱敏编号、标签、可触达」三列，其中可触达可以省略。');
-    }
-    const records=rows.map((values,index)=>{
-     const cell=name=>values[columns.indexOf(name)]||'';
-     const id=cell('id'),tags=cell('tags').split(/[|｜]/u).map(value=>value.trim()).filter(Boolean);
-     const allowed=cell('contactable').toLowerCase();
-     if(!allowed)return {id,tags};
-     if(!['是','否','true','false'].includes(allowed))throw new Error('第 '+(index+2)+' 行的可触达应为「是」「否」或空白。');
-     return {id,tags,contactable:allowed==='是'||allowed==='true'};
-    });
+    const records=readAudienceRecords(text);
     await act('inputs',{data:{crmAudience:{source:source.value.trim(),records}},expectedVersion:goal.version},goal.id);
     dialog.close();toast('已导入 '+records.length+' 条客户标签');await refresh();
    }catch(issue){error.textContent=issue instanceof TypeError&&/encod/i.test(issue.message)?'文件编码有误，请另存为 UTF-8 CSV。':issue.message;}
@@ -447,5 +443,5 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
- return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,nodeIssue,researchProgress,needsResearchSources};
+ return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources};
 }

@@ -4,7 +4,8 @@ import {parseBusinessCsv} from './commerce.js';
 
 export const isResearchGoal=g=>g.intent==='selection'||/选品|性价比|候选商品|商品对比/.test(g.text);
 export const researchQuestion=text=>/为什么.{0,12}(资料|补|提供)|为啥.{0,12}(资料|补|提供)|自己.{0,8}(找|搜|查)|自动.{0,8}(找|搜|查)|你.{0,8}(找|搜|查)|不应该.{0,12}(找|搜|查)|怎么.{0,8}(补|资料)|^\s*[?？]+\s*$/.test(text);
-const aliases={sku:['sku','商品编号','型号','货号'],name:['name','商品','商品名称','产品','产品名称','品名'],price:['price','售价','单价','报价','价格','供货价'],material:['material','材质'],connector:['connector','接口','规格','接口规格']};
+const aliases={sku:['sku','商品编号','型号','货号'],name:['name','商品','商品名称','产品','产品名称','品名'],price:['price','售价','单价','报价','价格','供货价'],material:['material','材质'],connector:['connector','接口','规格','接口规格'],
+ supplierName:['suppliername','供应商','供应商名称','店铺名称'],supplierId:['supplierid','供应商编号','店铺编号']};
 const key=k=>String(k).toLowerCase().replace(/[\s/（(].*$/,'').replace(/[*`]/g,'');
 function candidateRows(body){
  try{const value=JSON.parse(body);if(Array.isArray(value))return value;if(Array.isArray(value.candidates))return value.candidates;}catch{}
@@ -26,7 +27,9 @@ function extract(body,origin){
   const get=k=>aliases[k].map(a=>normalized[a]).find(x=>x!==undefined);
   const sku=String(get('sku')||origin.sku||'').trim(),raw=String(get('price')??'').replace(/^[¥￥]\s*|\s*元$/g,'').trim(),price=Number(raw);
   if(!sku||sku.length>120||!/^\d+(?:\.\d{1,2})?$/.test(raw)||!Number.isFinite(price)||price<=0||price>1e9)return [];
-  return [{sku,name:String(get('name')||'').slice(0,160),price,material:String(get('material')||'未知').slice(0,300),connector:String(get('connector')||'未知').slice(0,300),source:origin.source,provenance:origin.provenance}];
+  const supplierName=get('supplierName'),supplierId=get('supplierId');
+  return [{sku,name:String(get('name')||'').slice(0,160),price,material:String(get('material')||'未知').slice(0,300),connector:String(get('connector')||'未知').slice(0,300),source:origin.source,provenance:origin.provenance,
+   ...(supplierName?{supplierName:String(supplierName).slice(0,160)}:{}),...(supplierId?{supplierId:String(supplierId).slice(0,120)}:{})}];
  });
 }
 function searchQuery(g,question){
@@ -50,7 +53,7 @@ export function collectResearch(d,g,question=''){
   if(q.topics&&!q.topics.some(t=>(hit.title+' '+hit.text).includes(t)))continue;
   for(const c of extract(hit.text,hit)){
    if(q.topics&&c.name&&!q.topics.some(t=>c.name.includes(t)))continue;if(q.maxPrice!==null&&c.price>q.maxPrice)continue;
-   const id=c.sku+'|'+c.price+'|'+c.source;if(seen.has(id))continue;seen.add(id);candidates.push(c);if(candidates.length>=20)break;
+   const id=JSON.stringify([c.sku,c.price,c.source,c.supplierId,c.supplierName]);if(seen.has(id))continue;seen.add(id);candidates.push(c);if(candidates.length>=20)break;
   }
   if(candidates.length>=20)break;
  }

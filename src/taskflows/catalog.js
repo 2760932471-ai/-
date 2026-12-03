@@ -3,12 +3,15 @@ import {employeeProfileFit,skillRequestPatterns} from '../../public/goal-languag
 
 export const flowCapabilities=[
  {id:'audience.prepare',name:'准备客群筛选与营销材料',description:'按任务目标编写客户标签筛选口径，按需求拟定邀约草稿。',executor:'audience',roleIds:['analysis'],inputs:['goal'],outputs:['audience.criteria']},
+ {id:'audience.sms_draft',name:'撰写短信草稿',description:'依照已确认的商品信息和岗位要求编写可逐份验收的短信文案。',executor:'audience',roleIds:['creative'],inputs:['audience.criteria'],outputs:['audience.sms']},
  {id:'audience.select',name:'筛选 CRM 客群',description:'在本地核对提供的脱敏报表和目标标签，列明匹配客户与可触达人数。',executor:'audience',roleIds:['analysis'],inputs:['crmAudience','audience.criteria'],outputs:['audience.list']},
  {id:'audience.contact',name:'核对营销触达条件',description:'检查本次客群和可用发送方式，记录实际触达状态。',executor:'audience',roleIds:['coordination'],inputs:['audience.list'],outputs:['audience.deliveryStatus']},
  {id:'sourcing.1688',name:'1688 商品筛选',description:'按场景和采购条件比较可核对的报价，保存商品编号、来源及选款依据。',
   executor:'sourcing',roleIds:['selection'],inputs:['goal'],outputs:['sourcing.quotes','selected.sku']},
  {id:'sourcing.profit',name:'比较候选商品收益',description:'核对各款的计价单位、售价与费用。交付利润比较及影响结论的条件。',
   executor:'profit',roleIds:['profit','selection'],inputs:['sourcing.quotes','selected.sku'],outputs:['sourcing.profitComparison']},
+ {id:'sourcing.product_profit',name:'重算指定商品利润',description:'对指定候选的报价、售价和费用重新测算并保留来源。',
+  executor:'profit',roleIds:['profit','selection'],inputs:['sourcing.quotes','commerce'],outputs:['sourcing.productProfit']},
  {id:'evidence.collect',name:'检索知识与外部线索',description:'自动检索目标知识库，并在搜索服务可用时查询网页。保留来源，不把网页摘要当成已核验事实。',
   executor:'evidence',roleIds:['research'],inputs:['goal'],outputs:['evidence']},
  {id:'research.compare',name:'调查备选与决策依据',description:'根据目标分头查询关键问题，复核最可能改变结论的资料，保留各备选的依据和缺口。',
@@ -28,7 +31,7 @@ export const flowCapabilities=[
   executor:'compile',roleIds:['coordination'],inputs:['artifacts'],outputs:['delivery.report']},
 ];
 export const flowEmployees=[
- {id:'flow-sourcing',roleId:'selection',name:'选品分析员',instructions:'从货源平台核对同类商品的报价和来源，结合售价与费用比较候选。',profile:{tone:'standard',channel:'general',persona:'结论附上数据来源和待核实的条件。',strategy:'比较同规格的采购成本、零售价和履约费用，核对会改变推荐结果的关键信息。'},skillIds:['sourcing.1688','sourcing.profit','market.offers']},
+ {id:'flow-sourcing',roleId:'selection',name:'选品分析员',instructions:'从货源平台核对同类商品的报价和来源，结合售价与费用比较候选。',profile:{tone:'standard',channel:'general',persona:'结论附上数据来源和待核实的条件。',strategy:'比较同规格的采购成本、零售价和履约费用，核对会改变推荐结果的关键信息。'},skillIds:['sourcing.1688','sourcing.profit','sourcing.product_profit','market.offers']},
  {id:'flow-visual',roleId:'creative',name:'商品视觉设计师',instructions:'使用已连接的图片服务制作商品主图与详情图，保留商品依据和图片版本。',profile:{tone:'standard',channel:'general',persona:'以商品实物和使用场景清楚表达卖点。',strategy:'先核对所选商品和素材，再决定画面重点和可以使用的文案。'},skillIds:['image.main','image.detail']}
 ].map(role=>({...role,enabled:true,mode:'flow',readiness:{ready:true,label:'任务流岗位',blockers:[]}}));
 

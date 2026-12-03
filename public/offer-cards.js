@@ -41,7 +41,12 @@ export function readOfferCards(root=document){
    }
    const photos=[...product.querySelectorAll('img')].flatMap(img=>[img.getAttribute('data-original'),img.getAttribute('data-src'),img.getAttribute('data-lazy-src'),img.currentSrc,img.getAttribute('src'),...(img.srcset||'').split(',').map(v=>v.trim().split(/\s+/)[0])]).filter(src=>src&&/alicdn\.com\/|^\/?img\/ibank\//i.test(src)).slice(0,8);
    const photo=photos[0];
-   rows.push({...(photo?{photo,photos}:{}),url,title:title.slice(0,160),price,repurchase:rate?Number(rate[1]):null,terms});seen.add(url);break;
+   const seller=product.querySelector('[itemprop="seller"]');
+   const supplierId=product.getAttribute('data-seller-id')||product.querySelector('[data-seller-id]')?.getAttribute('data-seller-id');
+   const supplierName=product.getAttribute('data-company-name')||product.querySelector('[data-company-name]')?.getAttribute('data-company-name')||
+    seller?.querySelector('[itemprop="name"]')?.textContent?.trim()||seller?.getAttribute('content')||seller?.textContent?.trim();
+   rows.push({...(photo?{photo,photos}:{}),...(supplierId?{supplierId}:{}),...(supplierName?{supplierName}:{}),
+    url,title:title.slice(0,160),price,repurchase:rate?Number(rate[1]):null,terms});seen.add(url);break;
   }
   if(rows.length>=40)break;
  }
