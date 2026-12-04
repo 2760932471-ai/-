@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
@@ -65,14 +66,14 @@ test('an image goal uses its selected original as actual reference bytes and cit
  const seen=[];
  const p=await platform(t,{imageReady:()=>true,imageCall:async(c,input)=>{seen.push(input);return {base64:png,width:1,height:1};}});
  await p.images.save({revision:0,enabled:true,provider:'gemini',endpoint:'https://generativelanguage.googleapis.com/v1beta',model:'gemini-2.5-flash-image',secretEnv:'IMAGE_SECRET_TEST'});
- const images=[{name:'正面.png',base64:png},{name:'背面.png',base64:png}];
+ const images=[{name:'正面.png',base64:referencePng},{name:'背面.png',base64:referencePng}];
  const g=await start(p,'使用附件图片制作一张商品主图',images);
  const pending=await advance(p,g),node=pending.flow.nodes.find(n=>n.capability==='image.main');
  assert.equal(node.status,'needs_input');assert.match(node.question,/正面.png/);assert.equal(seen.length,0);
  await p.action(g.id,{kind:'message',text:'使用背面.png'});
  const done=await advance(p,g);
  assert.equal(done.stage,'review',JSON.stringify(done.flow.nodes));
- assert.equal(seen.length,1);assert.equal(seen[0].upload.mime,'image/png');assert.equal(seen[0].upload.buffer.toString('base64'),png);
+ assert.equal(seen.length,1);assert.equal(seen[0].upload.mime,'image/png');assert.equal(seen[0].upload.buffer.toString('base64'),referencePng);
  assert.match(done.artifacts.find(a=>a.imageJobId).evidence,/任务附件：背面.png/);
  const files=[{name:'1234-front.png',mime:'image/png',kind:'image'},{name:'1234-back.png',mime:'image/png',kind:'image'},{name:'wrong.png',mime:'image/png',kind:'image'}];
  assert.equal(taskImageReference(files,'使用 1234-back.png','1234').file.name,'1234-back.png');

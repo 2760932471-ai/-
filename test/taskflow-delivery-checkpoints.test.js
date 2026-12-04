@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +24,7 @@ async function setup(t){
  t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0;const imageRequests=[],photoDownloads=[];
  const options={offerSearch:async()=>{searches++;return offers;},offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg',facts:['颜色：白色']}),
-  photoDownload:async url=>{photoDownloads.push(url);return png;},imageReady:()=>true,imageCall:async(_,request)=>{imageRequests.push(request);return {base64:png,width:1,height:1};}};
+  photoDownload:async url=>{photoDownloads.push(url);return referencePng;},imageReady:()=>true,imageCall:async(_,request)=>{imageRequests.push(request);return {base64:png,width:1,height:1};}};
  const p=await createPlatform(dir,options);
  await p.images.save({revision:0,enabled:true,provider:'codex_local'});
  return {dir,p,options,imageRequests,photoDownloads,searches:()=>searches};
@@ -128,7 +129,7 @@ test('uploading reference photos for blocked products requires a matching SKU',a
  await p.images.save({revision:0,enabled:true,provider:'codex_local'});
  const g=await create(p,'在1688找两款露营灯，每款各做一张淘宝主图');
  for(let i=0;i<5;i++)await p.pump();
- const upload=productSku=>p.images.fromUpload({goalId:g.id,requestId:randomUUID(),description:'按本款实拍生成',kinds:['main'],base64:png,productSku});
+ const upload=productSku=>p.images.fromUpload({goalId:g.id,requestId:randomUUID(),description:'按本款实拍生成',kinds:['main'],base64:referencePng,productSku});
  await assert.rejects(upload(),/选择本次上传对应的商品/);
  const [second]=await upload('202');
  assert.equal(second.contentEvidence.candidate.sku,'202');
@@ -142,7 +143,7 @@ test('uploading reference photos for blocked products requires a matching SKU',a
  const revised=await drive(p,g),updated=revised.artifacts.find(f=>f.sku==='202'&&f.status==='draft');
  assert(updated&&updated.imageJobId!==second.id);
  assert.equal(requests.length,3);assert.equal(requests.at(-1).referenceUrl,null);
- assert.deepEqual(requests.at(-1).upload.buffer,Buffer.from(png,'base64'));
+ assert.deepEqual(requests.at(-1).upload.buffer,Buffer.from(referencePng,'base64'));
  assert.match(updated.evidence,/客户上传的商品图/);
 });
 

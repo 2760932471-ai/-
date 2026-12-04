@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
@@ -17,7 +18,7 @@ test('image transport calls generations without base image and edits with author
 test('uploaded product yields two distinct deliveries based on identical original bytes after restart',async t=>{
  const {p,dir}=await fixture(t);
  const g=await p.create({requestId:'reference-image-goal',text:'用水龙头白底图生成主图、详情图',executionMode:'flow'});
- const input={goalId:g.id,requestId:'upload-pair-test',description:'主图白底',kinds:['main','detail'],base64:png};
+ const input={goalId:g.id,requestId:'upload-pair-test',description:'主图白底',kinds:['main','detail'],base64:referencePng};
  await assert.rejects(()=>p.images.fromUpload({...input,base64:'YmFk'}),/PNG/);
  const jobs=await p.images.fromUpload(input);
  assert.equal(jobs.length,2);
@@ -27,7 +28,30 @@ test('uploaded product yields two distinct deliveries based on identical origina
   received.push(value);return {base64:png,width:1,height:1};
  }});
  await again.images.pump();await again.images.pump();
- assert.deepEqual(received.map(r=>r.upload.buffer.toString('base64')),[png,png]);
+ assert.deepEqual(received.map(r=>r.upload.buffer.toString('base64')),[referencePng,referencePng]);
  assert.deepEqual(received.map(r=>r.size),['1024x1024','1024x1536']);
  assert.equal(again.goals()[0].artifacts.filter(a=>jobs.some(j=>j.id===a.imageJobId)).length,2);
+});
+
+test('a remote reference echoed by the configured image provider is rejected before it becomes downloadable',async t=>{
+ const env={AGENT_ALLOWED_HOSTS:'api.openai.com,assets.example.com,generativelanguage.googleapis.com',IMAGE_SECRET_TEST:'fixture-only-secret'};
+ const previous={};for(const key of Object.keys(env))previous[key]=process.env[key];Object.assign(process.env,env);
+ t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+ for(const provider of ['openai','gemini','codex_local']){
+  let requests=0;
+  const settings=provider==='gemini'?{...config,provider,model:'gemini-test-image',endpoint:'https://generativelanguage.googleapis.com/v1beta'}:{...config,provider};
+  const options={resolve:async()=>[{address:'8.8.8.8',family:4}],codexCall:async input=>{requests++;return input.reference.buffer.toString('base64');},
+   fetch:async url=>{
+    if(url.includes('assets.example.com'))return new Response(Buffer.from(referencePng,'base64'),{headers:{'content-type':'image/png'}});
+    requests++;
+    return Response.json(provider==='gemini'?{candidates:[{content:{parts:[{inlineData:{mimeType:'image/png',data:referencePng}}]}}]}:{data:[{b64_json:referencePng}]});
+   }};
+  const {p}=await fixture(t,(_config,input)=>generateImage(settings,input,options));
+  const material=await p.sources.saveMaterial(null,{sourceId:'source-knowledge',title:'授权商品实拍',sku:'TEST-01',type:'image',url:'https://assets.example.com/source',imageUrl:'https://assets.example.com/product.png',body:'实拍',rights:'authorized',rightsNote:'测试图片有编辑使用授权',expiresAt:''});
+  await p.sources.review(material.id,{revision:material.revision,status:'approved',note:'已核对',confirmed:true});
+  const job=await p.images.create({...request,mode:'reference',referenceId:material.id,outputKind:'main'});
+  await p.images.pump();await p.images.pump();
+  assert.equal(requests,1);assert.equal(p.images.view().jobs.find(j=>j.id===job.id).failureKind,'invalid_result',provider);
+  await assert.rejects(p.images.image(job.id),/不可用/);
+ }
 });

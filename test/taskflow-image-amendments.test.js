@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
@@ -12,7 +13,7 @@ async function fixture(t,{imageCall}={}){
  t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0,charges=0;
  const opts={offerSearch:async()=>{searches++;return offers;},offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg',facts:['白色']}),
-  photoDownload:async()=>png,imageReady:()=>true,imageCall:async()=>{charges++;return imageCall?imageCall():{base64:png,width:1,height:1};}};
+  photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async()=>{charges++;return imageCall?imageCall():{base64:png,width:1,height:1};}};
  const p=await createPlatform(dir,opts);
  await p.images.save({revision:0,enabled:true,provider:'codex_local'});
  const goal=await p.create({text:'在1688找露营灯，比较单件利润，预计售价50元，其他成本2元',executionMode:'flow',requestId:randomUUID()});
@@ -127,4 +128,18 @@ test('cancelling a dispatched image and then requesting it again preserves an un
  const restored=state().flow.nodes.find(n=>n.capability==='image.main');
  assert.equal(restored.status,'failed');assert.equal(restored.imageJobId,before.imageJobId);assert(restored.imageUnconfirmed);
  assert.equal(charges(),1);
+});
+
+test('a main image returned byte-for-byte from its product reference stays out of deliveries and requires an explicit paid retry',async t=>{
+ let render=referencePng;
+ const {p,state,send,charges,finish}=await fixture(t,{imageCall:async()=>({base64:render})});
+ await send('帮我做个主图');
+ for(let i=0;i<5;i++){await p.pump();await p.images.pump();}
+ const n=state().flow.nodes.find(n=>n.capability==='image.main');
+ assert.equal(n.status,'failed');assert.equal(n.failureKind,'invalid_result');assert.match(n.error,/原样返回/);
+ assert.equal(charges(),1);assert(!state().artifacts.some(file=>file.imageJobId===n.imageJobId));
+ const retry={kind:'retry',nodeId:n.id,expectedVersion:state().version,previousImageJob:n.imageJobId};
+ await assert.rejects(p.action(state().id,retry),/费用/);
+ render=png;await p.action(state().id,{...retry,confirmUnknown:true});await finish();
+ assert.equal(charges(),2);assert.equal(state().flow.nodes.find(n=>n.capability==='image.main').status,'succeeded');
 });

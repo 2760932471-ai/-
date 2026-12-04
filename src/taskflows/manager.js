@@ -28,7 +28,7 @@ import {attachAcceptanceChecks,evaluatePlanChecks} from './acceptance.js';
 import {selectionCheckpoint,profitComparison,productProfitDetail,deliveryFiles,invalidateBranches,resolveImageProduct} from './deliveries.js';
 import {publicModel,requireChatModel} from '../workforce/model.js';
 import {executeSkill} from '../workforce/skills.js';
-import {prepareContent,assertContentEvidence,imageOutputs} from '../workforce/content-preparation.js';
+import {prepareContent,assertContentEvidence,imageOutputs,mainImageDescription} from '../workforce/content-preparation.js';
 import {collectResearch,assertResearch} from '../workforce/research.js';
 import {learnFromEmployeeMessage,learnFromAcceptedDelivery} from '../workforce/experience.js';
 import {ensureArtifactReviews,registerArtifact,reviewArtifact,artifactProducer,artifactAcceptanceSummary,assertArtifactsAccepted,checkArtifactCompletion,supersedeArtifact} from '../artifact-reviews.js';
@@ -918,7 +918,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const imageScope={employeeId:n.assignment?.employeeId,capabilities:[n.capability],channel:employeeProfileForTask(n.assignment?.profile,imageBrief)?.channel};
    const visualMethods=visual(await resolveExperience(imageScope,rows=>visual(rows).map(method=>method.id)));
    const mode=prep.attachmentId||prep.referenceId||prep.downloadedPhoto||prep.offerPhoto?'reference':'concept';
-   const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description:[n.objective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400),mode,referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep,visualMethods,flowRun:{nodeId:n.id,runId:n.runId,version:g.version}});
+   const description=kind==='main'?mainImageDescription(prep,brief,n.objective):[n.objective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400);
+   const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description,mode,referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep,visualMethods,flowRun:{nodeId:n.id,runId:n.runId,version:g.version}});
    return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,preparation:prep,artifacts:[],
     ...(j.suppliedExperienceIds?.length?{trace:[{phase:'experience',status:'supplied',employeeExperienceIds:j.suppliedExperienceIds}]}:{})};
   }
@@ -1063,6 +1064,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   else if(job.status==='succeeded'&&!n.artifactIds.length)n.error='图片服务已返回成功，但本任务缺少交付文件。请先核对图片和费用。';
   else n.error=n.status==='failed'?job.error||'图片结果未确认，请核对后重试':null;
   if(!job||job.status==='unknown'||job.status==='succeeded'&&n.status==='failed'){n.imageUnconfirmed=true;n.failureKind='unknown_outcome';}
+  else if(job.failureKind==='invalid_result'){n.failureKind=job.failureKind;n.imageUnconfirmed=true;}
   const r=d.runs.find(r=>r.id===n.runId);
   if(r){r.status=n.status;r.failureKind=n.failureKind;r.error=n.error;r.finishedAt=now();r.result={status:n.status,summary:n.error||'图片已生成并交付',artifacts:deliveryFiles(g,n)};recordEmployeeStrategyDelivery(d,r);}
   if(n.error)event(g,'「'+n.title+'」未能交付。'+n.error);

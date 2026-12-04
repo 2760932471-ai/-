@@ -6,6 +6,18 @@ export const contentChannels=['全渠道','淘宝 / 天猫','抖音','小红书'
 export const normalizeChannel=value=>!value||['商品详情页','详情页','主图','详情图'].includes(value)?'全渠道':value;
 export const placeholderFact=value=>/^(嗯+|哦+|好[的吧]?|暂无|无|不知道|待补[充齐]?|测试|test|n\/a|\.+|…+|待确认)$/i.test(String(value||'').trim());
 export const imageOutputs=requestedImages;
+export function mainImageDescription(prep,brief,objective){
+ return [
+  '制作一张商品列表首图。参考图用于核对这款商品的外观、颜色、包装和配件。',
+  '商品：'+prep.productName,
+  prep.candidate?.source&&'本款商品来源（用于核对商品）：'+prep.candidate.source,
+  '发布渠道：'+prep.channel,
+  objective&&'本步制作目标：'+objective,
+  '用户委托（按用户明确指定的画面风格和文字制作；其中的选品条件不能作为卖点或标题）：'+brief,
+  '可核对的商品信息：'+prep.facts.join('；'),
+  prep.boundary
+ ].filter(Boolean).join('\n').slice(0,2400);
+}
 export function channelFromGoal(g){
  const existing=g.skillData?.copyBrief?.channel;if(existing&&!['商品详情页','详情页','主图','详情图'].includes(existing))return normalizeChannel(existing);
  if(/全渠道/.test(g.text))return '全渠道';

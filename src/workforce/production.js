@@ -1,4 +1,4 @@
-import {imageOutputs,prepareContent} from './content-preparation.js';
+import {imageOutputs,prepareContent,mainImageDescription} from './content-preparation.js';
 import {ensureArtifactReviews} from '../artifact-reviews.js';
 const now=()=>new Date().toISOString();
 const managed=g=>g&&g.mode==='team'&&!g.assignedEmployeeId&&!g.contentDraft&&imageOutputs(g.text).length>0&&g.stage!=='completed'&&!g.paused;
@@ -31,7 +31,7 @@ export function createProductionManager({getData,transaction,images,event}){
    const live=getData().goals.find(x=>x.id===id);if(!managed(live)||live.version!==version)break;
    const request=requestId(live,kind,jobs);if(jobs.some(j=>j.requestId===request))continue;
    const revision=revisionRequest(live,kind,jobs);
-   const description=[kind==='main'?'制作 1 张商品主图，主体清晰，方形构图。':'制作 1 张竖版商品详情页图片模块，包含商品展示与有依据的特点；不是整张详情长图。','商品：'+prep.productName,'发布渠道：'+prep.channel+'；采用通用构图，发布前按实际平台裁切。','建议受众：'+prep.audience,'来源陈述：'+prep.facts.join('；'),'来源：'+prep.source,prep.boundary,revision?'本文件验收修改要求：'+revision.reason:''].filter(Boolean).join('\n');
+   const description=kind==='main'?mainImageDescription(prep,live.text):['制作 1 张竖版商品详情页图片模块，包含商品展示与有依据的特点；不是整张详情长图。','商品：'+prep.productName,'发布渠道：'+prep.channel+'；采用通用构图，发布前按实际平台裁切。','建议受众：'+prep.audience,'来源陈述：'+prep.facts.join('；'),'来源：'+prep.source,prep.boundary,revision?'本文件验收修改要求：'+revision.reason:''].filter(Boolean).join('\n');
    try{await images.create({requestId:request,goalId:id,outputKind:kind,description,editNotes:revision?[revision.reason]:undefined,mode:prep.referenceId?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep});}
    catch(error){blocked=String(error.message);break;}
   }

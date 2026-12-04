@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -39,7 +40,7 @@ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCA
 for(const legacy of [false,true])test('selected 1688 product reaches the image provider '+(legacy?'after restoring the blocked goal':'after browser collection'),async t=>{
  const dir=await mkdtemp('/tmp/pick-image-');t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0;const calls=[];
- const options={offerDetail:async()=>null,offerSearch:async()=>{searches++;return [];},photoDownload:async()=>png,imageReady:()=>true,imageCall:async(config,input)=>{calls.push(input);return {base64:png,width:1,height:1};}};
+ const options={offerDetail:async()=>null,offerSearch:async()=>{searches++;return [];},photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async(config,input)=>{calls.push(input);return {base64:png,width:1,height:1};}};
  let p=await createPlatform(dir,options);
  const offers=[{...rows[0],repurchase:null},{...rows[1],repurchase:30}];
  const goalText=legacy?'在1688选品露营灯，选完直接作图':text+'，选一个预计利润最高的产品做淘宝主图和详情图';
@@ -70,7 +71,8 @@ for(const legacy of [false,true])test('selected 1688 product reaches the image p
  for(let i=0;i<5;i++){await p.images.pump();await p.pump();}
  assert.equal(current().stage,'review');assert.equal(searches,1);assert.equal(current().flow.nodes.find(n=>n.capability==='sourcing.1688').runId,pickRun);
  assert.equal(calls.length,nodes.length);
- for(const call of calls){assert.equal(call.referenceUrl,legacy?null:'https://assets.example.com/123.png');assert(call.prompt.includes(selected.title));assert(call.prompt.includes(selected.url));}
+ for(const call of calls){assert.equal(call.referenceUrl,legacy?null:'https://assets.example.com/123.png');assert(call.prompt.includes(selected.title));}
+ for(const step of current().flow.nodes.filter(n=>n.capability.startsWith('image.')))assert.equal(step.preparation.candidate.source,selected.url);
  const artifacts=current().artifacts.filter(a=>a.imageJobId);assert.equal(artifacts.length,nodes.length);
  for(const a of artifacts)assert.equal((await p.images.image(a.imageJobId)).base64,png);
 });
@@ -78,7 +80,7 @@ for(const legacy of [false,true])test('selected 1688 product reaches the image p
 test('restart after a failed image resumes the same plan and reports the delivered image',async t=>{
  const dir=await mkdtemp('/tmp/pick-resume-');t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0,images=0;
- const options={offerDetail:async sku=>({sku,facts:['颜色：白色'],photo:'https://cbu01.alicdn.com/img/ibank/lamp.jpg'}),offerSearch:async()=>{searches++;return rows;},photoDownload:async()=>png,imageReady:()=>true,imageCall:async()=>{
+ const options={offerDetail:async sku=>({sku,facts:['颜色：白色'],photo:'https://cbu01.alicdn.com/img/ibank/lamp.jpg'}),offerSearch:async()=>{searches++;return rows;},photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async()=>{
   if(++images===1)throw new Error('provider failed');
   return {base64:png,width:1,height:1};
  }};
@@ -105,7 +107,8 @@ test('restart after a failed image resumes the same plan and reports the deliver
 
 test('main image templates use only confirmed promotional copy',async()=>{
  const {mainImageLayout}=await import('../src/workforce/main-image-layout.js');
- assert.equal(mainImageLayout('采购价12元，预计售价29元').name,'白底商品展示');
+ const standard=mainImageLayout('采购价12元，预计售价29元');
+ assert.equal(standard.name,'商品广告主图');assert.doesNotMatch(standard.prompt,/12元|29元/);
  assert.equal(mainImageLayout('做主图',['接口：G1/2']).name,'卖点特写主图');
  const promotion=mainImageLayout('做主图，活动：周末特惠，活动价：29.90元，采购价：10元');
  assert.equal(promotion.name,'活动价格主图');assert.match(promotion.prompt,/¥29.90/);assert.doesNotMatch(promotion.prompt,/10元/);
@@ -151,14 +154,14 @@ test('selected 1688 eyewear details feed both the listing image and selling copy
  const offers=rows.map((r,i)=>({...r,title:'飞行员太阳镜'+String(i).repeat(85)}));
  const p=await createPlatform(dir,{offerSearch:async()=>offers,offerDetail:async sku=>{
   details.push(sku);return {sku,photo,facts:['镜架颜色：黑色','镜框形状：飞行员框','赠送：免费退']};
- },photoDownload:async()=>png,imageReady:()=>true,imageCall:async(config,input)=>{requests.push(input);return {base64:png,width:1,height:1};}});
+ },photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async(config,input)=>{requests.push(input);return {base64:png,width:1,height:1};}});
  await p.images.save({revision:0,enabled:true,provider:'codex_local'});
  const g=await p.create({executionMode:'flow',requestId:randomUUID(),text:'在1688选品太阳镜，选一款做上架淘宝的主图，给我卖点文案'});
  for(let i=0;i<6;i++){await p.pump();await p.images.pump();}
  const goal=p.goals().find(x=>x.id===g.id);
  assert.deepEqual(details,['123']);assert.equal(goal.stage,'review');
  assert.equal(requests.length,1);assert.equal(requests[0].referenceUrl,photo);
- assert.match(requests[0].prompt,/基于所附白底图/);assert.match(requests[0].prompt,/黑色/);
+ assert.match(requests[0].prompt,/以所附商品原图为实物依据/);assert.match(requests[0].prompt,/黑色/);
  const copy=goal.artifacts.find(a=>a.taskId==='selling');assert.match(copy.body,/黑色镜架/);assert.match(copy.body,/offer\/123.html/);assert.doesNotMatch(copy.body,/免费退/);
  assert.match(goal.artifacts.find(a=>a.imageJobId).evidence,/1688 商品原图/);
  assert.match(goal.messages.at(-1).text,/黑色/);
@@ -166,7 +169,7 @@ test('selected 1688 eyewear details feed both the listing image and selling copy
 
 test('missing listing photo never submits a concept; a later detail read resumes without reselection',async t=>{
  const dir=await mkdtemp('/tmp/eyewear-resume-');t.after(()=>rm(dir,{recursive:true,force:true}));
- let calls=0;const p=await createPlatform(dir,{offerSearch:async()=>rows,offerDetail:async()=>null,photoDownload:async()=>png,imageReady:()=>true,imageCall:async()=>{calls++;return {base64:png,width:1,height:1};}});
+ let calls=0;const p=await createPlatform(dir,{offerSearch:async()=>rows,offerDetail:async()=>null,photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async()=>{calls++;return {base64:png,width:1,height:1};}});
  await p.images.save({provider:'codex_local',enabled:true,revision:0});
  const g=await p.create({executionMode:'flow',requestId:randomUUID(),text:'在1688找露营灯，做淘宝主图和卖点文案'});
  for(let i=0;i<5;i++){await p.pump();await p.images.pump();}
@@ -180,7 +183,7 @@ test('missing listing photo never submits a concept; a later detail read resumes
 
 test('old selling-point blocker repairs itself without resubmitting a delivered main image',async t=>{
  const dir=await mkdtemp('/tmp/offer-copy-restore-');t.after(()=>rm(dir,{recursive:true,force:true}));
- let imageCount=0;const options={offerSearch:async()=>rows,offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/item.jpg',facts:['颜色：白色']}),photoDownload:async()=>png,imageReady:()=>true,imageCall:async()=>{imageCount++;return {base64:png,width:1,height:1};}};
+ let imageCount=0;const options={offerSearch:async()=>rows,offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/item.jpg',facts:['颜色：白色']}),photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async()=>{imageCount++;return {base64:png,width:1,height:1};}};
  let p=await createPlatform(dir,options);await p.images.save({enabled:true,provider:'codex_local',revision:0});
  const g=await p.create({requestId:randomUUID(),executionMode:'flow',text:'在1688找露营灯，做淘宝主图，给我卖点'});
  for(let i=0;i<6;i++){await p.pump();await p.images.pump();}
@@ -201,7 +204,7 @@ test('old selling-point blocker repairs itself without resubmitting a delivered 
 test('replace a delivered concept with a reference main image in the same plan',async t=>{
  const dir=await mkdtemp('/tmp/replace-concept-');t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0;const images=[];
- const p=await createPlatform(dir,{offerSearch:async()=>{searches++;return rows;},offerDetail:async()=>null,photoDownload:async()=>png,imageReady:()=>true,imageCall:async(c,i)=>{images.push(i);return {base64:png,width:1,height:1};}});
+ const p=await createPlatform(dir,{offerSearch:async()=>{searches++;return rows;},offerDetail:async()=>null,photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async(c,i)=>{images.push(i);return {base64:png,width:1,height:1};}});
  await p.images.save({provider:'codex_local',enabled:true,revision:0});
  const g=await p.create({executionMode:'flow',requestId:randomUUID(),text:'在1688找露营灯，做一张主图'});
  const goal=()=>p.goals().find(x=>x.id===g.id);
@@ -221,7 +224,7 @@ test('a restored missing-photo step downloads an alternate image and supplies it
  const bad='https://cbu01.alicdn.com/img/ibank/unavailable.jpg',good='https://img.alicdn.com/imgextra/i3/123/real.png';
  let available=false,searches=0;const downloads=[],calls=[];
  const options={offerSearch:async()=>{searches++;return rows;},offerDetail:async sku=>available?{sku,photo:bad,photos:[good]}:null,
-  photoDownload:async url=>{downloads.push(url);if(url===good)return png;throw Error('unavailable');},
+  photoDownload:async url=>{downloads.push(url);if(url===good)return referencePng;throw Error('unavailable');},
   imageReady:()=>true,imageCall:async(c,i)=>{calls.push(i);return {base64:png,width:1,height:1};}};
  let p=await createPlatform(dir,options);
  await p.images.save({provider:'codex_local',enabled:true,revision:0});
@@ -235,24 +238,24 @@ test('a restored missing-photo step downloads an alternate image and supplies it
  p=await createPlatform(dir,options);await p.pump();
  assert.deepEqual(downloads,[bad,good]);assert.equal(calls.length,0);
  p=await createPlatform(dir,options);for(let i=0;i<4;i++){await p.images.pump();await p.pump();}
- assert.equal(calls.length,1);assert.equal(calls[0].upload.buffer.toString('base64'),png);assert.equal(calls[0].referenceUrl,good);assert.equal(searches,1);
+ assert.equal(calls.length,1);assert.equal(calls[0].upload.buffer.toString('base64'),referencePng);assert.equal(calls[0].referenceUrl,good);assert.equal(searches,1);
  assert.equal(p.goals().find(x=>x.id===g.id).stage,'review');
 });
 
 test('a browser download resumes a blocked goal even when the server cannot reach the CDN',async t=>{
  const dir=await mkdtemp('/tmp/browser-supplier-photo-');t.after(()=>rm(dir,{recursive:true,force:true}));
  let calls=0;const photo='https://cbu01.alicdn.com/img/ibank/glasses.png';
- const p=await createPlatform(dir,{offerSearch:async()=>rows,offerDetail:async()=>null,photoDownload:async()=>{throw Error('CDN unavailable');},imageReady:()=>true,imageCall:async(c,i)=>{assert.equal(i.upload.buffer.toString('base64'),png);calls++;return {base64:png,width:1,height:1};}});
+ const p=await createPlatform(dir,{offerSearch:async()=>rows,offerDetail:async()=>null,photoDownload:async()=>{throw Error('CDN unavailable');},imageReady:()=>true,imageCall:async(c,i)=>{assert.equal(i.upload.buffer.toString('base64'),referencePng);calls++;return {base64:png,width:1,height:1};}});
  await p.images.save({provider:'codex_local',enabled:true,revision:0});
  const g=await p.create({requestId:randomUUID(),executionMode:'flow',text:'在1688找露营灯，做淘宝主图'});
  for(let i=0;i<4;i++)await p.pump();
- const action={kind:'offerDetail',expectedVersion:1,detail:{sku:'123',photo,base64:png}};
+ const action={kind:'offerDetail',expectedVersion:1,detail:{sku:'123',photo,base64:referencePng}};
  await assert.rejects(p.action(g.id,{...action,detail:{...action.detail,sku:'456'}}));
  await p.action(g.id,action);
  await assert.rejects(p.action(g.id,action));
  for(let i=0;i<4;i++){await p.pump();await p.images.pump();}
  assert.equal(calls,1);assert.equal(p.goals().find(x=>x.id===g.id).stage,'review');
- assert(!JSON.stringify(p.goals()).includes(png));
+ assert(!JSON.stringify(p.goals()).includes(referencePng));
 });
 
 test('detail hydration recognizes the selected offer white background before gallery images',async()=>{
@@ -268,7 +271,7 @@ test('chat image revisions reuse the selected product and recover the previous m
  const edit='图有点丑，再改一下呗，底下也别写什么重量：50g了，那根本不重要，可以换成：双十二优惠 买一赠一';
  const requests=[];let searches=0;
  const options={offerSearch:async()=>{searches++;return rows;},offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/cat.png',facts:['重量：50g']}),
-  photoDownload:async()=>png,imageReady:()=>true,imageCall:async(_,input)=>{requests.push(input);return {base64:png,width:1,height:1};}};
+  photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async(_,input)=>{requests.push(input);return {base64:png,width:1,height:1};}};
  let p=await createPlatform(dir,options);
  await p.images.save({revision:0,enabled:true,provider:'codex_local'});
  const g=await p.create({executionMode:'flow',requestId:randomUUID(),text:'在1688选品猫粮，给我淘宝主图和卖点'});

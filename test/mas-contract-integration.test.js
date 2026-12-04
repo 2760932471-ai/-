@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -75,7 +76,7 @@ test('a weak planner cannot draw before selection or drop profit and selling poi
       return {sku, quote:{...row, terms:row.terms + '，' + lot}, photo:photo(sku), facts:['重量：1kg']};
     },
     imageReady:() => true,
-    photoDownload:async () => samplePng,
+    photoDownload:async () => referencePng,
     imageCall:async (_config, input) => {
       images.push(input);
       return {base64:samplePng, width:1, height:1};
@@ -139,7 +140,7 @@ test('a strict trial order limit with no feasible SKU never triggers a paid list
       return {sku, quote:expensiveLots.find(row => row.sku === sku), photo:photo(sku)};
     },
     imageReady:() => true,
-    photoDownload:async () => samplePng,
+    photoDownload:async () => referencePng,
     imageCall:async () => {renders++; return {base64:samplePng, width:1, height:1};}
   });
   await p.images.save({revision:0, enabled:true, provider:'codex_local'});

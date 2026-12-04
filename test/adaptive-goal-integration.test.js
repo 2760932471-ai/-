@@ -1,3 +1,4 @@
+import {referencePng} from './helpers/image-reference.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -31,7 +32,7 @@ function supplierTools(images) {
   return {
     offerSearch:async () => cups,
     offerDetail:async sku => ({sku, quote:cups.find(c => c.sku === sku), photo:photo(sku), facts:['容量：500ml']}),
-    photoDownload:async () => png,
+    photoDownload:async () => referencePng,
     imageReady:() => true,
     imageCall:async (_config, input) => {
       images.push(input.referenceUrl);

@@ -52,6 +52,14 @@ export async function downloadOfferPhoto(url,{fetch:request=fetch,resolve}={}){
  const source=await referenceImage(url,{request,resolve,signal:AbortSignal.timeout(7000),supplierPhoto:true});
  return source.buffer.toString('base64');
 }
+function imageResult(base64,dimensions,reference,input){
+ const result={base64,...dimensions};
+ // Only the transport has the exact bytes downloaded from a remote reference URL.
+ if(input.requireDesignedMain&&reference&&!input.upload){
+  result.referenceSha256=createHash('sha256').update(reference.buffer).digest('hex');
+ }
+ return result;
+}
 export async function generateImage(config,input,{fetch:request=fetch,resolve,codexCall=runCodexImage}={}){
  if(config.provider==='codex_local'){
   const reference=input.upload||(input.referenceUrl?await referenceImage(input.referenceUrl,{request,resolve,supplierPhoto:input.offerPhoto,signal:AbortSignal.timeout(30000)}):null);
@@ -59,7 +67,7 @@ export async function generateImage(config,input,{fetch:request=fetch,resolve,co
   let dimensions;try{dimensions=validPNG(base64);}catch{throw safe('Codex 未交付有效的 PNG 图片。','unknown');}
   if(!dimensions.width||!dimensions.height||dimensions.width>8192||dimensions.height>8192)throw safe('Codex 返回的图片尺寸无效。','unknown');
   if(!Buffer.from(base64,'base64').subarray(-12).equals(Buffer.from('0000000049454e44ae426082','hex')))throw safe('Codex 返回的 PNG 文件不完整。','unknown');
-  return {base64,...dimensions};
+  return imageResult(base64,dimensions,reference,input);
  }
  if(!imageCredentialState(config))throw safe('请在完整后端配置 IMAGE_SECRET_ 生图密钥');const key=process.env[config.secretEnv],provider=imageProvider(config);
  const endpoint=provider==='gemini'?config.endpoint+'/models/'+config.model+':generateContent':config.endpoint.replace(/\/$/,'')+(input.referenceUrl||input.upload?'/images/edits':'/images/generations'),signal=AbortSignal.timeout(180000);let dispatched=false;
@@ -73,7 +81,7 @@ export async function generateImage(config,input,{fetch:request=fetch,resolve,co
    else{headers['Content-Type']='application/json';body=JSON.stringify({model:config.model,prompt:input.prompt,n:1,size:input.size,quality:'medium',output_format:'png'});}
   }
   dispatched=true;const response=await request(endpoint,{method:'POST',headers,body,signal,redirect:'error'});
-  if(!response.ok)throw safe('生图服务返回 HTTP '+response.status+'；请检查额度、模型和权限',response.status>=500?'unknown':'failed');const raw=(await bytes(response,30000000,signal)).toString('utf8');if(raw.includes(key))throw safe('响应包含敏感凭证，已拒绝保存','unknown');let out;try{out=JSON.parse(raw);}catch{throw safe('生图服务未返回有效 JSON','unknown');}const base64=provider==='gemini'?geminiResult(out):out.data?.[0]?.b64_json;const dimensions=validPNG(base64);if(!dimensions.width||!dimensions.height||dimensions.width>8192||dimensions.height>8192)throw safe('返回图片尺寸无效','unknown');return {base64,...dimensions};
+  if(!response.ok)throw safe('生图服务返回 HTTP '+response.status+'；请检查额度、模型和权限',response.status>=500?'unknown':'failed');const raw=(await bytes(response,30000000,signal)).toString('utf8');if(raw.includes(key))throw safe('响应包含敏感凭证，已拒绝保存','unknown');let out;try{out=JSON.parse(raw);}catch{throw safe('生图服务未返回有效 JSON','unknown');}const base64=provider==='gemini'?geminiResult(out):out.data?.[0]?.b64_json;const dimensions=validPNG(base64);if(!dimensions.width||!dimensions.height||dimensions.width>8192||dimensions.height>8192)throw safe('返回图片尺寸无效','unknown');return imageResult(base64,dimensions,ref,input);
  }catch(e){throw e.imageSafe?e:safe(dispatched?'出图结果未能确认，可能已产生费用。不会自动重新提交':'尚未发起生图，请检查服务域名、参考图域名和网络配置',dispatched?'unknown':'failed');}
 }
 export async function testImageConnection(config,{fetch:request=fetch,resolve}={}){

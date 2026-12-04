@@ -3,6 +3,8 @@
 const claimRules=[
  {kind:'restricted',pattern:/全网最低(?:价)?|永久不漏|零风险|(?:百分百|100[%％])(?:有效|可靠|治愈)|(?:世界第一|行业第一|顶级)(?:品质|品牌|产品)?|根治|包治百病|保证治愈/gi,
   reason:'绝对化或医疗功效承诺，需改用可核对的事实'},
+ {kind:'disease',pattern:/(?:防治|防控|预防|防止|治疗|治愈|抵抗|抵御|对抗|抗|防|治)(?:非洲猪瘟|猪瘟|禽流感|口蹄疫|猪蓝耳病|猪流感|蓝耳病|犬瘟热|猫瘟)(?:病毒)?|(?:非洲猪瘟|猪瘟|禽流感|口蹄疫|猪蓝耳病|猪流感|蓝耳病|犬瘟热|猫瘟)(?:病毒)?(?:防治|防控|预防|治疗)/gi,
+  reason:'缺少该商品核准使用的疾病防治表述'},
  {kind:'price',pattern:/(?:活动价|到手价|确认售价|零售价格)[：:\s]*[¥￥]?\d+(?:\.\d{1,2})?元?/gi,
   reason:'缺少商家确认的本次对外售价'},
  {kind:'promotion',pattern:/买[一二三四五六七八九十\d]+[赠送][一二三四五六七八九十\d]+|无条件退换|免费安装|终身(?:质保|保修)|全场包邮/gi,
@@ -39,6 +41,7 @@ function eligibleEvidence(row,prep,kind,claimText){
  if(!['manual','offer','knowledge','material'].includes(row.kind))return false;
  if(kind==='promotion'||kind==='price')return row.kind==='manual';
  if(kind==='qualification')return ['knowledge','material'].includes(row.kind)&&/检测报告|认证证书|资质证明/.test(row.source);
+ if(kind==='disease')return ['knowledge','material'].includes(row.kind)&&/核准(?:标签|说明书)|批准说明书/.test(row.source);
  return true;
 }
 
@@ -110,10 +113,24 @@ export function preparePublicContent(prep,goal){
 
 // Render only assessed public claims into image instructions. Keep source text
 // intact in the underlying evidence and audit records.
+export function editedCampaignText(edit){
+ const text=String(edit||'');
+ const match=/(?:换成|改成|改为|替换为)\s*([：:]?)\s*([^，。；！？\n]{1,32})[。！]?$/u.exec(text);
+ if(!match)return '';
+ const prefix=text.slice(0,match.index);
+ const target=prefix.split(/[，,。；！？\n]/u).at(-1).trim();
+ const value=match[2].trim().replace(/^[「“"](.+)[」”"]$/u,'$1');
+ if(/不要|别把|别将|不必|不需要|不用|禁止|请勿/u.test(target))return '';
+ if(/(?:文案|标题|文字|标语|广告语|活动名称)(?:直接|就|也)?$/u.test(target))return value;
+ // A positional replacement is copy only if the user supplies a promotional phrase.
+ if(match[1]&&/(?:底部|底下|角标|底栏)/u.test(prefix)&&!/背景|颜色|色调|构图|字号|字体|配色/u.test(target)&&/优惠|特惠|促销|买.{1,3}[赠送]|满\d+减/u.test(value))return value;
+ return '';
+}
+
 export function publicImageBrief({description,layoutBrief,edits=[],preparation={},goal}){
  const approvedCampaigns=merchantCopy(goal);
  if(edits.length){
-  const replacement=String(edits.at(-1)).match(/(?:换成|改成|改为|替换为)[：:\s]*([^，。；！？\n]{1,32})[。！]?$/)?.[1];
+  const replacement=editedCampaignText(edits.at(-1));
   if(replacement&&!uncertain.test(replacement))approvedCampaigns.push(replacement);
  }
  const omitted=[...(preparation.claimOmissions||[])];

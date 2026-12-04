@@ -1,11 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createImages} from '../src/images.js';
-import {prepareContent} from '../src/workforce/content-preparation.js';
-import {reviewDeliverables,reviewText} from '../src/taskflows/review.js';
+import {mainImageDescription,prepareContent} from '../src/workforce/content-preparation.js';
+import {editedCampaignText,publicImageBrief,reviewDeliverables,reviewText} from '../src/taskflows/review.js';
 
 const sku='cup-1';
 const confirmed=(text,overrides={})=>({kind:'offer',sku,source:'本款规格表',text,...overrides});
+
+test('a sourcing criterion or seller claim does not become a product cover benefit',()=>{
+ const goal={text:'在 1688 找冬天能抗猪瘟的猪饲料，并生成主图，使用深蓝背景',scope:{}};
+ const data={materials:[],knowledge:{documents:[],bases:[]}};
+ const candidate={sku,name:'复合猪饲料',source:'https://detail.1688.com/offer/1.html',facts:['功效：抗猪瘟','包装：袋装']};
+ const prep=prepareContent(data,goal,{rankedCandidates:[candidate]});
+ const checked=publicImageBrief({description:mainImageDescription(prep,goal.text),layoutBrief:goal.text,preparation:prep,goal});
+ assert.match(checked.description,/深蓝背景/);
+ for(const copy of [checked.description,checked.layoutBrief,...checked.facts])assert.doesNotMatch(copy,/抗猪瘟/);
+ assert(checked.omitted.some(item=>item.claim==='抗猪瘟'));
+});
+
+test('visual revisions cannot turn colours or layout into promotional captions',()=>{
+ assert.equal(editedCampaignText('把背景换成暖色'),'');
+ assert.equal(editedCampaignText('底部改成白色'),'');
+ assert.equal(editedCampaignText('把标题颜色改为红色'),'');
+ assert.equal(editedCampaignText('把标题改为「冬日穿搭」'),'冬日穿搭');
+ assert.equal(editedCampaignText('底部换成：双十二优惠 买一赠一'),'双十二优惠 买一赠一');
+});
 
 test('a public claim is supported by the correct product, measurement and source',()=>{
  const evidence=[
