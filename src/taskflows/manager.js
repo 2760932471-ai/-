@@ -14,6 +14,8 @@ import {validateFlow,proposeFlow,reconcileFlow} from './planner.js';
 import {buildGoalContract,goalContractVersion} from './contract.js';
 import {classifyFlowFailure} from './failure.js';
 import {deliveryCoverageIssues} from './delivery-coverage.js';
+import {handleCdpBrowserAction,assertCdpDelivery} from './cdp-browser-run.js';
+import {activeBrowserConnection} from '../browser-connection.js';
 import {attachedAudienceData,audiencePreparation,inspectAudience,normalizeAudienceData} from './audience.js';
 import {smsDraftText,smsRevisionTarget} from './audience-sms.js';
 import {attachedSkillText} from '../../public/goal-language.js';
@@ -88,9 +90,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   sources.resolve(g,d);
   const saved=g.flow.plan?.contract;
   const contract=saved?.version===goalContractVersion?saved:buildGoalContract(g);
+  let cdpContract=contract;
   let requiredReading=contract!==saved?contract:null;
   if(g.deliverableContractVersion||g.mainImageRevision||g.productProfitRevision){
    const requested=buildGoalContract(g);
+   cdpContract=requested;
    requiredReading=requested;
    const issues=deliveryCoverageIssues(g,requested.requirements);
    for(const req of requested.requirements.filter(req=>!req.deliverableKey&&!req.fallback)){
@@ -116,6 +120,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   }
   const sku=winner?.sku;
   for(const n of g.flow.nodes){
+   if(n.capability==='cdp.preview'&&n.status==='succeeded')assertCdpDelivery(g,n,cdpContract);
    if(n.recall)knowledge.assertRecall(n.recall,d);
    if(n.discovery)assertResearch(d,n.discovery);
    if(n.preparation)assertContentEvidence(d,n.preparation);
@@ -413,6 +418,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     n.status='pending';n.error=null;n.missing=[];
    }
    sync(g);
+  }else if(['startCdpPreview','finishCdpPreview','failCdpPreview'].includes(kind)){
+   const message=handleCdpBrowserAction(d,g,input);
+   if(message===false)return g;
+   if(message)event(g,message);
+   sync(g);
   }else if(kind==='browserOffers'){
    const node=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
    if(!node||node.status!=='needs_input'||g.stage==='completed')fail('选品步骤状态已更新');
@@ -556,6 +566,12 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  }
  async function perform(g,n){
   const d=getData();
+  if(n.capability==='cdp.preview'){
+   const preview=g.flow.plan?.contract?.decision?.cdpPreview;
+   if(!preview?.conditions?.length||preview.question)return blocked(preview?.question||'需要明确的 CDP 筛选条件。');
+   if(!activeBrowserConnection(d))return blocked('请在连接器中配置并启用 CDP 预览连接。','unavailable');
+   return blocked('筛选条件已准备好，请在授权浏览器中执行人群预览。');
+  }
   const resolveExperience=employeeStrategyResolver(getData,transaction,{id:n.runId,goalId:g.id,goalVersion:g.version});
   const taskSkill=async(id,input,options)=>id.startsWith('connector_tool_')?skillCall(id,input,options):skillCall(id,await prepareEmployeeSkill(id,withAttachmentMaterial(id,input,g.attachments),d.employeeExperiences,n.assignment?.employeeId,resolveExperience),options);
   const upstream=new Set();

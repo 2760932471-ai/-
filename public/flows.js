@@ -1,4 +1,5 @@
 import {readAudienceRecords} from './business-csv.js';
+import {formatCdpConditions} from './cdp-conditions.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -18,7 +19,129 @@ export function flowTemplateToolInput(capability,raw='{}'){
  return {...fields,toolInput};
 }
 
-export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
+// Keep the receipt until the server acknowledges it. Retrying that handoff
+// must not click Preview again, even after a reload of the workbench tab.
+export function createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWorkspace,render,esc}){
+ const running=new Set(),buffer=new Map(),attempted=new Set();
+ let checking=false;
+ const connection=()=>state.connectors?.connectors?.find(c=>c.provider==='browser'&&c.enabled&&c.scope==='audience.preview');
+ const key=(g,n)=>['cdp-preview',currentWorkspace(),g.id,g.version,n.id,n.runId,connection()?.id,connection()?.revision].map(encodeURIComponent).join('/');
+ const active=request=>request&&Date.parse(request.expiresAt)>Date.now();
+ const leaseFor=n=>active(n.browserRequest)&&n.browserRequest.connectionId===connection()?.id&&n.browserRequest.connectionRevision===connection()?.revision?n.browserRequest:null;
+ function remember(id,value){
+  if(value)buffer.set(id,value);else buffer.delete(id);
+  try{if(value)sessionStorage.setItem(id,JSON.stringify(value));else sessionStorage.removeItem(id);}catch{}
+ }
+ function saved(id){
+  let value=buffer.get(id);
+  if(!value)try{value=JSON.parse(sessionStorage.getItem(id));}catch{}
+  if(value&&!active(value)){remember(id,null);return null;}
+  return value;
+ }
+ function panel(g,n){
+  if(state.connectors?.previewOnly)return '<p>请使用完整版工作台连接 CDP，并读取实际人群预览结果。</p>';
+  const config=connection();
+  if(!config)return '<button class="primary" data-view="ai-config/connectors">配置 CDP 连接器</button>';
+  const id=key(g,n),pending=saved(id),busy=running.has(id);
+  const lease=leaseFor(n);
+  const canSubmit=pending?.kind&&(!lease||lease.id===pending.id);
+  const waiting=lease&&(!pending||lease.id!==pending.id||pending.reading&&!pending.kind);
+  let label='执行人群预览';
+  if(busy)label='正在处理预览…';
+  else if(waiting)label='等待浏览器回执';
+  else if(canSubmit)label='重新提交回执';
+  const conditions=g.flow.plan?.contract?.decision?.cdpPreview?.conditions||[];
+  const planned=conditions.length?'<p><strong>本次筛选条件</strong></p><p>'+esc(formatCdpConditions(conditions)).split('\n').join('<br>')+'</p>':'';
+  const entry=esc(config.endpoint);
+  return `<div data-cloud-workspace="${esc(currentWorkspace())}" data-cdp-entry="${entry}">${planned}<p>在同一 Chrome 窗口<a href="${entry}" target="_blank" rel="noopener noreferrer">打开${esc(config.name)} ↗</a>。首次使用时，在工作台用扩展配对，再在 CDP 页面授权。回到本任务后将自动预览。</p><div class="action-buttons"><button class="primary" data-cdp-preview="${esc(n.id)}" data-goal="${esc(g.id)}" ${waiting&&!busy?'data-cdp-wait-until="'+Date.parse(lease.expiresAt)+'"':''} ${busy||waiting?'disabled':''}>${label}</button><a class="text-button" href="/cloud-browser.zip" download>下载浏览器扩展</a></div>${waiting&&!busy?`<small role="status">本次预览已领取。若浏览器中断，${esc(new Date(lease.expiresAt).toLocaleTimeString())} 后可再次执行。</small>`:''}</div>`;
+ }
+ async function execute(g,n){
+  const workspace=currentWorkspace(),id=key(g,n);
+  if(running.has(id)||g.paused||!['needs_input','failed','needs_capability'].includes(n.status))return;
+  const verifyScope=()=>{
+   if(currentWorkspace()!==workspace||!state.goals.some(goal=>goal.id===g.id&&goal.version===g.version&&!goal.paused))throw Error('任务或工作空间已改变，请返回当前任务核对预览状态。');
+  };
+  const call=(kind,payload)=>{verifyScope();return act(kind,{expectedVersion:g.version,nodeId:n.id,...payload},g.id);};
+  let job=saved(id);
+  if(leaseFor(n)&&(!job||job.id!==n.browserRequest.id||job.reading&&!job.kind))throw Error('该步骤已在等待浏览器回执。');
+  attempted.add(id);
+  try{sessionStorage.setItem(id+'/attempted','1');}catch{}
+  if(!job){job={id:crypto.randomUUID(),expiresAt:new Date(Date.now()+60000).toISOString()};remember(id,job);}
+  running.add(id);render(true);
+  try{
+   if(!job.kind){
+    const updated=await call('startCdpPreview',{requestId:job.id});
+    const request=updated.flow.nodes.find(step=>step.id===n.id)?.browserRequest;
+    if(request?.id!==job.id||!active(request))throw Error('本次预览请求已失效，请刷新后再试。');
+    verifyScope();
+    job={id:request.id,expiresAt:request.expiresAt,reading:true};remember(id,job);
+    try{
+     const receipt=await previewCdp(request);
+     job={...job,kind:'finishCdpPreview',payload:{receipt}};
+    }catch(error){
+     job={...job,kind:'failCdpPreview',payload:{error:String(error.message||'浏览器未返回预览结果').slice(0,400)}};
+    }
+    remember(id,job);
+   }
+   try{await call(job.kind,{requestId:job.id,...job.payload});}
+   catch(error){
+    if(job.kind!=='finishCdpPreview'||![400,409,422].includes(error.status))throw error;
+    // A definitive rejection cannot be repaired by posting that receipt again.
+    job={...job,kind:'failCdpPreview',payload:{error:error.message}};remember(id,job);
+    try{await call(job.kind,{requestId:job.id,...job.payload});}catch(rejection){
+     if(rejection.status!==409)throw rejection;
+    }
+   }
+   remember(id,null);
+   if(job.kind==='failCdpPreview')throw Error(job.payload.error);
+  }finally{running.delete(id);render(true);}
+ }
+ function currentTask(){
+  if(state.connectors?.previewOnly)return;
+  const g=state.goals.find(goal=>state.view==='overview'&&!state.home&&state.goal===goal.id);
+  const n=g?.flow?.nodes.find(step=>step.capability==='cdp.preview'&&step.status==='needs_input'&&!step.question);
+  const preview=g?.flow?.plan?.contract?.decision?.cdpPreview;
+  if(g&&!g.paused&&n&&preview?.conditions?.length&&!preview.question)return {g,n};
+ }
+ function pairingAttributes(g){
+  return connection()&&currentTask()?.g.id===g.id?` data-cloud-workspace="${esc(currentWorkspace())}" data-cdp-entry="${esc(connection().endpoint)}"`:'';
+ }
+ async function auto(){
+  const task=currentTask(),config=connection();
+  if(checking||!task||!config||!cdpReady||document.hidden||!document.querySelector('[data-cdp-entry]'))return;
+  const {g,n}=task,id=key(g,n);
+  if(leaseFor(n)||running.has(id)||attempted.has(id)||saved(id))return;
+  try{if(sessionStorage.getItem(id+'/attempted'))return;}catch{}
+  if(state.runs?.find(r=>r.id===n.runId)?.trace?.some(row=>row.phase==='browser_failed'))return;
+  checking=true;
+  try{
+   if(!await cdpReady(config.endpoint)||document.hidden)return;
+   const live=currentTask();
+   if(!live||key(live.g,live.n)!==id||leaseFor(live.n)||attempted.has(id)||saved(id))return;
+   await execute(live.g,live.n);
+  }finally{checking=false;}
+ }
+ function evidence(g,n){
+  const receipt=n.cdpReceipt;
+  if(n.status!=='succeeded'||!receipt)return '';
+  remember(key(g,n),null);
+  return `<p><strong>预览人数　${esc(String(receipt.count))} 人</strong></p><p>页面生效条件<br>${receipt.appliedRows.map(row=>esc(row)).join('<br>')}</p><p>数据更新时间　${esc(receipt.dataUpdatedAt||'页面未提供')}</p>`;
+ }
+ return {panel,execute,evidence,auto,pairingAttributes};
+}
+
+export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
+ const cdp=createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWorkspace,render,esc});
+ const schedulePreview=()=>{
+  const waiting=document.querySelector('[data-cdp-wait-until]');
+  if(waiting&&Number(waiting.dataset.cdpWaitUntil)<=Date.now())render(true);
+  return cdp.auto().catch(error=>toast(error.message));
+ };
+ if(cdpReady){
+  setInterval(schedulePreview,4000);
+  window.addEventListener('focus',schedulePreview);
+  document.addEventListener('commerce-cloud-ready',schedulePreview);
+ }
  const labels={awaiting_context:'等你补充任务信息',planning:'正在规划',planning_running:'模型规划中',planning_failed:'规划未完成',running:'执行中',pending:'等待前置任务',succeeded:'已完成',failed:'执行失败',needs_input:'需要处理',needs_capability:'新能力待验证',waiting_external:'等待图片结果',blocked:'存在阻塞',review:'待验收',completed:'已验收'};
  const label=s=>labels[s]||s;
  const issueLabels={authorization:'等待授权',unavailable:'等待能力',transient:'连接暂时中断',invalid_result:'结果待核验',unknown_outcome:'等待核对回执',budget:'本轮额度用完',missing_input:'待补资料'};
@@ -50,6 +173,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
  }
  function intervention(g,n){
   if(g.paused)return '<button class="primary" data-action="pause">恢复后续执行</button>';
+  if(n.capability==='cdp.preview'&&n.status==='needs_input'&&!n.question)return cdp.panel(g,n);
   if(g.flow.calls>=g.flow.policy?.maxCalls)return '<small>本轮调用次数已用完。</small><button class="secondary" data-flow-replan="'+esc(g.id)+'">重新规划</button>';
   const id=esc(n.id),goal=esc(g.id);
   const retry='<button class="secondary" data-flow-retry="'+id+'" data-goal="'+goal+'">从此步继续</button>';
@@ -105,7 +229,9 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
   }else if(g.stage==='review'||g.stage==='completed'){
    const delivered=g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').length;
    const files='<button class="secondary" data-tab="artifacts">查看交付物</button>';
-   current=g.stage==='review'?card('交付物待验收',`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收','',files);
+   const receipt=nodes.find(n=>n.capability==='cdp.preview'&&n.status==='succeeded')?.cdpReceipt;
+   const summary=receipt?`${receipt.connectionName} 预览人数为 ${receipt.count} 人。${receipt.dataUpdatedAt?'数据更新于 '+receipt.dataUpdatedAt+'。':'页面未提供数据更新时间。'}`:'';
+   current=g.stage==='review'?card('交付物待验收',summary||`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收',summary,files);
   }else{
    const next=active.length?active:nodes.filter(n=>n.status==='pending'&&n.dependsOn.every(id=>nodes.some(parent=>parent.id===id&&parent.status==='succeeded')));
    const researching=next.length===1&&researchProgress(next[0]);
@@ -117,7 +243,7 @@ export function createFlowsUI({expandedPanels,readQuotes,pickBrowser,state,api,e
    const research=researchProgress(n);
    const assignment=n.assignment;
    const owner=assignment?'<p>'+esc(assignment.employeeName)+' · '+esc(assignment.reason)+'</p>':'';
-   const sourcePlan=n.readFallbacks?.length?`<p>首选来源 · ${esc(n.readUrl)}</p><p>不可用时依次读取 · ${n.readFallbacks.map(url=>esc(url)).join('、')}</p>`:'';
+   const sourcePlan=n.capability==='cdp.preview'?cdp.evidence(g,n):n.readFallbacks?.length?`<p>首选来源 · ${esc(n.readUrl)}</p><p>不可用时依次读取 · ${n.readFallbacks.map(url=>esc(url)).join('、')}</p>`:'';
    const stateLabel=research&&['pending','running'].includes(n.status)?research.label:n.status==='pending'&&!waiting.length?'等待调度':stepLabel(n);
    return `<li class="flow-node" data-flow-node="${esc(n.id)}" data-status="${esc(n.status)}" tabindex="-1"><span class="step-mark" aria-hidden="true">${n.status==='succeeded'?'✓':i+1}</span><div class="step-body"><details ${disclosure(g.id+'/'+g.version+'/step/'+n.id)}><summary aria-label="${esc(n.title)} · ${esc(stateLabel)} · 执行详情"><strong>${esc(n.title)}</strong>${badge(stateLabel,active.includes(n))}</summary>${waiting.length?`<p>等待「${waiting.map(x=>esc(x.title)).join('、')}」完成</p>`:''}${owner}${sourcePlan}${research?.detail?`<p>${esc(research.detail)}</p>`:''}<p>${esc(n.objective)} · ${esc(n.acceptance)}</p><small>${esc(state.flows?.capabilities.find(c=>c.id===n.capability)?.name||n.capability)} · 已执行 ${n.attempts||0} 次</small>${n.runId?`<button class="text-button" data-run="${esc(n.runId)}">查看本步运行记录</button>`:''}${n.capabilityProposal?`<p>${esc(n.capabilityProposal.description)}</p><pre>${esc(n.capabilityProposal.implementation)}</pre><p>验证要求：${esc(n.capabilityProposal.tests)}</p>`:''}</details></div></li>`;
   }).join('');
@@ -425,7 +551,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function discussion(g,messageView,legacyReport){
   const final=['review','completed'].includes(g.stage);
   const old=final&&!g.messages.some(m=>m.reportVersion===g.version)?legacyReport(g):null;
-  return `<div class="chat-area"><div class="chat-log" tabindex="0" aria-label="群聊消息记录">${discussionMessages(g,messageView)}${remakeAction(g)}${old?messageView({id:'report-'+g.version,derived:true,author:'目标总控',role:'coordinator',text:old.text,at:g.updatedAt,artifactIds:old.imageIds,links:[{title:'查看所选商品',url:old.source,snippet:''}]},g):''}</div><form id="chat-form" class="chat-composer flow-composer" novalidate data-goal="${g.id}">${discussionUI.composer(g)}<label class="sr-only" for="chat-input">目标讨论</label><textarea id="chat-input" aria-describedby="chat-error" rows="1" maxlength="2000" placeholder="${g.flow.status==='awaiting_context'?'在这里回复总控的问题…':'说说你的想法，或告诉总控下一步怎么做…'}">${esc(drafts[g.id]||'')}</textarea><select id="chat-target" hidden><option value="coordinator">总控</option></select><div class="composer-bottom">${discussionUI.uploadButton(g)}<div class="flow-send">${discussionUI.modelPicker(g)}<span>Enter 发送</span><button class="primary" type="submit">发送 ↑</button></div></div><p id="chat-error" class="form-error" role="alert"></p></form></div>`;}
+  return `<div class="chat-area"${cdp.pairingAttributes(g)}><div class="chat-log" tabindex="0" aria-label="群聊消息记录">${discussionMessages(g,messageView)}${remakeAction(g)}${old?messageView({id:'report-'+g.version,derived:true,author:'目标总控',role:'coordinator',text:old.text,at:g.updatedAt,artifactIds:old.imageIds,links:[{title:'查看所选商品',url:old.source,snippet:''}]},g):''}</div><form id="chat-form" class="chat-composer flow-composer" novalidate data-goal="${g.id}">${discussionUI.composer(g)}<label class="sr-only" for="chat-input">目标讨论</label><textarea id="chat-input" aria-describedby="chat-error" rows="1" maxlength="2000" placeholder="${g.flow.status==='awaiting_context'?'在这里回复总控的问题…':'说说你的想法，或告诉总控下一步怎么做…'}">${esc(drafts[g.id]||'')}</textarea><select id="chat-target" hidden><option value="coordinator">总控</option></select><div class="composer-bottom">${discussionUI.uploadButton(g)}<div class="flow-send">${discussionUI.modelPicker(g)}<span>Enter 发送</span><button class="primary" type="submit">发送 ↑</button></div></div><p id="chat-error" class="form-error" role="alert"></p></form></div>`;}
  function context(g){
   const f=g.flow,blocked=f.nodes.filter(n=>['failed','needs_input','needs_capability'].includes(n.status));
   const done=f.nodes.filter(n=>n.status==='succeeded').length;
@@ -443,5 +569,11 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-cdp-preview]');if(!button)return;
+  const goal=state.goals.find(g=>g.id===button.dataset.goal),node=goal?.flow.nodes.find(n=>n.id===button.dataset.cdpPreview&&n.capability==='cdp.preview');
+  if(!node)return;
+  try{await cdp.execute(goal,node);}catch(error){toast(error.message);}
+ });
  return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources};
 }

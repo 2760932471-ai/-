@@ -4,6 +4,7 @@ import {validateExternal,externalInputFields,externalDefinitions,publicExternal}
 import {invokeExternal} from './workforce/external-transport.js';
 import {validateOutput} from './agents/registry.js';
 import {connectMcp,normalizeMcpTool,validateToolArguments,validateToolOutput} from './connectors-mcp.js';
+import {saveBrowserConnection} from './browser-connection.js';
 
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const now=()=>new Date().toISOString();
@@ -26,6 +27,10 @@ export function createConnectorManager({getData,transaction,integrations,externa
  const checked=(data,id,revision)=>{const found=requireConfig(data,id);if(found.config.revision!==revision)fail('连接器配置已变化，请重新打开后操作',409);return found;};
  const credentials=c=>!c.secretEnv||!!process.env[c.secretEnv];
  function row(config,origin){
+  if(config.provider==='browser'){
+   return {...structuredClone(config),origin:'browser',transport:'browser',ready:false,readOnly:true,tools:[],blockers:[],
+    status:config.enabled?'configured':'disabled',description:'在已配对的浏览器中预览 CDP 人群'};
+  }
   const c=structuredClone(config),id=origin==='search'?'search':c.id,transport=c.provider==='mcp'?'mcp':'http';
   const issues=[];
   if(!c.enabled)issues.push('连接器已停用');
@@ -57,6 +62,10 @@ export function createConnectorManager({getData,transaction,integrations,externa
     return row(data.searchConfig,'search');
    }
    const provider=input.provider||input.transport;
+   if(provider==='browser'||old?.config.provider==='browser'){
+    if(old&&(old.config.provider!=='browser'||provider!=='browser'))fail('已有连接器不能改变接入方式，请新建连接器');
+    return row(saveBrowserConnection(data,input,old?.config),'browser');
+   }
    if(old?.origin==='external'&&provider==='mcp'||old?.origin==='connector'&&provider!=='mcp')fail('已有连接器不能改变接入协议，请新建连接器');
    if(['http','dify'].includes(provider)){
     const next=validateExternal({...input,provider,description:input.description||input.name},old?.config);
@@ -78,6 +87,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
  async function updateTools(id,{revision,tools}){
   return transaction(data=>{
    const {config:c,origin}=checked(data,id,revision);
+   if(c.provider==='browser')fail('浏览器连接通过内置的人群预览技能调用');
    if(origin!=='connector')fail('内置兼容连接只有一个工具，请在配置中启用或停用');
    if(!Array.isArray(tools)||tools.some(t=>typeof t?.name!=='string'||typeof t.enabled!=='boolean')||new Set(tools.map(t=>t.name)).size!==tools.length)fail('工具选择格式无效');
    if(tools.some(t=>!c.tools.some(x=>x.name===t.name)))fail('工具列表已变化，请重新测试连接');
@@ -90,6 +100,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
  function noCredentials(config,value){const key=config.secretEnv&&process.env[config.secretEnv];if(key&&JSON.stringify(value).includes(key))fail('返回内容包含敏感凭证，已拒绝使用');}
  async function test(id,{revision,input,query}={}){
   const start=checked(getData(),id,revision),config=structuredClone(start.config),origin=start.origin;
+  if(config.provider==='browser')fail('请在圈选任务中使用已配对的浏览器验证实际页面');
   const attempt=randomUUID();
   await transaction(data=>{const {config:c}=checked(data,id,revision);c.connectorTestAttempt=attempt;c.lastTest={status:'running',revision,at:now(),attempt};});
   try{

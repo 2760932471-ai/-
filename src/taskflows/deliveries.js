@@ -82,6 +82,7 @@ export function invalidateBranches(goal,roots,newId,keepSku){
   for(const file of deliveryFiles(goal,node))supersedeArtifact(goal,file,'生产步骤或其依赖已更新，等待本轮交付');
   if(node.imageJobId&&!node.imageUnconfirmed){delete node.imageJobId;node.imageRetryId=newId();}
   for(const key of ['selection','preparation','recall','investigation','detailDeadline','photoAttempts','nextPhotoTry','decisionCheck'])delete node[key];
+  if(node.capability==='cdp.preview'){delete node.browserRequest;delete node.cdpReceipt;}
   Object.assign(node,{status:node.imageUnconfirmed?'failed':'pending',error:node.imageUnconfirmed?node.error:null,missing:[],artifactIds:[]});
  }
  return true;

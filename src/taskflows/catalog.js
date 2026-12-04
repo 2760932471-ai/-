@@ -2,6 +2,7 @@ import {skillDefinitions} from '../workforce/skills.js';
 import {employeeProfileFit,skillRequestPatterns} from '../../public/goal-language.js';
 
 export const flowCapabilities=[
+ {id:'cdp.preview',name:'CDP 人群预览',description:'在已授权的 CDP 页面预览人群，核对实际生效的条件、人数及数据更新时间。',executor:'browser',roleIds:['analysis'],inputs:['goal'],outputs:['CDP 人群预览报告']},
  {id:'audience.prepare',name:'准备客群筛选与营销材料',description:'按任务目标编写客户标签筛选口径，按需求拟定邀约草稿。',executor:'audience',roleIds:['analysis'],inputs:['goal'],outputs:['audience.criteria']},
  {id:'audience.sms_draft',name:'撰写短信草稿',description:'依照已确认的商品信息和岗位要求编写可逐份验收的短信文案。',executor:'audience',roleIds:['creative'],inputs:['audience.criteria'],outputs:['audience.sms']},
  {id:'audience.select',name:'筛选 CRM 客群',description:'在本地核对提供的脱敏报表和目标标签，列明匹配客户与可触达人数。',executor:'audience',roleIds:['analysis'],inputs:['crmAudience','audience.criteria'],outputs:['audience.list']},

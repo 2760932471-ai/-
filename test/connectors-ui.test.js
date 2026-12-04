@@ -35,12 +35,12 @@ function harness(t,api) {
  const state={connectors:{connectors:[row()]}};let workspace='one';
  const ui=createConnectorsUI({state,api,esc:escaped,currentWorkspace:()=>workspace});
  const click=(action,extra={})=>listeners.get('click')({target:{closest:()=>({dataset:{connectorAction:action,...extra},disabled:false})}});
- const input=(name,value)=>listeners.get('input')({target:{dataset:{connectorField:name},value,tagName:'INPUT',type:'text',hasAttribute:()=>false}});
+ const input=(name,value,dataset={connectorField:name})=>listeners.get('input')({target:{dataset,value,tagName:'INPUT',type:'text',hasAttribute:()=>false}});
  const changeTool=(index,checked)=>listeners.get('change')({target:{dataset:{connectorTool:String(index)},checked}});
  return {ui,state,nodes,click,input,changeTool,switchWorkspace:next=>{workspace=next;}};
 }
 
-test('directory renders backend rows safely with only MCP and HTTP entry types',t=>{
+test('directory renders backend rows safely with MCP, HTTP and browser connection types',t=>{
  const h=harness(t,async()=>({}));h.state.connectors.connectors[0].name='<img src=x onerror=alert(1)>';
  const html=h.ui.page();
  assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt;/);
@@ -50,6 +50,52 @@ test('directory renders backend rows safely with only MCP and HTTP entry types',
  h.click('add');
  const dialog=h.nodes.get('#connector-add-dialog').innerHTML;
  assert.match(dialog,/MCP 服务/);assert.match(dialog,/HTTP API/);assert.doesNotMatch(dialog,/资料来源|data-connector-kind="search"|data-connector-kind="store"/);
+ assert.match(dialog,/data-connector-kind="browser"/);assert.match(html,/value="browser"/);
+});
+
+test('browser connections save preview mappings and toggle without remote protocol tests or secrets',async t=>{
+ const calls=[],h=harness(t,async(path,options)=>{
+  const body=JSON.parse(options.body);calls.push({path,body});
+  return {...body,id:'browser_a',origin:'browser',revision:calls.length,tools:[],ready:false};
+ });
+ h.ui.page();await h.click('new',{connectorKind:'browser'});
+ const editor=h.nodes.get('#connector-editor');
+ assert.doesNotMatch(editor.innerHTML,/name="secretEnv"|data-connector-action="test"/);
+ h.input('name','会员 CDP');h.input('endpoint','https://members.example/audience');
+ for(const [key,value] of Object.entries({previewButton:'#preview',resultVersion:'#revision',appliedRows:'.rule',count:'#count'})){
+  h.input('',value,{mappingKey:key});
+ }
+ await h.click('add-mapping');
+ const options={'女性':{control:'F',label:'女性'},'白领':{control:'O',label:'白领',input:'#occupation'}};
+ for(const [key,value] of Object.entries({input:'#tag',appliedText:'会员标签等于{value}',valuesText:JSON.stringify(options)})){
+  h.input('',value,{mappingKey:key,mappingIndex:'0'});
+ }
+ await h.click('save');
+ assert.equal(calls[0].path,'connectors');
+ assert.equal(calls[0].body.scope,'audience.preview');assert.equal(calls[0].body.sessionRef,'paired-browser');
+ assert.deepEqual(calls[0].body.mapping.fields,[{field:'tag',operator:'eq',input:'#tag',appliedText:'会员标签等于{value}',values:options}]);
+ assert(!('secretEnv' in calls[0].body));assert.equal(connectorStatus(h.state.connectors.connectors.at(-1)).label,'配置已启用');
+ await h.click('close');await h.click('edit',{connectorId:'browser_a'});
+ assert.ok(editor.innerHTML.includes(escaped(JSON.stringify(options,null,2))));
+ await h.click('toggle-enabled');await h.click('save');
+ assert.equal(calls.length,2);assert.equal(calls[1].path,'connectors/browser_a');assert.equal(calls[1].body.revision,1);
+ assert.deepEqual(calls[1].body.mapping.fields[0].values,options);
+ assert.equal(calls[1].body.enabled,false);assert.equal(connectorStatus(h.state.connectors.connectors.at(-1)).label,'未启用');
+ h.input('','',{mappingKey:'input',mappingIndex:'0'});await h.click('save');
+ assert.equal(calls.length,2);assert.match(editor.innerHTML,/为每个选项指定 input/);
+ const allMapped={...options,'女性':{...options['女性'],input:'#gender'}};
+ h.input('',JSON.stringify(allMapped),{mappingKey:'valuesText',mappingIndex:'0'});
+ await h.click('save');assert.equal(calls.length,3);assert(!('input' in calls[2].body.mapping.fields[0]));
+});
+
+test('disabled browser configuration can be saved before selectors are known and sensitive URLs stay local',async t=>{
+ const calls=[],h=harness(t,async(path,options)=>{const body=JSON.parse(options.body);calls.push(body);return {...body,id:'browser_a',revision:1,origin:'browser'};});
+ await h.click('new',{connectorKind:'browser'});
+ h.input('name','待配对的 CDP');h.input('endpoint','https://intra.example/view?auth=secret');
+ await h.click('save');assert.equal(calls.length,0);
+ h.input('endpoint','https://intra.example/#/audience?token=example');await h.click('save');assert.equal(calls.length,0);
+ h.input('endpoint','https://intra.example/#/audiences/preview');await h.click('toggle-enabled');await h.click('save');
+ assert.equal(calls[0].mapping,null);assert.equal(calls[0].enabled,false);assert.equal(calls[0].endpoint,'https://intra.example/#/audiences/preview');
 });
 
 test('configuration saves the edited revision, and failure preserves the pending form',async t=>{

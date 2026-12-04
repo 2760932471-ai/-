@@ -1,3 +1,9 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>连接工作台</title>
 <style>body{width:260px;padding:12px;font:14px/1.6 system-ui;color:#202124}h1{font-size:18px}button{background:#315bea;border:0;color:white;padding:9px 14px;border-radius:6px}</style>
-<h1>云电脑浏览器</h1><p>在工作台的「浏览器连接器」页连接一次，即可识别当前窗口中的商品和发布表单。</p><button id="pair">连接此工作台</button><p id="status" role="status"></p><script src="pair.js"></script></html>
+<h1>云电脑浏览器</h1>
+<p>在工作台连接商品页面，可读取商品与填写发布草稿。</p><button id="pair">连接商品工作台</button>
+<h2>CDP 人群预览</h2>
+<p>在预览任务页连接工作台，再到同一窗口已登录的 CDP 页面授权。</p>
+<button id="pair-cdp">连接 CDP 工作台</button> <button id="authorize-cdp">授权当前 CDP 页</button>
+<button id="unbind-cdp" hidden>解除 CDP 连接</button>
+<p id="status" role="status"></p><script src="pair.js"></script></html>

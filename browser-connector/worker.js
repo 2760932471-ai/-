@@ -2,6 +2,7 @@ import {readOfferCards} from './offer-cards.js';
 import {openOfferDetail,downloadSelectedPhoto} from './offer-detail.js';
 import {collectSearch,readSearch,rememberSearch} from './collect-1688.js';
 import {readProduct,fillDraft} from './pages.js';
+import {runCdpPreview} from './cdp-preview.js';
 const sites=[
  {url:'https://*.meituan.com/*',roles:['source']},
  {url:'https://*.goofish.com/*',roles:['source','target']},
@@ -18,6 +19,13 @@ function matchesPair(pair,cmd,sender,restored){
  const page=new URL(sender.url);return pair.scope===page.origin+page.pathname;
 }
 async function run(cmd,sender,restored=false){
+ if(cmd.op==='cdpPreview'||cmd.op==='cdpStatus'){
+  const {cdpPair}=await chrome.storage.session.get('cdpPair');
+  const paired=matchesPair(cdpPair,cmd,sender,restored);
+  if(cmd.op==='cdpStatus')return {installed:true,paired,authorized:!!(paired&&cdpPair.target&&cdpPair.entryUrl===cmd.entryUrl)};
+  if(!paired)throw Error('请从当前任务页打开扩展，连接 CDP 工作台。');
+  return runCdpPreview(cdpPair,cmd,sender);
+ }
  const {pair}=await chrome.storage.session.get('pair');
  if(!matchesPair(pair,cmd,sender,restored))throw Error('请从当前工作空间重新连接扩展。');
  if(cmd.op==='disconnect'){await chrome.storage.session.remove('pair');return true;}
@@ -88,6 +96,7 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
  if(page.origin==='https://2760932471-ai.github.io'&&!page.pathname.startsWith('/-/'))return;
  if(cmd.op==='workspaceBrowser'){
   (async()=>{
+   if(cmd.action==='cdpPreview'||cmd.action==='cdpStatus')return run({...cmd,op:cmd.action},sender,true);
    const {pair}=await chrome.storage.session.get('pair');
    const paired=matchesPair(pair,cmd,sender,true)&&
     await chrome.permissions.contains({origins:cmd.action==='offerDetail'?['https://detail.1688.com/*']:['https://*.meituan.com/*','https://*.goofish.com/*']});

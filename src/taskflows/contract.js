@@ -3,6 +3,7 @@ import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillReq
 import {skillDefinitions} from '../workforce/skills.js';
 import {decisionBrief} from './brief.js';
 import {audienceRequest} from './audience.js';
+import {cdpPreviewRequest} from './cdp-preview.js';
 import {requestedProductOrdinals,discussesImageDesign,productImageQuestion,imageChoiceQuestion,imageCountQuestion} from './product-images.js';
 
 export const goalContractVersion=6;
@@ -44,6 +45,20 @@ function clarification(goal,criteria,request){
 
 export function buildGoalContract(goal,{modelQuestions=[],researchRequested=false,reviewRequested=false}={}){
  const brief=businessBrief(goal),criteria=sourcingIntent(brief);
+ const cdp=cdpPreviewRequest(goal);
+ if(cdp){
+  const decision=decisionBrief(goal.text,null);
+  decision.sources='cdp';decision.cdpPreview={conditions:cdp.conditions,...(cdp.question?{question:cdp.question}:{})};
+  const requirements=[];
+  if(cdp.conditions.length||!cdp.unsupported.length){
+   requirements.push({id:'cdpPreview',capability:'cdp.preview',title:'在 CDP 预览人群',objective:'在授权 CDP 页面配置条件并预览人数',
+    acceptance:'实际回读的所有生效条件应与目标一致，交付预览人数及可获得的数据更新时间。',dependsOn:[]});
+  }
+  decision.deliverables=requirements.map(req=>req.capability);
+  requirements.push({id:'summary',capability:'result.compile',title:'核验与汇总',objective:'核验本次人群预览结果',acceptance:'逐项检查本次委托的实际交付及限制。',dependsOn:[...decision.deliverables]});
+  return {version:goalContractVersion,brief,requirements,requiredReadUrls:[],synthesizeReadings:false,decision,
+   excludedRequests:[],excludedCapabilities:['web.search','web.read','audience.contact','evidence.collect'],criteria:null,pending:[],unresolvedRequests:cdp.unsupported,question:cdp.question};
+ }
  // Scenario answers constrain an existing decision; they are not additional requested deliverables.
  const request=brief.split('；使用场景：')[0];
  const {requested,excluded}=requestParts(request);

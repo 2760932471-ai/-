@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {createPlatform} from '../src/platform.js';
+import {activeBrowserConnection} from '../src/browser-connection.js';
+
+const mapping={
+ fields:[{field:'tag',operator:'eq',input:'#memberTag',appliedText:'会员标签 = {value}'}],
+ previewButton:'#preview',resultVersion:'#previewRun',appliedRows:'.applied-filter',count:'#count'
+};
+const settings={provider:'browser',name:'会员 CDP',enabled:true,endpoint:'https://cdp.intranet.example/audiences',mapping};
+async function workspace(t){
+ const directory=await mkdtemp('/tmp/cdp-browser-connection-');
+ t.after(()=>rm(directory,{recursive:true,force:true}));
+ return {directory,platform:await createPlatform(directory)};
+}
+
+test('paired session configuration is workspace-local, versioned and separate from callable connector tools',async t=>{
+ const {directory,platform}=await workspace(t),other=await workspace(t);
+ const c=await platform.connectors.save(null,settings);
+ assert.equal(c.status,'configured');assert.equal(c.ready,false);
+ assert.equal(c.scope,'audience.preview');assert.equal(c.sessionRef,'paired-browser');
+ assert.deepEqual(c.mapping,mapping);assert.deepEqual(c.tools,[]);
+ assert.deepEqual(platform.connectors.definitions({includeUnavailable:true}).filter(tool=>tool.connectorId===c.id),[]);
+ assert.deepEqual(other.platform.connectors.view().connectors.filter(row=>row.provider==='browser'),[]);
+ await assert.rejects(()=>platform.connectors.test(c.id,{revision:c.revision}),/配对/);
+ await assert.rejects(()=>platform.connectors.updateTools(c.id,{revision:c.revision,tools:[]}),/人群预览/);
+ await assert.rejects(()=>platform.connectors.save(null,settings),/先停用/);
+ const restored=await createPlatform(directory);
+ assert.deepEqual(restored.connectors.get(c.id).mapping,c.mapping);
+ const load=async()=>activeBrowserConnection(JSON.parse(await readFile(directory+'/platform.json','utf8')));
+ assert.equal((await load()).revision,c.revision);
+ const disabled=await restored.connectors.save(c.id,{...settings,enabled:false,revision:c.revision});
+ assert.equal(disabled.revision,c.revision+1);assert.equal(await load(),null);
+ await assert.rejects(()=>restored.connectors.save(c.id,{...settings,revision:c.revision}),/已变化/);
+ const route='http://127.0.0.1:9001/#/audiences/preview';
+ await restored.connectors.save(null,{...settings,name:'测试 CDP',endpoint:route});
+ assert.equal((await load()).name,'测试 CDP');
+ assert.equal((await load()).endpoint,route);
+});
+
+test('CDP connection accepts only bounded preview mappings and declares the paired session',async t=>{
+ const {platform}=await workspace(t);
+ for(const override of [
+  {endpoint:'https://someone:secret@cdp.example/preview'},{endpoint:'https://cdp.example/preview?token=secret'},
+  {endpoint:'https://cdp.example/#/audiences?token=secret'},{endpoint:'https://cdp.example/#access_token=secret'},
+  {endpoint:'http://cdp.example/preview'},{password:'secret'},{scope:'audience.save'},
+  {sessionRef:'some-other-session'},
+  {mapping:{...mapping,fields:[...mapping.fields,...mapping.fields]}},
+  {mapping:{...mapping,fields:[{...mapping.fields[0],appliedText:'任意值'}]}},
+  {mapping:{...mapping,fields:[{...mapping.fields[0],field:'unknown'}]}},
+  {mapping:{...mapping,saveButton:'#save'}},{mapping:{...mapping,resultVersion:''}}
+ ]){
+  await assert.rejects(()=>platform.connectors.save(null,{...settings,...override}));
+ }
+ const draft=await platform.connectors.save(null,{...settings,enabled:false,mapping:null});
+ assert.equal(draft.mapping,null);
+ await assert.rejects(()=>platform.connectors.save(draft.id,{...settings,mapping:null,revision:draft.revision}));
+ await assert.rejects(()=>platform.connectors.save(draft.id,{...settings,provider:'mcp',revision:draft.revision}),/不能改变/);
+});
+
+test('option-specific selectors round-trip and a shared selector is optional only when every option has its own',async t=>{
+ const {platform}=await workspace(t);
+ const values={'年轻':{control:'age_1',label:'年轻',input:'#age'},'白领':{control:'office',label:'白领',input:'#job'}};
+ const rule={field:'tag',operator:'eq',appliedText:'会员标签 = {value}',values};
+ const saved=await platform.connectors.save(null,{...settings,mapping:{...mapping,fields:[rule]}});
+ assert.deepEqual(platform.connectors.get(saved.id).mapping.fields[0].values,values);
+ delete values['年轻'].input;
+ await assert.rejects(()=>platform.connectors.save(saved.id,{...settings,revision:saved.revision,mapping:{...mapping,fields:[rule]}}),/默认条件控件/);
+});

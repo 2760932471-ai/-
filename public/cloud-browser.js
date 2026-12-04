@@ -10,7 +10,7 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
  function external(action,extra={}){
   return new Promise((resolve,reject)=>{
    if(!globalThis.chrome?.runtime?.sendMessage)return resolve(null);
-   const timer=setTimeout(()=>resolve(null),action==='status'?1250:8000);
+   const timer=setTimeout(()=>resolve(null),['status','cdpStatus'].includes(action)?1250:action==='cdpPreview'?100000:8000);
    chrome.runtime.sendMessage(extension,{op:'workspaceBrowser',action,workspace:currentWorkspace(),...extra},reply=>{
     clearTimeout(timer);if(chrome.runtime.lastError||!reply)return resolve(null);
     if(reply.error)return reject(Error(reply.error));resolve(reply.value??null);
@@ -21,14 +21,36 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
  document.addEventListener('commerce-cloud-result',e=>{
   try{const r=JSON.parse(e.detail),wait=waits.get(r.id);if(wait){waits.delete(r.id);r.error?wait.reject(Error(r.error)):wait.resolve(r.value);}}catch{}
  });
- function command(op,extra={}){
-  if(direct)return external(op,extra).then(value=>{if(value===null)throw Error('连接器未响应，请刷新连接状态。');return value;});
+ function bridgeCommand(op,extra={}){
   return new Promise((resolve,reject)=>{
    const id=crypto.randomUUID();
-   const timer=setTimeout(()=>{waits.delete(id);reject(Error('当前标签页未收到扩展回复。请在此页点击 Chrome 工具栏里的连接器，选择「连接此工作台」；刚更新过扩展时先刷新此页。'));},5000);
+   const timer=setTimeout(()=>{waits.delete(id);reject(Error(op==='cdpPreview'?'未收到 CDP 预览回执。请核对浏览器扩展配对和页面授权。':'当前标签页未收到扩展回复。请在此页点击 Chrome 工具栏里的连接器，选择「连接此工作台」；刚更新过扩展时先刷新此页。'));},op==='cdpPreview'?100000:op==='cdpStatus'?1000:5000);
    waits.set(id,{resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
    document.dispatchEvent(new CustomEvent('commerce-cloud-command',{detail:JSON.stringify({op,id,...extra})}));
   });
+ }
+ function command(op,extra={}){
+  if(direct)return external(op,extra).then(value=>{if(value===null)throw Error('连接器未响应，请刷新连接状态。');return value;});
+  return bridgeCommand(op,extra);
+ }
+ async function cdpChannel(endpoint){
+  const args={entryUrl:endpoint},directStatus=await external('cdpStatus',args);
+  if(directStatus?.installed)return {status:directStatus,invoke:external};
+  return {status:await bridgeCommand('cdpStatus',args),invoke:bridgeCommand};
+ }
+ async function cdpReady(endpoint){
+  try{const {status}=await cdpChannel(endpoint);return status?.paired===true&&status.authorized===true;}catch{return false;}
+ }
+ async function previewCdp(request){
+  const workspace=currentWorkspace();
+  const args={entryUrl:request.endpoint,mapping:request.mapping,conditions:request.conditions};
+  const {status:available,invoke}=await cdpChannel(args.entryUrl);
+  if(workspace!==currentWorkspace())throw Error('工作空间已切换。');
+  if(available?.installed&&!available.paired)throw Error('请在工作台打开浏览器扩展，选择连接 CDP 工作台。');
+  if(available?.paired&&!available.authorized)throw Error('请在当前 Chrome 窗口打开 CDP 入口，并在扩展中授权当前 CDP 页。');
+  const receipt=await invoke('cdpPreview',args);
+  if(!receipt)throw Error('当前浏览器未返回 CDP 预览，请核对扩展配对与页面授权。');
+  return receipt;
  }
  function reset(){setupExpanded=false;sourcePicked=false;targetPicked=false;direct=false;connected=false;tabs=[];product=null;source='';target='';draft={title:'',description:'',price:'',confirmed:false};}
  function candidates(role){
@@ -50,7 +72,7 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
   ${connected?`<p class="field-hint">${[tabs.filter(t=>t.role==='sourcing').length+' 个搜索页',sources.length+' 个商品页',targets.length+' 个发布表单'].join(' · ')}</p>${tabChoice('source',source,'选择要读取的商品','cloud-source')}${source?`<div class="action-buttons"><button class="secondary" data-cloud="read">读取这件商品</button><small>${esc(tabs.find(t=>String(t.id)===source)?.title||'')}</small></div>`:sources.length?'':'<p>打开商品详情页后，这里会显示可读取的商品。</p>'}`:'<p class="field-hint">连接后可直接读取已打开的商品。</p>'}
   <details class="cloud-setup" ${!installed&&!connected||setupExpanded?'open':''}><summary>安装、更新与连接</summary>
   <p>已安装的扩展可供后续目标复用。断开时，在 Chrome 工具栏选择「连接此工作台」。</p>
-  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.7.2</a>
+  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.8.0</a>
   <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.7.2。</p>
   <p><strong>首次安装</strong>　在同一扩展管理页打开「开发者模式」，点击「加载已解压的扩展程序」，选择包含 <code>manifest.json</code> 的文件夹。</p>
   <p>安装或更新后，刷新此工作台页面，点 Chrome 工具栏中的连接器图标，选择「连接此工作台」。</p>${connected?'<button class="text-button" data-cloud="disconnect">断开工作空间连接</button>':''}</details>
@@ -92,12 +114,12 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
   finally{pending=false;detecting=false;if(!silent||before!==JSON.stringify([installed,connected,tabs,message,source,target]))render(true);if(pairedDuringCheck){pairedDuringCheck=false;if(!connected&&document.querySelector('[data-cloud-workspace]'))act('tabs');}}
  }
  function autoScan(){
-  if(pending||document.hidden||Date.now()<nextScan||!document.querySelector('[data-cloud-workspace]'))return;
+  if(pending||document.hidden||Date.now()<nextScan||!document.querySelector('.browser-connector[data-cloud-workspace]'))return;
   if(document.activeElement?.closest('#cloud-draft,[data-cloud-receipt],.select-control')||document.querySelector('.select-trigger[aria-expanded=true]'))return;
   act('tabs',true);
  }
  setInterval(autoScan,1100);window.addEventListener('focus',()=>{nextScan=0;autoScan();});
- document.addEventListener('commerce-cloud-ready',()=>{if(!document.querySelector('[data-cloud-workspace]'))return;if(detecting)pairedDuringCheck=true;else act('tabs');});
+ document.addEventListener('commerce-cloud-ready',()=>{if(!document.querySelector('.browser-connector[data-cloud-workspace]'))return;if(detecting)pairedDuringCheck=true;else act('tabs');});
  document.addEventListener('click',e=>{
   const setup=e.target.closest('.cloud-setup > summary');
   if(setup&&connected){
@@ -138,5 +160,5 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
   if(!quotes.size)throw Error('尚未读到带明确单价的商品。请在同一窗口打开商品详情，再点「从浏览器读取」。');
   return [...quotes.values()];
  }
- return {page,readQuotes};
+ return {page,readQuotes,previewCdp,cdpReady};
 }

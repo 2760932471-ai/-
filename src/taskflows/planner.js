@@ -110,7 +110,7 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  // Image jobs use a billable service. Only an explicitly requested image
  // deliverable can authorize adding one to a plan.
  for(const node of original){
-  const validatedOnly=catalogById.get(node.capability)?.executor==='image'||node.capability.startsWith('audience.')||['research.compare','delivery.review','sourcing.product_profit'].includes(node.capability);
+  const validatedOnly=contract.decision.cdpPreview||catalogById.get(node.capability)?.executor==='image'||node.capability.startsWith('audience.')||['research.compare','delivery.review','sourcing.product_profit','cdp.preview'].includes(node.capability);
   if((validatedOnly&&!contract.requirements.some(req=>req.capability===node.capability))||excludedProposal(node,contract,isRegistered))excluded.add(node.capability);
  }
  const unrequestedInstances=bindDeliverables(original,contract.requirements);
@@ -306,6 +306,10 @@ const planningInstructions=planningFrame+' 你是目标总控。参考 specialis
 export async function proposeFlow(goal,settings,model,modelCall,templates=[],previousMethods=[],employees=[]){
  const catalog=availableFlowCapabilities(settings.capabilityDefinitions),isRegistered=capability=>catalog.some(entry=>entry.id===capability);
  let contract=buildGoalContract(goal);
+ if(contract.decision.cdpPreview){
+  if(contract.question)return {question:contract.question,questionKind:'cdp',contract};
+  return rulesPlan(contract,settings);
+ }
  if(goal.requestedTemplate){
   const selected=goal.requestedTemplate;
   const checked=validateFlow({name:selected.name,rationale:selected.description||'按选择的任务流执行并核验交付',nodes:selected.nodes},settings);

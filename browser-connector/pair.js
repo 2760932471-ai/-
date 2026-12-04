@@ -15,3 +15,45 @@ document.querySelector('#pair').onclick=async()=>{
   status.textContent='已连接。工作台会自动识别同一窗口中的平台页面。';
  }catch(e){status.textContent=e.message;}
 };
+
+document.querySelector('#pair-cdp').onclick=async()=>{
+ const status=document.querySelector('#status');
+ try{
+  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+  const [probe]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>({
+   workspace:document.querySelector('[data-cloud-workspace]')?.dataset.cloudWorkspace,
+   entryUrl:document.querySelector('[data-cdp-entry]')?.dataset.cdpEntry,
+   scope:location.origin+location.pathname,secure:isSecureContext
+  })});
+  if(!probe?.result?.workspace||!probe.result.secure||!probe.result.entryUrl)throw Error('请打开有浏览器预览步骤的工作台任务页，再连接。');
+  const url=new URL(probe.result.entryUrl);
+  if((url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))||
+   url.username||url.password||url.search||url.hash&&!/^#\/(?:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?)?$/.test(url.hash))throw Error('CDP 入口需使用登记的 HTTPS 页面地址。');
+  await chrome.storage.session.set({cdpPair:{tabId:tab.id,windowId:tab.windowId,doc:probe.documentId,workspace:probe.result.workspace,scope:probe.result.scope,entryUrl:url.href}});
+  document.querySelector('#unbind-cdp').hidden=false;
+  await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[probe.documentId]},files:['bridge.js']});
+  status.textContent='工作台已连接。请转到 '+url.host+' 的预览页，在此窗口授权。';
+ }catch(error){status.textContent=error.message;}
+};
+
+const unbindCdp=document.querySelector('#unbind-cdp');
+chrome.storage.session.get('cdpPair').then(({cdpPair})=>{unbindCdp.hidden=!cdpPair;});
+unbindCdp.onclick=async()=>{
+ await chrome.storage.session.remove('cdpPair');
+ unbindCdp.hidden=true;
+ document.querySelector('#status').textContent='CDP 连接已解除。';
+};
+
+document.querySelector('#authorize-cdp').onclick=async()=>{
+ const status=document.querySelector('#status');
+ try{
+  const {cdpPair}=await chrome.storage.session.get('cdpPair');
+  if(!cdpPair)throw Error('请先回到预览任务页连接 CDP 工作台。');
+  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+  if(tab.windowId!==cdpPair.windowId||tab.url!==cdpPair.entryUrl||tab.id===cdpPair.tabId)throw Error('请在相同窗口打开已登记的 CDP 预览页面，再授权。');
+  const [probe]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>location.href});
+  if(probe.result!==cdpPair.entryUrl)throw Error('页面已经跳转，请先完成登录。');
+  await chrome.storage.session.set({cdpPair:{...cdpPair,target:{id:tab.id,doc:probe.documentId}}});
+  status.textContent='当前 CDP 页面已授权。回到工作台即可预览人群。';
+ }catch(error){status.textContent=error.message;}
+};

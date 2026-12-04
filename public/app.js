@@ -47,7 +47,7 @@ const tabNames={discussion:'讨论',tasks:'执行步骤',artifacts:'交付物',r
 let state={connectors:null,flows:null,images:null,workspaces:[],integrations:null,knowledge:null,sources:null,workforce:null,goals:[],agents:[],runs:[],view:'overview',configTab:'models',goal:sessionStorage.getItem('selectedGoal'),tab:'discussion',filter:'all'};
 let fingerprint='',drafts={},targets={},intents={},positions={},sending=new Set(),busy=false,createStep=1,preview=null,sourceGoal=null,createPermission='draft',changeEpoch=0;
 sessionStorage.removeItem('platformToken');
-async function api(route, options) { const res=await fetch('/api/'+route,{...options,credentials:'same-origin',headers:{'X-Workspace-ID':sessionStorage.getItem('workspaceId')||'default',...options?.headers}});const data=await res.json();if(!res.ok)throw new Error(data.error||'请求失败');return data; }
+async function api(route, options) { const res=await fetch('/api/'+route,{...options,credentials:'same-origin',headers:{'X-Workspace-ID':sessionStorage.getItem('workspaceId')||'default',...options?.headers}});const data=await res.json();if(!res.ok)throw Object.assign(new Error(data.error||'请求失败'),{status:res.status});return data; }
 function canEnter(health){
  const locked=health.authenticationRequired&&!health.authenticated;
  if(locked)clearTaskDraftSession();
@@ -1080,6 +1080,6 @@ const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentNa
 const workforceUI=createWorkforceUI({connectorsUI,logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render});
-const flowsUI=createFlowsUI({expandedPanels,readQuotes:setupUI.readQuotes,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
+const flowsUI=createFlowsUI({expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
 const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);

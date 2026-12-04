@@ -203,7 +203,7 @@ export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,conten
  function knowledgePage(){return knowledgeUI.page({tab:state.knowledgeTab,sourcesContent:sourcesUI.page()});}
  const capabilityQueries={skills:'',models:''};
  function skillSource(s){return s.type==='external'||s.type==='connector'?'连接器':'内置';}
- function skillStatus(s){return s.blockers?.length?'待配置':'可调用';}
+ function skillStatus(s){return s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
  function modelStatus(m){
   if(m.lastTest?.revision===m.revision&&m.lastTest.status==='failed')return '测试失败';
   if(!m.credentialConfigured)return '待配置';
@@ -213,8 +213,15 @@ export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,conten
   const tone=status==='可调用'?'good':status==='测试失败'?'bad':'pending';
   return `<span class="ability-status ${tone}">${esc(status)}</span>`;
  }
+ function directorySkills(){
+  const preview=state.flows?.capabilities?.find(item=>item.id==='cdp.preview');
+  if(!preview)return data().skills;
+  const connections=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
+  const ready=connections.some(row=>row.provider==='browser'&&row.enabled);
+  return [...data().skills,{...preview,requires:['人群筛选条件','已授权的 CDP 页面'],inputPolicy:'由任务总控调度，在已配对的浏览器完成预览。',blockers:ready?[]:['请配置并启用 CDP 浏览器连接器。']}];
+ }
  function capabilityDirectory(tab){
-  const isSkill=tab==='skills',records=isSkill?data().skills:data().models;
+  const isSkill=tab==='skills',records=isSkill?directorySkills():data().models;
   const query=capabilityQueries[tab],needle=query.trim().toLowerCase();
   const visible=records.filter(item=>[item.name,item.description,item.id,item.model,isSkill?skillSource(item):item.provider].join(' ').toLowerCase().includes(needle));
   const rows=visible.map(item=>{
@@ -222,7 +229,7 @@ export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,conten
    const name=isSkill?`<a href="#ai-config/skills/${encodeURIComponent(item.id)}">${esc(item.name)}</a>`:`<button type="button" data-model-edit="${id}">${esc(item.name)}</button>`;
    const glyph=isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
    const description=isSkill?item.description:(isLocal?'本机 Codex':item.model||item.endpoint);
-   const action=isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const action=isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
     <td>${isSkill?'技能':'模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
@@ -244,18 +251,19 @@ export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,conten
   panel.querySelector('#ability-count').textContent=template.content.querySelector('#ability-count').textContent;
  });
  function skillDetailPage(id){
-  const skill=data().skills.find(item=>item.id===id);
+  const skill=directorySkills().find(item=>item.id===id);
   const back='<a class="capability-back" href="#ai-config/skills">← 返回能力目录</a>';
   if(!skill)return head('技能详情','')+back+'<div class="panel ability-empty">找不到这项技能。</div>';
   const employees=data().employees.filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
   const source=skillSource(skill);
+  const actions=id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;
   return head(esc(skill.name),esc(skill.description))+back+`<div class="ability-detail"><section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
    <dl><dt>技能标识</dt><dd>${esc(skill.id)}</dd><dt>来源</dt><dd>${source} · v${esc(skill.version||1)}</dd>
    <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
    ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
    ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}</dl></section>
    <section class="panel"><h2>使用技能</h2>${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
-   <div class="action-buttons">${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button></div>
+   <div class="action-buttons">${actions}</div>
    <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||'尚无岗位装配'}</p></section></div>`;
  }
  function capabilityPage(){const d=data(),tab=state.configTab||'models';let body='';
