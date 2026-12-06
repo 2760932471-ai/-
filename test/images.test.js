@@ -4,7 +4,6 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {generateImage,validPNG} from '../src/image-transport.js';
-import {selectImageSkill} from '../src/workforce/image-skill-routing.js';
 import {knowledgeStarters} from '../src/knowledge-starters.js';
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=';
 const config={revision:0,endpoint:'https://api.openai.com/v1',model:'gpt-image-1',secretEnv:'IMAGE_SECRET_TEST',enabled:true};
@@ -77,7 +76,8 @@ test('public method discovery reaches the image provider and each uploaded deliv
  });
  await render.images.pump();await render.images.pump();await render.images.pump();
  assert.equal(submitted.length,2);
- assert.equal(queries.length,2);
+ assert.equal(queries.length,1);
+ assert.deepEqual(jobs.map(job=>render.images.view().jobs.find(row=>row.id===job.id).selectedSkill.discovery).sort(),['hit','library']);
  for(const job of jobs){
   const current=render.images.view().jobs.find(row=>row.id===job.id);
   const delivered=render.goals().find(goal=>goal.id===g.id).artifacts.find(file=>file.imageJobId===job.id);
@@ -96,6 +96,18 @@ test('public method discovery reaches the image provider and each uploaded deliv
   assert.match(input.prompt,/偏振/);
   assert.doesNotMatch(input.prompt,/PRIVATE-UNRELATED-INSTRUCTION/);
  }
+ const [saved]=render.workforce.view().learnedMethods;
+ assert.equal(saved.name,'jewelry-lighting');
+ assert.deepEqual(saved.categories,['商品摄影']);
+ let externalCalls=0;
+ const restored=await createPlatform(dir,{imageReady:()=>true,imageCall:async()=>({base64:png}),
+  webPageRead:async()=>{externalCalls++;throw Error('unexpected lookup');},skillIndexRead:async()=>{externalCalls++;return null;}});
+ const next=await restored.create({requestId:'photo-skill-local-goal',text:'只用工作空间资料制作耳环主图',executionMode:'flow'});
+ const [repeat]=await restored.images.fromUpload({goalId:next.id,requestId:'photo-skill-next-upload',description:'制作耳环主图',kinds:['main'],base64:referencePng});
+ await restored.images.pump();
+ const cached=restored.images.view().jobs.find(job=>job.id===repeat.id);
+ assert.equal(cached.status,'succeeded');assert.equal(cached.selectedSkill.discovery,'library');
+ assert.equal(cached.selectedSkill.revision,saved.revision);assert.equal(externalCalls,0);
 });
 
 test('a workspace-only image request including a legacy queued row keeps discovery local',async t=>{
@@ -136,10 +148,13 @@ test('an unfamiliar selected 1688 item uses its public category, then reuses its
   offerSearch:async()=>['12345','12346'].map((id,i)=>({title:'陶笛 '+id,price:18+i,terms:'元/件',url:'https://detail.1688.com/offer/'+id+'.html'})),
   offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg'}),
   photoDownload:async()=>referencePng,
-  selectImageSkill:async(input,services)=>selectImageSkill(input,{...services,searchRegistry:undefined,
-   search:async query=>{queries.push(query);return [{url,title:'陶笛摄影'}];},
-   read:async()=>({url,body:'---\nname: ocarina-studio\ndescription: 陶笛摄影方法\n---\n拍摄陶笛时保留纹理，使用柔光，重点体现商品实际外形与自然接触阴影。'})
-  })
+  skillIndexRead:async()=>({items:[]}),
+  webPageRead:async address=>{
+   if(address===url)return {url,type:'text/markdown',status:200,text:'---\nname: ocarina-studio\ndescription: 陶笛摄影方法\n---\n拍摄陶笛时保留纹理，使用柔光，重点体现商品实际外形与自然接触阴影。'};
+   const query=new URL(address).searchParams.get('q');
+   queries.push(query);
+   return {url:address,type:'text/xml',status:200,text:'<rss><item><title>陶笛摄影</title><link>'+url+'</link></item></rss>'};
+  }
  });
  const goal=await p.create({requestId:'new-public-category',text:'在1688找陶笛，帮我生成主图',executionMode:'flow'});
  const state=()=>p.goals().find(g=>g.id===goal.id);

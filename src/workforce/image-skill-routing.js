@@ -185,28 +185,36 @@ function techniqueParameters(parameters={}, intent) {
 export async function selectImageSkill(input, services={}) {
   const intent=classifyImageRequest(input);
   const local=localMethod(intent);
-  if (intent.restricted) return {...local,discovery:'restricted',reason:local.reason+'本次仅使用本地方法。'};
   const accepted=intent.canReuse && services.acceptedMethods?.slice(0,50).find(previous=>
     previous?.source==='web' && previous.matchKey===intent.matchKey && previous.sourceUrl && previous.revision &&
     Array.isArray(previous.matchedFacetIds) && previous.matchedFacetIds.some(id=>facets.some(f=>f.id===id)));
-  if (accepted) return publicSelection(local,intent,accepted,true);
-  if (!intent.shouldSearch) return local;
-  if (typeof services.search!=='function'||typeof services.read!=='function') return {...local,discovery:'unavailable',reason:local.reason+'当前无可用的公开检索服务。'};
+  if (accepted) return publicSelection(local,intent,accepted,'reused');
+  const request={category:'商品摄影',scopeKey:intent.matchKey,query:intent.query,subjectTerms:intent.terms,
+    techniqueTerms:intent.technique?.terms,facets,allowWeb:intent.shouldSearch};
   let found;
   try {
-    found=await discoverPublicMethod({query:intent.query,subjectTerms:intent.terms,techniqueTerms:intent.technique?.terms,facets},services);
+    if (services.resolveMethod) {
+      found=await services.resolveMethod(request);
+    } else if (intent.shouldSearch) {
+      if (!services.search||!services.read) return {...local,discovery:'unavailable',reason:local.reason+'当前无可用的公开检索服务。'};
+      found=await discoverPublicMethod(request,services);
+    }
   } catch {
     return {...local,discovery:'unavailable',reason:local.reason+'公开检索未完成，已采用本地方法。'};
   }
-  if (!found) return {...local,discovery:'miss',reason:local.reason+'公开检索未找到正文可核对的适配技能。'};
-  return publicSelection(local,intent,found,false);
+  if (found) return publicSelection(local,intent,found,found.fromLibrary?'library':'hit');
+  if (intent.restricted) return {...local,discovery:'restricted',reason:local.reason+'本次仅使用本地方法。'};
+  if (!intent.shouldSearch) return local;
+  return {...local,discovery:'miss',reason:local.reason+'公开检索未找到正文可核对的适配技能。'};
 }
 
-function publicSelection(local,intent,found,reused) {
+function publicSelection(local,intent,found,discovery) {
   const adopted=facets.filter(facet=>found.matchedFacetIds.includes(facet.id));
   const instructions=[...adopted.map(f=>f.guidance),...techniqueParameters(found.parameters,intent)];
-  return {...local,id:found.id,name:found.name,source:'web',discovery:reused?'reused':'hit',matchKey:intent.matchKey,sourceUrl:found.sourceUrl,
+  const reason=discovery==='reused'?'沿用当前工作空间已验收的同类图片技能版本':
+    discovery==='library'?'从工作空间技能库找到适配的摄影方法':'已从公开技能正文核对适用于'+intent.categoryLabel+'的拍摄方法';
+  return {...local,id:found.id,name:found.name,source:'web',discovery,fromLibrary:discovery==='library',matchKey:intent.matchKey,sourceUrl:found.sourceUrl,
     revision:found.revision,parameters:found.parameters||{},
-    matchedFacetIds:adopted.map(f=>f.id),reason:(reused?'沿用当前工作空间已验收的同类图片技能版本':'已从公开技能正文核对适用于'+intent.categoryLabel+'的拍摄方法')+'，本图采用'+adopted.map(f=>f.label).join('、')+'。',
+    matchedFacetIds:adopted.map(f=>f.id),reason:reason+'，本图采用'+adopted.map(f=>f.label).join('、')+'。',
     guidance:[local.guidance,...instructions,'本次明确的摆放、背景、文字和用光要求优先。'].join('\n')};
 }

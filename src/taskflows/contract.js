@@ -1,7 +1,8 @@
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
-import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineAnalysisMethodRequest} from '../../public/goal-language.js';
+import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
 import {decisionBrief} from './brief.js';
+import {requestedMethodGuide,requestedMissingOperation} from '../workforce/capability-method.js';
 import {audienceRequest} from './audience.js';
 import {cdpPreviewRequest} from './cdp-preview.js';
 import {requestedProductOrdinals,discussesImageDesign,productImageQuestion,imageChoiceQuestion,imageCountQuestion} from './product-images.js';
@@ -70,8 +71,23 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  const asksForSynthesis=/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
  let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
- const analysisMethodRequest=onlineAnalysisMethodRequest(positive);
- if(analysisMethodRequest&&!analysisMethodRequest.evidenceQuery)skills=skills.filter(skill=>skill.capability!=='web.search');
+ const guide=requestedMethodGuide(request);
+ if(guide&&!criteria&&!audience&&skills.every(skill=>skill.capability==='web.search')){
+  const decision=decisionBrief(request,null);
+  if(workspaceSourcesOnly(requested,excluded))decision.sources='workspace';
+  decision.deliverables=['method.guide'];
+  return {version:goalContractVersion,brief,decision,requirements:[
+   {id:'method_guide',capability:'method.guide',title:'查找'+guide.topic+'技能',objective:'整理'+guide.topic+'的技能方法与出处',
+    acceptance:'验证技能原文与主题相符，列出方法要点及可查阅的来源。',dependsOn:[]},
+   {id:'summary',capability:'result.compile',title:'核验与汇总',objective:'汇总已核验的技能资料',
+    acceptance:'逐项核对请求的资料与来源。',dependsOn:['method.guide']}
+  ],requiredReadUrls:[],synthesizeReadings:false,excludedRequests:[],excludedCapabilities:['web.search','evidence.collect'],criteria:null,pending:[],unresolvedRequests:[],question:null};
+ }
+ const methodRequest=onlineSkillMethodRequest(positive);
+ const analysisMethodRequest=methodRequest?.forAnalysis?{evidenceQuery:methodRequest.evidenceQuery}:null;
+ const hasBusinessTask=criteria||requestedImages(positive).length||skills.some(skill=>!skill.capability.startsWith('web.'));
+ const methodLookup=methodRequest&&(analysisMethodRequest||hasBusinessTask)?methodRequest:null;
+ if(methodLookup&&!methodLookup.evidenceQuery)skills=skills.filter(skill=>skill.capability!=='web.search');
  if(analyzesLinks){
   if(!skills.some(s=>s.capability==='web.read'))skills.push(...resolveCatalogSkillRequests('读取网页',skillDefinitions));
   if(!goal.attachments?.length&&!goal.skillData?.document&&!/附件|本地文档|document\.outline/i.test(sourceText)){
@@ -188,6 +204,10 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  const unresolvedRequests=actions.split('，').filter(s=>
   (!audience?.wantsOutreach&&/发(?:送)?(?:一封)?邮件/.test(s))||
   /导出.{0,8}(?:PPT|PDF|Excel|幻灯片)|(?:制作|生成|剪辑|输出)(?![^，]*脚本).{0,6}(?:成片|视频)|(?:直接|自动|立即)(?:下单|付款|发布|上架)/.test(s));
+ if(!unresolvedRequests.length&&requirements.every(r=>r.capability==='evidence.collect')){
+  const missing=requestedMissingOperation(actions);
+  if(missing)unresolvedRequests.push(missing);
+ }
  const drafts=requirements.filter(r=>/^(?:copy|image)\./.test(r.capability)&&r.capability!=='copy.image_brief');
  if(drafts.length&&(publicUse.test(actions)||criteria&&drafts.some(r=>r.capability.startsWith('copy.'))||reviewRequested)){
   const reviewed=requirements.filter(r=>r.capability==='content.review').map(r=>r.capability);
@@ -211,11 +231,11 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   excludedCapabilities.add('evidence.collect');
   if(!requirements.some(req=>req.capability.startsWith('web.')))decision.sources='workspace';
  }
- if(analysisMethodRequest&&!analysisMethodRequest.evidenceQuery)excludedCapabilities.add('web.search');
+ if(methodLookup&&!methodLookup.evidenceQuery)excludedCapabilities.add('web.search');
  if(decision.sources==='workspace'){excludedCapabilities.add('web.search');excludedCapabilities.add('web.read');}
  const leaves=requirements.filter(n=>!requirements.some(other=>other.dependsOn.includes(n.capability)));
  add('summary','result.compile','核验与汇总','逐项核验请求的交付物，给出建议、依据、限制与仍待确认的事项。',leaves.map(n=>n.capability));
  decision.unknowns=[...pending,...decision.questions.map(question=>question.query)];
  decision.deliverables=requirements.filter(n=>!['evidence.collect','research.compare','delivery.review','result.compile'].includes(n.capability)).map(n=>n.capability);
- return {version:goalContractVersion,brief,requirements,requiredReadUrls,...(analysisMethodRequest?{analysisMethodRequest}:{}),...(requiredReadUrls.length&&Object.keys(readFallbacks).length?{readFallbacks}:{}),synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)||imageQuestion};
+ return {version:goalContractVersion,brief,requirements,requiredReadUrls,...(methodLookup?{skillEvidenceQuery:methodLookup.evidenceQuery}:{}),...(analysisMethodRequest?{analysisMethodRequest}:{}),...(requiredReadUrls.length&&Object.keys(readFallbacks).length?{readFallbacks}:{}),synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)||imageQuestion};
 }

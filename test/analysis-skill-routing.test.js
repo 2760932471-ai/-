@@ -108,5 +108,11 @@ test('workspace execution supplies the verified online method and retains its tr
  const step=task.flow.nodes.find(n=>n.capability==='analysis.reason');
  assert.equal(step.analysisSkill.sourceUrl,url);
  assert.equal(restored.runs().find(r=>r.id===step.runId).trace.at(-1).skillId,step.analysisSkill.id);
+ const saved=restored.workforce.view().learnedMethods.find(skill=>skill.sourceUrl===url);
+ assert.deepEqual(saved.categories,['经营分析']);
+ const next=await restored.create({text,executionMode:'flow',requestId:'test-general-skill-reuse'});
+ for(let i=0;i<6;i++)await restored.pump();
+ const cached=restored.goals().find(g=>g.id===next.id).flow.nodes.find(n=>n.capability==='analysis.reason').analysisSkill;
+ assert.equal(cached.fromLibrary,true);assert.equal(cached.revision,step.analysisSkill.revision);
  assert.deepEqual(queries,['cohort analysis analytic methodology SKILL.md']);
 });

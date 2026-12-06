@@ -114,8 +114,22 @@ function verifiedCandidate(page, requestedUrl, facets, subjectTerms, techniqueTe
   };
 }
 
-// The caller supplies workspace-scoped public search and read transports.
-// Only verified manifest metadata and locally understood observations leave here.
+function bestCandidate(candidates) {
+  const ranked = candidates.filter(Boolean).sort((a, b) =>
+    b.rank[0] - a.rank[0] || b.rank[1] - a.rank[1] || b.rank[2] - a.rank[2]);
+  return ranked[0]?.method || null;
+}
+
+// Reuse the same evidence checks as a live discovery. An archived document is
+// eligible only if its source and original revision still match its contents.
+export function matchStoredPublicMethod(entries, {facets, subjectTerms = [], techniqueTerms = []}) {
+  return bestCandidate(entries.map(entry => {
+    const page = {url:entry.sourceUrl, body:entry.snapshot};
+    const checked = verifiedCandidate(page, page.url, facets, subjectTerms, techniqueTerms);
+    return checked?.method.revision === entry.revision ? checked : null;
+  }));
+}
+
 function candidatesFrom(hits, tried, limit) {
   const groups = hits.slice(0, 12).map(hit => {
     const locations = manifestLocations(hit);
@@ -135,7 +149,7 @@ function candidatesFrom(hits, tried, limit) {
   return targets;
 }
 
-async function resolveMethod({query, facets = [], subjectTerms = [], techniqueTerms = []}, {search, searchRegistry, read}, signal) {
+async function resolveMethod({query, facets = [], subjectTerms = [], techniqueTerms = []}, {search, searchRegistry, read, captureManifest}, signal) {
   if (typeof query !== 'string' || !query.trim() || query.length > 600 || !facets.length) return null;
   const tried = new Set();
   const providers = [search, searchRegistry].filter(fn => typeof fn === 'function');
@@ -152,13 +166,15 @@ async function resolveMethod({query, facets = [], subjectTerms = [], techniqueTe
       tried.add(url);
       try {
         const page = await read(url, {signal});
-        return signal.aborted ? null : verifiedCandidate(page, url, facets, subjectTerms, techniqueTerms, expectedName);
+        if (signal.aborted) return null;
+        const checked = verifiedCandidate(page, url, facets, subjectTerms, techniqueTerms, expectedName);
+        if (checked && captureManifest) checked.method.snapshot = page.body;
+        return checked;
       }
       catch { return null; }
     }));
-    const ranked = candidates.filter(Boolean).sort((a, b) =>
-      b.rank[0] - a.rank[0] || b.rank[1] - a.rank[1] || b.rank[2] - a.rank[2]);
-    if (ranked.length) return ranked[0].method;
+    const found = bestCandidate(candidates);
+    if (found) return found;
   }
   return null;
 }

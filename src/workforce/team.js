@@ -16,7 +16,7 @@ import {financeFields,isSelectionGoal} from '../agents/builtins.js';
 import {ensureArtifactReviews,registerArtifact,reviewArtifact,supersedeArtifact,artifactAcceptanceSummary,assertArtifactsAccepted,checkArtifactCompletion} from '../artifact-reviews.js';
 const stamp=()=>new Date().toISOString();
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
-export function createTeamManager({getData,transaction,enqueue,inputs,event,sources,knowledge,images,connectorDefinitions=()=>[],validateDelivery=()=>{}}){
+export function createTeamManager({getData,transaction,enqueue,inputs,event,sources,knowledge,images,methodLibrary,connectorDefinitions=()=>[],validateDelivery=()=>{}}){
  const models=d=>d.models.map(publicModel);
  const employee=(d,id)=>d.employees.find(e=>e.id===id)||fail('员工不存在',404);
  function effectiveEmployee(d,id,chatModel){
@@ -345,7 +345,7 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
  }
  return {create,action,schedule,apply,pumpMessages,kickoff,autoAssign,syncPending,needsMatching,installLocalMatches,
   context:(id,text)=>{const g=getData().goals.find(g=>g.id===id)||fail('目标不存在');return {...contextSettings(g),...selectConversation(g,{text:text||g.text})};},
-  view:()=>({...workforceView(getData(),models(getData()),getData().externalSkills.map(publicExternal),connectorDefinitions()),recipes:recipes.map(r=>({...r,employeeId:getData().employees.find(e=>e.recipeId===r.id)?.id||null}))}),
+  view:()=>({...workforceView(getData(),models(getData()),getData().externalSkills.map(publicExternal),connectorDefinitions()),learnedMethods:methodLibrary?.list()||[],recipes:recipes.map(r=>({...r,employeeId:getData().employees.find(e=>e.recipeId===r.id)?.id||null}))}),
   designRole:input=>designRole(input,getData().externalSkills.map(publicExternal),connectorDefinitions()),
   recommend:text=>{const d=getData();if(isSelectionGoal(text)){const ids=selectionTeam(d);return {method:'选品目标关键词匹配',intent:'selection',recipes:[],employeeIds:ids,missing:ids.length===3?[]:['市场研究、选品或运营协调员工'],labels:ids.map(id=>employee(d,id).name)};}const matches=matchingRecipes(String(text||''));return {method:'关键词与已装配能力匹配',recipes:matches,employeeIds:[...new Set(matches.flatMap(r=>d.employees.filter(e=>e.skillIds.some(id=>r.skillIds.includes(id))&&employeeReadiness(e,models(d),d.externalSkills.map(publicExternal),connectorDefinitions()).ready).slice(0,1).map(e=>e.id)))],missing:matches.filter(r=>!d.employees.some(e=>e.skillIds.some(id=>r.skillIds.includes(id))&&employeeReadiness(e,models(d),d.externalSkills.map(publicExternal),connectorDefinitions()).ready)).map(r=>r.name)};},
   install:recipeId=>transaction(d=>{const r=recipes.find(r=>r.id===recipeId)||fail('业务工作包不存在');const old=d.employees.find(e=>e.recipeId===r.id);if(old)return old;const e={id:randomUUID(),recipeId:r.id,name:r.employeeName,roleId:r.roleId,skillIds:r.skillIds,enabled:true,mode:'skills',modelId:null,instructions:r.output+'；先核验输入，保留证据，不执行业务写入',maxSteps:5,revision:1};d.employees.push(e);return e;}),

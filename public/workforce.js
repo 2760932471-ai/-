@@ -202,28 +202,45 @@ export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,conten
  function applicationsPage(){return head('工作应用','选择要完成的工作，提供资料，交给数字员工处理。')+'<div class=applications-page>'+imagesUI.card()+contentUI.page()+businessUI.page()+'</div>';}
  function knowledgePage(){return knowledgeUI.page({tab:state.knowledgeTab,sourcesContent:sourcesUI.page()});}
  const capabilityQueries={skills:'',models:''};
- function skillSource(s){return s.type==='external'||s.type==='connector'?'连接器':'内置';}
- function skillStatus(s){return s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
+ let skillFilter='';
+ function skillSource(s){return s.type==='method'?'总控收录':s.type==='external'||s.type==='connector'?'连接器':'内置';}
+ function skillStatus(s){return s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
  function modelStatus(m){
   if(m.lastTest?.revision===m.revision&&m.lastTest.status==='failed')return '测试失败';
   if(!m.credentialConfigured)return '待配置';
   return m.lastTest?.revision===m.revision&&m.lastTest.status==='succeeded'?'可调用':'待测试';
  }
  function abilityBadge(status){
-  const tone=status==='可调用'?'good':status==='测试失败'?'bad':'pending';
+  const tone=['可调用','可复用'].includes(status)?'good':status==='测试失败'?'bad':'pending';
   return `<span class="ability-status ${tone}">${esc(status)}</span>`;
  }
  function directorySkills(){
+  const methods=(data().learnedMethods||[]).map(method=>{
+   const categories=method.categories||[],guidance=method.methods||[];
+   return {...method,type:'method',categories,methods:guidance,
+    description:[categories.join('、'),guidance[0]].filter(Boolean).join(' · ')};
+  });
+  const directory=[...methods,...data().skills];
   const preview=state.flows?.capabilities?.find(item=>item.id==='cdp.preview');
-  if(!preview)return data().skills;
+  if(!preview)return directory;
   const connections=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
   const ready=connections.some(row=>row.provider==='browser'&&row.enabled);
-  return [...data().skills,{...preview,requires:['人群筛选条件','已授权的 CDP 页面'],inputPolicy:'由任务总控调度，在已配对的浏览器完成预览。',blockers:ready?[]:['请配置并启用 CDP 浏览器连接器。']}];
+  return [...directory,{...preview,requires:['人群筛选条件','已授权的 CDP 页面'],inputPolicy:'由任务总控调度，在已配对的浏览器完成预览。',blockers:ready?[]:['请配置并启用 CDP 浏览器连接器。']}];
  }
  function capabilityDirectory(tab){
   const isSkill=tab==='skills',records=isSkill?directorySkills():data().models;
   const query=capabilityQueries[tab],needle=query.trim().toLowerCase();
-  const visible=records.filter(item=>[item.name,item.description,item.id,item.model,isSkill?skillSource(item):item.provider].join(' ').toLowerCase().includes(needle));
+  const categories=isSkill?[...new Set(records.flatMap(item=>item.categories||[]))].sort((a,b)=>a.localeCompare(b,'zh-CN')):[];
+  const options=[['','全部技能'],['learned','总控收录'],['内置','内置技能'],['连接器','连接器技能'],...categories.map(c=>['category/'+c,c])];
+  if(isSkill&&!options.some(([key])=>key===skillFilter))skillFilter='';
+  const visible=records.filter(item=>{
+   if(isSkill&&skillFilter){
+    const matches=skillFilter==='learned'?item.type==='method':skillFilter.startsWith('category/')?item.categories?.includes(skillFilter.slice(9)):skillSource(item)===skillFilter;
+    if(!matches)return false;
+   }
+   return [item.name,item.description,item.id,item.model,isSkill?skillSource(item):item.provider,...(item.categories||[]),...(item.methods||[]),...(item.guidance||[])]
+    .join(' ').toLowerCase().includes(needle);
+  });
   const rows=visible.map(item=>{
    const id=esc(item.id),isLocal=item.provider==='codex-local';
    const name=isSkill?`<a href="#ai-config/skills/${encodeURIComponent(item.id)}">${esc(item.name)}</a>`:`<button type="button" data-model-edit="${id}">${esc(item.name)}</button>`;
@@ -231,29 +248,47 @@ export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,conten
    const description=isSkill?item.description:(isLocal?'本机 Codex':item.model||item.endpoint);
    const action=isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
-    <td>${isSkill?'技能':'模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
+    <td>${item.type==='method'?'技能方法':isSkill?'技能':'模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
-  const blank=query?'没有匹配的能力':isSkill?'当前没有可用技能':'尚未添加模型连接';
+  const blank=needle?'没有匹配的能力':isSkill&&skillFilter==='learned'?'总控尚未收录公开技能方法':isSkill?'当前没有匹配的技能':'尚未添加模型连接';
   return `<section class="ability-directory"><div class="ability-toolbar"><h2>能力目录 <small id="ability-count">${visible.length} 项</small></h2>
+   ${isSkill?`<label class="ability-filter"><select id="ability-filter" data-catalog="skills" aria-label="按来源或收录分类筛选">${options.map(([key,label])=>`<option value="${esc(key)}" ${key===skillFilter?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`:''}
    <label class="ability-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="ability-search" data-catalog="${tab}" value="${esc(query)}" placeholder="搜索名称或内容" aria-label="搜索名称或内容"></label>
    ${isSkill?'':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
    <div class="table-scroll"><table class="ability-table"><thead><tr><th>能力名称</th><th>类型</th><th>来源</th><th>状态</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="4" class="ability-empty">${blank}</td></tr>`}</tbody></table></div></section>`;
  }
- document.addEventListener('input',event=>{
-  if(event.target.id!=='ability-search')return;
-  const tab=event.target.dataset.catalog;
-  if(!Object.hasOwn(capabilityQueries,tab))return;
-  capabilityQueries[tab]=event.target.value;
+ function updateAbilityRows(control){
+  const tab=control.dataset.catalog;
   const template=document.createElement('template');template.innerHTML=capabilityDirectory(tab);
-  const panel=event.target.closest('.ability-directory');
+  const panel=control.closest('.ability-directory');
   panel.querySelector('tbody').replaceWith(template.content.querySelector('tbody'));
   panel.querySelector('#ability-count').textContent=template.content.querySelector('#ability-count').textContent;
+ }
+ document.addEventListener('input',event=>{
+  if(event.target.id!=='ability-search'||!Object.hasOwn(capabilityQueries,event.target.dataset.catalog))return;
+  capabilityQueries[event.target.dataset.catalog]=event.target.value;
+  updateAbilityRows(event.target);
+ });
+ document.addEventListener('change',event=>{
+  if(event.target.id!=='ability-filter')return;
+  skillFilter=event.target.value;
+  updateAbilityRows(event.target);
  });
  function skillDetailPage(id){
   const skill=directorySkills().find(item=>item.id===id);
   const back='<a class="capability-back" href="#ai-config/skills">← 返回能力目录</a>';
   if(!skill)return head('技能详情','')+back+'<div class="panel ability-empty">找不到这项技能。</div>';
+  if(skill.type==='method'){
+   let source;
+   try{const link=new URL(skill.sourceUrl);if(link.protocol==='https:'&&!link.username&&!link.password)source=link;}catch{}
+   const instructions=skill.guidance?.length?skill.guidance:skill.methods;
+   return head(esc(skill.name),'总控从公开技能文档收录的方法。')+back+`<div class="ability-detail"><section class="panel"><h2>适用方法</h2>
+    <ul class="skill-methods">${instructions.map(method=>`<li>${esc(method)}</li>`).join('')}</ul></section>
+    <section class="panel"><h2>收录信息</h2><dl><dt>分类</dt><dd>${esc(skill.categories.join('、'))}</dd>
+    <dt>来源</dt><dd>${source?`<a href="${esc(source.href)}" target="_blank" rel="noopener noreferrer">${esc(source.hostname)} · 查看技能原文 ↗</a>`:'公开技能文档'}</dd>
+    <dt>文档版本</dt><dd><code>${esc(skill.revision)}</code></dd></dl></section></div>`;
+  }
   const employees=data().employees.filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
   const source=skillSource(skill);
   const actions=id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;

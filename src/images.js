@@ -194,7 +194,8 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    const input=j.skillInput||{productName:j.contentEvidence?.productName||'',brief:j.description,edits:[]};
    const kind=j.outputKind||(j.size==='1024x1536'?'detail':'main');
    const allowWeb=allowsPublicSkills(goal,input);
-   const services=allowWeb?{...skillWeb,acceptedMethods:acceptedImageMethods(getData())}:{};
+   const services=allowWeb?{...skillWeb,acceptedMethods:acceptedImageMethods(getData())}:
+    {resolveMethod:skillWeb.resolveMethod&&((request)=>skillWeb.resolveMethod({...request,allowWeb:false}))};
    const {guidance,...selectedSkill}=await selectImageSkill({...input,kind,allowWeb},services);
    // Discovery is read-only. A restart here may repeat a lookup, but never a paid image call.
    const claimed=await transaction(d=>{
@@ -202,7 +203,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
     if(row?.status!=='queued')return false;
     current(row);
     const liveGoal=d.goals.find(g=>g.id===row.goalId);
-    if(selectedSkill.source==='web'&&!allowsPublicSkills(liveGoal,input))fail('本次目标的资料范围已更新，请按当前范围重新制图。',409);
+    if(selectedSkill.source==='web'&&!selectedSkill.fromLibrary&&!allowsPublicSkills(liveGoal,input))fail('本次目标的资料范围已更新，请按当前范围重新制图。',409);
     assertCurrentImageStep(row,liveGoal);
     Object.assign(row,{status:'running',startedAt:now(),selectedSkill,skillGuidance:guidance});
     return true;

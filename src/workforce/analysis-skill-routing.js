@@ -44,13 +44,16 @@ export async function selectAnalysisSkill(goal, web) {
   const contract=goal.flow?.plan?.contract;
   const localOnly=contract?.decision?.sources==='workspace'||workspaceSourcesOnly(requested,excluded);
   const seekPublic=Boolean(method.lookup||contract?.analysisMethodRequest);
-  if(seekPublic&&!localOnly&&web?.search&&web?.read){
-    const found=await discoverPublicMethod({query:method.terms[0]+' analytic methodology SKILL.md', facets:method.facets, subjectTerms:method.terms},web);
-    if(found){
-      const selected=method.facets.filter(facet=>found.matchedFacetIds.includes(facet.id));
-      return {id:found.id,name:found.name,source:'web',sourceUrl:found.sourceUrl,revision:found.revision,
-        reason:'已读取技能正文，匹配'+method.name+'的方法要点。',guidance:selected.map(f=>f.guidance).join('')};
-    }
+  const request={category:'经营分析',scopeKey:method.id,query:method.terms[0]+' analytic methodology SKILL.md',
+    facets:method.facets,subjectTerms:method.terms,allowWeb:seekPublic&&!localOnly};
+  let found;
+  if(web?.resolveMethod) found=await web.resolveMethod(request);
+  else if(request.allowWeb&&web?.search&&web?.read) found=await discoverPublicMethod(request,web);
+  if(found){
+    const selected=method.facets.filter(facet=>found.matchedFacetIds.includes(facet.id));
+    return {id:found.id,name:found.name,source:'web',sourceUrl:found.sourceUrl,revision:found.revision,fromLibrary:!!found.fromLibrary,
+      reason:found.fromLibrary?'从工作空间技能库复用'+method.name+'的方法要点。':'已读取技能正文，匹配'+method.name+'的方法要点。',
+      guidance:selected.map(f=>f.guidance).join('')};
   }
   return {id:'analysis.'+method.id,name:method.name,source:'local',revision:'1',
     reason:localOnly?'任务限定本地资料，选用本地分析方法。':seekPublic?'未取得适配的公开方法，采用本地分析方法。':'本地方法覆盖当前分析任务。',

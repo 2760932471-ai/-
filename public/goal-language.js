@@ -102,8 +102,8 @@ function webSearchClause(clause){
  return {query:topic.slice(0,200)};
 }
 
-// Distinguish asking for a skill catalogue from asking the analyst to apply one.
-export function onlineAnalysisMethodRequest(text){
+// A skill lookup and a separate request for business evidence need different queries.
+export function onlineSkillMethodRequest(text){
  const {requested}=requestParts(text);
  const clauses=requested.split(/，|然后|并且|并(?=用|据此|执行|分析|搜索|调查|评估|查找)/).filter(Boolean);
  const isMethod=clause=>/(?:网上|线上|联网|上网|外网|全网|公开|GitHub).{0,30}(?:skills?|技能)|(?:skills?|技能).{0,16}(?:网上|全网|GitHub)/i.test(clause);
@@ -112,9 +112,8 @@ export function onlineAnalysisMethodRequest(text){
  const action=/分析|判断|评估|诊断|预测|比较|对比|核算/;
  const use=clauses.some(clause=>!isMethod(clause)&&action.test(clause)&&!webSearchClause(clause))||
   lookup.some(clause=>/(?:skill[s]?|技能).{0,18}(?:来|用于|帮我|以|进行|做|用它|据此).{0,8}(?:分析|判断|评估|诊断|预测|比较|对比|核算)/i.test(clause));
- if(!use)return null;
  const evidence=clauses.filter(clause=>!isMethod(clause)).map(webSearchClause).find(row=>row?.query);
- return {evidenceQuery:evidence?.query||''};
+ return {forAnalysis:use,evidenceQuery:evidence?.query||''};
 }
 
 // These requests correspond to business tools with concrete input schemas, not open-ended analysis.

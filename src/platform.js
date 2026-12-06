@@ -8,6 +8,8 @@ import {inspectTaskAttachment} from '../public/task-attachment-content.js';
 import {readPdfAttachment} from './task-attachment-pdf.js';
 import {requestParts,webSkillInput,workspaceSourcesOnly} from '../public/goal-language.js';
 import {runWebSkill} from './workforce/web-skills.js';
+import {createMethodLibrary} from './workforce/method-library.js';
+import {applyCandidateSourcingMethod} from './workforce/sourcing-skill-routing.js';
 import {searchGithubSkillManifests} from './workforce/github-skill-search.js';
 import {fetchPublicPage,readGithubSkillIndex} from './public-web-transport.js';
 import {createTaskflowManager} from './taskflows/manager.js';
@@ -92,9 +94,11 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  const strategyAnalytics=createExperienceAnalytics({getData:()=>data,transaction});
  if(data.employeeLearningJobs?.some(job=>job.status==='running'))await transaction(interruptEmployeeLearning);
  const integrations=createIntegrations({getData:()=>data,transaction,searchCall,storeCall,nativeStoreCall});
+ const methodLibrary=createMethodLibrary({getData:()=>data,transaction});
  const webOptions={integrations,readPage:webPageRead};
  const skillReadOptions=signal=>({integrations,readPage:url=>(webPageRead||fetchPublicPage)(url,{signal})});
  const skillWeb={
+  resolveMethod:request=>methodLibrary.resolve(request,skillWeb),
   searchRegistry:(query,{signal}={})=>searchGithubSkillManifests(query,{readJSON:url=>skillIndexRead(url,{signal})}),
   async search(query,{signal}={}){
    const result=await runWebSkill('web.search',{query},skillReadOptions(signal));
@@ -121,11 +125,14 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
    const material=webSkillInput(id,input.question||input.goal,input);
    return runWebSkill(id,id==='web.read'?{url:material.url}:{query:material.query},webOptions);
   }
+  if(id==='product.compare'||id==='selection.score'){
+   return executeSkill(id,input).then(result=>applyCandidateSourcingMethod(result,input,skillWeb));
+  }
   return executeSkill(id,input);
  }
  const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillWeb,skillCall:flowSkillCall||workspaceSkill,capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
  await transaction(d=>{for(const g of d.goals.filter(g=>g.mode==='flow')){flows.restoreImageEdit(g);for(const run of d.runs.filter(r=>r.goalId===g.id&&r.purpose==='flow_skill'&&r.status==='interrupted')){if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);}for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];}if(g.flow.status==='planning_running'){g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';}for(const n of g.flow.nodes)if(n.status==='running'){n.status='failed';n.error='服务重启中断执行，请核查后重试';}}});
- const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true}),validateDelivery:validateDelivery});
+ const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,methodLibrary,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true}),validateDelivery:validateDelivery});
  await transaction(async d=>{await team.syncPending(d);for(const g of d.goals)if(g.mode==='team'&&isResearchGoal(g)&&!g.research){g.research=collectResearch(d,g);if(['plan','draft'].includes(g.stage))g.researchRequest={id:randomUUID(),version:g.version,question:g.text};}});
  function enqueue(d,agentId,input,meta={},override){
   if(d.runs.filter(r=>['queued','running'].includes(r.status)).length>=100)throw new Error('运行队列已满，请稍后再试');
