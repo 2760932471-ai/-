@@ -1,13 +1,15 @@
 import {referencePng} from './helpers/image-reference.js';
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {generateImage,validPNG} from '../src/image-transport.js';
+import {selectImageSkill} from '../src/workforce/image-skill-routing.js';
 import {knowledgeStarters} from '../src/knowledge-starters.js';
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=';
 const config={revision:0,endpoint:'https://api.openai.com/v1',model:'gpt-image-1',secretEnv:'IMAGE_SECRET_TEST',enabled:true};
 const request={requestId:'image-test-request-001',description:'银色手持花洒的白底商品主图概念稿',mode:'concept',size:'1024x1024',confirmed:true};
-async function fixture(t,call){const dir=await mkdtemp('/tmp/image-test-');t.after(()=>rm(dir,{recursive:true,force:true}));const p=await createPlatform(dir,{imageReady:()=>true,imageCall:call||(async()=>({base64:png,width:1,height:1}))});await p.images.save(config);return {p,dir};}
+async function fixture(t,call,options={}){const dir=await mkdtemp('/tmp/image-test-');t.after(()=>rm(dir,{recursive:true,force:true}));const p=await createPlatform(dir,{imageReady:()=>true,imageCall:call||(async()=>({base64:png,width:1,height:1})),...options});await p.images.save(config);return {p,dir};}
 test('enterprise starter content is sourced knowledge; missing policies and SKU facts are clearly unconfirmed',()=>{assert.equal(knowledgeStarters.length,6);const profile=knowledgeStarters.find(x=>x.id==='selection');assert.match(profile.source,/V2.4/);assert.match(profile.body,/五金卫浴配件/);assert.match(knowledgeStarters.find(x=>x.id==='product').body,/不能将其直接换算/);assert(knowledgeStarters.find(x=>x.id==='service').needsFill);assert(knowledgeStarters.find(x=>x.id==='listing').needsFill);});
 test('text-only image generation recalls knowledge, persists PNG and never requires a reference',async t=>{let captured,calls=0;const {p,dir}=await fixture(t,async(c,input)=>{calls++;captured=input;return {base64:png,width:1,height:1};});await p.knowledge.saveDocument(null,{baseId:'kb-default',title:'花洒知识',source:'测试规格书',sku:'',body:'手持花洒测试资料：这是知识检索测试，不代表企业产品参数。',enabled:true,confirmed:true,size:700,overlap:100});const [a,b]=await Promise.all([p.images.create(request),p.images.create(request)]);assert.equal(a.id,b.id);assert.equal(a.status,'queued');assert.equal(a.knowledgeSources[0].title,'花洒知识');await p.images.pump();assert.equal(calls,1);assert.equal(captured.referenceUrl,null);assert.match(captured.prompt,/花洒知识 v1/);assert.equal(p.images.view().jobs[0].status,'succeeded');assert.equal((await p.images.image(a.id)).base64,png);assert(!JSON.stringify(p.images.view()).includes(png));const again=await createPlatform(dir,{imageReady:()=>true});assert.equal((await again.images.image(a.id)).base64,png);await assert.rejects(()=>p.images.create({...request,description:'更换了相同请求的画面描述'}),/同一/);});
 test('goal-bound image creates real artifact link and message only after PNG generation',async t=>{const {p}=await fixture(t);const g=await p.create({requestId:'goal-image-test-001',text:'制作花洒商品详情页图片',kind:'analysis',teamSelection:'auto',permission:'draft'});const j=await p.images.create({...request,goalId:g.id});await p.images.pump();const done=p.goals()[0];assert(done.artifacts.some(a=>a.imageJobId===j.id));assert(done.messages.some(m=>m.author==='图片制作'&&m.artifactIds?.length));});
@@ -54,4 +56,108 @@ test('a remote reference echoed by the configured image provider is rejected bef
   assert.equal(requests,1);assert.equal(p.images.view().jobs.find(j=>j.id===job.id).failureKind,'invalid_result',provider);
   await assert.rejects(p.images.image(job.id),/不可用/);
  }
+});
+
+test('public method discovery reaches the image provider and each uploaded delivery records its own source after restart',async t=>{
+ const {p,dir}=await fixture(t);
+ const g=await p.create({requestId:'photo-skill-goal',text:'制作耳环的主图与详情图',executionMode:'flow'});
+ const jobs=await p.images.fromUpload({goalId:g.id,requestId:'photo-skill-upload',description:'全网查合适的摄影方法。',kinds:['main','detail'],base64:referencePng});
+ const manifest='https://studio.example.org/jewelry/SKILL.md', queries=[], submitted=[];
+ const render=await createPlatform(dir,{
+  imageReady:()=>true,
+  skillIndexRead:async()=>({items:[]}),
+  imageCall:async(_config,input)=>{submitted.push(input);return {base64:png};},
+  webPageRead:async url=>{
+   if(url===manifest)return {url,status:200,type:'text/markdown',text:'---\nname: jewelry-lighting\ndescription: Product photography for jewelry.\n---\nUse a polarizing filter and a softbox for the jewelry surfaces.\nFocal length: 80 mm.\nPRIVATE-UNRELATED-INSTRUCTION'};
+   const search=new URL(url);
+   assert.equal(search.hostname,'www.bing.com');
+   queries.push(search.searchParams.get('q'));
+   return {url,status:200,type:'application/rss+xml',text:'<rss><channel><item><title>Jewelry photography skill</title><link>'+manifest+'</link><description>Photography</description></item></channel></rss>'};
+  }
+ });
+ await render.images.pump();await render.images.pump();await render.images.pump();
+ assert.equal(submitted.length,2);
+ assert.equal(queries.length,2);
+ for(const job of jobs){
+  const current=render.images.view().jobs.find(row=>row.id===job.id);
+  const delivered=render.goals().find(goal=>goal.id===g.id).artifacts.find(file=>file.imageJobId===job.id);
+  assert.equal(current.selectedSkill.kind,job.outputKind);
+  assert.equal(current.selectedSkill.source,'web');
+  assert.equal(current.selectedSkill.name,'jewelry-lighting');
+  assert.equal(current.selectedSkill.sourceUrl,manifest);
+  assert.match(current.selectedSkill.revision,/^[0-9a-f]{64}$/);
+  assert.equal(current.selectedSkill.guidance,undefined);
+  assert.equal(current.skillInput,undefined);
+  assert.deepEqual(delivered.selectedSkill,current.selectedSkill);
+  assert.match(delivered.evidence,/jewelry-lighting/);
+  assert.deepEqual((await render.images.image(job.id)).selectedSkill,current.selectedSkill);
+ }
+ for(const input of submitted){
+  assert.match(input.prompt,/偏振/);
+  assert.doesNotMatch(input.prompt,/PRIVATE-UNRELATED-INSTRUCTION/);
+ }
+});
+
+test('a workspace-only image request including a legacy queued row keeps discovery local',async t=>{
+ const {p,dir}=await fixture(t);
+ const g=await p.create({requestId:'local-legacy-goal',text:'请只用工作空间资料制作耳环主图',executionMode:'flow'});
+ const created=await p.images.create({...request,goalId:g.id,description:'请制作一张耳环主图',outputKind:'main'});
+ const file=dir+'/platform.json',d=JSON.parse(await readFile(file,'utf8'));
+ delete d.imageJobs.find(job=>job.id===created.id).skillInput;
+ await writeFile(file,JSON.stringify(d));
+ let reads=0;
+ const restored=await createPlatform(dir,{webPageRead:async()=>{reads++;throw Error('unexpected web lookup');},imageReady:()=>true,imageCall:async()=>({base64:png})});
+ await restored.images.pump();
+ assert.equal(reads,0);
+ const job=restored.images.view().jobs.find(j=>j.id===created.id);
+ assert.equal(job.status,'succeeded');
+ assert.equal(job.selectedSkill.source,'local');
+});
+
+test('a goal paused while its skill is being selected never submits an image or reports an applied method',async t=>{
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ let calls=0;
+ const {p}=await fixture(t,async()=>{calls++;return {base64:png};},{
+  selectImageSkill:async()=>{entered.resolve();await release.promise;return {id:'image.general.main',name:'静物摄影',source:'local',guidance:'保留商品轮廓'};}
+ });
+ const g=await p.create({requestId:'pause-image-skill',text:'生成一张商品主图',executionMode:'flow'});
+ const j=await p.images.create({...request,goalId:g.id});
+ const pending=p.images.pump();
+ await entered.promise;
+ await p.action(g.id,{kind:'pause',expectedVersion:g.version});
+ release.resolve();await pending;
+ const row=p.images.view().jobs.find(row=>row.id===j.id);
+ assert.equal(row.status,'failed');assert.equal(row.selectedSkill,undefined);assert.equal(calls,0);
+});
+
+test('an unfamiliar selected 1688 item uses its public category, then reuses its accepted photography method',async t=>{
+ const queries=[],url='https://studio.example.org/winds/SKILL.md';
+ const {p}=await fixture(t,null,{
+  offerSearch:async()=>['12345','12346'].map((id,i)=>({title:'陶笛 '+id,price:18+i,terms:'元/件',url:'https://detail.1688.com/offer/'+id+'.html'})),
+  offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg'}),
+  photoDownload:async()=>referencePng,
+  selectImageSkill:async(input,services)=>selectImageSkill(input,{...services,searchRegistry:undefined,
+   search:async query=>{queries.push(query);return [{url,title:'陶笛摄影'}];},
+   read:async()=>({url,body:'---\nname: ocarina-studio\ndescription: 陶笛摄影方法\n---\n拍摄陶笛时保留纹理，使用柔光，重点体现商品实际外形与自然接触阴影。'})
+  })
+ });
+ const goal=await p.create({requestId:'new-public-category',text:'在1688找陶笛，帮我生成主图',executionMode:'flow'});
+ const state=()=>p.goals().find(g=>g.id===goal.id);
+ for(let i=0;i<24&&state().stage!=='review';i++){
+  await p.pump();await p.images.pump();
+ }
+ const job=p.images.view().jobs.find(job=>job.goalId===goal.id);
+ assert.equal(job?.status,'succeeded');
+ assert.equal(job.selectedSkill.discovery,'hit');
+ assert.equal(queries.length,1);
+ assert.match(queries[0],/陶笛/);
+ assert.doesNotMatch(queries[0],/12345|12346|帮我|1688/);
+ await acceptRequiredArtifacts(p,state());
+ const prep=state().flow.nodes.find(node=>node.capability==='image.main').preparation;
+ const again=await p.images.create({...request,requestId:'repeat-selected-item',goalId:goal.id,description:'另做一张当前委托商品的主图',outputKind:'main'},{preparation:prep});
+ await p.images.pump();
+ const second=p.images.view().jobs.find(j=>j.id===again.id);
+ assert.equal(second.status,'succeeded');
+ assert.equal(second.selectedSkill.discovery,'reused');assert.equal(second.selectedSkill.revision,job.selectedSkill.revision);
+ assert.equal(queries.length,1);
 });

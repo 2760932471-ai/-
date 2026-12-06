@@ -28,7 +28,7 @@ function usesWorkspaceSource(clause){
 }
 
 export function workspaceSourcesOnly(request,excluded=''){
- const web=/联网|上网|外网|互联网|公网|外部(?:搜|网站|资料|网页|信息)|网络搜|公开搜|搜网页|浏览网页|访问网页|打开网页|web\.(?:read|search)/i;
+ const web=/联网|上网|网上|全网|外网|互联网|公网|访问网络|网络检索|外部(?:搜|网站|资料|网页|信息)|网络搜|公开搜|搜网页|浏览网页|访问网页|打开网页|web\.(?:read|search)/i;
  return privateWebSubject(request)||web.test(excluded)||request.split('，').some(clause=>usesWorkspaceSource(clause)||/(?:禁止|不准|不能|不可|不得|切勿|避免)/.test(clause)&&web.test(clause))||
   /(?:仅|只)(?:限于?|允许|能)?(?:使用|用|查|从|根据|参考|依据|按|分析|检索)?(?:我们(?:自己)?(?:的)?|我(?:的)?|你(?:的)?|本公司(?:的)?|公司(?:的)?|企业(?:的)?|项目(?:的)?|当前|本次)?(?:上传的|提供的|本地|现有|已有|内部|附件|知识库|工作空间)/.test(request);
 }
@@ -100,6 +100,21 @@ function webSearchClause(clause){
   .replace(/(?:的)?公开(?:的)?(?:资料|网页|来源)\s*$/,'')
   .split(/(?:并(?:且)?|然后|接着)(?:打开|阅读|提取|读取|整理|生成|写|列出|附上)/)[0].trim();
  return {query:topic.slice(0,200)};
+}
+
+// Distinguish asking for a skill catalogue from asking the analyst to apply one.
+export function onlineAnalysisMethodRequest(text){
+ const {requested}=requestParts(text);
+ const clauses=requested.split(/，|然后|并且|并(?=用|据此|执行|分析|搜索|调查|评估|查找)/).filter(Boolean);
+ const isMethod=clause=>/(?:网上|线上|联网|上网|外网|全网|公开|GitHub).{0,30}(?:skills?|技能)|(?:skills?|技能).{0,16}(?:网上|全网|GitHub)/i.test(clause);
+ const lookup=clauses.filter(isMethod);
+ if(!lookup.length)return null;
+ const action=/分析|判断|评估|诊断|预测|比较|对比|核算/;
+ const use=clauses.some(clause=>!isMethod(clause)&&action.test(clause)&&!webSearchClause(clause))||
+  lookup.some(clause=>/(?:skill[s]?|技能).{0,18}(?:来|用于|帮我|以|进行|做|用它|据此).{0,8}(?:分析|判断|评估|诊断|预测|比较|对比|核算)/i.test(clause));
+ if(!use)return null;
+ const evidence=clauses.filter(clause=>!isMethod(clause)).map(webSearchClause).find(row=>row?.query);
+ return {evidenceQuery:evidence?.query||''};
 }
 
 // These requests correspond to business tools with concrete input schemas, not open-ended analysis.

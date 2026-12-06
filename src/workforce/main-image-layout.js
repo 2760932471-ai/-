@@ -11,7 +11,7 @@ function subject(text){
  return null;
 }
 
-function whiteBackground(text){
+export function whiteBackground(text){
  let white=false;
  for(const part of text.split(/[，,。；;\n]/)){
   // A white-background source photo does not specify the finished background.
@@ -25,7 +25,7 @@ function whiteBackground(text){
 }
 
 const concepts={
- apparel:{name:'服饰杂志主图',direction:'按服饰画册拍摄：用有自然垂坠或袖身姿态的完整单品形成对角线，轮廓留出呼吸空间。以服装本色选择能拉开明暗的背景色，柔和侧光表现面料实际可见的纹理，阴影引向主体。'},
+ apparel:{name:'服饰杂志主图',direction:'按服饰画册拍摄，用完整轮廓与衣袖的自然走向组织画面。平铺时衣肩贴合台面，挂拍或上身时依据衣架或人体支撑形成自然垂坠。以服装本色选择能拉开明暗的背景色，柔和侧光表现面料实际可见的纹理，阴影引向主体。'},
  packaged:{name:'包装商品主图',direction:'用产品静物摄影突出包装正面，保留外形、标签、图案和原有文字。借用包装上的一种颜色做低饱和背景，台面与背景形成两个明度层次，用柔和轮廓光勾出袋身或瓶身边缘。不虚构包装背面、内装物或配料，不用功效图示。'},
  general:{name:'商品广告主图',direction:'选择最能辨认商品的视角，以偏轴构图建立一个焦点；从实物提取一种强调色，以前后台面的明暗差、定向侧光与自然投影衬出轮廓。道具必须和实际用途相关，商品已经清楚时留白。'}
 };
@@ -36,7 +36,7 @@ export function mainImageLayout(brief,facts=[],productName='',hasReference=false
  const price=fields.map(v=>v.match(/^(?:确认售价|活动价|到手价)[：:\s]*[¥￥]?([1-9]\d{0,6}(?:\.\d{1,2})?|0\.\d{1,2})元?$/)?.[1]).filter(Boolean).at(-1);
  const points=facts.filter(f=>!f.startsWith('商品品类')&&f.length<=32).slice(0,2);
  const selected=subject(productName);
- const product=selected||subject(brief);
+ const product=productName?selected:subject(brief);
  const concept=concepts[product?.style||'general'];
  const instructions=[brief,...edits].join('；');
  const white=whiteBackground(instructions);

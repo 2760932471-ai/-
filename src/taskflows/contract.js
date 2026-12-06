@@ -1,5 +1,5 @@
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
-import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly} from '../../public/goal-language.js';
+import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineAnalysisMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
 import {decisionBrief} from './brief.js';
 import {audienceRequest} from './audience.js';
@@ -70,6 +70,8 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  const asksForSynthesis=/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
  let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
+ const analysisMethodRequest=onlineAnalysisMethodRequest(positive);
+ if(analysisMethodRequest&&!analysisMethodRequest.evidenceQuery)skills=skills.filter(skill=>skill.capability!=='web.search');
  if(analyzesLinks){
   if(!skills.some(s=>s.capability==='web.read'))skills.push(...resolveCatalogSkillRequests('读取网页',skillDefinitions));
   if(!goal.attachments?.length&&!goal.skillData?.document&&!/附件|本地文档|document\.outline/i.test(sourceText)){
@@ -197,6 +199,8 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   add('analysis','analysis.reason','综合指定网页并回答目标问题','逐份引用已读取的来源，给出与目标有关的判断和依据。',['web.read',...(decision.questions.length?['research.compare']:[])]);
  }else if(!criteria&&decision.questions.length){
   add('analysis','analysis.reason','比较备选并给出判断','结合已收集的证据说明推荐、适用条件和最可能改变结论的依据。',['research.compare']);
+ }else if(analysisMethodRequest&&!audience){
+  add('analysis','analysis.reason','选用分析方法并核对结论','按本次问题选择分析方法，引用业务资料并写明适用边界。',requirements.filter(req=>req.capability!=='analysis.reason').map(req=>req.capability));
  }else if(requirements.length===1){
   add('analysis','analysis.reason','分析目标并提出执行方法','列出带依据的判断、假设、反例及会改变结论的信息。',upstream,{fallback:true});
  }
@@ -207,10 +211,11 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   excludedCapabilities.add('evidence.collect');
   if(!requirements.some(req=>req.capability.startsWith('web.')))decision.sources='workspace';
  }
+ if(analysisMethodRequest&&!analysisMethodRequest.evidenceQuery)excludedCapabilities.add('web.search');
  if(decision.sources==='workspace'){excludedCapabilities.add('web.search');excludedCapabilities.add('web.read');}
  const leaves=requirements.filter(n=>!requirements.some(other=>other.dependsOn.includes(n.capability)));
  add('summary','result.compile','核验与汇总','逐项核验请求的交付物，给出建议、依据、限制与仍待确认的事项。',leaves.map(n=>n.capability));
  decision.unknowns=[...pending,...decision.questions.map(question=>question.query)];
  decision.deliverables=requirements.filter(n=>!['evidence.collect','research.compare','delivery.review','result.compile'].includes(n.capability)).map(n=>n.capability);
- return {version:goalContractVersion,brief,requirements,requiredReadUrls,...(requiredReadUrls.length&&Object.keys(readFallbacks).length?{readFallbacks}:{}),synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)||imageQuestion};
+ return {version:goalContractVersion,brief,requirements,requiredReadUrls,...(analysisMethodRequest?{analysisMethodRequest}:{}),...(requiredReadUrls.length&&Object.keys(readFallbacks).length?{readFallbacks}:{}),synthesizeReadings,decision,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...excludedCapabilities],criteria,pending,unresolvedRequests,question:clarification(goal,criteria,requested)||imageQuestion};
 }

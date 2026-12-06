@@ -45,7 +45,7 @@ function readyDeliverables(goal){
  return goal.flow.nodes.filter(n=>n.capability!=='evidence.collect')
   .flatMap(n=>deliveryFiles(goal,n).filter(file=>n.status==='succeeded'||file.partial)).slice(-4);
 }
-export function createTaskflowManager({getData,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
+export function createTaskflowManager({getData,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillWeb,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
  let pumping=false;
  const chatSkills=createDiscussionSkills({inputs,enqueue});
  const settings=()=>({...flowDefaults(),...getData().flowSettings,capabilityDefinitions:capabilityDefinitions()});
@@ -593,6 +593,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   if(n.capability==='web.search'||n.capability==='web.read'){
    if(workspaceOnly)return blocked('本任务限定仅使用工作空间资料，未访问公开网页。','authorization');
    const material=webSkillInput(n.capability,g.text,input);
+   if(n.capability==='web.search'&&g.flow.plan.contract?.analysisMethodRequest)material.query=g.flow.plan.contract.analysisMethodRequest.evidenceQuery;
    if(n.clarification?.answer){
     if(n.capability==='web.search')material.query=n.clarification.answer.trim();
     else material.url=webSkillInput(n.capability,n.clarification.answer).url;
@@ -804,7 +805,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   if(n.capability==='evidence.collect'){
    const recall=await knowledge.search({...g.knowledge,...(workspaceOnly?{mode:'bm25'}:{}),query:g.text,sku:''});let web=null,notice='';
    const plannedResearch=g.flow.nodes.some(step=>step.capability==='research.compare');
-   if(!workspaceOnly&&!plannedResearch&&integrations.view().search.ready){try{web=await integrations.query({query:g.text.slice(0,500),site:/1688/.test(brief)?'1688.com':''});}catch{notice='外部搜索失败，本次只保留可读取的本地来源。';}}
+   if(!workspaceOnly&&!plannedResearch&&!g.flow.plan.contract?.analysisMethodRequest&&integrations.view().search.ready){try{web=await integrations.query({query:g.text.slice(0,500),site:/1688/.test(brief)?'1688.com':''});}catch{notice='外部搜索失败，本次只保留可读取的本地来源。';}}
    const attached=attachmentEvidence(g.attachments).map(row=>row.source+'\n'+row.text);
    const discovery=collectResearch(getData(),g),body=[...attached,...recall.hits.map(h=>`[${h.id}] ${h.title} v${h.revision}\n${h.text}\n来源：${h.source}`),...(web?.results||[]).map((r,i)=>`[web-${i}] ${r.title}\n${r.snippet}\n${r.url}（未核验网页线索）`),...discovery.candidates.map(c=>`${c.name||c.sku}：${c.price} 元；${c.source}`)].join('\n\n');
    return {...output('证据收集记录',body||'当前没有匹配资料；后续任务必须明确缺口，不能虚构事实。'),recall,discovery,notice,web};
@@ -852,7 +853,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
    const webSources=steps.filter(step=>step.status==='succeeded'&&step.capability==='web.search')
     .flatMap(step=>d.runs.find(run=>run.id===step.runId)?.result?.metrics?.sources||[]);
-   return analyzeDecision({goal:g,node:n,input:{...input,goalData,webSources},modelCall,knowledge,integrations,skillCall:taskSkill,toolCatalog:capabilities()});
+   return analyzeDecision({goal:g,node:n,input:{...input,goalData,webSources},modelCall,knowledge,integrations,skillWeb,skillCall:taskSkill,toolCatalog:capabilities()});
   }
   if(n.capability.startsWith('copy.')&&ranked.length){
    const prep=prepareContent(d,{...g,text:brief,research:discovery},{rankedCandidates});
@@ -1037,7 +1038,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const pick=g.flow.nodes.find(step=>step.capability==='sourcing.1688'&&step.status==='succeeded');
     if(pick)pick.offers=pick.offers.map(row=>row.sku===result.recheckedOffer.sku?result.recheckedOffer:row);
    }
-   if(result)for(const key of ['recall','discovery','preparation','imageJobId','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['recall','discovery','preparation','imageJobId','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);

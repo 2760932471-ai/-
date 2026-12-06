@@ -31,32 +31,35 @@ async function publicLookup(host,options,callback){
   if(options.all)callback(null,allowed);else callback(null,allowed[0].address,allowed[0].family);
  }catch(error){callback(error);}
 }
-const proxyPublicSites=new Set(['www.bing.com','html.duckduckgo.com','github.com','www.workbuddy.cn','www.codebuddy.cn','www.workbuddy.ai']);
+const proxyPublicSites=new Set(['www.bing.com','html.duckduckgo.com','github.com','raw.githubusercontent.com','www.workbuddy.cn','www.codebuddy.cn','www.workbuddy.ai']);
 function proxyFor(url){
  const proxy=process.env.https_proxy||process.env.HTTPS_PROXY||process.env.http_proxy||process.env.HTTP_PROXY;
  if(!proxy)return false;
  const excluded=(process.env.no_proxy||process.env.NO_PROXY||'').toLowerCase().split(',').map(x=>x.trim().replace(/:443$/,''));
  return !excluded.some(x=>x==='*'||x===url.hostname||x.startsWith('.')&&(url.hostname===x.slice(1)||url.hostname.endsWith(x)));
 }
-async function requestPage(url,signal){
+async function requestPage(url,signal,githubIndex=false){
+ if(githubIndex&&url.hostname!=='api.github.com')throw Error('技能索引仅支持公开 GitHub API。');
  const proxy=proxyFor(url);
  if(proxy){
   // A forward proxy resolves the final hostname itself. Limit that route to the
   // public providers/publishers and domains the operator explicitly trusts.
   const trusted=(process.env.AGENT_ALLOWED_HOSTS||'').toLowerCase().split(',').map(s=>s.trim());
-  if(!proxyPublicSites.has(url.hostname)&&!trusted.includes(url.hostname))throw Object.assign(Error('服务端出站代理尚未允许读取该网站，请将该公开域名加入 AGENT_ALLOWED_HOSTS。'),{failureKind:'authorization'});
+  if(!githubIndex&&!proxyPublicSites.has(url.hostname)&&!trusted.includes(url.hostname))throw Object.assign(Error('服务端出站代理尚未允许读取该网站，请将该公开域名加入 AGENT_ALLOWED_HOSTS。'),{failureKind:'authorization'});
   const [major,minor]=process.versions.node.split('.').map(Number);
   if(major<22||major===22&&minor<21||major===23||major===24&&minor<5)throw Error('带出站代理的网页读取需要 Node 22.21 或更新的 LTS 版本。');
  }
  const agent=new https.Agent(proxy?{proxyEnv:process.env}:{lookup:publicLookup});
  try{
   return await new Promise((resolve,reject)=>{
-   const req=https.get(url,{agent,signal,headers:{Accept:'text/html, application/rss+xml, application/xml, text/plain;q=0.9','Accept-Encoding':'identity','User-Agent':'Mozilla/5.0 (compatible; MAS-Workspace/1.0)'}},res=>{
+   const accept=githubIndex?'application/vnd.github+json':'text/html, application/rss+xml, application/xml, text/plain;q=0.9';
+   const req=https.get(url,{agent,signal,headers:{Accept:accept,'Accept-Encoding':'identity','User-Agent':'Mozilla/5.0 (compatible; MAS-Workspace/1.0)'}},res=>{
     const status=res.statusCode||0;
     if([301,302,303,307,308].includes(status)){const location=res.headers.location;res.destroy();resolve({status,location});return;}
     if(status<200||status>=300){res.destroy();reject(Object.assign(Error('网站返回 HTTP '+status+'。'),{status}));return;}
     const type=String(res.headers['content-type']||'').toLowerCase();
-    if(!/^(?:text\/(?:html|plain|xml|markdown)|application\/(?:rss\+xml|atom\+xml|xhtml\+xml|xml))(?:\s*;|$)/.test(type)){res.destroy();reject(Error('该地址没有返回可读取的网页、纯文本或搜索结果。'));return;}
+    const readable=githubIndex?/^application\/json(?:\s*;|$)/:/^(?:text\/(?:html|plain|xml|markdown)|application\/(?:rss\+xml|atom\+xml|xhtml\+xml|xml))(?:\s*;|$)/;
+    if(!readable.test(type)){res.destroy();reject(Error('该地址没有返回可读取的网页、纯文本或搜索结果。'));return;}
     const parts=[];let bytes=0;
     res.on('error',reject);
     res.on('data',part=>{bytes+=part.length;if(bytes>1500000){res.destroy();reject(Error('网页超过本次可读取的大小。'));}else parts.push(part);});
@@ -80,4 +83,9 @@ export async function fetchPublicPage(input,{request=requestPage,signal=AbortSig
   return {...response,url:url.href};
  }
  throw Error('网页跳转次数过多。');
+}
+
+export async function readGithubSkillIndex(url,{signal}={}){
+ const page=await fetchPublicPage(url,{signal,request:(target,signal)=>requestPage(target,signal,true)});
+ return JSON.parse(page.text);
 }

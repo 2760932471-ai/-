@@ -1,5 +1,7 @@
 import {editedCampaignText,publicImageBrief} from './taskflows/review.js';
 import {mainImageLayout} from './workforce/main-image-layout.js';
+import {selectImageSkill as routeImageSkill} from './workforce/image-skill-routing.js';
+import {privateWebSubject,requestParts,workspaceSourcesOnly} from '../public/goal-language.js';
 import {assertContentEvidence,prepareContent} from './workforce/content-preparation.js';
 import {selectConversation,contextSettings,requestsImage} from './workforce/conversation.js';
 import {createHash,randomUUID} from 'node:crypto';
@@ -9,10 +11,45 @@ import {materialProblem} from './sources.js';
 const fail=(m,status=400)=>{throw Object.assign(new Error(m),{status});};
 const now=()=>new Date().toISOString();
 const imageDigest=base64=>createHash('sha256').update(Buffer.from(base64,'base64')).digest('hex');
-export function createImages({getData,transaction,knowledge,files,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection}){
+function imageSkillInput(checked,preparation,goal){
+ const input={productName:checked.productName,brief:checked.layoutBrief,edits:checked.edits};
+ const item=preparation?.candidate;
+ if(!item||checked.productName!==item.name||!/^\d{1,24}$/.test(item.sku)||item.source!=='https://detail.1688.com/offer/'+item.sku+'.html')return input;
+ // A merchant can manually register a private title against the same public URL.
+ const pick=goal?.flow?.nodes?.find(step=>step.capability==='sourcing.1688'&&step.status==='succeeded'&&
+  /搜索页|商品详情页/.test(step.offerSource)&&!/已登记|已保存/.test(step.offerSource)&&
+  step.offers?.some(offer=>offer.sku===item.sku&&offer.url===item.source&&offer.title===item.name));
+ if(pick){
+  input.publicProductName=item.name;
+  const query=pick.selection?.basis?.query;
+  if(typeof query==='string'&&query.trim()&&item.name.includes(query))input.publicCategory=query;
+ }
+ return input;
+}
+function allowsPublicSkills(goal,input){
+ if(goal?.flow?.plan?.contract?.decision?.sources==='workspace')return false;
+ const text=[goal?.text,input.brief,input.productName,...(input.edits||[])].filter(Boolean).join('\n');
+ const {requested,excluded}=requestParts(text);
+ return !workspaceSourcesOnly(requested,excluded)&&!privateWebSubject(text)&&
+  !/(?:^|，|只|须|请|保持|全程)离线(?:$|，|处理|运行|生成|出图|完成|模式|检索)/.test(requested);
+}
+function acceptedImageMethods(data){
+ const acceptedIds=new Set();
+ for(const goal of data.goals)for(const file of goal.artifacts||[]){
+  if(file.imageJobId&&file.status==='accepted')acceptedIds.add(file.imageJobId);
+ }
+ return (data.imageJobs||[]).filter(job=>acceptedIds.has(job.id)&&job.status==='succeeded'&&job.selectedSkill?.source==='web'&&job.skillGuidance)
+  .slice(0,50).map(job=>({...job.selectedSkill,guidance:job.skillGuidance}));
+}
+function assertCurrentImageStep(job,goal){
+ if(!job.flowNodeId)return;
+ const node=goal?.flow?.nodes?.find(n=>n.id===job.flowNodeId);
+ if(!node||node.runId!==job.flowRunId||node.imageChangePending)fail('制图要求已更新，原请求尚未提交图片服务。',409);
+}
+export function createImages({getData,transaction,knowledge,files,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
  let running=false;
  const configuration=()=>getData().imageConfig||{provider:'codex_local',revision:0,enabled:false,model:'Codex',endpoint:'',secretEnv:''};
- const publicJob=({config,signature,prompt,recall,reference,upload,...j})=>({...j,knowledgeSources:(recall?.hits||[]).map(h=>({title:h.title,revision:h.revision,ordinal:h.ordinal})),referenceTitle:j.attachmentName||reference?.title||(j.contentEvidence?.offerPhoto?'1688 所选商品原图':null)||(upload?'客户上传的商品图':'')});
+ const publicJob=({config,signature,prompt,skillInput,skillGuidance,recall,reference,upload,...j})=>({...j,knowledgeSources:(recall?.hits||[]).map(h=>({title:h.title,revision:h.revision,ordinal:h.ordinal})),referenceTitle:j.attachmentName||reference?.title||(j.contentEvidence?.offerPhoto?'1688 所选商品原图':null)||(upload?'客户上传的商品图':'')});
  const view=()=>({config:{...configuration(),credentialConfigured:imageReady(configuration()),ready:!!(configuration().enabled&&imageReady(configuration()))},jobs:(getData().imageJobs||[]).slice(0,50).map(publicJob)});
  const save=input=>transaction(d=>{const c=configuration();const provider=input.provider||'openai';if(!['openai','gemini','codex_local'].includes(provider))fail('图片服务类型无效');if(input.revision!==c.revision)fail('生图配置已变化，请刷新',409);if(provider==='codex_local'){d.imageConfig={provider,endpoint:'',secretEnv:'',model:'Codex',enabled:input.enabled===true,revision:c.revision+1};return {...d.imageConfig,credentialConfigured:imageReady(d.imageConfig),ready:d.imageConfig.enabled&&imageReady(d.imageConfig)};}let url;try{url=new URL(input.endpoint);}catch{fail('请输入生图服务的 HTTPS API 根地址');}if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.hostname.includes('.'))fail('生图接口根地址无效');if(!/^IMAGE_SECRET_[A-Z0-9_]{1,60}$/.test(input.secretEnv||''))fail('只填写 IMAGE_SECRET_ 开头的环境变量名');if(typeof input.model!=='string'||!input.model.trim()||input.model.length>120)fail('请填写图片模型名称');const endpoint=url.href.replace(/\/$/,'');if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(input.model.trim())))fail('Gemini 请选择官方 API 地址与有效图片模型名称');d.imageConfig={provider,endpoint,model:input.model.trim(),secretEnv:input.secretEnv,enabled:input.enabled===true,revision:c.revision+1};return {...d.imageConfig,credentialConfigured:imageReady(d.imageConfig),ready:d.imageConfig.enabled&&imageReady(d.imageConfig)};});
  async function test(){const c=structuredClone(configuration());if(!c.enabled)fail('请先保存并启用图片服务');try{await imageTest(c);return await transaction(d=>{if(d.imageConfig?.revision!==c.revision||!d.imageConfig.enabled)fail('检查期间配置已变化',409);d.imageConfig.lastTest={status:'succeeded',revision:c.revision,at:now(),scope:c.provider==='codex_local'?'codex_account':'model_access'};return d.imageConfig.lastTest;});}catch(e){await transaction(d=>{if(d.imageConfig?.revision===c.revision)d.imageConfig.lastTest={status:'failed',revision:c.revision,at:now(),scope:c.provider==='codex_local'?'codex_account':'model_access'};});throw e.imageSafe||e.status?e:new Error('连接检查未完成，请检查环境配置');}}
@@ -72,7 +109,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    knowledge.assertRecall(recall);
    if(ref&&reference(ref.id).revision!==ref.revision)fail('参考图已变化');
    if(preparation)assertContentEvidence(d,preparation);
-   const job={layoutName:layout?.name,...(visualMethods.length?{suppliedExperienceIds:[...new Set(visualMethods.map(m=>m.id))]}:{}),
+   const job={layoutName:layout?.name,skillInput:imageSkillInput(checked,preparation,liveGoal),...(visualMethods.length?{suppliedExperienceIds:[...new Set(visualMethods.map(m=>m.id))]}:{}),
     ...(attachment?{attachmentName:attachment.name}:{}),contentEvidence:preparation||null,...normalized,
     ...(node?{flowNodeId:node.id,flowRunId:flowRun.runId,productOrdinal:node.productOrdinal,productSku:node.productSku}:{}),
     description:checked.description,claimOmissions:checked.omitted,id:randomUUID(),requestId:input.requestId,signature,config,recall,
@@ -114,12 +151,12 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    if(!productSku&&skus.size>1)fail('多款商品正在等待参考图，请选择本次上传对应的商品。',409);
    const rows=kinds.map(kind=>{
     const blockingStep=waiting.find(n=>n.capability==='image.'+kind&&(!productSku||n.preparation.candidate.sku===productSku));
-    const checked=publicImageBrief({description,layoutBrief:g.text+'；'+description,preparation:blockingStep?.preparation||{},goal:g});
-    const template=kind==='main'?mainImageLayout(checked.layoutBrief,checked.facts,checked.productName,true):null;
+    const checked=publicImageBrief({description,layoutBrief:g.text+'；'+description,edits:blockingStep?.imageEdits||[],preparation:blockingStep?.preparation||{},goal:g});
+    const template=kind==='main'?mainImageLayout(checked.layoutBrief,checked.facts,checked.productName,true,checked.edits):null;
     const layout=template?.prompt||'竖版详情图，展示商品外观细节与使用场景';
-    return {id:randomUUID(),requestId:requestId+'-'+kind,layoutName:template?.name,uploadRequest:requestId,signature,goalId,goalVersion:g.version,mode:'reference',outputKind:kind,size:kind==='main'?'1024x1024':'1024x1536',upload,config,status:'queued',
+    return {id:randomUUID(),requestId:requestId+'-'+kind,layoutName:template?.name,skillInput:imageSkillInput(checked,blockingStep?.preparation,g),uploadRequest:requestId,signature,goalId,goalVersion:g.version,mode:'reference',outputKind:kind,size:kind==='main'?'1024x1024':'1024x1536',upload,config,status:'queued',
      ...(blockingStep?{flowNodeId:blockingStep.id,flowRunId:blockingStep.runId,productOrdinal:blockingStep.productOrdinal,productSku:blockingStep.productSku,contentEvidence:blockingStep.preparation}:{}),
-     description:checked.description,claimOmissions:checked.omitted,createdAt:now(),prompt:['以所附实拍为商品依据，保留结构、颜色、外观和配件，不添加未经证实的功能或参数。',layout,'目标与画面要求：'+checked.layoutBrief].join('\n')};
+     description:checked.description,claimOmissions:checked.omitted,createdAt:now(),prompt:['以所附实拍为商品依据，保留结构、颜色、外观和配件，不添加未经证实的功能或参数。',layout,'目标与画面要求：'+checked.layoutBrief,...checked.edits].join('\n')};
    });
    jobs.unshift(...rows);
    for(const row of rows){
@@ -150,28 +187,30 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
   if(!j)return;
   running=true;
   try{
+   current(j);
+   const goal=getData().goals.find(g=>g.id===j.goalId);
+   assertCurrentImageStep(j,goal);
+   const upload=await jobUpload(j);
+   const input=j.skillInput||{productName:j.contentEvidence?.productName||'',brief:j.description,edits:[]};
+   const kind=j.outputKind||(j.size==='1024x1536'?'detail':'main');
+   const allowWeb=allowsPublicSkills(goal,input);
+   const services=allowWeb?{...skillWeb,acceptedMethods:acceptedImageMethods(getData())}:{};
+   const {guidance,...selectedSkill}=await selectImageSkill({...input,kind,allowWeb},services);
+   // Discovery is read-only. A restart here may repeat a lookup, but never a paid image call.
    const claimed=await transaction(d=>{
     const row=d.imageJobs.find(x=>x.id===j.id);
     if(row?.status!=='queued')return false;
     current(row);
-    if(row.flowNodeId){
-     const node=d.goals.find(g=>g.id===row.goalId)?.flow?.nodes.find(n=>n.id===row.flowNodeId);
-     if(!node||node.imageChangePending||node.runId!==row.flowRunId){
-      Object.assign(row,{status:'failed',error:'制图要求已更新，原请求尚未提交图片服务。',finishedAt:now()});
-      return false;
-     }
-    }
-    row.status='running';row.startedAt=now();return true;
+    const liveGoal=d.goals.find(g=>g.id===row.goalId);
+    if(selectedSkill.source==='web'&&!allowsPublicSkills(liveGoal,input))fail('本次目标的资料范围已更新，请按当前范围重新制图。',409);
+    assertCurrentImageStep(row,liveGoal);
+    Object.assign(row,{status:'running',startedAt:now(),selectedSkill,skillGuidance:guidance});
+    return true;
    });
    if(!claimed)return;
-   const upload=await jobUpload(j);
-   if(j.flowNodeId){
-    current(j);
-    const node=getData().goals.find(g=>g.id===j.goalId)?.flow?.nodes.find(n=>n.id===j.flowNodeId);
-    if(!node||node.runId!==j.flowRunId||node.imageChangePending)fail('制图要求已更新，原请求尚未提交图片服务。',409);
-   }
    const requireDesignedMain=j.mode==='reference'&&(j.outputKind==='main'||(!j.outputKind&&j.layoutName&&j.size==='1024x1024'));
-   const out=await imageCall(j.config,{prompt:j.prompt,size:j.size,requireDesignedMain,referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})});
+   const prompt=j.prompt+'\n\n总控为本次交付选用的拍摄方法（遵守实物依据、已确认文案和用户最新画面要求）：\n'+guidance;
+   const out=await imageCall(j.config,{prompt,size:j.size,requireDesignedMain,referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})});
    const dimensions=validPNG(out.base64),sha256=imageDigest(out.base64);
    if(requireDesignedMain){
     const referenceSha256=upload?createHash('sha256').update(upload.buffer).digest('hex'):out.referenceSha256;
@@ -192,15 +231,16 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
     const offerSource=j.contentEvidence?.candidate?.source||'';
     const photoLabel=offerSource.startsWith('https://detail.1688.com/')?'1688 商品原图':'商品参考图';
     const referenceSource=j.attachmentName?'任务附件：'+j.attachmentName:j.reference?'参考图：'+j.reference.title+' v'+j.reference.revision:j.upload||j.contentEvidence?.downloadedPhoto?.source==='upload'?'客户上传的商品图':j.contentEvidence?.offerPhoto?photoLabel+' · '+offerSource:'无参考底图';
-    const a={id:randomUUID(),imageJobId:j.id,layoutName:j.layoutName,goalId:g.id,version:g.version,status:'draft',title,
+    const a={id:randomUUID(),imageJobId:j.id,layoutName:j.layoutName,selectedSkill,goalId:g.id,version:g.version,status:'draft',title,
      ...(j.flowNodeId?{taskId:j.flowNodeId,runId:j.flowRunId}:{}),...(product?{sku:product.sku,productOrdinal:j.productOrdinal}:{}),
      body:'图片已由已配置的图片服务生成。\n画面要求：'+j.description+'\n'+(j.mode==='concept'?'概念图不代表在售实物，不能直接当作商品实拍。':'发布前需核对生成图与实物一致性。'),
-     evidence:'图片模型：'+j.config.model+'；'+referenceSource};
+     evidence:'图片模型：'+j.config.model+'；'+referenceSource+'；拍摄技能：'+selectedSkill.name+(selectedSkill.sourceUrl?' · '+selectedSkill.sourceUrl:'')};
     g.artifacts.push(a);g.messages.push({id:randomUUID(),role:'agent',author:'图片制作',text:'图片已生成，可查看和下载；请核对实物一致性与使用条件后再发布。',artifactIds:[a.id],at:now()});g.updatedAt=now();
    });
   }catch(e){
    await transaction(d=>{
     const row=d.imageJobs.find(x=>x.id===j.id);
+    if(!row||!['queued','running'].includes(row.status))return;
     row.status=e.outcome==='unknown'?'unknown':'failed';
     if(e.failureKind==='invalid_result')row.failureKind=e.failureKind;
     row.error=e.imageSafe||e.status?e.message:'图片生成未完成；不会自动重复扣费重试，请检查服务配置';row.finishedAt=now();
@@ -232,7 +272,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    }catch(error){fail('「'+file.title+'」'+error.message,409);}
   }
  }
- async function image(id){const base64=await readVerified(assertDelivery(id));assertDelivery(id);return {mime:'image/png',base64};}
+ async function image(id){const base64=await readVerified(assertDelivery(id));const {selectedSkill}=assertDelivery(id);return {mime:'image/png',base64,...(selectedSkill?{selectedSkill}:{})};}
 
  return {view,save,create,storeOfferPhoto,readProductPhoto,fromUpload,pump,image,test,prepareChat,assertDelivery,verifyArtifacts};
 }

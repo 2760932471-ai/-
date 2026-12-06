@@ -1,3 +1,4 @@
+import {selectAnalysisSkill} from '../workforce/analysis-skill-routing.js';
 import {attachmentEvidence} from '../../public/task-attachment-context.js';
 import {parseBusinessCsv} from '../workforce/commerce.js';
 import {validateToolArguments} from '../connectors-mcp.js';
@@ -235,7 +236,25 @@ async function synthesizeReadings(goal,node,input,modelCall,urls){
 }
 
 // Each phase returns to the scheduler and resumes with its saved evidence.
-export async function analyzeDecision({goal,node,input,modelCall,knowledge,integrations,skillCall,toolCatalog}){
+export async function analyzeDecision(options){
+ const {goal,node,modelCall,skillWeb}=options;
+ let supplied;
+ async function call(model,messages,...rest){
+  const method=node.analysisSkill||await selectAnalysisSkill(goal,skillWeb);
+  const [system,...context]=messages;
+  const instruction=system.content+'\n本步分析方法：'+method.guidance+' 方法仅用于组织分析，业务结论仍须由本次资料支持。';
+  const reply=await modelCall(model,[{...system,content:instruction},...context],...rest);
+  supplied=method;
+  return reply;
+ }
+ const result=await runDecision({...options,modelCall:modelCall&&call});
+ if(!supplied)return result;
+ const trace={phase:'analysis_method',status:'supplied',skillId:supplied.id,name:supplied.name,
+  source:supplied.source,revision:supplied.revision,reason:supplied.reason,...(supplied.sourceUrl?{sourceUrl:supplied.sourceUrl}:{})};
+ return {...result,analysisSkill:supplied,trace:[...(result.trace||[]),trace]};
+}
+
+async function runDecision({goal,node,input,modelCall,knowledge,integrations,skillCall,toolCatalog}){
  const contract=goal.flow.plan?.contract;
  if(contract?.synthesizeReadings)return synthesizeReadings(goal,node,input,modelCall,contract.requiredReadUrls);
  const tools=analysisTools({goal,node,input,skillCall,toolCatalog});
