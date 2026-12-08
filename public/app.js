@@ -559,8 +559,8 @@ function applyRoute(route){
  state.knowledgeTab=state.view==='knowledge'&&['sources','recall'].includes(tab)?tab:'documents';
  state.employeeTab=state.employeeId&&['deliveries','experiences','settings','source'].includes(section)?section:'work';
  workforceUI.experienceRoute(state.employeeTab==='experiences'?state.employeeId:null);
- state.operationsTab=state.view==='operations'&&['history','effects','logs'].includes(tab)?tab:'review';
- state.operationsEmployee=state.view==='operations'&&/^[a-zA-Z0-9_-]+$/.test(section||'')?section:null;
+ state.operationsTab=state.view==='operations'&&['history','effects','logs','initiative'].includes(tab)?tab:'review';
+ state.operationsEmployee=state.view==='operations'&&state.operationsTab!=='initiative'&&/^[a-zA-Z0-9_-]+$/.test(section||'')?section:null;
  state.operationsItem=state.operationsEmployee&&state.operationsTab!=='effects'&&/^[a-zA-Z0-9_-]+$/.test(item||'')?item:null;
  workforceUI.operations.route();
  if(state.view==='operations')return ['operations',state.operationsTab,state.operationsEmployee,state.operationsItem].filter(Boolean).join('/');
@@ -864,7 +864,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.hasAttribute('data-clear-search')){const search=$('#history-search');search.value='';filterHistory('');search.focus();}
  if(b.dataset.inboxFilter){inboxFilter=b.dataset.inboxFilter;render(true);document.querySelector('[data-inbox-filter="'+inboxFilter+'"]')?.focus();}
  if(b.hasAttribute('data-inbox-home'))go('overview/home');
- if(b.dataset.view)go(b.dataset.view==='overview'?'overview/home':b.dataset.view);
+ if(b.dataset.view==='operations'&&b.querySelector('[data-initiative-count]:not([hidden])'))go('operations/initiative');
+ else if(b.dataset.view)go(b.dataset.view==='overview'?'overview/home':b.dataset.view);
  if(b.dataset.open){
   if(b.closest('.task-history'))historyReturn={id:b.dataset.open,scroll:window.scrollY};
   if(b.dataset.openFocus)openTaskDestination(b.dataset.open,b.dataset.openTab,b.dataset.openFocus,b.dataset.stepId);
@@ -1077,7 +1078,7 @@ const connectorsUI=createConnectorsUI({state,api,esc,badge,toast,refresh,render,
 connectorsUI.mount();
 const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentName,officeFormat,thumbnail:imagesUI.thumbnail,
  linkedText(text){const node=document.createElement('span');setArtifactText(node,text);return node.innerHTML;}});
-const workforceUI=createWorkforceUI({connectorsUI,logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
+const workforceUI=createWorkforceUI({connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render});
 const flowsUI=createFlowsUI({expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});

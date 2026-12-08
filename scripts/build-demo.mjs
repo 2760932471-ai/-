@@ -38,6 +38,7 @@ const planningModules={
  'public/employee-code.js':'previewEmployeeCode',
  'public/employee-experiences.js':'previewEmployeeExperiences',
  'public/operation-effects.js':'previewOperationEffects',
+ 'public/initiative.js':'previewInitiativeUI',
  'public/operations.js':'previewOperations',
  'public/connectors.js':'previewConnectorsUI',
  'public/artifact-reviews.js':'previewArtifactReviewsUI',
@@ -71,6 +72,10 @@ const planningModules={
  'src/workforce/image-skill-routing.js':'previewImageSkillRouter',
  'src/workforce/public-skill-methods.js':'previewPublicSkillMethods',
  'src/public-web-transport.js':'previewPublicWebURL',
+ 'src/initiative/evidence.js':'previewInitiativeEvidence',
+ 'src/initiative/connector-evidence.js':'previewInitiativeConnectorEvidence',
+ 'src/initiative/reasoning.js':'previewInitiativeReasoning',
+ 'src/initiative/manager.js':'previewInitiativeManager',
  'src/workforce/matching.js':'previewMatching',
  'src/workforce/planning.js':'previewPlanning',
  'src/workforce/runtime.js':'previewEmployeeRuntime',
@@ -150,6 +155,7 @@ const experienceDistill=await planningBundle('src/workforce/experience-distill.j
 const experienceAnalytics=await planningBundle('src/workforce/experience-analytics.js');
 const employeeExperiences=await planningBundle('public/employee-experiences.js');
 const operationEffects=await planningBundle('public/operation-effects.js');
+const initiativeUI=await planningBundle('public/initiative.js');
 const operations=await planningBundle('public/operations.js');
 const connectorsUI=await planningBundle('public/connectors.js');
 const artifactReviewsUI=await planningBundle('public/artifact-reviews.js');
@@ -234,7 +240,11 @@ const flowManager=await planningBundle('src/taskflows/manager.js');
 const officeExport=await planningBundle('public/office-export.js');
 const skillLibrary=await planningBundle('public/skill-library.js');
 const flowsUI=await planningBundle('public/flows.js');
-const platformSource=(await read('src/platform.js')).replace(/^import\s*\{([^}]+)\}\s*from\s*['"]((?:(?:\.\.\/public\/task-attachment-|\.\/workforce\/experience)[^'"]*|\.\/(?:artifact-reviews|connectors|taskflow-templates|workforce\/(?:method-library|sourcing-skill-routing))\.js))['"];?/gm,
+const initiativeEvidence=await planningBundle('src/initiative/evidence.js');
+const initiativeConnectorEvidence=await planningBundle('src/initiative/connector-evidence.js');
+const initiativeReasoning=await planningBundle('src/initiative/reasoning.js');
+const initiativeManager=await planningBundle('src/initiative/manager.js');
+const platformSource=(await read('src/platform.js')).replace(/^import\s*\{([^}]+)\}\s*from\s*['"]((?:(?:\.\.\/public\/task-attachment-|\.\/workforce\/experience)[^'"]*|\.\/(?:artifact-reviews|connectors|taskflow-templates|initiative\/(?:manager|reasoning|evidence|connector-evidence)|workforce\/(?:method-library|sourcing-skill-routing))\.js))['"];?/gm,
  (_,names,specifier)=>bindPreviewImport('src/platform.js',names,specifier));
 const platform=moduleBundle('previewPlatform',platformSource,`const readGithubSkillIndex=async()=>null;const searchGithubSkillManifests=async()=>[];const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees,codeDraftBlocker}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel}=previewModel;const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;`);
 const workspaces=moduleBundle('previewWorkspaces',await read('src/workspaces.js'),`const randomUUID=previewUUID;const {readFile,writeFile,mkdir,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createPlatform}=previewPlatform;`);
@@ -251,6 +261,16 @@ const previewAPI=async(route,options={})=>{
  const method=options.method||'GET',input=options.body?JSON.parse(options.body):{};const [resource,id,action]=route.split('/');
  if(resource==='workspaces')return method==='GET'?workspaceManager.list():workspaceManager.save(id,input);
  const localPlatform=await workspaceManager.get(previewSession.getItem('workspaceId')||'default');
+ if(resource==='operations'&&id==='initiative'){
+  const [, ,findingId,operation]=route.split('/');
+  const initiative=localPlatform.initiative;
+  const actor={role:'operator',id:'preview',name:'本地预览运营员'};
+  if(!findingId&&method==='GET')return {...initiative.view(),canReview:true,previewOnly:true};
+  if(findingId==='count'&&method==='GET')return initiative.notifications();
+  if(findingId==='mode'&&method==='PUT')return initiative.configure({mode:input.mode},actor);
+  if(operation==='decision'&&method==='POST')return initiative.act(findingId,{action:input.action,revision:input.revision,note:input.note},actor);
+  throw new Error('无效的总控发现操作');
+ }
  if(resource==='operations'&&id==='experiences'){
   const [, ,experienceId,operation,trialAction]=route.split('/');
   const actor={role:'operator',id:'preview',name:'本地预览运营员'};
@@ -344,7 +364,7 @@ let app=await read('public/app.js');
 if(!/^async function api\(route, options\).*$/m.test(app))throw new Error('API binding changed; review preview builder');
 app=app.replace(/^import .*;\n/gm,'').replace(/^async function api\(route, options\).*$/m,'async function api(route,options){return structuredClone(await previewAPI(route,options));}').replaceAll('sessionStorage','previewSession');
 const copyReplacements=[['外部 Agent 可通过 HTTP 适配器接入','完整版可通过 HTTP 适配器接入外部 Agent；预览仅运行内置能力'],['代码 Agent 与统一 HTTP 接口已接入；业务连接逐项建设。','此文件使用本地代码 Agent；真实服务请使用完整启动包。'],['在 Agent 配置中选择 HTTP 适配器，设置 HTTPS 地址、服务端密钥变量名与允许域名。','请运行完整后端，再设置 HTTPS 接口、密钥环境变量与允许域名。'],['服务已连接','本地预览已就绪'],['目标、任务与协作空间已保存到服务端','目标、任务与协作空间已保存到当前浏览器'],['服务端持久化','浏览器本地保存'],['使用服务端已保存的配置','使用当前浏览器已保存的配置'],['后端自动执行','浏览器规则执行'],['数据保存在后端','数据保存在当前浏览器'],['等待后端执行','等待本地执行'],['代码 / HTTP 能力','本地代码能力']];
-let code=[await read('scripts/preview-runtime.js'),await read('scripts/preview-sha256.js'),builtins,goals,registry,catalog,employeeCategoriesModule,employeeCodeModule,goalLanguage,experienceKnowledge,experienceUse,previewCdpConditionsModule,previewCdpRulesModule,previewBrowserConnectionModule,previewCdpIntentModule,previewAudienceSmsModule,previewFlowFailureModule,previewProductImagesModule,previewReadSourcesModule,businessCsv,attachmentLimits,attachmentContent,attachmentContext,attachmentUI,artifactReviews,knowledgeImport,generalSkills,commerce,external,starter,conversation,discussionUI,sources,knowledgeRetrieval,deliveryReview,contentPreparation,production,content,selectsUI,contentUI,skills,flowCatalog,model,experienceQueue,experience,roleDesign,employees,connectorMcp,runtime,planning,planningUI,matching,research,team,officeExport,skillLibrary,employeeExperiences,operationEffects,operations,connectorsUI,artifactReviewsUI,workforceUI,sourcesUI,starters,knowledge,knowledgeLibrary,knowledgeUI,businessUI,imageLayout,webURL,publicSkillMethods,imageSkillRouter,analysisSkillRouter,images,imagesUI,storeOperations,storeUI,market,integrations,connectors,voucherUI,cloudUI,noticesUI,setupUI,offerPhotoModule,marketComparison,sourcing,sourcingSkillRouter,guideSteps,capabilityMethod,methodLibrary,offerCards,pickBrowser,audience,flowBrief,flowContract,flowDeliveries,flowAcceptance,flowPlanner,flowMemory,flowInquiry,decision,discussionSkills,flowTemplates,previewImageAmendmentsModule,previewDeliveryCoverageModule,previewCdpBrowserRunModule,flowManager,flowsUI,experienceManagement,experienceDistill,experienceAnalytics,platform,workspaces,bootstrap,'const {createConnectorsUI}=previewConnectorsUI;const {createArtifactReviews}=previewArtifactReviewsUI;const {createTaskAttachmentUI}=previewAttachmentUI;const {createOfficeExport}=previewOfficeExport;const {createPickBrowser}=previewPickBrowser;const {businessBrief,sourcingReport,sourcingIntent}=previewSourcing;const {createFlowsUI,hasPartialFlowDelivery}=previewFlowsUI;const {createImagesUI}=previewImagesUI;const {initializeSelects}=previewSelects;const {createSetupUI}=previewSetupUI;const {createContentUI}=previewContentUI;const {createDiscussionUI}=previewDiscussionUI;const {createPlanningUI}=previewPlanningUI;const {createWorkforceUI}=previewWorkforceUI;const {createSourcesUI}=previewSourcesUI;const {createKnowledgeUI}=previewKnowledgeUI;const {createBusinessUI}=previewBusinessUI;',app].join('\n');
+let code=[await read('scripts/preview-runtime.js'),await read('scripts/preview-sha256.js'),builtins,goals,registry,catalog,employeeCategoriesModule,employeeCodeModule,goalLanguage,experienceKnowledge,experienceUse,previewCdpConditionsModule,previewCdpRulesModule,previewBrowserConnectionModule,previewCdpIntentModule,previewAudienceSmsModule,previewFlowFailureModule,previewProductImagesModule,previewReadSourcesModule,businessCsv,attachmentLimits,attachmentContent,attachmentContext,attachmentUI,artifactReviews,knowledgeImport,generalSkills,commerce,external,starter,conversation,discussionUI,sources,knowledgeRetrieval,deliveryReview,contentPreparation,production,content,selectsUI,contentUI,skills,flowCatalog,model,experienceQueue,experience,roleDesign,employees,connectorMcp,runtime,planning,planningUI,matching,research,team,officeExport,skillLibrary,employeeExperiences,operationEffects,initiativeUI,operations,connectorsUI,artifactReviewsUI,workforceUI,sourcesUI,starters,knowledge,knowledgeLibrary,knowledgeUI,businessUI,imageLayout,webURL,publicSkillMethods,imageSkillRouter,analysisSkillRouter,images,imagesUI,storeOperations,storeUI,market,integrations,connectors,voucherUI,cloudUI,noticesUI,setupUI,offerPhotoModule,marketComparison,sourcing,sourcingSkillRouter,guideSteps,capabilityMethod,methodLibrary,offerCards,pickBrowser,audience,flowBrief,flowContract,flowDeliveries,flowAcceptance,flowPlanner,flowMemory,flowInquiry,decision,discussionSkills,flowTemplates,previewImageAmendmentsModule,previewDeliveryCoverageModule,previewCdpBrowserRunModule,flowManager,flowsUI,experienceManagement,experienceDistill,experienceAnalytics,initiativeEvidence,initiativeConnectorEvidence,initiativeReasoning,initiativeManager,platform,workspaces,bootstrap,'const {createConnectorsUI}=previewConnectorsUI;const {createArtifactReviews}=previewArtifactReviewsUI;const {createTaskAttachmentUI}=previewAttachmentUI;const {createOfficeExport}=previewOfficeExport;const {createPickBrowser}=previewPickBrowser;const {businessBrief,sourcingReport,sourcingIntent}=previewSourcing;const {createFlowsUI,hasPartialFlowDelivery}=previewFlowsUI;const {createImagesUI}=previewImagesUI;const {initializeSelects}=previewSelects;const {createSetupUI}=previewSetupUI;const {createContentUI}=previewContentUI;const {createDiscussionUI}=previewDiscussionUI;const {createPlanningUI}=previewPlanningUI;const {createWorkforceUI}=previewWorkforceUI;const {createSourcesUI}=previewSourcesUI;const {createKnowledgeUI}=previewKnowledgeUI;const {createBusinessUI}=previewBusinessUI;',app].join('\n');
 for(const [from,to]of copyReplacements)code=code.replaceAll(from,to);
 code=code.replaceAll('href="/cloud-browser.zip"', 'href="data:application/zip;base64,'+(await readFile(new URL('public/cloud-browser.zip',root))).toString('base64')+'"');
 let html=await read('public/index.html');

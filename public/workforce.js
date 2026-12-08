@@ -4,10 +4,10 @@ import {createOperations} from './operations.js';
 import {createSkillLibrary} from './skill-library.js';
 import {createEmployeeExperiences} from './employee-experiences.js';
 
-export function createWorkforceUI({connectorsUI,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
+export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
  const codeDrafts=createEmployeeCode({esc,api,refresh,render,navigate,toast,categories:employeeCategories});
  const skillLibrary=createSkillLibrary({state,api,esc});
- const operations=createOperations({state,api,esc,render,navigate,logsPage});
+ const operations=createOperations({state,api,esc,render,navigate,logsPage,goalPhaseLabel});
  const experiences=createEmployeeExperiences({state,api,esc,render});
  const $=s=>document.querySelector(s),post=(route,data)=>api(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data||{})});
  let roleFilter='',statusFilter='',query='',editing=null;

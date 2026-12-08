@@ -331,6 +331,8 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
  const messages=[{role:'system',content:planningInstructions+' 目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
   goal:contract.brief,decision:contract.decision,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
+  ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,
+   evidence:goal.initiative.evidence.map(({id,title,excerpt})=>({id,title,excerpt})),scope:'完成内部验证、可逆工作及草稿，外部业务变更需经营者确认。'}}:{}),
   scope:goal.scope,contextAvailable:{
    attachedReferences:goal.references?.length||0,...(goal.attachments?.length?{uploadedFiles:attachmentInventory(goal.attachments)}:{}),
    taskFiles:(goal.artifacts||[]).filter(f=>f.version===goal.version&&f.status!=='superseded').slice(-12).map(f=>f.title),

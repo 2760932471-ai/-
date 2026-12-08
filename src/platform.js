@@ -1,4 +1,8 @@
 import {createConnectorManager} from './connectors.js';
+import {createInitiativeManager} from './initiative/manager.js';
+import {createInitiativeConnectorReader} from './initiative/connector-evidence.js';
+import {createEvidenceValidator} from './initiative/evidence.js';
+import {proposeInvestigation,assessInvestigation,reviewOutcome} from './initiative/reasoning.js';
 import {createFlowTemplateManager} from './taskflow-templates.js';
 import {ensureArtifactReviews,requiredArtifacts,registerArtifact,reviewArtifact,assertArtifactsAccepted,checkArtifactCompletion,supersedeArtifact} from './artifact-reviews.js';
 import {prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from './workforce/experience-use.js';
@@ -73,7 +77,7 @@ async function prepareGoalUploads(value){
  }
  return uploads;
 }
-export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload}={}){
+export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
@@ -130,7 +134,32 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   }
   return executeSkill(id,input);
  }
- const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,knowledge,sources,integrations,images,modelCall,skillWeb,skillCall:flowSkillCall||workspaceSkill,capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
+ const connectorReader=createInitiativeConnectorReader(connectors);
+ function currentInitiativeModel(){
+  try{return requireChatModel(data,data.flowSettings?.modelId);}catch{return null;}
+ }
+ function withInitiativeModel(decide){
+  return async context=>{
+   const model=requireChatModel(data,data.flowSettings?.modelId);
+   const revision=model.revision;
+   const decision=await decide({...context,model,modelCall});
+   if(data.flowSettings?.modelId!==model.id)throw conflict('总控模型已经切换，调查将在下次调度时重试');
+   requireChatModel(data,model.id,revision);
+   return decision;
+  };
+ }
+ function initiativeEvidenceValidator(){
+  const currentLocal=createEvidenceValidator(data,{now:initiativeClock()});
+  return row=>row.connectorId?connectorReader.current(row):currentLocal(row);
+ }
+ const initiativeEvidenceCurrent=records=>records.every(initiativeEvidenceValidator());
+ const initiative=createInitiativeManager({
+  getData:()=>data,transaction,clock:initiativeClock,modelReady:()=>!!currentInitiativeModel(),connectorReader,
+  propose:withInitiativeModel(proposeInvestigation),assess:withInitiativeModel(assessInvestigation),
+  review:withInitiativeModel(reviewOutcome),
+  createGoal:spec=>create({text:spec.text,requestId:spec.requestId,executionMode:'flow'},spec)
+ });
+ const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,skillCall:flowSkillCall||workspaceSkill,capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
  await transaction(d=>{for(const g of d.goals.filter(g=>g.mode==='flow')){flows.restoreImageEdit(g);for(const run of d.runs.filter(r=>r.goalId===g.id&&r.purpose==='flow_skill'&&r.status==='interrupted')){if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);}for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];}if(g.flow.status==='planning_running'){g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';}for(const n of g.flow.nodes)if(n.status==='running'){n.status='failed';n.error='服务重启中断执行，请核查后重试';}}});
  const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,methodLibrary,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true}),validateDelivery:validateDelivery});
  await transaction(async d=>{await team.syncPending(d);for(const g of d.goals)if(g.mode==='team'&&isResearchGoal(g)&&!g.research){g.research=collectResearch(d,g);if(['plan','draft'].includes(g.stage))g.researchRequest={id:randomUUID(),version:g.version,question:g.text};}});
@@ -193,10 +222,11 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   if(typeof base64!=='string')throw new Error('附件原件读取失败');
   return {name:attachment.name,mime:attachment.mime,base64};
  }
- async function create(input){
+ async function create(input,initiativeSpec=null){
   if(!/^[a-zA-Z0-9_-]{8,100}$/.test(input?.requestId||''))throw new Error('缺少有效创建请求编号');
   const uploads=await prepareGoalUploads(input.attachments);
-  const signature=JSON.stringify({...input,requestId:undefined,attachments:uploads.length?uploads.map(({name,sha256})=>({name,sha256})):undefined});
+  const request={...input,requestId:undefined,attachments:uploads.length?uploads.map(({name,sha256})=>({name,sha256})):undefined};
+  const signature=JSON.stringify(initiativeSpec?[request,initiativeSpec.id]:request);
   if(new TextEncoder().encode(signature).length>512000)throw Error('任务创建参数过长');
   const requestId=input.requestId;
   const previous=d=>{
@@ -218,6 +248,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   // A concurrent retry may have finished while the documents were parsed.
   const duplicate=previous(d);
   if(duplicate)return duplicate;
+  if(initiativeSpec&&!initiative.canLaunch(d,initiativeSpec))throw conflict('调查、资料或工作空间的自动立项设置已变化');
   let employee;
   if(input.assignedEmployeeId!==undefined){
    if(flows.view().employees.some(e=>e.id===input.assignedEmployeeId)){
@@ -240,7 +271,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   const required=input.kind==='listing'?'product':'insight';
   if(!isFlow&&!isTeam&&!input.members?.includes(required))throw new Error(`请邀请${required==='product'?'商品运营':'经营分析'} Agent 参与此目标`);
   for(const id of isFlow||isTeam?[]:input.members){if(!findAgent(d,id).enabled)throw new Error('所选Agent已停用');}
-  const g=isFlow?flows.create(d,input):isTeam?team.create(d,creationInput):createGoal(input);if(!isTeam&&!isFlow){g.mode='platform';g.runtime={status:'idle',completed:[]};}
+  const g=isFlow?flows.create(d,input,initiativeSpec):isTeam?team.create(d,creationInput):createGoal(input);if(!isTeam&&!isFlow){g.mode='platform';g.runtime={status:'idle',completed:[]};}
   if(input.modelId){if(!isFlow)throw new Error('此任务由员工自身模型配置执行');const model=requireChatModel(d,input.modelId);g.planningModelId=model.id;}
   if(input.templateId){
    if(!isFlow)throw new Error('请选择总控任务来使用任务流');
@@ -363,7 +394,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   if(run.purpose==='flow_skill'&&(goal.version!==run.goalVersion||goal.stage==='completed'))return true;
   return !goal.paused&&!(run.purpose==='flow_skill'&&goal.repliesPaused);
  }
- async function pump(){
+ async function pumpJobs(){
   if(pumping)return;
   await flows.pump();
   const hasQueue=data.runs.some(r=>canClaim(r,data));
@@ -418,13 +449,26 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   }finally{pumping=false;}
  }
  return {
-  goals:()=>structuredClone(data.goals.map(goal=>{
-   const summary=ensureArtifactReviews(structuredClone({...goal,autoContent:prepareContent(data,goal)}));
-   if(goal.attachments)summary.attachments=goal.attachments.map(({text,sheets,...file})=>file);
-   return summary;
-  })),agents:()=>data.agents.map(publicConfig),runs:()=>data.runs.map(({config,input,result,...r})=>r),
+  goals:()=>{
+   let currentEvidence;
+   return data.goals.map(goal=>{
+    const summary=ensureArtifactReviews(structuredClone({...goal,autoContent:prepareContent(data,goal)}));
+    if(goal.initiative){
+     currentEvidence??=initiativeEvidenceValidator();
+     summary.initiative.evidence=summary.initiative.evidence.filter(currentEvidence);
+    }
+    if(summary.attachments)summary.attachments=summary.attachments.map(({text,sheets,...file})=>file);
+    return summary;
+   });
+  },agents:()=>data.agents.map(publicConfig),runs:()=>data.runs.map(({config,input,result,...r})=>r),
   run:id=>{const r=data.runs.find(r=>r.id===id);if(!r)throw Object.assign(new Error('运行记录不存在'),{status:404});const {config,...safe}=r;return structuredClone(safe);},
-  create,readGoalAttachment,action,pump,flows,flowTemplatesManager,connectors,workforce:team,sources,knowledge,experiences,distillEmployeeExperience:employeeLearning.distill,strategyAnalytics,planning,integrations,storeOperations,images,
+  create:input=>create(input),readGoalAttachment,action,
+  async pump({jobsOnly=false}={}){
+   if(jobsOnly)return pumpJobs();
+   const [jobs]=await Promise.all([pumpJobs(),initiative.pump()]);
+   return jobs;
+  },
+  initiative,flows,flowTemplatesManager,connectors,workforce:team,sources,knowledge,experiences,distillEmployeeExperience:employeeLearning.distill,strategyAnalytics,planning,integrations,storeOperations,images,
   saveAgent:(id,input)=>transaction(d=>{const prev=findAgent(d,id);const next=validateConfig(input,prev);d.agents[d.agents.indexOf(prev)]=next;return publicConfig(next);}),
   testAgent:(id,input)=>transaction(d=>{if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))throw new Error('测试输入必须为JSON对象');const run=enqueue(d,id,input??testSample(id),{purpose:'test'});return {id:run.id,status:run.status};}),
   sample:id=>{findAgent(data,id);return testSample(id);},

@@ -1,11 +1,13 @@
 import {experienceEvidenceRows,experienceScope} from './employee-experiences.js';
 import {createOperationEffects} from './operation-effects.js';
+import {createInitiativeUI} from './initiative.js';
 
 const statusNames={candidate:'待审核',active:'已采纳',retired:'已停用',rejected:'已拒绝'};
 const actions={accept:['编辑并采纳','确认采纳'],reject:['拒绝','确认拒绝'],retire:['停用策略','确认停用'],publish:['存入知识库','确认存入']};
 
-export function createOperations({state,api,esc,render,navigate,logsPage}){
+export function createOperations({state,api,esc,render,navigate,logsPage,goalPhaseLabel}){
  const effects=createOperationEffects({state,api,esc,render});
+ const initiative=createInitiativeUI({state,api,esc,render,goalPhaseLabel});
  let listOrigin=null;
  let data=null,error='',notice='',loading=false,sequence=0,checkedAt=0,dialog,drawer,submitting=false,routeKey='',query='',drawerKey='';
  const visible=()=>state.view==='operations';
@@ -14,6 +16,7 @@ export function createOperations({state,api,esc,render,navigate,logsPage}){
  const byId=id=>staff().find(e=>e.id===id);
  function redraw(){if(visible())render(true);}
  function route(){
+  initiative.route();
   const next=visible()?[state.operationsTab,state.operationsEmployee,state.operationsItem].join('/'):'';
   if(next!==routeKey){dialog?.close();drawer?.close();drawerKey='';routeKey=next;}
   if(!visible()||!state.operationsItem||listOrigin?.id!==state.operationsItem)listOrigin=null;
@@ -37,7 +40,8 @@ export function createOperations({state,api,esc,render,navigate,logsPage}){
   }finally{if(seq===sequence)loading=false;}
  }
  function refresh(){
-  if(!visible()||state.operationsTab==='logs')return;
+  initiative.refresh();
+  if(!visible()||state.operationsTab==='logs'||state.operationsTab==='initiative')return;
   if(!loading&&!submitting&&!document.querySelector('dialog[open]')&&Date.now()-checkedAt>8000){
    if(state.operationsTab==='effects')effects.refresh();
    load();
@@ -142,17 +146,18 @@ export function createOperations({state,api,esc,render,navigate,logsPage}){
   return '<a href="#'+path(key,state.operationsEmployee)+'" '+(active?'aria-current="page"':'')+'>'+esc(label)+(count===undefined?'':' <small>'+esc(count)+'</small>')+'</a>';
  }
  function page(){
-  const tab=state.operationsTab||'review',isEffect=tab==='effects',isLogs=tab==='logs',pending=tab==='review';
-  if(!isLogs&&!data&&!loading&&!error)load();
+  const tab=state.operationsTab||'review',isEffect=tab==='effects',isLogs=tab==='logs',isInitiative=tab==='initiative',pending=tab==='review';
+  if(!isLogs&&!isInitiative&&!data&&!loading&&!error)load();
   const employeeId=filteredEmployee(),items=data?.items||[];
   const selected=items.filter(item=>!employeeId||item.employeeId===employeeId);
   const candidates=selected.filter(item=>item.status==='candidate'),processed=selected.filter(item=>item.status!=='candidate');
   const people=new Map(staff().map(e=>[e.id,e.name]));
   for(const item of items)if(!people.has(item.employeeId))people.set(item.employeeId,item.employeeName||item.employeeId);
   const filter='<label class="ops-filter"><span class="sr-only">按岗位筛选</span><select data-ops-employee aria-label="按岗位筛选"><option value="">全部岗位</option>'+Array.from(people,([id,name])=>'<option value="'+esc(id)+'" '+(id===employeeId?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>';
-  const issue=!isLogs&&error?'<div class="exp-feedback" role="alert">'+esc(error)+' <button class="text-button" data-ops-reload>重试</button></div>':'';
+  const issue=!isLogs&&!isInitiative&&error?'<div class="exp-feedback" role="alert">'+esc(error)+' <button class="text-button" data-ops-reload>重试</button></div>':'';
   let body='';
-  if(isLogs)body=logsPage?logsPage():'<p class="emp-empty">运行记录暂不可用。</p>';
+  if(isInitiative)body=initiative.page();
+  else if(isLogs)body=logsPage?logsPage():'<p class="emp-empty">运行记录暂不可用。</p>';
   else if(!data){if(!error)body='<p class="emp-empty" role="status">正在读取策略…</p>';}
   else if(isEffect)body=effects.page(items,data.canReview,employeeId,filter);
   else{
@@ -163,7 +168,7 @@ export function createOperations({state,api,esc,render,navigate,logsPage}){
     else body='<p class="exp-feedback" role="status">这条策略暂不可用，请刷新列表后重试。</p>'+body;
    }
   }
-  return '<div class="staff-view ops-view"><div class="emp-head"><div><h1>运营工作台</h1><p class="emp-muted">审核员工从任务中提炼的策略，跟踪应用效果与运行情况。</p></div>'+(data?.previewOperator?'<span class="emp-method">'+esc(data.previewOperator)+'</span>':'')+'</div><nav class="emp-tabs" aria-label="运营工作台">'+sectionLink('review','策略审核',!isEffect&&!isLogs)+sectionLink('effects','效果分析',isEffect)+(logsPage?sectionLink('logs','运行记录',isLogs):'')+'</nav>'+issue+(notice&&!isLogs?'<p class="exp-feedback" role="status">'+esc(notice)+'</p>':'')+body+'</div>';
+  return '<div class="staff-view ops-view"><div class="emp-head"><div><h1>运营工作台</h1><p class="emp-muted">查看总控发现，审核员工策略并跟踪应用效果。</p></div>'+(data?.previewOperator?'<span class="emp-method">'+esc(data.previewOperator)+'</span>':'')+'</div><nav class="emp-tabs" aria-label="运营工作台">'+sectionLink('review','策略审核',!isEffect&&!isLogs&&!isInitiative)+sectionLink('effects','效果分析',isEffect)+'<a href="#operations/initiative" '+(isInitiative?'aria-current="page"':'')+'>总控发现 <small data-initiative-count '+(initiative.count()?'':'hidden')+'>'+esc(initiative.count()||'')+'</small></a>'+(logsPage?sectionLink('logs','运行记录',isLogs):'')+'</nav>'+issue+(notice&&!isLogs&&!isInitiative?'<p class="exp-feedback" role="status">'+esc(notice)+'</p>':'')+body+'</div>';
  }
  function controls(item,kind){
   const employee=byId(item.employeeId),channels=state.workforce?.profileOptions?.channels||[];

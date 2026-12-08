@@ -586,3 +586,43 @@
 .staff-code-editor small {display:block;padding:9px 12px;border-top:1px solid var(--line)}
 .staff-code-edit {display:inline-flex;align-items:center;justify-content:center;min-height:36px;text-decoration:none}
 #employee-code-form .staff-overview-footer {margin-top:4px}
+
+.initiative-page {display:grid;gap:16px;min-width:0}
+.initiative-page .initiative-settings,.initiative-page .initiative-panel {margin:0;border:0;padding:0;min-width:0}
+.initiative-page .initiative-settings {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:20px 24px}
+.initiative-settings h2,.initiative-panel h2 {font-size:16px;font-weight:600;line-height:1.5;margin:0}
+.initiative-settings p,.initiative-settings small {margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.6}
+.initiative-settings small {display:block;font-size:12px}
+.initiative-mode {display:flex;align-items:center;gap:10px;font-size:13px;white-space:nowrap}
+.initiative-panel h2 {display:flex;align-items:center;gap:10px;padding:18px 24px}
+.initiative-panel h2 small,.initiative-row-date {font-size:12px;font-weight:400;color:var(--secondary-text)}
+.initiative-panel article {border-top:1px solid var(--line)}
+.initiative-panel .emp-empty {background:transparent;border:0;border-radius:0;margin:0;padding:16px 24px 24px;text-align:start;font-size:13px;color:var(--muted)}
+.initiative-toggle {display:grid;grid-template-columns:minmax(0,1fr) auto 100px 14px;align-items:center;gap:14px;padding:14px 24px;width:100%;color:var(--ink);text-align:start;background:transparent;border:0;border-radius:0;box-shadow:none;font-size:14px;line-height:1.6}
+.initiative-toggle:hover,.initiative-toggle:focus-visible {background:var(--surface-subtle)}
+.initiative-row-title {font-weight:500;overflow-wrap:anywhere}
+.initiative-unread {color:var(--primary);font-size:12px;font-weight:400;margin-left:8px}
+.initiative-caret {font-size:18px;text-align:center;color:var(--muted)}
+.initiative-toggle[aria-expanded=true] .initiative-caret {transform:rotate(90deg)}
+.initiative-row-date {text-align:end}
+.initiative-panel .ops-status[data-status=pending] {color:#955511;background:#fff3e4}
+.initiative-panel .ops-status[data-status=reviewed],.initiative-panel .ops-status[data-status=delivered] {color:#156a44;background:#e9f7ee}
+.initiative-detail {padding:0 24px 20px;overflow-wrap:anywhere}
+.initiative-detail dl {display:grid;gap:10px;margin:8px 0 14px}
+.initiative-detail dl>div {display:grid;grid-template-columns:92px minmax(0,1fr);gap:12px;font-size:13px;line-height:1.7}
+.initiative-detail dt,.initiative-evidence small {color:var(--muted)}
+.initiative-detail dd,.initiative-evidence p {margin:0;white-space:pre-line}
+.initiative-evidence h4 {font-size:14px;font-weight:500;margin:12px 0 6px}
+.initiative-evidence ul {list-style:none;margin:0;padding:0}
+.initiative-evidence li {padding:8px 0;font-size:13px;line-height:1.65}
+.initiative-evidence small {margin-inline-start:8px;font-size:12px}
+.initiative-evidence strong {font-weight:500}
+.initiative-evidence a {color:var(--primary);text-decoration:none}
+.initiative-links,.initiative-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-top:12px}
+@media (max-width:700px) {
+ .initiative-page .initiative-settings,.initiative-panel h2 {padding:16px}
+ .initiative-toggle {grid-template-columns:minmax(0,1fr) auto 12px;padding:14px 16px;gap:8px}
+ .initiative-row-date {display:none}
+ .initiative-detail {padding:0 16px 16px}
+ .initiative-detail dl>div {grid-template-columns:70px minmax(0,1fr);gap:8px}
+}

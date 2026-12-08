@@ -40,10 +40,10 @@ export function validateMaterial(input,source){
  let expiresAt='';if(input.expiresAt){if(!/^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt)||(!Number.isFinite(Date.parse(input.expiresAt))||new Date(input.expiresAt).toISOString().slice(0,10)!==input.expiresAt))fail('有效期格式无效');expiresAt=input.expiresAt;}
  return {title,sku,body,type,url,imageUrl,rights:input.rights,rightsNote,expiresAt};
 }
-export function materialProblem(item,source,sku){
+export function materialProblem(item,source,sku,asOf=Date.now()){
  if(!source?.enabled)return '来源已停用';
  if(item.status!=='approved')return '资料尚未通过审核';
- if(item.expiresAt&&Date.parse(item.expiresAt+'T23:59:59+08:00')<Date.now())return '资料已过期';
+ if(item.expiresAt&&Date.parse(item.expiresAt+'T23:59:59+08:00')<asOf)return '资料已过期';
  if(item.rights==='unknown')return '使用范围尚未确认';
  if(item.type==='image'&&item.rights!=='authorized')return '图片需要使用授权';
  if(sku!==undefined&&item.sku&&item.sku!==sku)return 'SKU 不匹配';
