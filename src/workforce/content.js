@@ -54,7 +54,11 @@ export function executeContent(id,input){
   const shots=[['商品全景',`这是${b.productName}，一起核对它的商品信息。`,b.productName],['第一处参数特写',facts[0],facts[0]],['第二处细节或包装',facts[1]||facts[0],facts[1]||facts[0]],['参数卡汇总',facts.slice(2).join('；')||'选购前，请对照完整参数。',facts.slice(2).join('；')||'核对完整参数'],['商品定格与咨询入口','请先确认规格是否符合需求，再咨询客服了解未列明的条件。','核对规格，再做选择']];
   body=shots.map(([shot,voice,subtitle],i)=>`${i*step}–${(i+1)*step} 秒｜${shot}\n画面：${i===1||i===2?'使用可证明对应参数的真实素材；没有素材则待补，不用虚构演示。':shot}\n口播：${voice}\n字幕：${subtitle}`).join('\n\n')+`\n\n总时长：${b.duration} 秒。拍摄前需试读调整语速；未提供安装说明，不编造安装步骤。`;
  }else{
-  body=['白底商品与参数卡','细节特写与证据标注','包装与规格核对'].map((direction,i)=>`方向 ${i+1}：${direction}\n主标题：${b.productName}\n画面文字：${facts[i%facts.length]}\n构图要求：商品主体清晰，文字与实物分区；留出平台裁切安全区。\n素材需求：对应实拍和可核验参数；保留原有结构，不增添虚构配件。`).join('\n\n')+'\n\n未生成图片。尺寸、背景、文字比例以实际渠道规范为准；第三方素材须确认使用权限。';
+  const chosen=input.decisionAction;
+  const directions=[chosen?.purpose||'白底商品与参数卡','细节特写与证据标注','包装与规格核对'];
+  body=directions.map((direction,i)=>`方向 ${i+1}：${direction}\n主标题：${b.productName}\n画面文字：${facts[i%facts.length]}\n构图要求：商品主体清晰，文字与实物分区；留出平台裁切安全区。\n素材需求：对应实拍和可核验参数；保留原有结构，不增添虚构配件。`).join('\n\n');
+  if(chosen?.completion)body+='\n\n首选构图验收：'+chosen.completion;
+  body+='\n\n未生成图片。尺寸、背景、文字比例以实际渠道规范为准；第三方素材须确认使用权限。';
  }
  const header=`${pack.name}草稿 · 待审核\n商品：${b.productName}\n渠道：${b.channel}\n目标受众：${b.audience}\n制作方式：${input.autoContent?'自动检索与资料提取；建议人群不是已验证画像':'基于确认事实的代码编排'}，未调用大模型。\n\n`;
  const evidence=`资料来源：${b.source}\n${input.autoContent?'自动提取的来源陈述（不等于独立核验）':'已确认的输入事实'}：\n${numbered}`;

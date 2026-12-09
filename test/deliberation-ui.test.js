@@ -1,0 +1,99 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createPickBrowser} from '../public/pick-browser.js';
+import {createFlowsUI} from '../public/flows.js';
+import {sourcingSearch} from '../public/sourcing.js';
+
+function browser(t,sendMessage){
+ const values=new Map(),scheduled=[],clicks=[],opened=[];
+ const globals={
+  document:{hidden:false,addEventListener:(name,fn)=>{if(name==='click')clicks.push(fn);}},
+  window:{addEventListener(){},open(){return {location:{replace(url){opened.push(url);}}};}},
+  setInterval:fn=>scheduled.push(fn),
+  sessionStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)},
+  chrome:sendMessage?{runtime:{sendMessage:(extension,cmd,reply)=>sendMessage(cmd,reply)}}:undefined
+ };
+ for(const [name,value] of Object.entries(globals)){
+  const original=Object.getOwnPropertyDescriptor(globalThis,name);
+  Object.defineProperty(globalThis,name,{configurable:true,value});
+  t.after(()=>original?Object.defineProperty(globalThis,name,original):delete globalThis[name]);
+ }
+ return {tick:()=>scheduled.forEach(fn=>fn()),clickOpen:id=>{
+  const button={dataset:{pickOpen:id}};
+  clicks.forEach(fn=>fn({target:{closest:selector=>selector==='[data-pick-open]'?button:null}}));
+ },opened};
+}
+
+function pickGoal(){
+ const node={id:'pick',capability:'sourcing.1688',status:'needs_input',dependsOn:[],title:'获取报价',objective:'核对检索结果',acceptance:'取得同规格报价'};
+ const action={nodeId:node.id,capability:node.capability,purpose:'核对通勤需求',query:'防漏保温杯',directionIds:['commute'],completion:'查到对应规格'};
+ return {id:'goal-1',mode:'flow',version:2,text:'在1688选冬季杯子',artifacts:[],flow:{
+  status:'blocked',nodes:[node],calls:0,policy:{maxCalls:12},
+  plan:{contract:{decision:{sources:'available'}},deliberation:{version:1,mode:'open',adaptive:true,options:[{id:'commute',label:'通勤用杯',rationale:'核对防漏表现',test:'查验密封结构'}],unknowns:['目标渠道'],actions:[action]}}
+ }};
+}
+
+test('manual browser opening waits for an executable search and uses its approved term',t=>{
+ const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ createPickBrowser({state,esc:String,render(){},act(){}});
+ const committed=goal.flow.plan;
+ goal.flow.plan=null;
+ bg.clickOpen(goal.id);
+ goal.flow.plan=committed;
+ goal.flow.nodes[0].status='pending';
+ bg.clickOpen(goal.id);
+ goal.flow.nodes[0].status='needs_input';
+ goal.flow.plan.contract.decision.sources='workspace';
+ bg.clickOpen(goal.id);
+ goal.flow.plan.contract.decision.sources='available';
+ goal.paused=true;bg.clickOpen(goal.id);goal.paused=false;
+ goal.flow.calls=12;bg.clickOpen(goal.id);goal.flow.calls=0;
+ assert.deepEqual(bg.opened,[]);
+ bg.clickOpen(goal.id);
+ const opened=new URL(bg.opened[0]);
+ assert.equal(bg.opened.length,1);
+ assert.equal(opened.searchParams.get('keywords'),'防漏保温杯');
+});
+
+test('a changed search direction cannot receive an earlier browser read at the same goal version',async t=>{
+ const commands=[],writes=[],reads=[];
+ const bg=browser(t,(cmd,reply)=>{
+  commands.push(cmd);
+  if(cmd.action==='openSearch')reply({value:true});
+  else reads.push(reply);
+ });
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ createPickBrowser({state,esc:String,render(){},act:async(...args)=>writes.push(args)});
+ bg.tick();bg.tick();
+ assert.equal(commands[0].action,'openSearch');
+ assert.equal(commands[0].query,'防漏保温杯');
+ const revised=structuredClone(goal);
+ Object.assign(revised.flow.plan.deliberation.actions[0],{query:'陶瓷马克杯礼盒',directionIds:['gift']});
+ state.goals=[revised];
+ const rows=[{url:'https://detail.1688.com/offer/109.html',title:'杯具',price:20}];
+ reads.shift()({rows,phase:'complete'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(writes,[]);
+ bg.tick();bg.tick();
+ assert.deepEqual(commands.map(cmd=>cmd.query),['防漏保温杯','防漏保温杯','陶瓷马克杯礼盒','陶瓷马克杯礼盒']);
+ assert.notEqual(commands[0].key,commands[2].key);
+ reads.shift()({rows,phase:'complete'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(writes,[['browserOffers',{expectedVersion:2,...sourcingSearch(revised),rows},goal.id]]);
+});
+
+test('execution view shows the accepted plan and the review for the current observed run only',t=>{
+ browser(t);
+ const goal=pickGoal();
+ const node=goal.flow.nodes[0];
+ Object.assign(node,{status:'pending'});
+ const observation={id:'check',capability:'evidence.collect',title:'验证需求',objective:'获取记录',acceptance:'有可核实的来源',dependsOn:[],status:'succeeded',runId:'r1'};
+ goal.flow.nodes.unshift(observation);
+ node.dependsOn=[observation.id];
+ goal.flow.decisionReview={version:goal.version,status:'proceed',basisNodeId:'check',basisRunId:'r1',nextNodeId:'pick',directionId:'commute',reason:'来源支持通勤场景'};
+ const ui=createFlowsUI({state:{flows:{capabilities:[]}},expandedPanels:new Set(),esc:String,badge:String});
+ const html=ui.panel(goal);
+ for(const text of ['待验证方向','查验密封结构','核对通勤需求','防漏保温杯','来源支持通勤场景','查看「验证需求」的运行记录'])assert.ok(html.includes(text),text);
+ observation.runId='r2';
+ assert.doesNotMatch(ui.panel(goal),/来源支持通勤场景/);
+});

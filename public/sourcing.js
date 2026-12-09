@@ -1,6 +1,7 @@
 import {offerPhoto as normalizeOfferPhoto,offerPhotos} from './offer-photos.js';
 import {demandPeriod,describeComparison,marketComparisons} from './market-comparison.js';
-import {requestParts,asksForMethod} from './goal-language.js';
+import {requestParts,asksForMethod,privateWebSubject} from './goal-language.js';
+import {currentDecisionReview,selectedPlanAction} from './deliberation.js';
 
 const sourcePlatform = /1688|阿里巴巴/;
 const selectGoods = /选品|筛选|找|搜|挑|选购|推荐|比价|(?:对比|比较).{1,25}(?:报价|进价|价格)|选货|选款|选(?!择)|寻(?:找|源)/;
@@ -123,7 +124,9 @@ export function sourcingIntent(text){
   .replace(/想?(?:在|去|从|通过|到)?(?:1688|阿里巴巴)(?:平台|网站)?上?/g,'').replace(/对比|(?:的)?(?:报价|进价|价格)$/g,'')
   .replace(/请|帮我|给我|帮忙|自动|卖得(?:比较)?好(?:的)?|热销的?|畅销的?|筛选|挑选|选购|找一下|寻找|搜索|搜寻|找出|搜|选品|选货|选款|推荐|比较|比价|找|挑|选|(?:[一二两三四五六七八九十几多]|\d+)款|一个|一些|性价比高|(?:利润|收益|毛利)(?:较|更)?高|高性价比|高利润|高收益|高毛利|低进价|划算|低起订量?|具有|适合|合适|进行|对应|某个|优先|并且|而且|同时|商品|产品|品类|类目/g,'')
   .replace(/^[\s、和且并的在上以]+|[\s、的和且并]+$/g,'').trim();
- const category=(explicit?[explicit[1]]:clauses.slice(selection)).map(cleanCategory)
+ const quoted=requested.match(/(?:搜(?:索)?|查找|关键词(?:[为是：:]|\s)*|按(?:照)?原词)\s*[“「『"]([^”」』"\n]{1,60})[”」』"]/u);
+ const literalQuery=!!(quoted || /关键词(?:[：:为是 ]+)|(?:只|仅)(?:在(?:1688|阿里巴巴)(?:平台|上)?)?(?:搜|查找)|按(?:照)?原词/.test(requested) || /扩词|改写(?:搜索词|关键词)|换词/.test(excluded));
+ const category=quoted?.[1]?.trim() || (explicit?[explicit[1]]:clauses.slice(selection)).map(value=>cleanCategory(literalQuery?value.replace(/(?:只|仅)(?=在(?:1688|阿里巴巴)|搜|查找)/g,''):value))
   .find(s=>s&&!/^(?:要|高|较高|高的|越高越好|品|货|款|东西|最佳|热卖|好卖|销量最高)$|作图|做图|出图|生成|制作|上架|售价|成本|毛利|利润|性价比|测款|起订|预算|补货|运费|判断|卖点|清单/.test(s));
  // A scenario can supply a missing category, but its examples never request new work.
  text=[requested,requestParts(scenario).requested].join('，');
@@ -134,6 +137,7 @@ export function sourcingIntent(text){
  const retail=money('预计售价|目标售价|零售价|售价');
  const expenses=money('单件其他成本|每件其他成本|其他成本');
  const basis={query:(category||'').slice(0,60),retail,expenses};
+ if(literalQuery)basis.literalQuery=true;
  const minimums=comparisonMinimums(requested);
  if(Object.keys(minimums).length)basis.minimums=minimums;
  const season=demandPeriod(text);
@@ -174,6 +178,66 @@ export function sourcingIntent(text){
   basis.expenses=scenarioExpenses(basis,retail);
  }
  return basis;
+}
+// Numeric specifications and model numbers supplied by the buyer remain part
+// of a narrowed search, including minimum/maximum qualifiers.
+export function respectsSourcingSpecs(originalQuery,candidateQuery){
+ const fields=query=>String(query||'').normalize('NFKC').toLowerCase().replace(/(\d)\s+(?=(?:ml|mm|cm|kg|g|l|m|w|ah|gb|tb|oz)\b|毫升|毫米|厘米|公斤|千克|英寸|升|米|克|寸|磅)/gu,'$1').match(
+  /(?:至少|不低于|不少于|最多|不高于|不超过|小于|大于|[<>≤≥]=?)?(?:[a-z]+[-_]?)?\d+(?:\.\d+)?(?:[a-z_][a-z\d-]*|毫升|毫米|厘米|公斤|千克|升|米|克|寸|英寸|磅)?/gu)||[];
+ const target=new Set(fields(candidateQuery));
+ return fields(originalQuery).every(field=>target.has(field));
+}
+// Browsers and the server dispatch only searches bound to the committed pick node.
+export function sourcingDirections(goal,node){
+ const plan=goal.flow?.plan,criteria=plan?.contract?.criteria||sourcingIntent(businessBrief(goal));
+ if(!node||!criteria?.query)return [];
+ const fallback=[{query:criteria.query,directionId:''}];
+ if(criteria.literalQuery||plan?.deliberation?.mode!=='open'||plan.deliberation.adaptive!==true)return fallback;
+ const review=currentDecisionReview(goal);
+ const choice=selectedPlanAction(goal,node);
+ const actions=(plan.deliberation.actions||[]).filter(action=>action.nodeId===node.id&&action.capability===node.capability);
+ const ordered=choice?[choice,...actions]:actions;
+ const searches=[];
+ for(const action of ordered){
+  if(!action.directionIds?.length)continue;
+  if(review?.directionId && !action.directionIds?.includes(review.directionId))continue;
+  const query=typeof action.query==='string'?action.query.trim():'';
+  if(!query||query.length>100||!respectsSourcingSpecs(criteria.query,query)||privateWebSubject(query)||/[<>\r\n]|https?:\/\//i.test(query)||searches.some(s=>s.query===query))continue;
+  searches.push({query,directionId:node.id+'/'+(action.directionIds||[]).join('+')+'/'+query});
+  if(searches.length>=3)break;
+ }
+ return searches.length?searches:fallback;
+}
+
+export function sourcingSearch(goal){
+ const flow=goal.flow,plan=flow?.plan;
+ const node=flow?.nodes?.find(n=>n.capability==='sourcing.1688');
+ if(!node || goal.paused || plan===null || plan?.contract?.decision?.sources==='workspace')return null;
+ if(!plan&&!['needs_input','succeeded','running'].includes(node.status))return null;
+ if(node.dependsOn?.some(id=>!flow.nodes.some(n=>n.id===id&&n.status==='succeeded')))return null;
+ const adaptive=plan?.deliberation?.adaptive && plan.deliberation.mode==='open' && flow.model &&
+  plan.deliberation.actions.some(action=>action.nodeId===node.id&&action.capability===node.capability);
+ const review=currentDecisionReview(goal);
+ if(review?.status==='clarify' || adaptive && node.dependsOn?.length && !review)return null;
+ const choices=sourcingDirections(goal,node),history=node.searchHistory||[];
+ const previous=choice=>history.find(row=>row.directionId===choice.directionId&&row.query===choice.query);
+ if(node.status==='succeeded' || !choices.some(row=>!previous(row))){
+  return choices.reduce((best,row)=>!best||(previous(row)?.skus?.length||0)>(previous(best)?.skus?.length||0)?row:best,null);
+ }
+ return choices.find(row=>!previous(row)) || null;
+}
+const sourcingWords=new Intl.Segmenter('zh-CN',{granularity:'word'});
+
+// Verify a redirected candidate against the approved vocabulary. Product
+// attributes can establish a search term even when the title omits it.
+export function matchesSourcingQuery(row,query){
+ const normalize=text=>String(text||'').normalize('NFKC').toLowerCase();
+ const text=normalize([row?.title,...offerFacts(row?.facts)].filter(Boolean).join(' '));
+ const normalized=normalize(query).trim();
+ if(!normalized||!respectsSourcingSpecs(normalized,text))return false;
+ if(text.includes(normalized))return true;
+ const words=[...sourcingWords.segment(normalized)].filter(token=>token.isWordLike);
+ return words.length>0 && words.every(({segment})=>text.includes(segment));
 }
 function weightInGrams(amount,unit){
  const scale={公斤:1000,千克:1000,kg:1000,斤:500,克:1,g:1};

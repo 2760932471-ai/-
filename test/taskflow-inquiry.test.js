@@ -15,6 +15,18 @@ function dependencies(read,lookup){
  };
 }
 
+test('a chosen research direction supplements all three original questions and reuses an identical query',async()=>{
+ const queries=['既有方案','实施周期','维护成本'];
+ const brief={sources:'workspace',questions:queries.map(query=>({kind:'criterion',query}))};
+ for(const focusQuery of ['夜间使用条件','维护成本']){
+  const recalled=[];
+  const result=await researchComparison({goal,node:start,brief,focusQuery,...dependencies(
+   input=>{recalled.push(input.query);return [];},()=>assert.fail('workspace-only query went online'))});
+  assert.deepEqual(recalled,[...new Set([...queries,focusQuery])]);
+  assert.deepEqual(result.investigation.rounds[0].questions.map(q=>q.query),recalled);
+ }
+});
+
 test('a research checkpoint launches independent queries, targets a rival gap, and resumes without repeating prior lookups',async()=>{
  const searched=[],recalled=[];
  const queries=new Set(brief.questions.map(q=>q.query));

@@ -709,7 +709,13 @@ function creationPickIntent(text){
  if(assignedEmployee&&assignedEmployee.mode!=='flow')return null;
  return sourcingIntent(businessBrief({text,assignedEmployeeId:assignedEmployee?.id}));
 }
-function pickHint(){const hint=$('#pick-intent'),intent=$('#create-engine').value==='flow'&&creationPickIntent($('#goal').value);hint.hidden=!intent;if($('#create-engine').value==='flow')$('#submit-task').textContent=intent?.query?'打开 1688 并开始选品':'开始任务';hint.textContent=intent?(intent.query?'将打开 1688 搜索「'+intent.query+'」，并比较商品报价。':'加上品类即可开始，例如「在 1688 找露营灯」。'):'';}
+function pickHint(){
+ const flow=$('#create-engine').value==='flow',hint=$('#pick-intent');
+ const intent=flow&&creationPickIntent($('#goal').value);
+ hint.hidden=!intent||!!intent.query;
+ hint.textContent=hint.hidden?'':'可以补充目标客群、使用场景或采购条件，帮助总控确定选品方向。';
+ if(flow)$('#submit-task').textContent='开始任务';
+}
 $('#goal').addEventListener('input',pickHint);
 function syncTeamChoice(){pickHint();const flow=$('#create-engine').value==='flow';$('label[for=team-selection]').hidden=flow;$('label[for=goal-kind]').hidden=flow;$('#goal-kind').hidden=flow;$('#team-selection').hidden=flow;const manual=$('#create-engine').value==='legacy'||$('#team-selection').value==='manual';$('#manual-team-options').hidden=flow||!manual;$('#auto-team-hint').hidden=flow||manual;$('#team-selection').disabled=$('#create-engine').value==='legacy';}
 $('#team-selection').onchange=syncTeamChoice;
@@ -777,11 +783,14 @@ $('#task-form').onsubmit=async e=>{
   return;
  }
  if($('#create-engine').value==='flow'){
- const intent=creationPickIntent(text);
- if(intent&&!intent.query){createFieldError(goal,'想找哪个品类？请在任务要求里加上商品名称。');return;}
- const tab=intent?pickBrowser.reserve():null;
- try{const g=await submitNewTask({...(assignedEmployee?{assignedEmployeeId:assignedEmployee.id}:{executionMode:'flow'}),text,requestId:createRequestId});receive(g);if(state.creating)openGoal(g.id);if(intent)pickBrowser.openSearch(g,tab);}
- catch(error){tab?.close();$('#form-error').textContent=error.message;}return;}const automatic=$('#create-engine').value==='team'&&$('#team-selection').value==='auto',members=[...document.querySelectorAll('[name=agents]:checked')].map(x=>x.value);if(!automatic&&!members.length){
+  try{
+   const g=await submitNewTask({...(assignedEmployee?{assignedEmployeeId:assignedEmployee.id}:{executionMode:'flow'}),text,requestId:createRequestId});
+   receive(g);
+   if(state.creating)openGoal(g.id);
+  }catch(error){$('#form-error').textContent=error.message;}
+  return;
+ }
+ const automatic=$('#create-engine').value==='team'&&$('#team-selection').value==='auto',members=[...document.querySelectorAll('[name=agents]:checked')].map(x=>x.value);if(!automatic&&!members.length){
  $('#goal-advanced').open=true;
  $('#form-error').textContent='请选择至少一位已就绪的成员。';
  $('#manual-team-options').append($('#form-error'));

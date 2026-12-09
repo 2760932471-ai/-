@@ -2,6 +2,7 @@ import {attachmentInventory} from '../../public/task-attachment-context.js';
 import {assignFlowCapability,flowCapabilities,flowTemplates,availableFlowCapabilities} from './catalog.js';
 import {buildGoalContract,hasTaskMaterial} from './contract.js';
 import {attachAcceptanceChecks} from './acceptance.js';
+import {attachDeliberation,deliberationInstructions,initialDecisionMode} from './deliberation.js';
 import {validateToolArguments} from '../connectors-mcp.js';
 const text=(v,max)=>typeof v==='string'&&v.trim()&&v.length<=max;
 function normalizeNodes(entries,maxNodes,capabilityDefinitions=[]){
@@ -270,7 +271,12 @@ function rulesPlan(contract,settings){
  const proposal={name:contract.criteria?'1688 选品':match?.name||'按目标组合的任务流',
   rationale,nodes:[]};
  const plan=reconcileFlow(contract,proposal,settings);
- return attachAcceptanceChecks({...plan,contract,corrections:[],source:match?'template':'composed',templateId:match?.id||null,planner:'rules'},null,contract);
+ return finishPlan({...plan,contract,corrections:[],source:match?'template':'composed',templateId:match?.id||null,planner:'rules'},null);
+}
+
+function finishPlan(plan,proposal){
+ const checked=attachAcceptanceChecks(plan,proposal,plan.contract);
+ return attachDeliberation(checked,plan.contract,proposal?.deliberation);
 }
 
 export function basicFlow(goal){
@@ -314,21 +320,24 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   const selected=goal.requestedTemplate;
   const checked=validateFlow({name:selected.name,rationale:selected.description||'按选择的任务流执行并核验交付',nodes:selected.nodes},settings);
   const plan=reconcileFlow(contract,checked,settings);
-  return attachAcceptanceChecks({...plan,contract,source:'template',templateId:selected.id,templateRevision:selected.revision,planner:'template'},null,contract);
+  return finishPlan({...plan,contract,source:'template',templateId:selected.id,templateRevision:selected.revision,planner:'template'},null);
  }
  if(contract.question)return {question:contract.question,questionKind:contract.criteria?'category':'subject',contract};
  const base=rulesPlan(contract,settings);
  const concrete=contract.requirements.some(req=>!infrastructure.has(req.capability)&&req.capability!=='analysis.reason'&&isRegistered(req.capability));
- const simpleSearch=contract.criteria&&contract.requirements.every(req=>infrastructure.has(req.capability)||req.capability==='sourcing.1688');
+ const lookup=contract.criteria;
+ const specifiedLookup=lookup && (lookup.literalQuery || /搜(?:索)?|查找/.test(contract.brief) || /\d/.test(lookup.query));
+ const simpleSearch=specifiedLookup&&contract.requirements.every(req=>infrastructure.has(req.capability)||req.capability==='sourcing.1688');
  const localMaterial=contract.requirements.every(req=>infrastructure.has(req.capability)||['table.profile','document.outline'].includes(req.capability));
- if(!model||goal.assignedEmployeeId==='flow-visual'||simpleSearch||localMaterial&&!contract.unresolvedRequests.length)return base;
+ const direct=initialDecisionMode(contract)==='direct';
+ if(!model||direct&&(simpleSearch||localMaterial&&!contract.unresolvedRequests.length))return base;
  const availableTemplates=[...flowTemplates,...templates];
  const specialists=contract.requirements.map(req=>{
   const assignee=assignFlowCapability(req.capability,employees,goal.assignedEmployeeId,contract.brief,settings.capabilityDefinitions);
   return assignee.profile?{employeeId:assignee.employeeId,capability:req.capability,profile:assignee.profile}:null;
  }).filter(Boolean);
 
- const messages=[{role:'system',content:planningInstructions+' 目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
+ const messages=[{role:'system',content:planningInstructions+' '+deliberationInstructions+' 目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
   goal:contract.brief,decision:contract.decision,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
   ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,
@@ -378,5 +387,5 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
  }
  const template=availableTemplates.find(t=>t.id===raw.templateId);
  const exact=template&&template.nodes?.length===checked.nodes.length&&JSON.stringify(validateFlow({name:template.name,rationale:'复用模板',nodes:template.nodes},settings).nodes)===JSON.stringify(checked.nodes);
- return attachAcceptanceChecks({...checked,contract,source:exact?'template':'generated',templateId:exact?template.id:null,planner:'model',modelId:model.id,modelRevision:model.revision},raw,contract);
+ return finishPlan({...checked,contract,source:exact?'template':'generated',templateId:exact?template.id:null,planner:'model',modelId:model.id,modelRevision:model.revision},raw);
 }

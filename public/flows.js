@@ -1,5 +1,6 @@
 import {readAudienceRecords} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
+import {currentDecisionReview} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -238,20 +239,45 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
    const title=researching?.label||(!nodes.length?'正在规划执行步骤':active.length?'正在执行':'等待调度');
    current=card(title,researching?.detail||next.map(n=>n.title).join('、'),pause);
   }
+  const deliberation=f.plan?.deliberation;
+  const openDecision=deliberation?.version===1&&deliberation.mode==='open';
+  const adaptive=openDecision&&deliberation.adaptive===true;
+  const review=adaptive&&currentDecisionReview(g);
+  const observation=review&&nodes.find(n=>n.id===review.basisNodeId);
+  let latestDecision='';
+  if(observation&&review.reason){
+   const direction=deliberation.options?.find(option=>option.id===review.directionId);
+   const next=nodes.find(n=>n.id===review.nextNodeId);
+   const adjustment=direction?.label||next?.title;
+   latestDecision=`<section class="flow-current"><h3>查证后的判断</h3><p>${esc(review.reason)}</p>${adjustment?`<small>执行方向 · ${esc(adjustment)}</small>`:''}<div><button type="button" class="text-button" data-run="${esc(observation.runId)}">查看「${esc(observation.title)}」的运行记录</button></div></section>`;
+  }
+  const options=adaptive?(deliberation.options||[]):[];
+  const assumptions=openDecision?(deliberation.unknowns||[]):[];
+  const directions=options.length?`<h4>待验证方向</h4><ul>${options.map(option=>`<li><strong>${esc(option.label)}</strong> · ${esc(option.rationale)}<br><small>核对方法 · ${esc(option.test)}</small></li>`).join('')}</ul>`:'';
+  const unknowns=assumptions.length?`<p><strong>待核实</strong> · ${assumptions.map(esc).join('；')}</p>`:'';
+  const decisionDetails=adaptive?[
+   ['本轮目标',deliberation.objective],
+   ['执行约束',(deliberation.constraints||[]).join('、')],
+   ['完成条件',deliberation.completion]
+  ].filter(([,value])=>value).map(([label,value])=>`<p><strong>${label}</strong> · ${esc(value)}</p>`).join(''):
+   openDecision?`<p>${f.model?'本轮采用基础任务流，规划结果未提供可执行的备选方向。':'本轮采用基础任务流。可在总控设置中选择规划模型以启用动态判断。'}</p>`:'';
   const steps=nodes.map((n,i)=>{
    const waiting=n.dependsOn.map(id=>nodes.find(x=>x.id===id)).filter(x=>x&&x.status!=='succeeded');
    const research=researchProgress(n);
    const assignment=n.assignment;
    const owner=assignment?'<p>'+esc(assignment.employeeName)+' · '+esc(assignment.reason)+'</p>':'';
    const sourcePlan=n.capability==='cdp.preview'?cdp.evidence(g,n):n.readFallbacks?.length?`<p>首选来源 · ${esc(n.readUrl)}</p><p>不可用时依次读取 · ${n.readFallbacks.map(url=>esc(url)).join('、')}</p>`:'';
+   const actions=adaptive?(deliberation.actions||[]).filter(action=>action.nodeId===n.id&&action.capability===n.capability):[];
+   const purposes=actions.map(action=>`<p><strong>${esc(action.purpose)}</strong>${action.query?' · '+esc(action.query):''}</p>`).join('');
    const stateLabel=research&&['pending','running'].includes(n.status)?research.label:n.status==='pending'&&!waiting.length?'等待调度':stepLabel(n);
-   return `<li class="flow-node" data-flow-node="${esc(n.id)}" data-status="${esc(n.status)}" tabindex="-1"><span class="step-mark" aria-hidden="true">${n.status==='succeeded'?'✓':i+1}</span><div class="step-body"><details ${disclosure(g.id+'/'+g.version+'/step/'+n.id)}><summary aria-label="${esc(n.title)} · ${esc(stateLabel)} · 执行详情"><strong>${esc(n.title)}</strong>${badge(stateLabel,active.includes(n))}</summary>${waiting.length?`<p>等待「${waiting.map(x=>esc(x.title)).join('、')}」完成</p>`:''}${owner}${sourcePlan}${research?.detail?`<p>${esc(research.detail)}</p>`:''}<p>${esc(n.objective)} · ${esc(n.acceptance)}</p><small>${esc(state.flows?.capabilities.find(c=>c.id===n.capability)?.name||n.capability)} · 已执行 ${n.attempts||0} 次</small>${n.runId?`<button class="text-button" data-run="${esc(n.runId)}">查看本步运行记录</button>`:''}${n.capabilityProposal?`<p>${esc(n.capabilityProposal.description)}</p><pre>${esc(n.capabilityProposal.implementation)}</pre><p>验证要求：${esc(n.capabilityProposal.tests)}</p>`:''}</details></div></li>`;
+   return `<li class="flow-node" data-flow-node="${esc(n.id)}" data-status="${esc(n.status)}" tabindex="-1"><span class="step-mark" aria-hidden="true">${n.status==='succeeded'?'✓':i+1}</span><div class="step-body"><details ${disclosure(g.id+'/'+g.version+'/step/'+n.id)}><summary aria-label="${esc(n.title)} · ${esc(stateLabel)} · 执行详情"><strong>${esc(n.title)}</strong>${badge(stateLabel,active.includes(n))}</summary>${waiting.length?`<p>等待「${waiting.map(x=>esc(x.title)).join('、')}」完成</p>`:''}${owner}${purposes}${sourcePlan}${research?.detail?`<p>${esc(research.detail)}</p>`:''}<p>${esc(n.objective)} · ${esc(n.acceptance)}</p><small>${esc(state.flows?.capabilities.find(c=>c.id===n.capability)?.name||n.capability)} · 已执行 ${n.attempts||0} 次</small>${n.runId?`<button class="text-button" data-run="${esc(n.runId)}">查看本步运行记录</button>`:''}${n.capabilityProposal?`<p>${esc(n.capabilityProposal.description)}</p><pre>${esc(n.capabilityProposal.implementation)}</pre><p>验证要求：${esc(n.capabilityProposal.tests)}</p>`:''}</details></div></li>`;
   }).join('');
   return `<section class="flow-panel" aria-label="任务流执行"><header class="flow-overview"><h2>${esc(f.plan?.name||'任务执行')}</h2>${badge(status,true)}</header>
    ${current}
+   ${latestDecision}
    ${nodes.length?`<div class="task-steps-heading"><h3 class="flow-step-heading">执行步骤</h3><small>${done} / ${nodes.length} 步完成</small><progress value="${done}" max="${nodes.length}" aria-label="已完成步骤"></progress></div><ol class="execution-steps">${steps}</ol>`:''}
    ${pick?.status==='succeeded'?pickBrowser.panel(g):''}
-   <details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/policy')}><summary>规划依据与执行设置</summary><p>${esc(f.plan?.rationale||'正在选择任务路径。')}</p>${(f.plan?.corrections?.length||0)>0?`<p>总控已校正计划</p><ul>${f.plan.corrections.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}<small>${f.plan?.planner==='model'?'模型参与规划':'工作台规划'} · 调用 ${f.calls} / ${f.policy?.maxCalls||24} 次 · 并行上限 ${f.policy?.parallel||3}</small>
+   <details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/policy')}><summary>规划依据与执行设置</summary><p>${esc(f.plan?.rationale||'正在选择任务路径。')}</p>${decisionDetails}${unknowns}${directions}${(f.plan?.corrections?.length||0)>0?`<p>总控已校正计划</p><ul>${f.plan.corrections.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}<small>${f.plan?.planner==='model'?'模型参与规划':'工作台规划'} · 调用 ${f.calls} / ${f.policy?.maxCalls||24} 次 · 并行上限 ${f.policy?.parallel||3}</small>
    <div class="action-buttons">${g.stage==='completed'?`<button class="secondary" data-flow-save="${esc(g.id)}">保存为可复用任务流</button>`:`<button class="secondary" data-flow-replan="${esc(g.id)}" ${g.paused||f.status==='planning_running'?'disabled':''}>重新规划</button>${!g.paused&&(blocked.length||['review','planning_failed','awaiting_context'].includes(f.status))?pause:''}`}<button class="text-button" data-view="flows" data-flow-open-settings>总控设置</button></div></details></section>`;
  }
  function enterOffers(g,nodeId){

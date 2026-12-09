@@ -139,7 +139,7 @@ async function collect(question,{knowledge,integrations,goal,brief,offers,webRea
  return {observations,hits,notices};
 }
 
-function questionsFor(brief){
+function questionsFor(brief,focusQuery){
  const questions=[],seen=new Set();
  for(const request of brief.questions||[]){
   const query=brief.sources==='workspace'?clip(clean(request?.query),180):publicQuery(request?.query);
@@ -148,6 +148,10 @@ function questionsFor(brief){
   questions.push({id:'q'+(questions.length+1),kind:clip(request.kind||'criterion',50),query});
   if(questions.length===maxSeedQuestions)break;
  }
+ // Preserve the user's required comparisons even when the supervisor has
+ // selected one additional question to distinguish competing directions.
+ const focus=brief.sources==='workspace'?clip(clean(focusQuery),180):publicQuery(focusQuery);
+ if(focus&&!seen.has(focus))questions.push({id:'focus',kind:'criterion',query:focus});
  return questions;
 }
 
@@ -220,11 +224,12 @@ function researchArtifact(investigation){
  return {title:'比较依据与待核事项',body:[...sections,...investigation.gaps].join('\n\n')||'缺少可用于比较的证据。',evidence:'本轮检索记录和原始来源；网页搜索摘要用于定位线索。'};
 }
 
-export async function researchComparison({goal,node,brief,offers=[],integrations,knowledge,modelCall}){
+export async function researchComparison({goal,node,brief,focusQuery,offers=[],integrations,knowledge,modelCall}){
  const previous=node.investigation;
  if(previous?.phase==='complete')return {status:'succeeded',summary:'已整理比较依据',investigation:previous,
   recall:node.recall,artifacts:[researchArtifact(previous)]};
- const questions=previous?.phase==='followup'?previous.nextQuestions:questionsFor(brief);
+ const seeds=previous?.rounds?.[0]?.questions||questionsFor(brief,focusQuery);
+ const questions=previous?.phase==='followup'?previous.nextQuestions:seeds;
  const webReady=brief.sources!=='workspace'&&!!integrations?.view?.().search?.ready;
  const batches=await Promise.all(questions.map(q=>collect(q,{knowledge,integrations,goal,brief,offers,webReady})));
  const prior=previous?.observations||[];
@@ -246,7 +251,7 @@ export async function researchComparison({goal,node,brief,offers=[],integrations
  }
  const gaps=[...new Set(rounds.flatMap(r=>r.notices))];
  if(!observations.length)gaps.push('尚无可复核的比较证据。');
- for(const q of questionsFor(brief)){
+ for(const q of seeds){
   const same=observations.filter(o=>o.dimension===q.kind);
   if(!same.length)gaps.push('待补证：'+q.query);
   if(q.kind==='demand'||q.kind==='retail'){
