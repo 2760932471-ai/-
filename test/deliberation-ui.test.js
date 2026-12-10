@@ -97,3 +97,33 @@ test('execution view shows the accepted plan and the review for the current obse
  observation.runId='r2';
  assert.doesNotMatch(ui.panel(goal),/来源支持通勤场景/);
 });
+
+test('method criteria appear before a trial, and later revisions keep the historical label and run link', t => {
+ browser(t);
+ const goal=pickGoal();
+ const ui=createFlowsUI({state:{flows:{capabilities:[]}},expandedPanels:new Set(),esc:String,badge:String});
+ const priorMethod={
+  name:'参与率诊断',sourceIds:['guide'],
+  criteria:[{question:'活动报名后是否实际到场',test:'按同一场次核对签到',source:'guide'}],
+  operations:[{id:'lookup',objective:'先查报名'}]
+ };
+ const investigation=goal.flow.exploration={
+  goalVersion:goal.version,phase:'piloting',methodRevision:1,
+  method:priorMethod,candidates:[{id:'guide',title:'活动签到复核说明'}],trials:[],revisions:[]
+ };
+ let html=ui.panel(goal);
+ for(const text of ['调查方法与取证记录','活动报名后是否实际到场','按同一场次核对签到','活动签到复核说明']) assert.ok(html.includes(text),text);
+ assert.doesNotMatch(html,/查看取证记录/);
+
+ const revised={...priorMethod,operations:[{id:'lookup',objective:'逐场核对签到'}]};
+ Object.assign(investigation,{method:revised,methodRevision:2,compiled:{operations:revised.operations},
+  trials:[
+   {revision:1,nodeId:'lookup',capability:'evidence.collect',runId:'original-run',feedback:{feedbackId:'f1',reason:'只有报名数'}},
+   {revision:2,nodeId:'lookup',capability:'evidence.collect',runId:'new-run'}
+  ],revisions:[{from:1,to:2,reason:'按场次补查实际参与',feedbackId:'f1',priorMethod}]
+ });
+ html=ui.panel(goal);
+ assert.match(html,/按场次补查实际参与[^<]*<button[^>]*data-run="original-run"[^>]*>查看修订依据/);
+ assert.match(html,/先查报名<p>只有报名数<\/p> <button[^>]*data-run="original-run"/);
+ assert.match(html,/逐场核对签到 <button[^>]*data-run="new-run"/);
+});

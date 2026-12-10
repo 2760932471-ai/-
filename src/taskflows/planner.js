@@ -1,3 +1,4 @@
+import {delegatesDecision} from './deliberation.js';
 import {attachmentInventory} from '../../public/task-attachment-context.js';
 import {assignFlowCapability,flowCapabilities,flowTemplates,availableFlowCapabilities} from './catalog.js';
 import {buildGoalContract,hasTaskMaterial} from './contract.js';
@@ -276,7 +277,9 @@ function rulesPlan(contract,settings){
 
 function finishPlan(plan,proposal){
  const checked=attachAcceptanceChecks(plan,proposal,plan.contract);
- return attachDeliberation(checked,plan.contract,proposal?.deliberation);
+ const result=attachDeliberation(checked,plan.contract,proposal?.deliberation);
+ if(proposal?.exploreMethods===true && result.deliberation.mode==='open') result.exploreMethods=true;
+ return result;
 }
 
 export function basicFlow(goal){
@@ -322,7 +325,7 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   const plan=reconcileFlow(contract,checked,settings);
   return finishPlan({...plan,contract,source:'template',templateId:selected.id,templateRevision:selected.revision,planner:'template'},null);
  }
- if(contract.question)return {question:contract.question,questionKind:contract.criteria?'category':'subject',contract};
+ if(contract.question && !(contract.criteria && !contract.criteria.query && delegatesDecision(contract.brief)))return {question:contract.question,questionKind:contract.criteria?'category':'subject',contract};
  const base=rulesPlan(contract,settings);
  const concrete=contract.requirements.some(req=>!infrastructure.has(req.capability)&&req.capability!=='analysis.reason'&&isRegistered(req.capability));
  const lookup=contract.criteria;
@@ -337,7 +340,7 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   return assignee.profile?{employeeId:assignee.employeeId,capability:req.capability,profile:assignee.profile}:null;
  }).filter(Boolean);
 
- const messages=[{role:'system',content:planningInstructions+' '+deliberationInstructions+' 目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
+ const messages=[{role:'system',content:planningInstructions+' '+deliberationInstructions+' 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
   goal:contract.brief,decision:contract.decision,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
   ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,
@@ -360,7 +363,7 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   // A planner can discover consequential ambiguity in an otherwise open-ended
   // request. A preference or a missing connector must not pause doable work.
   const ask=raw?.clarification;
-  if(!concrete&&!contract.unresolvedRequests.length&&!hasTaskMaterial(goal)&&!goal.scenario?.answer&&
+  if(!concrete&&!contract.unresolvedRequests.length&&!hasTaskMaterial(goal)&&!goal.scenario?.answer&&!delegatesDecision(contract.brief)&&
      !/你(?:来)?决定|你看着办|按(?:现有信息|假设|默认)|先做再问|不用(?:再)?问/.test(goal.text)&&
      Array.isArray(raw?.nodes)&&raw.nodes.length===0&&['subject','outcome'].includes(ask?.missing)&&text(ask.question,240)&&
      Array.isArray(ask.alternatives)&&ask.alternatives.length===2&&ask.alternatives.every(a=>text(a,200))&&

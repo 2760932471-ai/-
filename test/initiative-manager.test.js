@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createInitiativeManager} from '../src/initiative/manager.js';
+import {rememberMethod} from '../src/taskflows/method-memory.js';
 
 const hour = 3600000;
 const startingTime=Date.UTC(2026,2,1);
@@ -181,6 +182,13 @@ test('a last operation reads the follow-up once, then the next day independently
   const r=rig({connectorReader:{tools:()=>[{id}],current:()=>true,check:async()=>{reads++;return [outcome];}},
     review:async({evidence})=>{reviews++;return {verdict:'improved',conclusion:'本期差异减少。',evidenceIds:[evidence[0].id]};}});
   await awaitingOutcome(r,startingTime,23);
+  await r.transaction(d=>{
+    const goal={id:'open-case',version:1,stage:'completed',flow:{exploration:{methodRevision:3}}};
+    d.goals.push(goal);
+    rememberMethod(d,goal,{name:'交接复核'},2);
+    rememberMethod(d,goal,{name:'另一次修订'},3);
+    Object.assign(d.initiative.findings[0],{goalId:goal.id,goalVersion:goal.version,methodRevision:2});
+  });
   await r.engine.pump();
   assert.equal(r.state().initiative.budget.used,24);
   assert.equal(r.engine.view().findings[0].reviewSample,undefined);
@@ -196,6 +204,11 @@ test('a last operation reads the follow-up once, then the next day independently
   assert.equal(r.state().initiative.budget.used,1);
   assert.equal(finding.outcome.verdict,'improved');
   assert.deepEqual(finding.outcomeBaselineIds,['log:07']);
+  const [effect]=r.state().methodOutcomes;
+  assert.equal(effect.kind,'effect');
+  assert.equal(effect.status,'improved');
+  assert.equal(effect.revision,2);
+  assert.deepEqual(effect.evidenceIds,['log:fresh']);
 });
 
 test('an improvement is withheld if baseline access is withdrawn while the model is reviewing a newer measurement',async()=>{

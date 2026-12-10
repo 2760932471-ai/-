@@ -169,6 +169,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
    if(!body.trim())fail('MCP 工具未返回可审阅的文本或结构化结果');
    if(body.length>30000)fail('MCP 工具结果超过可审阅大小，请缩小查询范围');
    result={status:'succeeded',summary:tool.name+' 已返回结果',missing:[],artifacts:[{title:tool.description.slice(0,160)||tool.name,body,evidence:'MCP 工具 '+tool.name+' · 配置版本 '+snapshot.revision}],metrics:{},remote:{provider:'mcp',connectorId:def.connectorId,toolName:tool.name,configVersion:snapshot.revision}};
+   if(tool.outputSchema && output.structuredContent!==undefined)result.structuredContent=output.structuredContent;
   }
   noCredentials(snapshot,result);
   const latest=checked(getData(),def.connectorId,snapshot.revision);

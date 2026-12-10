@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {checkEvidence, createEvidenceValidator, evidenceTools, snapshotEvidence} from './evidence.js';
+import {recordOutcome} from '../taskflows/method-memory.js';
 
 const hour = 3600000;
 const day = 24 * hour;
@@ -29,12 +30,13 @@ function receipt(goal) {
   if (!files.length) return null;
   return {
     goalVersion:goal.version,
+    ...(goal.flow?.exploration?.methodRevision ? {methodRevision:goal.flow.exploration.methodRevision} : {}),
     artifacts:files.map(file => ({id:file.id, title:file.title, revision:file.artifactRevision || 1}))
   };
 }
 
 function sameDelivery(finding, delivered) {
-  return delivered && finding.goalVersion === delivered.goalVersion &&
+  return delivered && finding.goalVersion === delivered.goalVersion && finding.methodRevision === delivered.methodRevision &&
     JSON.stringify(finding.artifacts) === JSON.stringify(delivered.artifacts);
 }
 
@@ -361,6 +363,7 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
       Object.assign(finding,delivered,{revision:finding.revision+1,status:'pending',updatedAt:iso(now),
         title:live.goal.text,goalId:live.goalId,summary:live.summary,evidence:live.spec.evidence,
         adoptedAt:null,dismissedAt:null,note:''});
+      if (!delivered.methodRevision) delete finding.methodRevision;
       Object.assign(live,{status:'delivered',updatedAt:iso(now)});
     });
   }
@@ -383,6 +386,13 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
       Object.assign(live,{status:'reviewed',revision:live.revision+1,reviewedAt:iso(now),updatedAt:iso(now),
         outcome,outcomeEvidence:proof,outcomeBaselineIds:allowedRows(data,baseline,now,true).map(row=>row.id),
         lastError:'',retryAt:null,failures:0});
+      const goal=data.goals.find(row=>row.id===live.goalId && row.version===live.goalVersion);
+      if (goal && live.methodRevision) {
+        recordOutcome(data,goal,{
+          kind:'effect',status:outcome.verdict,eventId:live.id+'@'+live.revision,
+          revision:live.methodRevision,reason:outcome.conclusion,evidenceIds:proof.map(row=>row.id),at:live.reviewedAt
+        });
+      }
       delete live.reviewSample;
     });
   }

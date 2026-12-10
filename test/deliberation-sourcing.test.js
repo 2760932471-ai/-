@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createPlatform} from '../src/platform.js';
 import {basicFlow} from '../src/taskflows/planner.js';
-import {matchesSourcingQuery,respectsSourcingSpecs,sourcingIntent,sourcingSearch} from '../public/sourcing.js';
+import {matchesSourcingQuery,respectsSourcingSpecs,sourcingDirections,sourcingIntent,sourcingSearch} from '../public/sourcing.js';
 
 const text='在1688选冬季杯子';
 const directions=[['commute','通勤保温杯'],['desk','带柄保温马克杯']];
@@ -20,6 +20,23 @@ function planned(goal) {
   completion:'交付价格来源、限制与待核问题'}};
 }
 const quote=(id,name)=>({url:'https://detail.1688.com/offer/'+id+'.html',title:name,price:18,terms:'元/件'});
+
+test('pilot handoff excludes refuted routes and only reuses reviewed quotes from this goal version',()=>{
+ const plan=planned({text});
+ const pick=plan.nodes.find(node=>node.capability==='sourcing.1688');
+ const op=(id,query)=>({id,query,capability:'sourcing.1688'});
+ const operations=[op('commute',directions[0][1]),op('desk',directions[1][1])];
+ const session={goalVersion:2,phase:'executing',compiled:{operations},trials:[
+  {nodeId:'check',capability:'evidence.collect',feedback:{kind:'hypothesis_refuted',closedOperationIds:['commute']}},
+  {nodeId:'desk',capability:'sourcing.1688',query:directions[1][1],runId:'narrow',feedback:{kind:'supported'}}
+ ],observations:[{goalId:'a',goalVersion:2,runId:'narrow',factType:'sourcing.quote',fields:{sku:'77'}}]};
+ const goal={id:'a',text,version:2,flow:{plan,exploration:session}};
+ assert.deepEqual(sourcingDirections(goal,pick),[{query:directions[1][1],directionId:'pilot/narrow'}]);
+ session.observations[0].goalVersion=1;
+ assert(sourcingDirections(goal,pick).every(row=>row.query!==directions[0][1]&&row.directionId!=='pilot/narrow'));
+ plan.contract.criteria.literalQuery=true;
+ assert.deepEqual(sourcingDirections(goal,pick),[{query:plan.contract.criteria.query,directionId:''}]);
+});
 
 test('scoped searches follow the observed direction, and ignore old reviews, uncommitted plans and model rewrites of literal terms',()=>{
  const plan=planned({text}), nodes=plan.nodes.map(node=>({...node,status:node.capability==='evidence.collect'?'succeeded':'pending',runId:'run-'+node.id}));

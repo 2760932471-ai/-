@@ -1,3 +1,6 @@
+import {createExplorationRuntime, beginExploration, explorationPending, explorationForAnalysis, recoverExploration, assertExplorationEvidence} from './exploration-runtime.js';
+import {explorationEvidence, explorationAnalysis} from './exploration-delivery.js';
+import {recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput} from '../../public/goal-language.js';
@@ -6,7 +9,7 @@ import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
 import {businessBrief,decisionOrder,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
 import {searchPublicOffers,fetchOfferDetail} from './offer-search.js';
 import {applyCandidateSourcingMethod,sourcingMethods,sourcingMethodReport} from '../workforce/sourcing-skill-routing.js';
-import {quoteCoverage,sourcingSearch,sourcingDirections,matchesSourcingQuery} from '../../public/sourcing.js';
+import {quoteCoverage,sourcingSearch,sourcingDirections,sourcingPilot,matchesSourcingQuery} from '../../public/sourcing.js';
 import {analyzeDecision,withSalesEvidence} from './decision.js';
 import {taskMemory,relatedMethods,recalledReply} from './memory.js';
 import {randomUUID} from 'node:crypto';
@@ -49,11 +52,12 @@ function readyDeliverables(goal){
  return goal.flow.nodes.filter(n=>n.capability!=='evidence.collect')
   .flatMap(n=>deliveryFiles(goal,n).filter(file=>n.status==='succeeded'||file.partial)).slice(-4);
 }
-export function createTaskflowManager({getData,transaction,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
+export function createTaskflowManager({getData,transaction,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
  let pumping=false;
  const chatSkills=createDiscussionSkills({inputs,enqueue});
  const settings=()=>({...flowDefaults(),...getData().flowSettings,capabilityDefinitions:capabilityDefinitions()});
  const capabilities=()=>availableFlowCapabilities(capabilityDefinitions());
+ const exploration=createExplorationRuntime({getData,transaction,methodSearch,modelCall,knowledge,skillWeb,skillCall,offerSearch,capabilities,initiativeEvidenceCurrent,event});
  const find=(d,id)=>d.goals.find(g=>g.id===id&&g.mode==='flow')||fail('任务流目标不存在');
  const currentModel=()=>{const id=settings().modelId,m=getData().models.find(m=>m.id===id);return m&&publicModel(m).credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?m:null;};
  const currentGoalModel=g=>g.planningModelId?requireChatModel(getData(),g.planningModelId):currentModel();
@@ -104,6 +108,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   g.flow={status:'planning',version:g.version,plan:null,nodes:[],calls:0,planningAttempts:0,history:[...(old.history||[]),{version:old.version,plan:old.plan,nodes:old.nodes,calls:old.calls}].slice(-10)};g.stage='plan';g.tasks=[];g.runtime={status:'idle',completed:[]};
  }
  function validateEvidence(g,d=getData()){
+  assertExplorationEvidence(g, knowledge, capabilities(), d);
   sources.resolve(g,d);
   const saved=g.flow.plan?.contract;
   const contract=saved?.version===goalContractVersion?saved:buildGoalContract(g);
@@ -166,6 +171,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   if(g.flow.mainImageAdjustment)fail('目标交付要求已更新，请等待本次修订完成');
   if(g.stage!=='review'||!g.flow.nodes.length||g.flow.nodes.some(n=>n.status!=='succeeded'))fail('仍有未完成任务，不能验收');
   validateEvidence(g,d);
+  if(g.flow.exploration && g.flow.nodes.some(n=>n.capability==='analysis.reason' && deliveryFiles(g,n).some(a=>a.partial)))fail('已交付阶段调查，尚缺足够依据完成本次分析。');
   const checked=evaluatePlanChecks(g,g.flow.plan,g.flow.nodes);
   if(checked.failures.length)fail(checked.failures.join('\n'));
   assertArtifactsAccepted(g);
@@ -178,6 +184,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   try{await images.verifyArtifacts(g);}catch(error){if(explicit)throw error;storageError=error;}
   if(checkArtifactCompletion(g,()=>{if(storageError)throw storageError;if(!explicit)validateCompletion(g,d);})){
    g.stage='completed';g.flow.status='completed';
+   if(g.flow.exploration){
+    g.flow.exploration.phase='finished';
+    recordOutcome(d,g,{kind:'delivery',status:'accepted',eventId:g.id+'@'+g.version});
+   }
    learnFromAcceptedDelivery(d,g);
    event(g,'必需文件已逐份通过，整体交付复核通过，任务已完成。');
   }else event(g,'文件验收已保存，但整体交付复核尚未通过：'+g.deliveryReview.blockers.join('；'));
@@ -542,6 +552,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   else if(kind==='artifact_review'){
    const {artifact,record}=reviewArtifact(g,input);
    if(input.decision==='revise'){
+    if(g.flow.exploration)recordOutcome(d,g,{kind:'delivery',status:'rejected',eventId:record.id||artifact.id+'@'+artifact.artifactRevision,reason:record.reason});
     const node=artifactProducer(g,artifact);
     node.artifactFeedback=[...(node.artifactFeedback||[]),record];
     if(node.capability==='audience.sms_draft'){node.smsEdit=record.reason;delete node.clarification;}
@@ -571,9 +582,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    try{const model=currentGoalModel(g);g.flow.model=model?structuredClone(model):null;}
    catch(error){g.flow.status='planning_failed';g.flow.error=error.message;event(g,'所选规划模型暂不可用：'+error.message);sync(g);return null;}
    sync(g);return g;});if(!snapshot)return;
-  let proposed,error,previousMethods;try{
+  let proposed,error,previousMethods,planningCalls=0;
+  const planModelCall=(...args)=>{planningCalls++;return modelCall(...args);};
+  try{
    if(snapshot.initiative&&!initiativeEvidenceCurrent(snapshot.initiative.evidence))throw Error('立项时的调查依据已变化，需要重新核对资料');
-   previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,modelCall,getData().flowTemplates||[],previousMethods,getData().employees);}catch(e){error=String(e.message).slice(0,800);}
+   previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,planModelCall,getData().flowTemplates||[],previousMethods,getData().employees);}catch(e){error=String(e.message).slice(0,800);}
   await transaction(d=>{const g=find(d,id);if(g.version!==snapshot.version)return;
    if(g.initiative&&!initiativeEvidenceCurrent(g.initiative.evidence))error='立项时的调查依据已变化，需要重新核对资料';
    if(error){g.flow.status='planning_failed';g.flow.error=error;event(g,'任务流规划未完成：'+error);sync(g);return;}
@@ -592,6 +605,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
      !directions.some(choice=>choice.directionId);
     if(sameScope&&sameCategory&&sameSearch)Object.assign(pick,checkpoint);
    }
+   if(methodSearch)beginExploration(g,proposed,planningCalls);
    for(const text of g.flow.earlyImageEdits||[]){
     const n=imageTarget(g.flow.nodes,text);if(n)(n.imageEdits??=[]).push(text);
    }
@@ -611,6 +625,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  }
  async function perform(g,n){
   const d=getData();
+  assertExplorationEvidence(g,knowledge,capabilities(),d);
   if(g.initiative){
    if(!initiativeEvidenceCurrent(g.initiative.evidence))return blocked('立项时的调查依据已变化，需要重新核对资料。');
    if(n.capability==='audience.contact')return blocked('总控自主任务仅准备触达草稿，实际发送需要经营者确认。','authorization');
@@ -638,6 +653,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   const objective=[n.objective,action?.purpose,action?.completion&&'本步验收：'+action.completion,
    ...revisionFeedback.map(feedback=>'本文件修改要求：'+feedback.reason)].filter(Boolean).join('\n');
   const input={...inputs(g),...(g.skillData?.financials?{financials:g.skillData.financials}:{}),observations,research:researchStep?.investigation,taskMemory:taskMemory(g,steps),question:objective,revisionFeedback,knowledgeRecall:g.flow.nodes.find(x=>x.recall)?.recall};
+  if(g.flow.exploration&&!/^(external_|connector_tool_)/.test(n.capability))input.exploration=explorationEvidence(g);
   input.decisionAction=action?{purpose:action.purpose,completion:action.completion,directionIds:action.directionIds}:undefined;
   input.employeeProfile=employeeProfileForTask(n.assignment?.profile,g.text);
   if(workspaceOnly&&/^(connector_tool_|external_)/.test(n.capability))return blocked('本任务限定仅使用工作空间资料，未调用外部连接器。','authorization');
@@ -736,9 +752,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   }
   if(n.capability==='sourcing.1688'){
    const criteria=sourcingIntent(brief);
-   if(!criteria?.query)return blocked('请在目标中说明想找的品类，例如水龙头或露营灯');
+   const pilot=sourcingPilot(g);
+   if(!criteria||!criteria.query&&!pilot.supported.length)return blocked('目前尚未核实可用于采购检索的品类。');
    const search=workspaceOnly?{query:criteria.query,directionId:''}:sourcingSearch(g);
-   if(!search)return blocked('等待总控确认本轮采购检索方向。');
+   if(!search)return blocked(pilot.rejected.size?'本轮调查未获得可验证的采购方向，已有搜索缺口记入执行明细。':'等待总控确认本轮采购检索方向。');
+   if(!criteria.query)criteria.query=search.query;
    if(n.discovery)assertResearch(d,n.discovery);
    const methods=await sourcingMethods(brief,workspaceOnly,skillWeb);
    const methodTrace=methods.length?{sourcingMethods:methods,trace:methods.map(m=>({phase:'sourcing_method',name:m.name,source:m.source,skillId:m.id,sourceUrl:m.sourceUrl,revision:m.revision}))}:{};
@@ -755,6 +773,17 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
    const seenHere=new Set();
    const attempts=new Set(n.sourceAttempts||[]);
+   const verified=pilot.supported.find(item=>item.directionId===search.directionId);
+   if(verified){
+    const run=d.runs.find(row=>row.id===verified.runId&&row.goalId===g.id&&row.goalVersion===g.version&&row.status==='succeeded');
+    const quotes=cleanOffers(run?.result?.offers||[]).filter(row=>verified.skus.includes(row.sku)&&matchesSourcingQuery(row,search.query));
+    for(const row of quotes)seenHere.add(row.sku);
+    if(quotes.length){
+     offers=cleanOffers([...(offers||[]),...quotes]);
+     source='本轮已核查的 1688 公开报价';
+     attempts.add('复用「'+search.query+'」的 '+quotes.length+' 件试验报价');
+    }
+   }
    const gap=()=>quoteCoverage(offers,criteria.minimums);
    const requestedDetails=new Set();
    const preferDetail=g.flow.previousMethods?.[0]?.method?.includes('搜索命中的');
@@ -902,10 +931,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     step.capabilityProposal||['evidence.collect','result.compile'].includes(step.capability));
    // In a deliberated plan, external research is an explicit action. A local
    // evidence step must not silently send the user's full brief to a search engine.
-   const plannedSources=g.flow.plan.deliberation?.adaptive===true||g.flow.plan.contract?.criteria?.literalQuery;
+   const plannedSources=g.flow.exploration||g.flow.plan.deliberation?.adaptive===true||g.flow.plan.contract?.criteria?.literalQuery;
    if(!plannedSources&&!privateWebSubject(g.text)&&!g.initiative&&!workspaceOnly&&!plannedResearch&&!methodsOnly&&g.flow.plan.contract?.skillEvidenceQuery===undefined&&!g.flow.plan.contract?.analysisMethodRequest&&integrations.view().search.ready){try{web=await integrations.query({query:g.text.slice(0,500),site:/1688/.test(brief)?'1688.com':''});}catch{notice='外部搜索失败，本次只保留可读取的本地来源。';}}
    const attached=attachmentEvidence(g.attachments).map(row=>row.source+'\n'+row.text);
-   const discovery=collectResearch(getData(),g),body=[...cited.map(row=>row.title+'\n'+row.body+'\n来源：'+row.evidence),...attached,...recall.hits.map(h=>`[${h.id}] ${h.title} v${h.revision}\n${h.text}\n来源：${h.source}`),...(web?.results||[]).map((r,i)=>`[web-${i}] ${r.title}\n${r.snippet}\n${r.url}（未核验网页线索）`),...discovery.candidates.map(c=>`${c.name||c.sku}：${c.price} 元；${c.source}`)].join('\n\n');
+   const findings=input.exploration?.observations||[];
+   const discovery=collectResearch(getData(),g),body=[...cited.map(row=>row.title+'\n'+row.body+'\n来源：'+row.evidence),...attached,...recall.hits.map(h=>`[${h.id}] ${h.title} v${h.revision}\n${h.text}\n来源：${h.source}`),...findings.map(row=>'['+row.id+'] '+row.text+'\n来源：'+row.source),...(web?.results||[]).map((r,i)=>`[web-${i}] ${r.title}\n${r.snippet}\n${r.url}（未核验网页线索）`),...discovery.candidates.map(c=>`${c.name||c.sku}：${c.price} 元；${c.source}`)].join('\n\n');
    return {...output('证据收集记录',body||'当前没有匹配资料；后续任务必须明确缺口，不能虚构事实。'),recall,discovery,notice,web};
   }
   const selected=goalSelection(g,steps);
@@ -943,6 +973,9 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const {crmAudience,...goalData}=g.skillData||{};
    if(g.attachments?.length&&g.attachments.every(file=>file.kind==='image')&&/图片|照片|这张图|这幅图|图中|图里|截图/.test(brief)&&!g.flow.nodes.some(step=>step.capability.startsWith('image.'))){
     return blocked('已收到图片附件。本任务的分析步骤只读取文字资料，尚未识别图片内容。可提供需要分析的文字或数据。');
+   }
+   if(explorationForAnalysis(g)){
+    return explorationAnalysis({goal:g,session:g.flow.exploration,model:g.flow.model,modelCall});
    }
    if(!g.flow.model&&!researchStep){
     const hasSource=observations.some(file=>file.body&&!file.body.startsWith('当前没有匹配资料'))||Object.keys(goalData).length>0;
@@ -1258,6 +1291,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const n=g.flow.nodes.find(n=>n.id===nodeId);
    if(g.version!==snapshot.g.version||n?.runId!==snapshot.n.runId||n.status!=='running'){r.status='discarded';r.error='目标或步骤已变更，旧结果不应用';r.finishedAt=now();return;}
    if(discardStaleDecision(d,g,n,r,result?.imageJobId))return;
+   if(g.flow.exploration && result){
+    try{assertExplorationEvidence(g,knowledge,capabilities(),d);}
+    catch(e){error=e.message;failureKind='missing_input';result=null;}
+   }
    if(g.initiative&&!initiativeEvidenceCurrent(g.initiative.evidence)){
     error='本步执行期间调查依据已变化，请重新核对资料';
     failureKind='missing_input';result=null;
@@ -1283,6 +1320,13 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
      event(g,text,n.status==='succeeded'||result?.continueAnalysis?'flow-activity':undefined);
      if(n.status==='succeeded')Object.assign(g.messages.at(-1),{runId:n.runId,goalVersion:g.version});
      if(n.error)g.messages.at(-1).artifactIds=readyDeliverables(g).map(a=>a.id);
+    }
+   }
+   if(methodSearch&&!g.flow.exploration&&n.capability==='analysis.reason'&&result?.methodGap==='missing_evidence'&&!result.question){
+    beginExploration(g,g.flow.plan,g.flow.model?1:0,true);
+    if(explorationPending(g)){
+     n.status='pending';n.error=null;n.missing=[];delete n.failureKind;
+     event(g,'已有分析途径尚未找到依据，总控将检索方法并试验新的取证路径。','flow-activity');
     }
    }
    sync(g);await finishAccepted(d,g);
@@ -1403,6 +1447,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    await transaction(d=>{for(const g of d.goals)if(g.flow?.mainImageAdjustment&&g.flow.plan)reconcileAmendment(d,g);});
   }
   const jobs=[];for(const g of getData().goals.filter(g=>g.mode==='flow'&&!g.paused&&!g.flow.refreshNodes?.length&&g.stage==='draft')){
+   if(explorationPending(g)){
+    if(jobs.length<settings().parallel)jobs.push(()=>exploration.step(g.id));
+    continue;
+   }
    const running=g.flow.nodes.filter(n=>['running','waiting_external'].includes(n.status)).length;
    const gate=deliberationGate(g,readyNodes(g));
    if(gate.basis){
@@ -1414,5 +1462,5 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
   }await Promise.allSettled(jobs.map(start=>start()));
  }finally{pumping=false;}}
- return {view,create,action,pump,saveSettings,saveTemplate,routeMessage,restoreImageEdit,applyDiscussionSkill};
+ return {view,create,action,pump,saveSettings,saveTemplate,routeMessage,restoreImageEdit,applyDiscussionSkill,recoverExploration};
 }

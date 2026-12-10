@@ -305,7 +305,7 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  }
  const leads=prior?.web?.results||[],documents=hits(node.recall);
  const evidence=tools.history.some(r=>r.status==='succeeded')||rows.length||context.knowledge.length||documents.length||leads.length||node.clarification?.answer||Object.keys(context.decisionData||{}).length;
- if(!evidence){const summary='尚无可分析的来源。'+(prior?.query?'已补查「'+prior.query+'」，请补充对应资料。':'请补充相关来源。')+toolTrail(tools.history);return {status:'needs_input',summary,missing:[summary],artifacts:[]};}
+ if(!evidence){const summary='尚无可分析的来源。'+(prior?.query?'已补查「'+prior.query+'」，请补充对应资料。':'请补充相关来源。')+toolTrail(tools.history);return {status:'needs_input',methodGap:'missing_evidence',summary,missing:[summary],artifacts:[]};}
  const trail=assessment?'\n\n补查问题：'+prior.query+'\n'+prior.why+'\n'+[...documents.map(d=>'知识库 · '+d.title+' · '+d.source),...leads.map(l=>'网页线索 · '+l.title+' · '+l.url)].join('\n')+(prior.notice?'\n'+prior.notice:''):'';
  const title=node.title+'（决策分析）';
  return {status:'succeeded',summary:title,artifacts:[{title,body:answer.conclusion.trim().slice(0,12000)+trail+toolTrail(tools.history),evidence:'基于本次任务资料与可追溯线索'}]};

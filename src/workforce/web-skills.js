@@ -78,11 +78,17 @@ export function readPageText(page){
 export async function runWebSkill(id,input={},options={}){
  const readPage=options.readPage||fetchPublicPage;
  const need=message=>({status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}});
+ const acquire = async () => {
+  if (options.reserveCall && !await options.reserveCall(id)) {
+   throw Object.assign(Error('本次调查的调用预算已用完。'), {failureKind:'budget'});
+  }
+ };
  const question=id==='web.read'?'请提供要阅读的公开 HTTPS 网页链接。':'请输入要查找的公开主题或关键词。';
  try{
   if(id==='web.read'){
    if(typeof input.url!=='string'||!input.url.trim())return {...need(question),question};
    const url=webpageURL(input.url.trim());
+   await acquire();
    const page=await readPage(url.href);
    if(page.status>=400)throw Object.assign(Error('网站返回 HTTP '+page.status+'。'),{status:page.status});
    if(page.status===206)throw Error('网站只返回了部分内容，尚未取得完整正文。');
@@ -97,6 +103,7 @@ export async function runWebSkill(id,input={},options={}){
   const query=input.query.trim();
   let rows,provider;
   if(options.integrations?.view().search.ready){
+   await acquire();
    const response=await options.integrations.query({query});
    rows=response.results;provider='工作空间搜索连接';
   }else{
@@ -108,6 +115,7 @@ export async function runWebSkill(id,input={},options={}){
    for(const [name,url,parse] of providers){
     url.searchParams.set('q',query);
     if(name==='Bing')url.searchParams.set('format','rss');
+    await acquire();
     try{rows=parse((await readPage(url.href)).text);if(!rows.length)throw Error('没有返回可核对的结果');provider=name;break;}
     catch(error){failures.push(name+'（'+publicFailure(error)+'）');}
    }
@@ -125,7 +133,8 @@ export async function runWebSkill(id,input={},options={}){
    metrics:{query,provider,sources}};
  }catch(error){
   const result=need((id==='web.read'?'网页读取未完成。':'网页搜索未完成。')+publicFailure(error));
-  if(id==='web.read')result.failureKind=readFailureKind(error);
+  if(error.failureKind==='budget')result.failureKind='budget';
+  else if(id==='web.read')result.failureKind=readFailureKind(error);
   return result;
  }
 }

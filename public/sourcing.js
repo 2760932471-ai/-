@@ -188,10 +188,31 @@ export function respectsSourcingSpecs(originalQuery,candidateQuery){
  return fields(originalQuery).every(field=>target.has(field));
 }
 // Browsers and the server dispatch only searches bound to the committed pick node.
+export function sourcingPilot(goal){
+ const session=goal.flow?.exploration, criteria=goal.flow?.plan?.contract?.criteria;
+ const supported=[],rejected=new Set();
+ if(!session||!criteria||criteria.literalQuery||session.goalVersion!==goal.version||!['executing','finished'].includes(session.phase))return {supported,rejected};
+ const closed=new Set(session.trials.filter(trial=>!trial.invalidated).flatMap(trial=>trial.feedback?.closedOperationIds||[]));
+ for(const op of session.compiled?.operations||[]){
+  if(op.capability==='sourcing.1688'&&closed.has(op.id))rejected.add(op.query);
+ }
+ for(const trial of session.trials.filter(trial=>trial.capability==='sourcing.1688')){
+  const node=session.compiled?.operations.find(op=>op.id===trial.nodeId);
+  const query=trial.query||node?.query;
+  if(!query||!respectsSourcingSpecs(criteria.query,query))continue;
+  if(closed.has(trial.nodeId)||['hypothesis_refuted','missing_evidence'].includes(trial.feedback?.kind))rejected.add(query);
+  if(trial.invalidated||closed.has(trial.nodeId)||trial.feedback?.kind!=='supported'||!node||node.query!==query)continue;
+  const rows=session.observations.filter(row=>row.goalId===goal.id&&row.goalVersion===goal.version&&row.runId===trial.runId&&row.factType==='sourcing.quote');
+  if(rows.length)supported.push({query,directionId:'pilot/'+trial.runId,runId:trial.runId,skus:rows.map(row=>row.fields.sku)});
+ }
+ return {supported,rejected};
+}
 export function sourcingDirections(goal,node){
  const plan=goal.flow?.plan,criteria=plan?.contract?.criteria||sourcingIntent(businessBrief(goal));
- if(!node||!criteria?.query)return [];
- const fallback=[{query:criteria.query,directionId:''}];
+ if(!node||!criteria)return [];
+ const {supported,rejected}=sourcingPilot(goal);
+ if(supported.length)return supported.map(({query,directionId})=>({query,directionId}));
+ const fallback=criteria.query&&!rejected.has(criteria.query)?[{query:criteria.query,directionId:''}]:[];
  if(criteria.literalQuery||plan?.deliberation?.mode!=='open'||plan.deliberation.adaptive!==true)return fallback;
  const review=currentDecisionReview(goal);
  const choice=selectedPlanAction(goal,node);
@@ -202,7 +223,7 @@ export function sourcingDirections(goal,node){
   if(!action.directionIds?.length)continue;
   if(review?.directionId && !action.directionIds?.includes(review.directionId))continue;
   const query=typeof action.query==='string'?action.query.trim():'';
-  if(!query||query.length>100||!respectsSourcingSpecs(criteria.query,query)||privateWebSubject(query)||/[<>\r\n]|https?:\/\//i.test(query)||searches.some(s=>s.query===query))continue;
+  if(!query||rejected.has(query)||query.length>100||!respectsSourcingSpecs(criteria.query,query)||privateWebSubject(query)||/[<>\r\n]|https?:\/\//i.test(query)||searches.some(s=>s.query===query))continue;
   searches.push({query,directionId:node.id+'/'+(action.directionIds||[]).join('+')+'/'+query});
   if(searches.length>=3)break;
  }

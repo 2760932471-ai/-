@@ -202,6 +202,41 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   const images=n.capability.startsWith('image.')&&/服务|模型/.test(n.error||'');
   return (images?'<button class="primary" data-view="ai-config/images">打开连接配置</button>':'<button class="secondary" data-tab="facts">查看与补充资料</button>')+retry;
  }
+ function investigationDetails(goal){
+  const session=goal.flow.exploration;
+  if(!session || session.goalVersion!==goal.version) return '';
+  const {method,trials=[],revisions=[],candidates=[]}=session;
+  if(!method && !trials.length) return '';
+
+  const titles=new Map(candidates.map(item=>[item.id,item.title]));
+  const sources=new Map([['user','用户要求'],['hypothesis','待验证假设'],...titles]);
+  const criteria=method?.criteria||[];
+  const conditions=criteria.map(item=>{
+   const source=sources.get(item.source);
+   return `<li><strong>${esc(item.question)}</strong>${item.test?`<p>${esc(item.test)}</p>`:''}${source?`<small>依据 · ${esc(source)}</small>`:''}</li>`;
+  }).join('');
+  const referenced=new Set(criteria.map(item=>item.source));
+  const otherSources=(method?.sourceIds||[]).filter(id=>!referenced.has(id)&&titles.has(id)).map(id=>esc(titles.get(id)));
+  const runLink=(runId,text)=>runId?`<button type="button" class="text-button" data-run="${esc(runId)}">${text}</button>`:'';
+  const edits=revisions.map(change=>{
+   const basis=trials.find(trial=>trial.feedback?.feedbackId===change.feedbackId);
+   return `<li><strong>第 ${esc(String(change.to))} 版</strong> · ${esc(change.reason)} ${runLink(basis?.runId,'查看修订依据')}</li>`;
+  }).join('');
+  const entries=trials.map(trial=>{
+   const historical=revisions.find(change=>change.from===trial.revision)?.priorMethod;
+   const operations=trial.revision===session.methodRevision?session.compiled?.operations:historical?.operations;
+   const operation=operations?.find(row=>row.id===trial.nodeId);
+   const name=operation?.objective||state.flows?.capabilities?.find(row=>row.id===trial.capability)?.name||'取证';
+   const reason=trial.feedback?.reason;
+   return `<li>${esc(name)}${reason?`<p>${esc(reason)}</p>`:''} ${runLink(trial.runId,'查看取证记录')}</li>`;
+  }).join('');
+  return `<details class="flow-policy" ${disclosure(goal.id+'/'+goal.version+'/trials')}><summary>调查方法与取证记录${trials.length?' · '+trials.length+' 次':''}</summary>
+   ${method?.name?`<p>${esc(method.name)}</p>`:''}
+   ${conditions?`<h4>判断标准</h4><ul>${conditions}</ul>`:''}
+   ${otherSources.length?`<p>参考方法 · ${otherSources.join('、')}</p>`:''}
+   ${edits?`<h4>修订依据</h4><ol>${edits}</ol>`:''}
+   ${entries?`<h4>取证记录</h4><ol>${entries}</ol>`:''}</details>`;
+ }
  function panel(g){
   const f=g.flow,nodes=f.nodes;
   const done=nodes.filter(n=>n.status==='succeeded').length;
@@ -211,6 +246,9 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   const status=g.paused?'已暂停':blocked.length?(hasPartialFlowDelivery(g)?'部分完成 · ':'')+blocked.length+' 步待处理':label(f.status);
   const pause='<button class="secondary" data-action="pause">暂停后续执行</button>';
   const card=(title,body='',actions='')=>`<section class="flow-current" data-current-task-action tabindex="-1"><h3>${esc(title)}</h3>${body?`<p>${esc(body)}</p>`:''}${actions?`<div class="action-buttons">${actions}</div>`:''}</section>`;
+  const investigation=f.exploration;
+  const phaseTitle={retrieving:'正在查找适用的方法和案例',composing:'正在规划调查方法',
+   piloting:'正在取证',reviewing:'正在核对调查结果',revising:'正在根据证据调整调查方法'}[investigation?.phase];
   let current;
   if(g.paused){
    current=card('后续执行已暂停','恢复后会从当前进度继续。','<button class="primary" data-action="pause">恢复执行</button>');
@@ -218,6 +256,8 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
    current=card('补充任务信息',f.question,'<button class="primary" data-tab="discussion" data-task-destination="reply">回复问题</button>');
   }else if(f.status==='planning_failed'){
    current=card('规划未完成',f.error,`<button class="primary" data-flow-retry data-goal="${esc(g.id)}">重试规划</button><button class="text-button" data-view="flows" data-flow-open-settings>查看总控设置</button>`);
+  }else if(phaseTitle){
+   current=card(phaseTitle,investigation.method?.name,pause);
   }else if(blocked.length){
    current=blocked.map((n,i)=>{
     const location=`data-flow-intervention="${esc(n.id)}" tabindex="-1" ${i===0?'data-current-task-action':''}`;
@@ -260,7 +300,8 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
    ['执行约束',(deliberation.constraints||[]).join('、')],
    ['完成条件',deliberation.completion]
   ].filter(([,value])=>value).map(([label,value])=>`<p><strong>${label}</strong> · ${esc(value)}</p>`).join(''):
-   openDecision?`<p>${f.model?'本轮采用基础任务流，规划结果未提供可执行的备选方向。':'本轮采用基础任务流。可在总控设置中选择规划模型以启用动态判断。'}</p>`:'';
+   openDecision&&!investigation?`<p>${f.model?'本轮采用基础任务流，规划结果未提供可执行的备选方向。':'本轮采用基础任务流。可在总控设置中选择规划模型以启用动态判断。'}</p>`:'';
+  const trials=investigationDetails(g);
   const steps=nodes.map((n,i)=>{
    const waiting=n.dependsOn.map(id=>nodes.find(x=>x.id===id)).filter(x=>x&&x.status!=='succeeded');
    const research=researchProgress(n);
@@ -275,6 +316,7 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   return `<section class="flow-panel" aria-label="任务流执行"><header class="flow-overview"><h2>${esc(f.plan?.name||'任务执行')}</h2>${badge(status,true)}</header>
    ${current}
    ${latestDecision}
+   ${trials}
    ${nodes.length?`<div class="task-steps-heading"><h3 class="flow-step-heading">执行步骤</h3><small>${done} / ${nodes.length} 步完成</small><progress value="${done}" max="${nodes.length}" aria-label="已完成步骤"></progress></div><ol class="execution-steps">${steps}</ol>`:''}
    ${pick?.status==='succeeded'?pickBrowser.panel(g):''}
    <details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/policy')}><summary>规划依据与执行设置</summary><p>${esc(f.plan?.rationale||'正在选择任务路径。')}</p>${decisionDetails}${unknowns}${directions}${(f.plan?.corrections?.length||0)>0?`<p>总控已校正计划</p><ul>${f.plan.corrections.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}<small>${f.plan?.planner==='model'?'模型参与规划':'工作台规划'} · 调用 ${f.calls} / ${f.policy?.maxCalls||24} 次 · 并行上限 ${f.policy?.parallel||3}</small>

@@ -1,6 +1,10 @@
 import {privateWebSubject,requestParts} from '../../public/goal-language.js';
 import {respectsSourcingSpecs} from '../../public/sourcing.js';
 
+// A user may explicitly delegate a choice, including on a subject with no domain template.
+export function delegatesDecision(text){
+ return /没(?:有)?(?:想好|想清楚|确定|决定)|还(?:没|未)(?:定|选)|没主意|你(?:来|帮我)(?:定|想|决定|拿主意|规划)|你看着办|自行(?:决定|探索)|先做再问/u.test(requestParts(text).requested);
+}
 const knownMode = value => value==='open' || value==='direct';
 const validId = id => typeof id==='string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,49}$/.test(id);
 const line = (value,limit) => typeof value==='string' && value.trim().length<=limit ? value.trim() : '';

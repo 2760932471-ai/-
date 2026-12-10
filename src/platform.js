@@ -12,6 +12,7 @@ import {inspectTaskAttachment} from '../public/task-attachment-content.js';
 import {readPdfAttachment} from './task-attachment-pdf.js';
 import {requestParts,webSkillInput,workspaceSourcesOnly} from '../public/goal-language.js';
 import {runWebSkill} from './workforce/web-skills.js';
+import {createMethodSearch} from './taskflows/method-search.js';
 import {createMethodLibrary} from './workforce/method-library.js';
 import {applyCandidateSourcingMethod} from './workforce/sourcing-skill-routing.js';
 import {searchGithubSkillManifests} from './workforce/github-skill-search.js';
@@ -102,14 +103,18 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  const webOptions={integrations,readPage:webPageRead};
  const skillReadOptions=signal=>({integrations,readPage:url=>(webPageRead||fetchPublicPage)(url,{signal})});
  const skillWeb={
+  managesProbeBudget:true,
   resolveMethod:request=>methodLibrary.resolve(request,skillWeb),
-  searchRegistry:(query,{signal}={})=>searchGithubSkillManifests(query,{readJSON:url=>skillIndexRead(url,{signal})}),
-  async search(query,{signal}={}){
-   const result=await runWebSkill('web.search',{query},skillReadOptions(signal));
+  searchRegistry:(query,{signal,reserveCall}={})=>searchGithubSkillManifests(query,{readJSON:async url=>{
+   if(reserveCall && !await reserveCall('search_registry'))throw new Error('本轮方法检索已达到调用预算');
+   return skillIndexRead(url,{signal});
+  }}),
+  async search(query,{signal,reserveCall}={}){
+   const result=await runWebSkill('web.search',{query},{...skillReadOptions(signal),reserveCall});
    return result.metrics?.sources||[];
   },
-  async read(url,{signal}={}){
-   const result=await runWebSkill('web.read',{url},skillReadOptions(signal));
+  async read(url,{signal,reserveCall}={}){
+   const result=await runWebSkill('web.read',{url},{...skillReadOptions(signal),reserveCall});
    const page=result.artifacts?.[0];
    return result.status==='succeeded'&&page?{body:page.body,url:page.evidence}:null;
   }
@@ -159,8 +164,28 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   review:withInitiativeModel(reviewOutcome),
   createGoal:spec=>create({text:spec.text,requestId:spec.requestId,executionMode:'flow'},spec)
  });
- const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,skillCall:flowSkillCall||workspaceSkill,capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
- await transaction(d=>{for(const g of d.goals.filter(g=>g.mode==='flow')){flows.restoreImageEdit(g);for(const run of d.runs.filter(r=>r.goalId===g.id&&r.purpose==='flow_skill'&&r.status==='interrupted')){if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);}for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];}if(g.flow.status==='planning_running'){g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';}for(const n of g.flow.nodes)if(n.status==='running'){n.status='failed';n.error='服务重启中断执行，请核查后重试';}}});
+ const methodSearch=createMethodSearch({getData:()=>data,transaction,skillWeb,embed,embeddingConfig});
+ const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,initiativeEvidenceCurrent,
+  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,skillCall:flowSkillCall||workspaceSkill,
+  capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
+ await transaction(d=>{
+  for(const g of d.goals.filter(g=>g.mode==='flow')){
+   flows.restoreImageEdit(g);
+   for(const run of d.runs.filter(r=>r.goalId===g.id&&r.purpose==='flow_skill'&&r.status==='interrupted')){
+    if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);
+   }
+   if(flows.recoverExploration(d,g))continue;
+   for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){
+    n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];
+   }
+   if(g.flow.status==='planning_running'){
+    g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';
+   }
+   for(const n of g.flow.nodes.filter(n=>n.status==='running')){
+    n.status='failed';n.error='服务重启中断执行，请核查后重试';
+   }
+  }
+ });
  const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,methodLibrary,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true}),validateDelivery:validateDelivery});
  await transaction(async d=>{await team.syncPending(d);for(const g of d.goals)if(g.mode==='team'&&isResearchGoal(g)&&!g.research){g.research=collectResearch(d,g);if(['plan','draft'].includes(g.stage))g.researchRequest={id:randomUUID(),version:g.version,question:g.text};}});
  function enqueue(d,agentId,input,meta={},override){
