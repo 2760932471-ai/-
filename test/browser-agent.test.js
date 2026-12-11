@@ -49,3 +49,44 @@ test('workspace-only scope never opens the browser and ambiguous nodes do not pi
  const ambiguous=await runBrowserAgent({goal:'浏览器调查'},{definitions:[...definitions,...definitions.map(d=>({...d,connectorId:'other'}))],model:{},modelCall:async()=>assert.fail()});
  assert.match(ambiguous.summary,/多个浏览器/);
 });
+
+const sites=[
+ {id:'site-bi',name:'边界 BI',description:'店铺经营报表',endpoint:'https://bi.example.com/report',executorId:'mainland',revision:1,executorRevision:1,ready:true,blockers:[]},
+ {id:'site-dmp',name:'达摩盘',description:'市场排行榜和类目表现',endpoint:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',executorId:'other',revision:1,executorRevision:1,ready:true,blockers:[]}
+];
+const multiDefinitions=[...definitions,...definitions.map(d=>({...d,id:d.id+'-other',connectorId:'other'}))];
+
+test('a task without a website name selects only a registered purpose and uses its exact bound executor',async()=>{
+ const phases=[],calls=[];
+ const result=await runBrowserAgent({goal:'用浏览器调查市场排行榜'}, {definitions:multiDefinitions,sites,model:{},executionKey:'task',
+  modelCall:async(_model,messages)=>{
+   const context=JSON.parse(messages[1].content);phases.push(context.phase);
+   if(context.phase==='browser_site_selection'){
+    assert.equal(context.sites[1].description,'市场排行榜和类目表现');
+    return reply({siteId:'site-dmp'});
+   }
+   return reply({action:'finish',evidence:[{snapshotId:'a',quote:'查询范围 近30天'}]});
+  },invoke:async(id,args)=>{
+   calls.push({id,args});return {status:'succeeded',structuredContent:{...page(),url:sites[1].endpoint}};
+  }});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(phases,['browser_site_selection','browser_decision']);
+ assert.equal(calls[0].id,'workbench_browser_snapshot-other');assert.equal(calls[0].args.entryUrl,sites[1].endpoint);
+ assert(result.trace.some(row=>row.siteId==='site-dmp'));
+});
+
+test('unknown, unavailable and ambiguous websites cannot silently fall back to another account',async()=>{
+ for(const [input,registry,choose] of [
+  [{goal:'浏览器调查',browserSiteId:'invented'},sites,null],
+  [{goal:'浏览器调查达摩盘'},sites.map(row=>({...row,ready:false,blockers:['请关联执行浏览器']})),null],
+  [{goal:'浏览器调查达摩盘'},[...sites,{...sites[1],id:'another-account'}],null],
+  [{goal:'浏览器调查达摩盘',browserConnectionId:'mainland'},sites,null],
+  [{goal:'浏览器调查'},sites,'invented'],
+  [{goal:'浏览器调查'},[...sites,{...sites[0],id:'other-bi',executorId:'other'}],'site-bi'],
+  [{goal:'浏览器调查'},sites,null]
+ ]){
+  const result=await runBrowserAgent(input,{definitions:multiDefinitions,sites:registry,model:{},
+   modelCall:async()=>reply({siteId:choose}),invoke:async()=>assert.fail('must not open a different website')});
+  assert.equal(result.status,'needs_input');
+ }
+});

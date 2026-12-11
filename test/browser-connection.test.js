@@ -81,3 +81,24 @@ test('option-specific selectors round-trip and a shared selector is optional onl
  delete values['年轻'].input;
  await assert.rejects(()=>platform.connectors.save(saved.id,{...settings,revision:saved.revision,mapping:{...mapping,fields:[rule]}}),/默认条件控件/);
 });
+
+test('general browser sites persist independently of CDP, need no mappings and never imply a running browser',async t=>{
+ const {platform,directory}=await workspace(t),other=await workspace(t);
+ const first=await platform.connectors.save(null,{provider:'browser',scope:'website.read',name:'达摩盘',enabled:true,
+  description:'查看市场排行榜',endpoint:acceptedCdpPages[0]});
+ assert.equal(first.scope,'website.read');assert.equal(first.ready,false);assert.equal(first.status,'needs_browser');
+ assert(!('mapping' in first));assert(!('sessionRef' in first));
+ await platform.connectors.save(null,{provider:'browser',name:'边界 BI',enabled:true,
+  endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome'});
+ await platform.connectors.save(null,settings);
+ assert.equal(platform.connectors.browserSites().length,2);
+ const restored=await createPlatform(directory);
+ assert.equal(restored.connectors.get(first.id).endpoint,acceptedCdpPages[0]);
+ assert.equal(restored.connectors.get(first.id).description,'查看市场排行榜');
+ assert.equal(other.platform.connectors.browserSites().length,0);
+ await assert.rejects(platform.connectors.test(first.id,{revision:first.revision}),/执行浏览器/);
+ await assert.rejects(platform.connectors.save(first.id,{...first,revision:0}),/已变化/);
+ await assert.rejects(platform.connectors.save(first.id,{...first,scope:'audience.preview'}),/不能改变用途/);
+ await assert.rejects(platform.connectors.save(first.id,{...first,executorId:'unknown'}),/当前工作空间/);
+ await assert.rejects(platform.connectors.save(first.id,{...first,cookies:'secret'}),/只保存入口/);
+});

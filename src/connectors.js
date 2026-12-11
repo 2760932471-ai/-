@@ -11,6 +11,7 @@ const now=()=>new Date().toISOString();
 const text=(value,label,max)=>{if(typeof value!=='string'||!value.trim()||value.length>max)fail(label+'格式无效');return value.trim();};
 const inputSchema=fields=>({type:'object',properties:Object.fromEntries(fields.map(field=>[field,{description:'仅发送任务中已有的 '+field+' 资料'}])),additionalProperties:false});
 const currentTest=c=>!c.connectorTestAttempt&&c.lastTest?.status==='succeeded'&&c.lastTest.revision===c.revision;
+const browserToolNames=['workbench_browser_snapshot','workbench_browser_action','workbench_browser_release'];
 function endpoint(value){let url;try{url=new URL(value);}catch{fail('请填写完整的 HTTPS 接口地址');}if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||isIP(url.hostname)||!url.hostname.includes('.')||url.href.length>2048)fail('接口须为 HTTPS 域名，不允许凭证、查询参数、片段或 IP 地址');return url.href;}
 function secret(value,prefix){const env=String(value||'');if(env&&!new RegExp('^'+prefix+'[A-Z0-9_]{1,60}$').test(env))fail('请填写 '+prefix+' 开头的服务器变量名，不要填写密钥值');return env;}
 function validateBase(input){
@@ -28,6 +29,17 @@ export function createConnectorManager({getData,transaction,integrations,externa
  const credentials=c=>!c.secretEnv||!!process.env[c.secretEnv];
  function row(config,origin){
   if(config.provider==='browser'){
+   if(config.scope==='website.read'){
+    const executor=(getData().connectors||[]).find(c=>c.id===config.executorId&&c.provider==='mcp');
+    const node=executor?row(executor,'connector'):null,issues=[];
+    if(!config.enabled)issues.push('网站连接已停用');
+    if(!node)issues.push('请关联执行浏览器');
+    else if(!node.ready||!browserToolNames.every(name=>node.tools.some(t=>t.name===name&&t.enabled&&t.readOnly&&!t.blockedReason)))issues.push('执行浏览器尚未就绪，请启用并测试页面观察、操作和释放工具');
+    if(!currentTest(config)||config.lastTest?.executorRevision!==node?.revision)issues.push('请打开并检测当前网站，确认登录与访问状态');
+    return {...structuredClone(config),origin:'browser',transport:'browser',readOnly:true,tools:[],
+     executorName:node?.name||'',executorRevision:node?.revision,ready:issues.length===0,blockers:issues,
+     status:!config.enabled?'disabled':!node?'needs_browser':issues.length?'needs_test':'ready'};
+   }
    return {...structuredClone(config),origin:'browser',transport:'browser',ready:false,readOnly:true,tools:[],blockers:[],
     status:config.enabled?'configured':'disabled',description:'在已配对的浏览器中预览 CDP 人群'};
   }
@@ -87,7 +99,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
  async function updateTools(id,{revision,tools}){
   return transaction(data=>{
    const {config:c,origin}=checked(data,id,revision);
-   if(c.provider==='browser')fail('浏览器连接通过内置的人群预览技能调用');
+   if(c.provider==='browser')fail(c.scope==='website.read'?'浏览器连接通过浏览器执行智能体调用，无需逐项配置工具':'浏览器连接通过内置的人群预览技能调用');
    if(origin!=='connector')fail('内置兼容连接只有一个工具，请在配置中启用或停用');
    if(!Array.isArray(tools)||tools.some(t=>typeof t?.name!=='string'||typeof t.enabled!=='boolean')||new Set(tools.map(t=>t.name)).size!==tools.length)fail('工具选择格式无效');
    if(tools.some(t=>!c.tools.some(x=>x.name===t.name)))fail('工具列表已变化，请重新测试连接');
@@ -100,6 +112,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
  function noCredentials(config,value){const key=config.secretEnv&&process.env[config.secretEnv];if(key&&JSON.stringify(value).includes(key))fail('返回内容包含敏感凭证，已拒绝使用');}
  async function test(id,{revision,input,query}={}){
   const start=checked(getData(),id,revision),config=structuredClone(start.config),origin=start.origin;
+  if(config.provider==='browser'&&config.scope==='website.read')return testWebsite(config);
   if(config.provider==='browser')fail('请在圈选任务中使用已配对的浏览器验证实际页面');
   const attempt=randomUUID();
   await transaction(data=>{const {config:c}=checked(data,id,revision);c.connectorTestAttempt=attempt;c.lastTest={status:'running',revision,at:now(),attempt};});
@@ -136,8 +149,37 @@ export function createConnectorManager({getData,transaction,integrations,externa
    fail(message,error.status||400);
   }
  }
+ async function testWebsite(config){
+  const {id,revision}=config,node=view().connectors.find(c=>c.id===config.executorId&&c.transport==='mcp');
+  if(!config.enabled)fail('请先启用网站连接');
+  if(!node?.ready||!browserToolNames.every(name=>node.tools.some(t=>t.name===name&&t.enabled&&t.readOnly&&!t.blockedReason)))fail('请关联已启用并通过测试的执行浏览器');
+  const snapshot=node.tools.find(t=>t.name===browserToolNames[0]),release=node.tools.find(t=>t.name===browserToolNames[2]);
+  const attempt=randomUUID(),sessionId='website-test-'+attempt;
+  await transaction(data=>{const {config:c}=checked(data,id,revision);c.connectorTestAttempt=attempt;c.lastTest={status:'running',revision,at:now(),attempt};});
+  try{
+   const result=await invoke(snapshot.id,{sessionId,entryUrl:config.endpoint},{revision:node.revision}),page=result?.structuredContent;
+   if(result.status!=='succeeded'||page?.sessionId!==sessionId||typeof page.text!=='string'||typeof page.snapshotId!=='string')fail('执行浏览器未返回有效页面');
+   if(page.blocked)fail('网站暂不可读取：'+String(page.blocked).slice(0,300));
+   let observed;try{observed=new URL(page.url);}catch{fail('执行浏览器未返回有效页面地址');}
+   if(observed.origin!==new URL(config.endpoint).origin)fail('页面已跳转到其他网站，请先在执行浏览器中完成登录');
+   return await transaction(data=>{
+    const {config:c}=checked(data,id,revision);
+    const latest=checked(data,node.id,node.revision);
+    if(c.connectorTestAttempt!==attempt||!row(latest.config,latest.origin).ready)fail('检测期间配置已变化，请重新检测',409);
+    delete c.connectorTestAttempt;
+    c.lastTest={status:'succeeded',revision,executorRevision:node.revision,at:now(),message:'网站已打开并返回页面。总控可调用浏览器执行智能体；可查询范围以实际页面和已授权控件为准。'};
+    return row(c,'browser');
+   });
+  }catch(error){
+   const message=error.status?error.message:'网站检测失败，请检查执行浏览器、网站访问权限和登录状态';
+   await transaction(data=>{const found=locate(data,id);if(found?.config.revision===revision&&found.config.connectorTestAttempt===attempt){delete found.config.connectorTestAttempt;found.config.lastTest={status:'failed',revision,at:now(),message};}});
+   fail(message,error.status||400);
+  }finally{await invoke(release.id,{sessionId},{revision:node.revision}).catch(()=>{});}
+ }
+ const browserSites=()=>view().connectors.filter(c=>c.scope==='website.read');
  function definitions({includeUnavailable=false}={}){
-  return view().connectors.flatMap(c=>c.tools.filter(t=>includeUnavailable||c.ready&&t.enabled&&t.readOnly&&!t.blockedReason).map(t=>({...(c.origin==='external'?externalDefinitions([publicExternal(c)])[0]:{}),id:t.id,name:t.name,description:t.description,type:'connector',connectorId:c.id,toolName:t.name,revision:c.revision,version:c.revision,inputSchema:t.inputSchema,outputSchema:t.outputSchema||'{status,summary,missing,artifacts,metrics}',requires:c.origin==='external'?c.inputFields:[],roleIds:[],readOnly:t.readOnly,sideEffect:'remote-declared-read-only',inputPolicy:'仅发送工具输入结构允许的任务资料；不会自动写入外部系统',sample:c.origin==='search'?{query:'公开资料检索'}:{},blockers:[...c.blockers,...(t.blockedReason?[t.blockedReason]:[]),...(!t.enabled?['工具已停用']:[])]})));
+  const sites=browserSites().filter(site=>site.ready);
+  return view().connectors.flatMap(c=>c.tools.filter(t=>includeUnavailable||c.ready&&t.enabled&&t.readOnly&&!t.blockedReason).map(t=>({...(c.origin==='external'?externalDefinitions([publicExternal(c)])[0]:{}),id:t.id,name:t.name,description:t.description+(t.name==='workbench_browser_snapshot'?sites.filter(s=>s.executorId===c.id).map(s=>'\n已登记网站：'+s.name+'；用途：'+s.description+'；入口：'+s.endpoint+'。请使用 browser.investigate 调查。').join(''):''),type:'connector',connectorId:c.id,toolName:t.name,revision:c.revision,version:c.revision,inputSchema:t.inputSchema,outputSchema:t.outputSchema||'{status,summary,missing,artifacts,metrics}',requires:c.origin==='external'?c.inputFields:[],roleIds:[],readOnly:t.readOnly,sideEffect:'remote-declared-read-only',inputPolicy:'仅发送工具输入结构允许的任务资料；不会自动写入外部系统',sample:c.origin==='search'?{query:'公开资料检索'}:{},blockers:[...c.blockers,...(t.blockedReason?[t.blockedReason]:[]),...(!t.enabled?['工具已停用']:[])]})));
  }
  async function invoke(toolId,input,{revision}={}){
   const def=definitions({includeUnavailable:true}).find(d=>d.id===toolId);
@@ -176,5 +218,5 @@ export function createConnectorManager({getData,transaction,integrations,externa
   if(!row(latest.config,latest.origin).ready)fail('调用期间连接器停用或测试失效，结果未采用',409);
   return result;
  }
- return {view,get,save,test,updateTools,definitions,invoke};
+ return {view,get,save,test,updateTools,definitions,invoke,browserSites};
 }

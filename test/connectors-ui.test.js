@@ -41,6 +41,12 @@ function harness(t,api) {
  return {ui,state,nodes,click,input,changeTool,switchWorkspace:next=>{workspace=next;}};
 }
 
+async function openExistingCdp(h){
+ h.state.connectors.connectors.push({id:'browser_a',name:'已有 CDP',transport:'browser',provider:'browser',origin:'browser',
+  scope:'audience.preview',sessionRef:'paired-browser',enabled:true,endpoint:'https://members.example/',revision:0,mapping:{fields:[]},tools:[]});
+ await h.click('edit',{connectorId:'browser_a'});
+}
+
 test('directory renders backend rows safely with MCP, HTTP and browser connection types',t=>{
  const h=harness(t,async()=>({}));h.state.connectors.connectors[0].name='<img src=x onerror=alert(1)>';
  const html=h.ui.page();
@@ -59,7 +65,7 @@ test('browser connections save preview mappings and toggle without remote protoc
   const body=JSON.parse(options.body);calls.push({path,body});
   return {...body,id:'browser_a',origin:'browser',revision:calls.length,tools:[],ready:false};
  });
- h.ui.page();await h.click('new',{connectorKind:'browser'});
+ h.ui.page();await openExistingCdp(h);
  const editor=h.nodes.get('#connector-editor');
  assert.doesNotMatch(editor.innerHTML,/name="secretEnv"|data-connector-action="test"/);
  h.input('name','会员 CDP');h.input('endpoint','https://members.example/audience');
@@ -72,7 +78,7 @@ test('browser connections save preview mappings and toggle without remote protoc
   h.input('',value,{mappingKey:key,mappingIndex:'0'});
  }
  await h.click('save');
- assert.equal(calls[0].path,'connectors');
+ assert.equal(calls[0].path,'connectors/browser_a');
  assert.equal(calls[0].body.scope,'audience.preview');assert.equal(calls[0].body.sessionRef,'paired-browser');
  assert.deepEqual(calls[0].body.mapping.fields,[{field:'tag',operator:'eq',input:'#tag',appliedText:'会员标签等于{value}',values:options}]);
  assert(!('secretEnv' in calls[0].body));assert.equal(connectorStatus(h.state.connectors.connectors.at(-1)).label,'配置已启用');
@@ -91,7 +97,7 @@ test('browser connections save preview mappings and toggle without remote protoc
 
 test('disabled browser configuration can be saved before selectors are known and sensitive URLs stay local',async t=>{
  const calls=[],h=harness(t,async(path,options)=>{const body=JSON.parse(options.body);calls.push(body);return {...body,id:'browser_a',revision:1,origin:'browser'};});
- await h.click('new',{connectorKind:'browser'});
+ await openExistingCdp(h);
  h.input('name','待配对的 CDP');h.input('endpoint','https://intra.example/view?auth=secret');
  await h.click('save');assert.equal(calls.length,0);
  h.input('endpoint','https://intra.example/#/audience?token=example');await h.click('save');assert.equal(calls.length,0);
@@ -99,20 +105,23 @@ test('disabled browser configuration can be saved before selectors are known and
  assert.equal(calls[0].mapping,null);assert.equal(calls[0].enabled,false);assert.equal(calls[0].endpoint,'https://intra.example/#/audiences/preview');
 });
 
-test('CDP editor preserves hashbang addresses, explains its scope and identifies the actual URL error',async t=>{
+test('new browser editor registers general websites without CDP fields and preserves hashbang addresses',async t=>{
  const calls=[],h=harness(t,async(path,options)=>{
   const body=JSON.parse(options.body);calls.push(body);
   return {...body,id:'browser_a',revision:calls.length,origin:'browser'};
  });
  await h.click('new',{connectorKind:'browser'});
  const editor=h.nodes.get('#connector-editor');
- assert.match(editor.innerHTML,/添加 CDP 人群预览/);
- assert.match(editor.innerHTML,/通过「MCP 服务」接入浏览器执行节点/);
- h.input('name','CDP 草稿');await h.click('toggle-enabled');
+ assert.match(editor.innerHTML,/添加 浏览器/);
+ assert.match(editor.innerHTML,/网站入口/);assert.match(editor.innerHTML,/执行浏览器/);
+ assert.doesNotMatch(editor.innerHTML,/CDP|人群|data-mapping-key|CSS|name="secretEnv"/);
+ h.input('name','达摩盘');h.input('description','查看市场排行榜和类目趋势');
  for(const endpoint of acceptedCdpPages){
   h.input('endpoint',endpoint);await h.click('save');
   assert.equal(calls.at(-1).endpoint,endpoint);
-  assert.equal(calls.at(-1).mapping,null);
+  assert(!('mapping' in calls.at(-1)));assert.equal(calls.at(-1).scope,'website.read');
+  assert.equal(calls.at(-1).description,'查看市场排行榜和类目趋势');
+  assert.equal(connectorStatus(h.state.connectors.connectors.at(-1)).label,'待关联浏览器');
  }
  const savedCount=calls.length;
  for(const [endpoint,message] of rejectedCdpPages){
@@ -120,6 +129,25 @@ test('CDP editor preserves hashbang addresses, explains its scope and identifies
   assert.equal(calls.length,savedCount,endpoint);
   assert.match(editor.innerHTML,message);
  }
+});
+
+test('website detection saves the selected browser and reports actual readiness without opening MCP tool settings',async t=>{
+ const calls=[],h=harness(t,async(path,options)=>{
+  const body=JSON.parse(options.body);calls.push({path,body});
+  if(path.endsWith('/test'))return {...calls[0].body,id:'browser_site',revision:1,ready:true,lastTest:{status:'succeeded',revision:1,message:'网站已打开并返回页面。'}};
+  return {...body,id:'browser_site',revision:1,ready:false,tools:[],origin:'browser'};
+ });
+ h.state.connectors.connectors[0]={...row(),name:'大陆 Mac',tools:['snapshot','action','release'].map(name=>({name:'workbench_browser_'+name,enabled:true,readOnly:true}))};
+ await h.click('new',{connectorKind:'browser'});
+ const editor=h.nodes.get('#connector-editor');
+ assert.match(editor.innerHTML,/大陆 Mac/);
+ h.input('name','边界 BI');h.input('endpoint','https://muyajuweiyu.ecbis.cn/workTable/workTableHome');
+ h.input('executorId','mcp_a');await h.click('test');
+ assert.equal(calls[0].path,'connectors');assert.equal(calls[0].body.executorId,'mcp_a');
+ assert.equal(calls[1].path,'connectors/browser_site/test');
+ assert.match(editor.innerHTML,/网站已打开并返回页面/);
+ assert.match(editor.innerHTML,/name="endpoint"/);assert.doesNotMatch(editor.innerHTML,/服务提供的工具|人群预览/);
+ assert.equal(connectorStatus(h.state.connectors.connectors.at(-1)).label,'可调用');
 });
 
 test('configuration saves the edited revision, and failure preserves the pending form',async t=>{

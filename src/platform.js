@@ -132,7 +132,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
    let model;
    try{model=requireChatModel(data,modelId,options.model?.revision);}catch{}
    const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
-   return executeSkill(id,input,{...options,model,modelCall,check,definitions:()=>connectors.definitions(),invoke:connectors.invoke});
+   return executeSkill(id,input,{...options,model,modelCall,check,definitions:()=>connectors.definitions(),invoke:connectors.invoke,sites:connectors.browserSites});
   }
   if(id.startsWith('connector_tool_')||id.startsWith('external_'))return connectors.invoke(id,input,options);
   if(id==='web.search'||id==='web.read'){
