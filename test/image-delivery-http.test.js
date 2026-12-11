@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,rm,readFile,writeFile,rename} from 'node:fs/promises';
+import net from 'node:net';
+import {createPlatform} from '../src/platform.js';
+const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=';
+
+test('saved image is served as authenticated PNG, survives a preview read failure and stays isolated by workspace',async t=>{
+ const dir=await mkdtemp('/tmp/image-delivery-');let child,browser,calls=0;
+ t.after(async()=>{await browser?.close();if(child&&child.exitCode===null){child.kill();await once(child,'exit');}await rm(dir,{recursive:true,force:true});});
+ const platform=await createPlatform(dir,{imageReady:()=>true,imageCall:async()=>{calls++;return {base64:png};}});
+ await platform.images.save({revision:0,provider:'openai',endpoint:'https://api.openai.com/v1',model:'fixture',secretEnv:'IMAGE_SECRET_TEST',enabled:true});
+ const goal=await platform.create({requestId:'http-image-goal',text:'测试商品主图交付',kind:'analysis',teamSelection:'auto',permission:'draft'});
+ const job=await platform.images.create({requestId:'http-image-job',description:'测试商品主图概念稿',mode:'concept',size:'1024x1024',goalId:goal.id,confirmed:true});
+ await platform.images.pump();assert.equal(calls,1);
+ const file=platform.goals().find(row=>row.id===goal.id).artifacts.find(row=>row.imageJobId===job.id);assert(file);
+ const socket=net.createServer();socket.listen(0,'127.0.0.1');await once(socket,'listening');const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));
+ child=spawn(process.execPath,['src/server.js'],{cwd:new URL('../',import.meta.url),env:{...process.env,DATA_DIR:dir,PORT:String(port),CODESPACES:'false',WORKSPACE_ACCESS:'account',WORKSPACE_TRUST_HTTPS_PROXY:'1',WORKSPACE_ADMIN_USER:'fixture',WORKSPACE_ADMIN_PASSWORD:'image-test-password-001'},stdio:['ignore','pipe','pipe']});
+ await Promise.race([once(child.stdout,'data'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Server did not start')),8000).unref())]);
+ const base='http://127.0.0.1:'+port,endpoint=base+'/api/images/jobs/'+job.id+'/image',headers={'X-Forwarded-Proto':'https','Content-Type':'application/json'};
+ assert.equal((await fetch(endpoint,{headers:{...headers,Accept:'image/png'}})).status,401);
+ const login=await fetch(base+'/api/auth/login',{method:'POST',headers,body:JSON.stringify({username:'fixture',password:'image-test-password-001'})});assert.equal(login.status,200);
+ headers.Cookie=login.headers.get('set-cookie').split(';')[0];
+ const response=await fetch(endpoint,{headers:{...headers,Accept:'image/png'}});
+ assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/png');assert.match(response.headers.get('cache-control'),/no-store/);
+ assert.equal(response.headers.get('content-length'),String(Buffer.from(png,'base64').length));
+ assert.equal(Buffer.from(await response.arrayBuffer()).toString('base64'),png);
+ assert.equal((await (await fetch(endpoint,{headers})).json()).base64,png);
+ const other=await (await fetch(base+'/api/workspaces',{method:'POST',headers,body:JSON.stringify({name:'另一个工作空间'})})).json();
+ assert.equal((await fetch(endpoint,{headers:{...headers,Accept:'image/png','X-Workspace-ID':other.id}})).status,404);
+
+ if(process.env.BROWSER_TEST_PLAYWRIGHT){
+  const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
+  const context=await browser.newContext({extraHTTPHeaders:{'X-Forwarded-Proto':'https',Cookie:headers.Cookie}});
+  const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  let reads=0,broken=true,generations=0;
+  page.on('request',request=>{if(request.method()==='POST'&&/\/api\/images\/(jobs|upload)$/.test(request.url()))generations++;});
+  await page.route(endpoint,route=>{reads++;return broken?route.fulfill({status:200,contentType:'application/json',body:''}):route.continue();});
+  await page.goto(base+'/#overview/goal/'+goal.id+'/artifacts/'+file.id);
+  await page.locator('.delivery-image [data-image-retry]').waitFor();
+  assert.equal(reads,2);assert.match(await page.locator('.delivery-image').innerText(),/空内容/);
+  broken=false;await page.locator('.delivery-image [data-image-retry]').click();
+  await page.waitForFunction(()=>document.querySelector('.delivery-image img')?.naturalWidth===1);
+  assert.equal(reads,3);
+  await page.getByRole('button',{name:'打开原图与下载 PNG'}).click();
+  await page.waitForFunction(()=>document.querySelector('#image-result-dialog img')?.naturalWidth===1);
+  const downloadEvent=page.waitForEvent('download');await page.locator('.image-download').click();const download=await downloadEvent;
+  assert.equal((await readFile(await download.path())).toString('base64'),png);
+  assert.equal(generations,0);assert.deepEqual(errors,[]);
+  await browser.close();browser=null;
+ }else t.diagnostic('Set BROWSER_TEST_PLAYWRIGHT to exercise the real Chromium delivery view.');
+
+ const path=dir+'/generated-images/'+job.id+'.png';await rename(path,path+'.saved');
+ const missing=await fetch(endpoint,{headers:{...headers,Accept:'image/png'}});
+ assert.equal(missing.status,409);assert.match((await missing.json()).error,/文件缺失/);
+ await writeFile(path,Buffer.from(png,'base64').subarray(0,40));
+ const corrupt=await fetch(endpoint,{headers:{...headers,Accept:'image/png'}});
+ assert.equal(corrupt.status,409);assert.match((await corrupt.json()).error,/损坏/);
+ await rename(path+'.saved',path);
+ assert.equal((await fetch(endpoint,{headers:{...headers,Accept:'image/png'}})).status,200);
+ assert.equal(calls,1);
+});
