@@ -783,11 +783,13 @@ $('#task-form').onsubmit=async e=>{
   return;
  }
  if($('#create-engine').value==='flow'){
+  const browserTab=creationPickIntent(text)?pickBrowser.reserve():null;
   try{
    const g=await submitNewTask({...(assignedEmployee?{assignedEmployeeId:assignedEmployee.id}:{executionMode:'flow'}),text,requestId:createRequestId});
    receive(g);
+   pickBrowser.attach(g,browserTab);
    if(state.creating)openGoal(g.id);
-  }catch(error){$('#form-error').textContent=error.message;}
+  }catch(error){browserTab?.close();$('#form-error').textContent=error.message;}
   return;
  }
  const automatic=$('#create-engine').value==='team'&&$('#team-selection').value==='auto',members=[...document.querySelectorAll('[name=agents]:checked')].map(x=>x.value);if(!automatic&&!members.length){

@@ -18,6 +18,35 @@ function matchesPair(pair,cmd,sender,restored){
  if(!restored||!pair.scope||!sender.url)return false;
  const page=new URL(sender.url);return pair.scope===page.origin+page.pathname;
 }
+async function readPick(cmd,sender){
+ if(typeof cmd.key!=='string'||!/^[a-z0-9-]{32,64}$/i.test(cmd.key)||typeof cmd.query!=='string'||!cmd.query||cmd.query.length>60)throw Error('目标搜索参数无效');
+ if(cmd.photoSku){
+  if(!/^\d{1,24}$/.test(cmd.photoSku))throw Error('商品编号无效');
+  try{
+   const {rows}=await readSearch(cmd,sender),url='https://detail.1688.com/offer/'+cmd.photoSku+'.html';
+   const selected=rows?.find(r=>r.url===url);
+   if(!selected)return {sku:cmd.photoSku,reason:'原搜索窗口没有这款商品的记录'};
+   let photos=selected.photos||[];
+   const tabs=await chrome.tabs.query({windowId:sender.tab.windowId,url:'https://s.1688.com/selloffer/offer_search.htm*'});
+   const tab=tabs.find(t=>new URL(t.url).hash==='#pick-'+cmd.key&&new URL(t.url).searchParams.get('keywords')===cmd.query);
+   if(tab){
+    const [scan]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readOfferCards,args:[]});
+    const card=scan.result?.find(r=>r.url===url);if(card)photos=[card.photo,...(card.photos||[]),...photos];
+   }
+   // The goal-bound search can authorize only an item actually present in
+   // its saved results. Use that item's details even after a workbench reload.
+   if(!cmd.cardOnly&&await chrome.permissions.contains({origins:['https://detail.1688.com/*']})){
+    const detail=await openOfferDetail(cmd.photoSku,sender.tab.windowId);
+    return downloadSelectedPhoto(detail,[selected.photo,...photos]);
+   }
+   const result=await downloadSelectedPhoto({sku:cmd.photoSku,facts:[],photo:selected.photo},photos);
+   if(!result.base64)result.reason='请在扩展中连接当前工作空间并允许读取 1688 商品详情页。';
+   return result;
+  }catch{return {sku:cmd.photoSku,reason:'原搜索页暂时无法读取商品图'};}
+ }
+ try{const {rows,phase,message}=await readSearch(cmd,sender);return {rows,phase,message};}
+ catch{return {phase:'unavailable',message:'搜索页已变化，请返回原搜索结果，工作台将再次读取。'};}
+}
 async function run(cmd,sender,restored=false){
  if(cmd.op==='cdpPreview'||cmd.op==='cdpStatus'){
   const {cdpPair}=await chrome.storage.session.get('cdpPair');
@@ -28,6 +57,7 @@ async function run(cmd,sender,restored=false){
  }
  const {pair}=await chrome.storage.session.get('pair');
  if(!matchesPair(pair,cmd,sender,restored))throw Error('请从当前工作空间重新连接扩展。');
+ if(cmd.op==='pick1688')return readPick(cmd,sender);
  if(cmd.op==='disconnect'){await chrome.storage.session.remove('pair');return true;}
  if(cmd.op==='tabs'){
   const groups=await Promise.all(sites.map(async site=>{
@@ -99,7 +129,7 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
    if(cmd.action==='cdpPreview'||cmd.action==='cdpStatus')return run({...cmd,op:cmd.action},sender,true);
    const {pair}=await chrome.storage.session.get('pair');
    const paired=matchesPair(pair,cmd,sender,true)&&
-    await chrome.permissions.contains({origins:cmd.action==='offerDetail'?['https://detail.1688.com/*']:['https://*.meituan.com/*','https://*.goofish.com/*']});
+    await chrome.permissions.contains({origins:cmd.action==='offerDetail'?['https://detail.1688.com/*']:cmd.action==='openSearch'?['https://s.1688.com/*']:['https://*.meituan.com/*','https://*.goofish.com/*']});
    if(cmd.action==='status')return {installed:true,paired};
    if(!paired||!['tabs','disconnect','read','fill','openSearch','offerDetail'].includes(cmd.action))throw Error('请先在扩展中连接当前工作空间。');
    // A restored tab may have a new document. The external request already
@@ -107,30 +137,6 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
    return run({...cmd,op:cmd.action},sender,true);
   })().then(value=>reply({value}),e=>reply({error:e.message}));return true;
  }
- if(cmd.op!=='pick1688'||typeof cmd.key!=='string'||!/^[a-z0-9-]{32,64}$/i.test(cmd.key)||typeof cmd.query!=='string'||!cmd.query||cmd.query.length>60)return;
- if(cmd.photoSku){
-  if(!/^\d{1,24}$/.test(cmd.photoSku))return;
-  (async()=>{
-   const {rows}=await readSearch(cmd,sender),url='https://detail.1688.com/offer/'+cmd.photoSku+'.html';
-   const selected=rows?.find(r=>r.url===url);
-   if(!selected)return {sku:cmd.photoSku,reason:'原搜索窗口没有这款商品的记录'};
-   let photos=selected.photos||[];
-   const tabs=await chrome.tabs.query({windowId:sender.tab.windowId,url:'https://s.1688.com/selloffer/offer_search.htm*'});
-   const tab=tabs.find(t=>new URL(t.url).hash==='#pick-'+cmd.key&&new URL(t.url).searchParams.get('keywords')===cmd.query);
-   if(tab){
-    const [scan]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readOfferCards,args:[]});
-    const card=scan.result?.find(r=>r.url===url);if(card)photos=[card.photo,...(card.photos||[]),...photos];
-   }
-   // The goal-bound search can authorize only an item actually present in
-   // its saved results. Use that item's details even after a workbench reload.
-   if(!cmd.cardOnly&&await chrome.permissions.contains({origins:['https://detail.1688.com/*']})){
-    const detail=await openOfferDetail(cmd.photoSku,sender.tab.windowId);
-    return downloadSelectedPhoto(detail,[selected.photo,...photos]);
-   }
-   const result=await downloadSelectedPhoto({sku:cmd.photoSku,facts:[],photo:selected.photo},photos);
-   if(!result.base64)result.reason='请在扩展中连接当前工作空间并允许读取 1688 商品详情页。';
-   return result;
-  })().then(reply,()=>reply({sku:cmd.photoSku,reason:'原搜索页暂时无法读取商品图'}));return true;
- }
- readSearch(cmd,sender).then(({rows,phase,message})=>reply({rows,phase,message}),()=>reply({phase:'unavailable',message:'搜索页已变化，请返回原搜索结果，工作台将再次读取。'}));return true;
+ if(cmd.op!=='pick1688')return;
+ readPick(cmd,sender).then(reply,error=>reply({phase:'unavailable',message:error.message}));return true;
 });

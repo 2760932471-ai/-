@@ -24,7 +24,7 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
  function bridgeCommand(op,extra={}){
   return new Promise((resolve,reject)=>{
    const id=crypto.randomUUID();
-   const timer=setTimeout(()=>{waits.delete(id);reject(Error(op==='cdpPreview'?'未收到 CDP 预览回执。请核对浏览器扩展配对和页面授权。':'当前标签页未收到扩展回复。请在此页点击 Chrome 工具栏里的连接器，选择「连接此工作台」；刚更新过扩展时先刷新此页。'));},op==='cdpPreview'?100000:op==='cdpStatus'?1000:5000);
+   const timer=setTimeout(()=>{waits.delete(id);reject(Error(op==='cdpPreview'?'未收到 CDP 预览回执。请核对浏览器扩展配对和页面授权。':'当前标签页未收到扩展回复。请在此页点击 Chrome 工具栏里的连接器，选择「连接商品工作台」；刚更新过扩展时先刷新此页。'));},op==='cdpPreview'?100000:op==='cdpStatus'?1000:5000);
    waits.set(id,{resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
    document.dispatchEvent(new CustomEvent('commerce-cloud-command',{detail:JSON.stringify({op,id,...extra})}));
   });
@@ -71,11 +71,11 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
   <div class="section-title"><h3>当前窗口</h3><button class="text-button" data-cloud="tabs" ${pending?'disabled':''}>刷新连接状态</button></div>
   ${connected?`<p class="field-hint">${[tabs.filter(t=>t.role==='sourcing').length+' 个搜索页',sources.length+' 个商品页',targets.length+' 个发布表单'].join(' · ')}</p>${tabChoice('source',source,'选择要读取的商品','cloud-source')}${source?`<div class="action-buttons"><button class="secondary" data-cloud="read">读取这件商品</button><small>${esc(tabs.find(t=>String(t.id)===source)?.title||'')}</small></div>`:sources.length?'':'<p>打开商品详情页后，这里会显示可读取的商品。</p>'}`:'<p class="field-hint">连接后可直接读取已打开的商品。</p>'}
   <details class="cloud-setup" ${!installed&&!connected||setupExpanded?'open':''}><summary>安装、更新与连接</summary>
-  <p>已安装的扩展可供后续目标复用。断开时，在 Chrome 工具栏选择「连接此工作台」。</p>
-  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.8.0</a>
-  <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.7.2。</p>
+  <p>已安装的扩展可供后续目标复用。断开时，在 Chrome 工具栏选择「连接商品工作台」。</p>
+  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.8.1</a>
+  <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.8.1。</p>
   <p><strong>首次安装</strong>　在同一扩展管理页打开「开发者模式」，点击「加载已解压的扩展程序」，选择包含 <code>manifest.json</code> 的文件夹。</p>
-  <p>安装或更新后，刷新此工作台页面，点 Chrome 工具栏中的连接器图标，选择「连接此工作台」。</p>${connected?'<button class="text-button" data-cloud="disconnect">断开工作空间连接</button>':''}</details>
+  <p>安装或更新后，刷新此工作台页面，点 Chrome 工具栏中的连接器图标，选择「连接商品工作台」。</p>${connected?'<button class="text-button" data-cloud="disconnect">断开工作空间连接</button>':''}</details>
   <p role="status" class="field-hint">${esc(message)}</p>
   ${receipts.map(saved=>`<form data-cloud-receipt="${esc(saved.id)}" class="panel"><h3>核实闲鱼上架结果</h3><p>货源：${esc(saved.sourceName)}</p><label>最终商品标题<input name="title" required maxlength="200" value="${esc(saved.title)}"></label><label>实际上架售价（元）<input name="price" required type="number" step="0.01" min="0.01" value="${(saved.priceFen/100).toFixed(2)}"></label><label>闲鱼店铺 ID<input name="shopId" required maxlength="160"></label><label>发布成功的商品编号<input name="listingId" required maxlength="160"></label><label class="confirm-check"><input required type="checkbox">已在闲鱼核实该商品正在出售</label><button class="primary">确认已上架，生成备券提醒</button></form>`).join('')}
   ${product?`<form id="cloud-draft"><p>来自 ${esc(product.host)} · ${esc(product.title)} · 来源报价 ${esc(product.price||'未识别')}</p>

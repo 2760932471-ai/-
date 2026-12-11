@@ -5,10 +5,10 @@ import {createFlowsUI} from '../public/flows.js';
 import {sourcingSearch} from '../public/sourcing.js';
 
 function browser(t,sendMessage){
- const values=new Map(),scheduled=[],clicks=[],opened=[];
+ const values=new Map(),scheduled=[],clicks=[],opened=[],tabs=[],listeners=new Map();
  const globals={
-  document:{hidden:false,addEventListener:(name,fn)=>{if(name==='click')clicks.push(fn);}},
-  window:{addEventListener(){},open(){return {location:{replace(url){opened.push(url);}}};}},
+  document:{hidden:false,addEventListener:(name,fn)=>{if(name==='click')clicks.push(fn);const list=listeners.get(name)||[];list.push(fn);listeners.set(name,list);}},
+  window:{addEventListener(){},open(){const tab={closed:false,document:{body:{}},close(){this.closed=true;},location:{replace(url){opened.push(url);}}};tabs.push(tab);return tab;}},
   setInterval:fn=>scheduled.push(fn),
   sessionStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)},
   chrome:sendMessage?{runtime:{sendMessage:(extension,cmd,reply)=>sendMessage(cmd,reply)}}:undefined
@@ -21,7 +21,7 @@ function browser(t,sendMessage){
  return {tick:()=>scheduled.forEach(fn=>fn()),clickOpen:id=>{
   const button={dataset:{pickOpen:id}};
   clicks.forEach(fn=>fn({target:{closest:selector=>selector==='[data-pick-open]'?button:null}}));
- },opened};
+ },opened,tabs,ready:()=>listeners.get('commerce-cloud-ready')?.forEach(fn=>fn())};
 }
 
 function pickGoal(){
@@ -80,6 +80,75 @@ test('a changed search direction cannot receive an earlier browser read at the s
  reads.shift()({rows,phase:'complete'});
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(writes,[['browserOffers',{expectedVersion:2,...sourcingSearch(revised),rows},goal.id]]);
+});
+
+test('a task reserves a user-initiated tab but waits for the approved query before navigating, even in the background',t=>{
+ const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ goal.flow.nodes[0].status='pending';
+ const tab=ui.reserve();ui.attach(goal,tab);document.hidden=true;
+ bg.tick();assert.equal(bg.tabs.length,1);assert.deepEqual(bg.opened,[]);
+ goal.flow.nodes[0].status='needs_input';bg.tick();
+ assert.equal(bg.tabs.length,1);assert.equal(new URL(bg.opened[0]).searchParams.get('keywords'),'防漏保温杯');
+ bg.tick();assert.equal(bg.opened.length,1);
+});
+
+test('reconnecting resumes a failed automatic open instead of keeping the old one-shot failure',t=>{
+ const commands=[];let paired=false;
+ const bg=browser(t,(cmd,reply)=>{commands.push(cmd);reply(paired?{value:true}:{error:'请重新连接当前工作空间'});});
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ bg.tick();bg.tick();assert.equal(commands.length,1);
+ assert.match(ui.panel(goal),/请重新连接当前工作空间/);
+ assert.match(ui.panel(goal),/data-pick-open/);
+ paired=true;bg.ready();assert.equal(commands.length,2);
+ assert.match(ui.panel(goal),/搜索页已在当前窗口打开/);
+});
+
+test('manual recovery remains visible without an extension, and popup rejection has an actionable status',t=>{
+ const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ bg.tick();assert.match(ui.panel(goal),/标签页尚未打开/);assert.match(ui.panel(goal),/data-pick-open/);
+ assert.match(ui.pairingAttributes(goal),/data-cloud-workspace/);
+ window.open=()=>null;bg.clickOpen(goal.id);
+ assert.match(ui.panel(goal),/浏览器拦截了新标签页/);
+});
+
+test('an unresponsive extension times out and allows another connection attempt',t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let reply;
+ const bg=browser(t,(_cmd,callback)=>{reply=callback;});
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ bg.tick();t.mock.timers.tick(8001);
+ assert.match(ui.panel(goal),/浏览器连接器未响应/);
+ assert.match(ui.panel(goal),/data-pick-open/);
+ bg.ready();reply({value:true});
+ assert.match(ui.panel(goal),/搜索页已在当前窗口打开/);
+});
+
+test('a changed task closes a reserved tab and never opens its old search',t=>{
+ const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ const tab=ui.reserve();ui.attach(goal,tab);goal.version++;
+ bg.tick();assert.equal(tab.closed,true);assert.deepEqual(bg.opened,[]);
+});
+
+test('a paired content-script bridge opens and returns offers when external Chrome messaging is unavailable',async t=>{
+ const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]},commands=[],writes=[];
+ const listeners=new Map();document.addEventListener=(name,fn)=>{const list=listeners.get(name)||[];list.push(fn);listeners.set(name,list);};
+ const rows=[{url:'https://detail.1688.com/offer/321.html',title:'保温杯',price:20}];
+ document.dispatchEvent=event=>{
+  if(event.type==='commerce-cloud-command'){
+   const cmd=JSON.parse(event.detail);commands.push(cmd);
+   const value=cmd.op==='openSearch'?true:{rows,phase:'complete'};
+   document.dispatchEvent(new CustomEvent('commerce-cloud-result',{detail:JSON.stringify({id:cmd.id,value})}));
+  }else for(const fn of listeners.get(event.type)||[])fn(event);
+ };
+ createPickBrowser({state,esc:String,render(){},act:async(...args)=>writes.push(args)});
+ bg.tick();bg.tick();await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(commands.map(row=>row.op),['openSearch','pick1688']);
+ assert.equal(writes.length,1);assert.deepEqual(writes[0][1].rows,rows);
 });
 
 test('execution view shows the accepted plan and the review for the current observed run only',t=>{

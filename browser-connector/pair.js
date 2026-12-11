@@ -9,7 +9,7 @@ document.querySelector('#pair').onclick=async()=>{
    secure:isSecureContext,scope:location.origin+location.pathname
   })});
   if(!probe.result.secure)throw Error('请通过 HTTPS 或 localhost 打开工作台后配对。');
-  if(!probe.result.workspace)throw Error('请切换到工作台标签，打开 AI基础能力配置 → 跨平台连接器 → 云电脑浏览器，再点击扩展配对。');
+  if(!probe.result.workspace)throw Error('请切换到 1688 选品任务页，或云电脑浏览器页面，再点击扩展配对。');
   await chrome.storage.session.set({pair:{tabId:tab.id,doc:probe.documentId,workspace:probe.result.workspace,scope:probe.result.scope}});
   await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[probe.documentId]},files:['bridge.js']});
   status.textContent='已连接。工作台会自动识别同一窗口中的平台页面。';
