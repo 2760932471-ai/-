@@ -1,5 +1,7 @@
 .data/
 node_modules/
 .env
+.browser-profile/
+browser-policy.local.json
 *.log
 test-results/

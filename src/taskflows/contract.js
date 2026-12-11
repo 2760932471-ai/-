@@ -1,6 +1,8 @@
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
 import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
+import {planningRequirements} from '../workforce/product-planning.js';
+import {selectionAnalyses} from '../workforce/selection-analysis.js';
 import {decisionBrief} from './brief.js';
 import {requestedMethodGuide,requestedMissingOperation} from '../workforce/capability-method.js';
 import {audienceRequest} from './audience.js';
@@ -26,7 +28,7 @@ const financialCalculation=/(?:核算|计算|测算|算一下|算算|算出).{0,
 const comparisonGoal=/比较|对比|权衡|取舍|二选一|选型|哪个更|哪种更|哪家更|如何选|怎么选|值不值得|是否值得|要不要|适不适合|可行性|(?:选出|挑选|推荐).{0,8}(?:最合适|最优|方案|服务商|系统|工具)/;
 const nonProduct=/方案|系统|软件|选址|路线|方法|策略|供应链模式|服务商|平台选型/;
 const publicUse=/淘宝|天猫|京东|闲鱼|拼多多|上架|商品详情页|对外|投放|广告|发布|促销|推广|招商|展会|官宣/;
-const localSkills=new Set(['table.profile','document.outline','service.triage','traffic.funnel','web.read','web.search']);
+const localSkills=new Set(['table.profile','document.outline','service.triage','traffic.funnel','web.read','web.search',...selectionAnalyses.map(row=>row.id)]);
 
 // Concrete work already attached to this task can resolve references such as
 // “这个”. Default workspace names and superseded files cannot.
@@ -63,14 +65,25 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  // Scenario answers constrain an existing decision; they are not additional requested deliverables.
  const request=brief.split('；使用场景：')[0];
  const {requested,excluded}=requestParts(request);
+ if(goal.requestedTemplate?.id==='product-planning'||/产品策划|商品策划/.test(requested)&&!asksForMethod(requested)){
+  const decision=decisionBrief(request,null);
+  decision.sources='workspace';
+  const requirements=planningRequirements(excluded);
+  decision.deliverables=requirements.filter(row=>row.capability!=='result.compile').map(row=>row.capability);
+  return {version:goalContractVersion,brief,decision,requirements,requiredReadUrls:[],synthesizeReadings:false,
+   excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:['web.search','web.read','sourcing.1688'],
+   criteria:null,pending:[],unresolvedRequests:[],question:null};
+ }
  const positive=requested.replaceAll('咸鱼','闲鱼');
  const actions=positive.split('，').filter(clause=>!asksForMethod(clause)).join('，');
  const audience=audienceRequest(positive,excluded);
  const {primaryUrls:urls,readFallbacks}=requestedReadSources(request);
  const sourceText=actions.replace(/https?:\/\/[^\s，]+/g,'');
- const asksForSynthesis=/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
+ const browserRequested=resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
+ const asksForSynthesis=!browserRequested&&/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
  let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
+ if(browserRequested)skills=skills.filter(skill=>skill.capability!=='web.read');
  const guide=requestedMethodGuide(request);
  if(guide&&!criteria&&!audience&&skills.every(skill=>skill.capability==='web.search')){
   const decision=decisionBrief(request,null);
@@ -195,7 +208,8 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   if(skill.capability==='web.read'&&skills.some(s=>s.capability==='web.search')&&!/https?:\/\//i.test(goal.text))after.push('web.search');
   const consumesSelection=skill.capability==='copy.image_brief'||criteria&&skill.capability==='price.break_even';
   const localMaterial=localSkills.has(skill.capability);
-  add(skill.id,skill.capability,skill.title,skill.acceptance,after.length?after:consumesSelection?[selected]:localMaterial?[]:upstream);
+  const browserAnalysis=browserRequested&&selectionAnalyses.some(row=>row.id===skill.capability);
+  add(skill.id,skill.capability,skill.title,skill.acceptance,skill.capability==='browser.investigate'?[]:browserAnalysis?['browser.investigate']:after.length?after:consumesSelection?[selected]:localMaterial?[]:upstream);
  }
  for(const skill of resolveCatalogSkillRequests(excluded,skillDefinitions))if(!skills.some(s=>s.capability===skill.capability))excludedCapabilities.add(skill.capability);
  for(const cap of replaced)excludedCapabilities.add(cap);
@@ -226,10 +240,10 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  }
  // These skills operate on supplied material; an external search cannot supply it.
  if(skills.some(req=>req.capability==='service.evidence')&&!skills.some(req=>req.capability.startsWith('web.'))&&requirements.every(req=>req.capability==='evidence.collect'||req.capability==='service.evidence'||localSkills.has(req.capability)))decision.sources='workspace';
- if(!unresolvedRequests.length&&requirements.every(req=>req.capability==='evidence.collect'||localSkills.has(req.capability)||req.capability.startsWith('audience.'))){
+ if(!unresolvedRequests.length&&requirements.every(req=>req.capability==='evidence.collect'||req.capability==='browser.investigate'||localSkills.has(req.capability)||req.capability.startsWith('audience.'))){
   requirements.splice(requirements.findIndex(req=>req.capability==='evidence.collect'),1);
   excludedCapabilities.add('evidence.collect');
-  if(!requirements.some(req=>req.capability.startsWith('web.')))decision.sources='workspace';
+  if(!requirements.some(req=>req.capability==='browser.investigate'||req.capability.startsWith('web.')))decision.sources='workspace';
  }
  if(methodLookup&&!methodLookup.evidenceQuery)excludedCapabilities.add('web.search');
  if(decision.sources==='workspace'){excludedCapabilities.add('web.search');excludedCapabilities.add('web.read');}

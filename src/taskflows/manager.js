@@ -1097,7 +1097,21 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   }
   if(n.capabilityProposal||n.capability==='method.guide')return resolveMissingCapability(g,n,skillWeb);
   if(workspaceOnly&&['product.compare','selection.score'].includes(n.capability))input.localMethodsOnly=true;
-  return taskSkill(n.capability,n.candidates?{...input,candidates:n.candidates}:input);
+  const check=()=>{
+   const live=find(getData(),g.id),node=live.flow?.nodes.find(row=>row.id===n.id);
+   if(live.version!==g.version||live.paused||live.flow.refreshNodes?.length||node?.runId!==n.runId||node.status!=='running')throw Error('任务或步骤已变化，停止本轮执行');
+  };
+  let firstCall=true;
+  const reserveCall=()=>transaction(d=>{
+   check();const live=find(d,g.id);
+   if(firstCall){firstCall=false;return true;}
+   const remaining=live.flow.nodes.filter(row=>row.id!==n.id&&['pending','needs_input'].includes(row.status)).length;
+   if(live.flow.calls+remaining>=live.flow.policy.maxCalls)return false;
+   live.flow.calls++;return true;
+  });
+  const record=entry=>transaction(d=>{check();const run=d.runs.find(row=>row.id===n.runId);(run.trace??=[]).push(entry);});
+  return taskSkill(n.capability,n.candidates?{...input,candidates:n.candidates}:input,
+   {model:g.flow.model,check,reserveCall,record,executionKey:n.runId});
  }
  // A matching image can remain succeeded while its unchanged SKU is being
  // rechecked. Its consumers still have to wait for that upstream investigation.

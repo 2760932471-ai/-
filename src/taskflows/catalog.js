@@ -1,4 +1,5 @@
 import {skillDefinitions} from '../workforce/skills.js';
+import {productPlanningTemplate} from '../workforce/product-planning.js';
 import {employeeProfileFit,skillRequestPatterns} from '../../public/goal-language.js';
 
 export const flowCapabilities=[
@@ -61,6 +62,7 @@ export function assignFlowCapability(capability, employees=[], preferredEmployee
 }
 const node=(id,title,capability,dependsOn=[])=>({id,title,capability,dependsOn,objective:title,acceptance:'交付可检查的结果并说明来源与限制',required:true});
 export const flowTemplates=[
+ productPlanningTemplate(),
  {id:'analysis',name:'证据驱动分析',description:'收集证据后，按问题选择分析方法，最后整合判断。',nodes:[node('evidence','收集相关证据','evidence.collect'),node('analysis','分析问题并验证结论','analysis.reason',['evidence']),node('summary','核验与汇总','result.compile',['analysis'])]},
  {id:'compare',name:'候选商品比较',description:'查找已有候选资料，比较参数和报价；不编造评分。',nodes:[node('evidence','查找候选资料','evidence.collect'),node('compare','比较商品参数与报价','product.compare',['evidence']),node('summary','汇总比较结果','result.compile',['compare'])]},
  {id:'content',name:'商品文案制作',description:'统一读取事实，标题和卖点并行产出，再汇总。',nodes:[node('evidence','整理商品来源','evidence.collect'),node('title','制作商品标题','copy.titles',['evidence']),node('selling','提炼商品卖点','copy.selling_points',['evidence']),node('summary','核验与汇总','result.compile',['title','selling'])]},

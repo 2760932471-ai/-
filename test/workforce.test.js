@@ -14,15 +14,16 @@ const make=async options=>createPlatform(await mkdtemp(path.join(os.tmpdir(),'wo
 const startInput={requestId:'workforce-test-001',text:'为角阀准备资料、内容与经营测算',kind:'listing',permission:'draft',employeeIds:defaultEmployees().slice(0,4).map(e=>e.id)};
 const tool=(name,args='{}')=>({message:{role:'assistant',content:null,tool_calls:[{id:'call-1',type:'function',function:{name,arguments:args}}]}});
 const answer={message:{role:'assistant',content:'根据实际校验结果形成草案，尚未发布。'}};
-test('catalog separates 12 roles, 134 capability entries and 25 executable skills',()=>{
- assert.equal(roles.length,12);assert.equal(capabilities.length,134);assert.equal(new Set(capabilities.map(c=>c.id)).size,134);assert.equal(skillDefinitions.length,25);
+test('catalog separates 12 roles, 134 capability entries and 37 executable skills',()=>{
+ assert.equal(roles.length,12);assert.equal(capabilities.length,134);assert.equal(new Set(capabilities.map(c=>c.id)).size,134);assert.equal(skillDefinitions.length,37);
  assert.equal(capabilities.filter(c=>c.state==='implemented').length,1);assert(capabilities.filter(c=>c.state==='planned').length>100);
  for(const c of capabilities)for(const id of c.skillIds)assert(skillDefinitions.some(s=>s.id===id));
 });
-test('all code skills compute sample inputs and refuse missing facts; formulas handle boundaries',async()=>{
+test('local skills compute samples, model skills require dependencies, and missing facts are refused',async()=>{
  for(const s of skillDefinitions){
   const result=await executeSkill(s.id,skillSample(s.id));
-  if(s.sideEffect==='read'){assert.equal(result.status,'needs_input',s.id);assert.match(result.summary,/网页读取服务/);}
+  if(s.requiresModel){assert.equal(result.status,'needs_input',s.id);assert(result.missing.length);assert.equal(result.artifacts.length,0);}
+  else if(s.sideEffect==='read'){assert.equal(result.status,'needs_input',s.id);assert.match(result.summary,/网页读取服务/);}
   else {assert.equal(result.status,'succeeded',s.id);assert(result.artifacts.length);}
   assert.equal((await executeSkill(s.id,{})).status,'needs_input',s.id);
  }

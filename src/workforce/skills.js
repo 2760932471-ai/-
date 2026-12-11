@@ -3,10 +3,14 @@ import {starterDefinitions,starterSample,executeStarter} from './starter-skills.
 import {commerceDefinitions,commerceSample,executeCommerce} from './commerce.js';
 import {generalDefinitions,generalSample,executeGeneral} from './general-skills.js';
 import {productAgent,insightAgent} from '../agents/builtins.js';
+import {selectionAnalysisDefinitions,runSelectionAnalysis} from './selection-analysis.js';
+import {productPlanningDefinitions,runProductPlanning} from './product-planning.js';
+import {browserAgentDefinition,runBrowserAgent} from './browser-agent.js';
 export const skillDefinitions=[
  {id:'web.search',name:'网页搜索',aliases:['联网搜索','搜索公开资料','搜网页','上网查'],description:'用搜索引擎查找公开网页，支持工作空间配置的搜索服务，返回可查阅的标题、网址和摘要。',roleIds:['research','analysis'],requires:['query'],outputs:['artifacts','web.results'],sideEffect:'read',version:1},
  {id:'web.read',name:'网页正文读取',aliases:['阅读网页','读链接','打开网页','网页正文提取'],description:'打开指定的公开网页，提取标题、可读正文和来源网址；页面需要登录或抓取失败时说明缺口。',roleIds:['research','analysis'],requires:['url'],outputs:['artifacts','web.page'],sideEffect:'read',version:1},
  ...contentDefinitions,...commerceDefinitions,...starterDefinitions,...generalDefinitions,
+ browserAgentDefinition,...selectionAnalysisDefinitions,...productPlanningDefinitions,
  {id:'product.validate',aliases:['商品资料核验','校验商品资料'],name:'商品资料校验',description:'校验已确认商品字段、成本、库存和售价；不判断真实安装兼容性。',roleIds:['merchandise','selection','risk'],requires:['scope.sku','facts','proposal'],version:1},
  {id:'product.draft',aliases:['商品上新草案','生成商品草案'],name:'商品草案编排',description:'以确认事实生成商品文字草案；不发布商品。',roleIds:['merchandise','creative'],requires:['scope.sku','facts','proposal'],version:1},
  {id:'finance.calculate',aliases:['贡献利润','经营盈亏核算'],inputs:['financials','facts','proposal'],name:'贡献利润核算',description:'计算录入账单的贡献利润；上新时仅计算采购价差并注明限制。',roleIds:['profit','analysis','selection'],requires:['financials 或商品成本/售价'],version:1},
@@ -38,7 +42,10 @@ export function skillSample(id){
  if(['selection.score','product.compare'].includes(id))return {...common,candidates:[{sku:'DEMO-A',material:'黄铜',connector:'G1/2',price:29.9,source:'虚构候选资料 A',scores:{demand:80,competition:60,profit:70,supply:90,risk:80}},{sku:'DEMO-B',material:'不锈钢',connector:'G3/4',price:39.9,source:'虚构候选资料 B',scores:{demand:70,competition:80,profit:85,supply:60,risk:70}}]};
  return common;
 }
-export async function executeSkill(id,input){
+export async function executeSkill(id,input,context={}){
+ if(id==='browser.investigate')return runBrowserAgent(input,context);
+ if(selectionAnalysisDefinitions.some(skill=>skill.id===id))return runSelectionAnalysis(id,input,context);
+ if(productPlanningDefinitions.some(skill=>skill.id===id))return runProductPlanning(id,input,context);
  if(id==='web.search'||id==='web.read'){
   const reason='联网技能需通过工作空间的网页读取服务运行。';
   return {status:'needs_input',summary:reason,missing:[reason],artifacts:[],metrics:{}};
