@@ -4,7 +4,7 @@ import {isCdpFieldOperator} from '../public/cdp-conditions.js';
 const scope='audience.preview';
 const sessionRef='paired-browser';
 const loopback=new Set(['localhost','127.0.0.1','[::1]']);
-const staticRoute=/^#\/(?:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?)?$/;
+const staticRoute=/^#!?\/(?:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?)?$/;
 
 function reject(message,status=400){throw Object.assign(new Error(message),{status});}
 function bounded(value,label,max){
@@ -20,8 +20,9 @@ function knownKeys(value,keys,label){
 function browserPage(value){
  let page;
  try{page=new URL(bounded(value,'CDP 页面地址',2048));}catch{reject('请填写完整的 CDP 页面地址');}
- if(page.username||page.password||page.search||(page.hash&&!staticRoute.test(page.hash)))reject('CDP 页面地址不能包含凭据和查询参数，片段只支持 #/ 开头的静态页面路径');
  if(page.protocol!=='https:'&&!(page.protocol==='http:'&&loopback.has(page.hostname)))reject('请输入 HTTPS 页面地址，本机测试页可使用 HTTP');
+ if(page.username||page.password||page.search)reject('CDP 页面地址不能包含账号、密码或查询参数');
+ if(page.hash&&!staticRoute.test(page.hash))reject('页面片段仅支持 #/ 或 #!/ 开头的静态路径，不能包含查询参数');
  return page.href;
 }
 function normalizeMapping(mapping){

@@ -27,8 +27,9 @@ document.querySelector('#pair-cdp').onclick=async()=>{
   })});
   if(!probe?.result?.workspace||!probe.result.secure||!probe.result.entryUrl)throw Error('请打开有浏览器预览步骤的工作台任务页，再连接。');
   const url=new URL(probe.result.entryUrl);
-  if((url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))||
-   url.username||url.password||url.search||url.hash&&!/^#\/(?:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?)?$/.test(url.hash))throw Error('CDP 入口需使用登记的 HTTPS 页面地址。');
+  if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('CDP 入口需使用 HTTPS 页面地址，本机测试页可使用 HTTP。');
+  if(url.username||url.password||url.search)throw Error('CDP 页面地址不能包含账号、密码或查询参数。');
+  if(url.hash&&!/^#!?\/(?:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?)?$/.test(url.hash))throw Error('页面片段仅支持 #/ 或 #!/ 开头的静态路径，不能包含查询参数。');
   await chrome.storage.session.set({cdpPair:{tabId:tab.id,windowId:tab.windowId,doc:probe.documentId,workspace:probe.result.workspace,scope:probe.result.scope,entryUrl:url.href}});
   document.querySelector('#unbind-cdp').hidden=false;
   await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[probe.documentId]},files:['bridge.js']});

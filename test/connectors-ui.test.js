@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createConnectorsUI,connectorStatus,filterConnectors} from '../public/connectors.js';
+import {acceptedCdpPages,rejectedCdpPages} from './fixtures/cdp-page-urls.js';
 
 const escaped=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const row=()=>({id:'mcp_a',name:'网页检索',description:'检索公开资料',transport:'mcp',provider:'mcp',origin:'connector',endpoint:'https://search.example/mcp',secretEnv:'',timeoutMs:30000,enabled:true,readOnly:true,revision:4,ready:true,lastTest:{status:'succeeded',revision:4,at:'2026-12-02T01:00:00Z'},tools:[{name:'search',description:'按关键词查询商品资料',readOnly:true,enabled:true,inputSchema:{type:'object'}}]});
@@ -96,6 +97,29 @@ test('disabled browser configuration can be saved before selectors are known and
  h.input('endpoint','https://intra.example/#/audience?token=example');await h.click('save');assert.equal(calls.length,0);
  h.input('endpoint','https://intra.example/#/audiences/preview');await h.click('toggle-enabled');await h.click('save');
  assert.equal(calls[0].mapping,null);assert.equal(calls[0].enabled,false);assert.equal(calls[0].endpoint,'https://intra.example/#/audiences/preview');
+});
+
+test('CDP editor preserves hashbang addresses, explains its scope and identifies the actual URL error',async t=>{
+ const calls=[],h=harness(t,async(path,options)=>{
+  const body=JSON.parse(options.body);calls.push(body);
+  return {...body,id:'browser_a',revision:calls.length,origin:'browser'};
+ });
+ await h.click('new',{connectorKind:'browser'});
+ const editor=h.nodes.get('#connector-editor');
+ assert.match(editor.innerHTML,/添加 CDP 人群预览/);
+ assert.match(editor.innerHTML,/通过「MCP 服务」接入浏览器执行节点/);
+ h.input('name','CDP 草稿');await h.click('toggle-enabled');
+ for(const endpoint of acceptedCdpPages){
+  h.input('endpoint',endpoint);await h.click('save');
+  assert.equal(calls.at(-1).endpoint,endpoint);
+  assert.equal(calls.at(-1).mapping,null);
+ }
+ const savedCount=calls.length;
+ for(const [endpoint,message] of rejectedCdpPages){
+  h.input('endpoint',endpoint);await h.click('save');
+  assert.equal(calls.length,savedCount,endpoint);
+  assert.match(editor.innerHTML,message);
+ }
 });
 
 test('configuration saves the edited revision, and failure preserves the pending form',async t=>{

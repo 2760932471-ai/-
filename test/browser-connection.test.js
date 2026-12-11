@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {activeBrowserConnection} from '../src/browser-connection.js';
+import {acceptedCdpPages,rejectedCdpPages} from './fixtures/cdp-page-urls.js';
 
 const mapping={
  fields:[{field:'tag',operator:'eq',input:'#memberTag',appliedText:'会员标签 = {value}'}],
@@ -14,6 +15,18 @@ async function workspace(t){
  t.after(()=>rm(directory,{recursive:true,force:true}));
  return {directory,platform:await createPlatform(directory)};
 }
+
+test('CDP entry URLs preserve static hashbang routes and distinguish transport from fragment errors',async t=>{
+ const {platform}=await workspace(t);
+ for(const endpoint of acceptedCdpPages){
+  const saved=await platform.connectors.save(null,{...settings,enabled:false,mapping:null,endpoint});
+  assert.equal(saved.endpoint,endpoint);
+  assert.equal(platform.connectors.get(saved.id).endpoint,endpoint);
+ }
+ for(const [endpoint,message] of rejectedCdpPages){
+  await assert.rejects(()=>platform.connectors.save(null,{...settings,enabled:false,mapping:null,endpoint}),message,endpoint);
+ }
+});
 
 test('paired session configuration is workspace-local, versioned and separate from callable connector tools',async t=>{
  const {directory,platform}=await workspace(t),other=await workspace(t);

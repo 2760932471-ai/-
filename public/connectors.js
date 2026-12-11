@@ -1,6 +1,6 @@
 import {cdpFieldLabels,cdpOperatorLabels} from './cdp-conditions.js';
 
-const transportLabels={mcp:'MCP',http:'HTTP API',browser:'浏览器'};
+const transportLabels={mcp:'MCP',http:'HTTP API',browser:'CDP 人群预览'};
 const resultSelectors=[
  ['previewButton','预览按钮','#preview-audience'],
  ['resultVersion','本次预览编号或完成时间','#preview-revision'],
@@ -113,7 +113,7 @@ export function createConnectorsUI({state,api,esc,toast=()=>{},refresh=async()=>
  function clearDraft(){draft=null;original=null;initialConfig=null;busy=false;epoch++;}
  function addDialog() {
   mount();originFocus=document.activeElement;
-  $('#connector-add-dialog').innerHTML=`<div class="connector-dialog-heading"><h2 id="connector-add-title">添加连接器</h2>${button('close-add',icon('close'),'connector-icon-button','aria-label="关闭添加连接器"')}</div><div class="connector-add-body"><p>选择服务的接入方式。</p>${[['mcp','MCP 服务','连接 MCP Server，读取并选择它提供的工具。'],['http','HTTP API','连接已有接口或外部工作流，支持 Dify 等服务。'],['browser','浏览器','通过已登录的企业 CDP 页面预览人群。']].map(([kind,name,description])=>button('new',`<span class="connector-method-icon">${icon(kind)}</span><span class="connector-method-copy"><strong>${name}</strong><small>${description}</small></span>${icon('arrow')}`,'connector-method-choice',`data-connector-kind="${kind}"`)).join('')}<p class="connector-footnote">网页搜索、商品查询等用途，在接入后的工具列表中查看。</p></div>`;
+  $('#connector-add-dialog').innerHTML=`<div class="connector-dialog-heading"><h2 id="connector-add-title">添加连接器</h2>${button('close-add',icon('close'),'connector-icon-button','aria-label="关闭添加连接器"')}</div><div class="connector-add-body"><p>选择服务的接入方式。</p>${[['mcp','MCP 服务','连接 MCP Server，读取并选择它提供的工具。'],['http','HTTP API','连接已有接口或外部工作流，支持 Dify 等服务。'],['browser','CDP 人群预览','通过已登录的企业 CDP 页面预览人群；通用网页采集请接入浏览器执行节点的 MCP 服务。']].map(([kind,name,description])=>button('new',`<span class="connector-method-icon">${icon(kind)}</span><span class="connector-method-copy"><strong>${name}</strong><small>${description}</small></span>${icon('arrow')}`,'connector-method-choice',`data-connector-kind="${kind}"`)).join('')}<p class="connector-footnote">网页搜索、商品查询等用途，在接入后的工具列表中查看。</p></div>`;
   $('#connector-add-dialog').showModal();
  }
  function start(row,view='config',transport='mcp') {
@@ -142,7 +142,8 @@ export function createConnectorsUI({state,api,esc,toast=()=>{},refresh=async()=>
   const choice=(key,index,value,options)=>`<select data-mapping-index="${index}" data-mapping-key="${key}">${Object.entries(options).map(([code,label])=>`<option value="${code}"${value===code?' selected':''}>${label}</option>`).join('')}</select>`;
   return `<div class="connector-form">
    ${field('连接名称',input('name','例如：会员 CDP','required maxlength="80"'))}
-   ${field('人群预览页面',input('endpoint','https://cdp.example.cn/#/audiences/preview','type="url" required autocomplete="off"'),'可使用 /#/ 开头的静态页面路由。授权范围仅限人群预览。')}
+   ${field('人群预览页面',input('endpoint','https://cdp.example.cn/#/audiences/preview','type="url" required autocomplete="off"'),'支持 HTTPS 页面及 #/、#!/ 开头的静态路由，请保留原地址。授权范围仅限人群预览。')}
+   <p class="connector-help">采集边界 BI 报表或达摩盘排行榜，请通过「MCP 服务」接入浏览器执行节点，填写节点的服务地址。此表单仅用于 CDP 人群预览。</p>
    <p class="connector-help">打开已规划的 CDP 任务，在任务详情页通过浏览器扩展连接工作台。随后在同一窗口打开 CDP 页面，登录账号并通过扩展授权该页面。</p>
    <details class="connector-advanced" id="browser-page-mapping"${open?' open':''}><summary>页面映射设置</summary><div class="connector-form">
    <p class="connector-help">由熟悉 CDP 页面的人员填写 CSS 选择器。预览按钮应仅计算人数。预览编号或完成时间应在每次计算完成后更新。</p>
@@ -232,8 +233,10 @@ export function createConnectorsUI({state,api,esc,toast=()=>{},refresh=async()=>
    let url;
    try{url=new URL(value.endpoint);}catch{throw new Error('请填写完整的 CDP 页面地址。');}
    const loopback=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
-   const staticRoute=!url.hash||/^#\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]*$/.test(url.hash);
-   if(url.protocol!=='https:'&&!(url.protocol==='http:'&&loopback)||url.username||url.password||url.search||!staticRoute)throw new Error('请填写 HTTPS 页面地址，仅允许静态路由。本机测试可使用 HTTP。');
+   const staticRoute=!url.hash||/^#!?\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/?)?$/.test(url.hash);
+   if(url.protocol!=='https:'&&!(url.protocol==='http:'&&loopback))throw new Error('请输入 HTTPS 页面地址，本机测试页可使用 HTTP。');
+   if(url.username||url.password||url.search)throw new Error('CDP 页面地址不能包含账号、密码或查询参数。');
+   if(!staticRoute)throw new Error('页面片段仅支持 #/ 或 #!/ 开头的静态路径，不能包含查询参数。');
    value.mapping=structuredClone(draft.mapping);
    if(!value.enabled&&!value.mapping.fields.length&&resultSelectors.every(([key])=>!value.mapping[key])){
     value.mapping=null;return value;

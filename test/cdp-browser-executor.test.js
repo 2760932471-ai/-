@@ -11,7 +11,7 @@ const mapping={fields:[
 ],previewButton:'#preview',resultVersion:'#version',appliedRows:'.applied',logic:'#logic',count:'#count',dataUpdatedAt:'#updated'};
 const conditions=[{field:'tag',operator:'eq',value:'银卡'},{field:'spendMetric',operator:'eq',value:'netPaid'}];
 
-async function runPage({caption='预览人群',join='且',refresh=true,extra=[],count='0',href=entryUrl,pageMapping=mapping,requestedConditions=conditions}={}){
+async function runPage({caption='预览人群',join='且',refresh=true,extra=[],count='0',registeredUrl=entryUrl,href=registeredUrl,pageMapping=mapping,requestedConditions=conditions}={}){
  let clicks=0,time=0;
  class Element{constructor(text=''){this.innerText=text;}checkVisibility(){return true;}getAttribute(){return null;}}
  class Input extends Element{type='text';get value(){return this.selected;}set value(v){this.selected=v;}dispatchEvent(){}}
@@ -33,7 +33,7 @@ async function runPage({caption='预览人群',join='且',refresh=true,extra=[],
  const self={};
  const result=await runInNewContext('('+previewInDocument.toString()+')(entryUrl,mapping,controls)',{
   document:{querySelectorAll:selector=>selectors[selector]||[]},location:{href},top:self,self,
-  HTMLButtonElement:Button,HTMLInputElement:Input,HTMLSelectElement:Select,Event,entryUrl,mapping:pageMapping,
+  HTMLButtonElement:Button,HTMLInputElement:Input,HTMLSelectElement:Select,Event,entryUrl:registeredUrl,mapping:pageMapping,
   Date:class extends Date{static now(){return time+=1500;}},
   setTimeout:resolve=>resolve(),controls:prepareCdpControls(pageMapping,requestedConditions)
  });
@@ -68,6 +68,14 @@ test('a write action or changed target page stops before manipulating a form',as
   const {result,clicks,tag}=await runPage(options);
   assert.ok(result.error);assert.equal(clicks,0);assert.equal(tag.value,undefined);
  }
+});
+
+test('hashbang preview routes require the exact registered page, including the exclamation mark',async()=>{
+ const registeredUrl='https://cdp.example/#!/audiences/preview';
+ const valid=await runPage({registeredUrl});
+ assert.equal(valid.clicks,1);assert.equal(valid.result.count,0);
+ const changed=await runPage({registeredUrl,href:registeredUrl.replace('#!','#')});
+ assert.equal(changed.clicks,0);assert.ok(changed.result.error);
 });
 
 test('an old result, unexpected extra condition, OR operator or estimated range never becomes a verified count',async()=>{
