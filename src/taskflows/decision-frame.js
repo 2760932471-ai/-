@@ -5,6 +5,10 @@ import {requestParts} from '../../public/goal-language.js';
 export function decisionFrame(contract, now=new Date()){
  const {requested}=requestParts(contract.brief);
  const {decision,criteria}=contract;
+ if(decision.inquiry){
+  const {subject,scope,checks}=decision.inquiry;
+  return {direction:'策划',subject,explore:true,tests:checks,queries:checks.map(c=>scope+' '+c.terms)};
+ }
  const diagnose=/为什么|为何|原因|诊断|怎么回事|哪个环节|问题出在/.test(requested);
  const improve=/改进|提高|提升|优化|改善|降低|缩短|减少|怎么改/.test(requested);
  const market=decision.kind==='sourcing'||/卖什么|选品|试销|卖得好|适合.{0,18}卖|热销|卖的?产品/.test(requested);

@@ -1,3 +1,4 @@
+import {collectStudySources} from './study-sources.js';
 import {privateWebSubject} from '../../public/goal-language.js';
 import {respectsSourcingSpecs} from '../../public/sourcing.js';
 
@@ -34,20 +35,6 @@ function matchesSite(site,role){
  const known=roles.find(r=>host===r.domain||host.endsWith('.'+r.domain));
  if(known)return known.id===role.id;
  return role.alias.test(site.name+' '+site.description);
-}
-
-export function marketSourcesCurrent(brief,sites){
- return brief.bindings.every(binding=>sites.some(site=>site.ready&&site.id===binding.id&&
-  site.revision===binding.revision&&site.executorId===binding.executorId&&site.executorRevision===binding.executorRevision));
-}
-
-function failure(summary=''){
- if(/登录|验证码|验证页面/.test(summary))return '需要登录或验证';
- if(/地区|地域|区域/.test(summary))return '地区限制';
- if(/预算|上限/.test(summary))return '达到调查预算';
- if(/权限|授权/.test(summary))return '缺少授权';
- if(/配置已变化/.test(summary))return '连接已变更';
- return '未读到可核对的页面';
 }
 
 const sales=/(支付件数|支付人数|已售|月销|销量|成交量|成交件数|成交人数|成交笔数|成交|销售量|售出|零售量)\s*[：:]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*([万千]?)(?![\d,.万千]|\s*(?:元|%|％))\s*(件|单|笔|人|个|套|只)?/;
@@ -158,82 +145,9 @@ function summarize(study,rows,choice,attempts,required){
 
 // Run inside the evidence node so server probes and the browser extension
 // share the same committed decision before either receives a sourcing query.
-export async function investigateMarket({study,local,sites,request,workspaceOnly,readSite,web,publicAllowed,model,call,reserveCall,check,record}){
- const rows=[],attempts=[],bindings=[];
- const attempt=async(source,count,status,detail={})=>{
-  const entry={source,count,status:count?'取得相关记录':status,...detail};
-  attempts.push(entry);await record({phase:'market_source',...entry});
- };
- const targets=roles.filter(r=>study.sites.includes(r.id));
- for(const role of targets){
-  if(workspaceOnly)break;
-  const possible=sites.filter(site=>matchesSite(site,role));
-  const named=possible.filter(site=>request.includes(site.name));
-  const matches=named.length?named:possible;
-  if(matches.length!==1){
-   await attempt(role.name,0,matches.length?'有多个网站，请指定账号':'未登记网站');continue;
-  }
-  const site=matches[0];
-  if(!site.ready){
-   await attempt(site.name,0,'网站或执行浏览器未就绪');continue;
-  }
-  const question='只读查询「'+study.subject+'」'+study.scope+'。'+role.question+'。逐条引用含品类、款式、期间与指标的原文。不要导出或修改数据。';
-  check();
-  let result;
-  try{result=await readSite(site,question,role.id);}catch{check();}
-  if(result?.status!=='succeeded'){
-   await attempt(site.name,0,failure(result?.summary));continue;
-  }
-  const before=rows.length;
-  for(const file of result.artifacts||[]){
-   const observation=file.browserObservation;
-   if(!observation?.snapshotId||typeof file.body!=='string')continue;
-   const quotes=!model&&observation.snapshotOnly?[file.body]:observation.quotes||[];
-   for(const quote of quotes){
-    if(!file.partial&&file.body.includes(quote))collect(rows,study,{role:role.id,source:site.name,siteId:site.id,
-     snapshotId:observation.snapshotId,observedAt:observation.observedAt},quote);
-   }
-  }
-  if(rows.length>before){
-   const {id,revision,executorId,executorRevision}=site;
-   bindings.push({id,revision,executorId,executorRevision});
-  }
-  await attempt(site.name,rows.length-before,model?'页面缺少对应品类和指标':'入口无此指标，点击筛选需连接分析模型',
-   {mode:model?'investigate':'snapshot'});
- }
- const localStart=rows.length;
- for(const file of local.slice(0,8)){
-  collect(rows,study,{source:file.source||'工作空间资料',ref:file.id},file.text);
- }
- if(local.length||workspaceOnly)await attempt('工作空间资料',rows.length-localStart,'缺少本品类指标');
- const missing=()=>targets.filter(role=>!rows.some(item=>item.kinds.includes(role.id)));
- if(web&&publicAllowed&&study.publicSearch&&!workspaceOnly){
-  const seen=new Set();
-  for(const role of missing()){
-   if(!missing().includes(role))continue;
-   const query=[study.subject,study.scope,role.terms].join(' ');
-   const before=rows.length;
-   let hits=[],pages=0;
-   try{
-    check();hits=await web.search(query,{reserveCall});
-    for(const hit of hits){
-     if(seen.size>=4)break;
-     if(seen.has(hit.url)||!/^https:\/\//i.test(hit.url))continue;
-     const host=new URL(hit.url).hostname;
-     if(roles.some(r=>host===r.domain||host.endsWith('.'+r.domain))||/(?:^|\.)1688\.com$/i.test(host))continue;
-     seen.add(hit.url);
-     check();const page=await web.read(hit.url,{reserveCall});
-     if(page?.body){
-      pages++;
-      collect(rows,study,{source:new URL(page.url).hostname,url:page.url},page.body);
-     }
-     if(seen.size>=4||rows.length>before||pages>=2)break;
-    }
-   }catch{check();}
-   await attempt(role.id==='demand'?'公开市场资料':'公开竞品资料',rows.length-before,
-    hits.length?'未核实相关正文':'未获取搜索结果',{query,pages});
-  }
- }
+export async function investigateMarket(context){
+ const {study,model,reserveCall,call,check,record}=context;
+ const {rows,attempts,bindings}=await collectStudySources(context,{roles,matchesSite,collect,phase:'market_source'});
  let proposal;
  if(rows.length&&model&&await reserveCall()){
   try{

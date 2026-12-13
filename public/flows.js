@@ -613,13 +613,17 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    f.status==='awaiting_context'?'等待澄清':planning?'已回退到基础组合':plan?'基础组合 · 未调用规划模型':'等待规划';
   const detail=(label,value)=>value?`<p><strong>${label}</strong>${esc(value)}</p>`:'';
   const options=decision?.options||[],frame=plan?.decisionFrame;
-  const rules=method?.criteria||(options.length?[]:frame?.tests)||[];
+  const study=f.nodes.find(n=>n.decisionBrief)?.decisionBrief;
+  const rules=study?.checks||method?.criteria||(options.length?[]:frame?.tests)||[];
   const basis=rules.length?rules.map(r=>r.question).join(' '):options.length?options.map(o=>o.label).join('、'):plan?.rationale;
   const review=currentDecisionReview(g);
   const market=f.nodes.find(n=>n.marketBrief)?.marketBrief;
+  const studyMethod=study&&[(study.origin==='model'?'模型设计调查':'基础调查框架'),
+   {model:'模型比较并引用原文',hypothesis:'模型提出待验证假设',trial:'保留试验方案'}[study.decision.origin]].join(' · ');
+  const sources=study?.rows||market?.rows;
   const latest=review?.reason||session?.trials?.filter(t=>!t.invalidated).at(-1)?.feedback?.reason;
   const verify=rules[0]?.test||options[0]?.test;
-  const queries=[...new Set((session?.trials||[]).filter(t=>!t.invalidated&&t.query).map(t=>t.query))];
+  const queries=[...new Set([...(study?.attempts||[]),...(session?.trials||[])].filter(t=>!t.invalidated&&t.query).map(t=>t.query))];
   const chosen=method?.origin==='model'?'模型提出':method?method.sourceIds?.length?'基础方法与历史案例':'基础方法':'';
   const results=(session?.observations||[]).map(row=>row.title).filter(Boolean);
   const callState={running:'调用中',returned:'已返回',failed:'调用失败',interrupted:'服务中断'};
@@ -638,17 +642,21 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const checks=rules.map(r=>`<li><b>${esc(r.question)}</b><br>${esc(r.test)}</li>`).join('')+options.map(o=>`<li><b>${esc(o.label)}</b> · ${esc(o.rationale)}<br>验证方法 · ${esc(o.test)}</li>`).join('');
   const reason=planning&&plan?.planner==='rules'?(planning.status==='failed'?'模型调用失败，按目标要求组合步骤':'返回的计划未通过任务流校验'):route?.reason;
   return `<section class="analysis-summary" aria-label="总控分析摘要">
-   <header><strong>总控分析</strong><span>${esc(analyst||'基础组合')}</span><small>${esc(outcome)}</small></header>
+   <header><strong>总控分析</strong><span>${esc(analyst||'基础组合')}</span><small>${esc(studyMethod||outcome)}</small></header>
    ${detail('当前进度',stage)}${detail(rules.length?'判断标准':options.length?'待验证方向':'规划依据',basis?.slice(0,240))}
+   ${study?detail('成功标准',study.success)+detail('调查记录',study.attempts.map(a=>a.source+' · '+(a.count?a.count+' 条':a.status)).join('，')||'暂无可核实来源')+
+    detail(study.partial?'试验方向':study.decision.rejected?'调整方向':'采用方向',study.decision.choice.label+' · '+study.decision.reason)+detail('改选条件',study.decision.counter)+detail('尚待核实',study.missing.join('、')):''}
    ${market?detail('选品调查',market.attempts.map(a=>a.source+' · '+(a.count?a.count+' 条':a.status)).join('，'))+detail('搜索方向',market.query?market.query+' · '+market.method:market.required?.length?'等待指定来源':'暂未找到可核实的细分款，保留品类范围'):''}
-   ${detail('验证方法',verify?.slice(0,160))}${detail('最新判断',latest)}${detail('说明',reason)}${pictures.length?detail('图片任务',[...new Set(pictures)].slice(0,2).join('，')):''}
+   ${study?detail('下一步',study.decision.next):detail('验证方法',verify?.slice(0,160))}${detail('最新判断',latest)}${study?'':detail('说明',reason)}${pictures.length?detail('图片任务',[...new Set(pictures)].slice(0,2).join('，')):''}
    <details ${disclosure(g.id+'/'+g.version+'/model-calls')}><summary>分析框架与调用记录${legacy?'':' · '+calls.length+' 次分析请求'}</summary>
+    ${study?detail('步骤编排',[outcome,reason].filter(Boolean).join(' · '))+detail('备选方案',study.options.map(o=>o.label+'（风险 · '+o.risk+'）').join('、')):''}
+    ${detail('放弃原因',study?.decision.rejected?.map(r=>r.label+' · '+r.reason+' ['+r.evidenceId+']').join('，'))}
     ${detail('选模方式',source)}${detail('目标',decision?.objective)}${detail('约束',decision?.constraints?.join('、'))}
     ${detail('待核实',decision?.unknowns?.join('、'))}${checks?'<ul>'+checks+'</ul>':''}
-    ${detail('分析方法',method?method.name+' · '+chosen:frame?frame.direction+' · 基础框架':null)}
+    ${detail('分析方法',studyMethod|| (method?method.name+' · '+chosen:frame?frame.direction+' · 基础框架':null))}
     ${detail('检索内容',queries.join('、'))}${detail('修订依据',session?.revisions?.at(-1)?.reason)}${detail('完成条件',decision?.completion)}
     ${detail('取证结果',session?(session.observations?.length||0)+' 条观察，'+(session.trials?.length||0)+' 次试验':null)}
-    ${market?.rows.length?'<ul>'+market.rows.map(row=>'<li>'+esc([row.id,row.source,row.text,row.observedAt||row.url].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>':''}
+    ${sources?.length?'<ul>'+sources.map(row=>'<li>'+esc([row.id,row.source,row.text,row.observedAt||row.url||row.ref].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>':''}
     ${detail('资料来源',[...new Set(results)].slice(0,4).join('、'))}
     ${records.length?'<ol>'+records.join('')+'</ol>':legacy?'<p>旧任务没有逐次记录，无法确认实际调用次数。</p>':'<p>本轮暂未调用分析模型。</p>'}
     ${investigationDetails(g)}

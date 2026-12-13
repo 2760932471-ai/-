@@ -88,7 +88,7 @@ export function rememberMethod(data,goal,method,revision = goal.flow?.exploratio
 
 export function recordOutcome(data,goal,event) {
   if (!goal || !event || !statuses[event.kind]?.has(event.status) || !text(event.eventId,256)) return null;
-  const revision = event.revision ?? goal.flow?.exploration?.methodRevision;
+  const revision = event.revision ?? goal.flow?.exploration?.methodRevision ?? goal.flow?.nodes?.find(n=>n.decisionBrief)?.decisionBrief.methodRevision;
   const definition = data.methodDefinitions?.find(row=>forGoal(row,goal,revision));
   if (!definition) return null;
   if (event.kind==='delivery' && event.status==='accepted' && goal.stage!=='completed') return null;

@@ -20,7 +20,7 @@ export function initialDecisionMode(contract){
  const {decision,criteria,brief}=contract;
  if(fixedLookup(contract) || decision.cdpPreview)return 'direct';
  const {requested}=requestParts(brief);
- if(decision.kind==='comparison'||decision.questions.length||
+ if(decision.inquiry||decision.kind==='comparison'||decision.questions.length||
    /为什么|为何|原因|诊断|怎么(?:做|选|改|办)|怎么办|应该|合适|适合|改善|改进|优化|更有设计感|更好看|你(?:来)?决[定策]|给.{0,5}建议|想办法|看着办|怎么回事/.test(requested))return 'open';
  if(criteria)return /(?:挑|选款|选品|选货|挑选|筛选|推荐|1688(?:上)?选)/.test(requested)?'open':'direct';
  if(contract.requirements.some(req=>req.capability==='analysis.reason'||req.fallback)||contract.unresolvedRequests?.length)return 'open';

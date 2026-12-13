@@ -1,7 +1,9 @@
-import {investigateMarket,marketSourcesCurrent} from './market-study.js';
+import {investigateDecision,applyDecision} from './decision-study.js';
+import {studySourcesCurrent} from './study-sources.js';
+import {investigateMarket} from './market-study.js';
 import {createExplorationRuntime, beginExploration, explorationPending, explorationForAnalysis, recoverExploration, assertExplorationEvidence} from './exploration-runtime.js';
 import {explorationEvidence, explorationAnalysis} from './exploration-delivery.js';
-import {recordOutcome} from './method-memory.js';
+import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput} from '../../public/goal-language.js';
@@ -181,7 +183,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   const sku=winner?.sku;
   for(const n of g.flow.nodes){
    if(n.capability==='cdp.preview'&&n.status==='succeeded')assertCdpDelivery(g,n,cdpContract);
-   if(n.marketBrief&&!marketSourcesCurrent(n.marketBrief,browserSites()))fail('调查网站或执行浏览器已变化，请重新核对选品依据。');
+   if((n.marketBrief||n.decisionBrief)&&!studySourcesCurrent(n.marketBrief||n.decisionBrief,browserSites()))fail('调查网站或执行浏览器已变化，请重新核对调查依据。');
    if(n.recall)knowledge.assertRecall(n.recall,d);
    if(n.discovery)assertResearch(d,n.discovery);
    if(n.preparation)assertContentEvidence(d,n.preparation);
@@ -223,8 +225,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   try{await images.verifyArtifacts(g);}catch(error){if(explicit)throw error;storageError=error;}
   if(checkArtifactCompletion(g,()=>{if(storageError)throw storageError;if(!explicit)validateCompletion(g,d);})){
    g.stage='completed';g.flow.status='completed';
-   if(g.flow.exploration){
-    g.flow.exploration.phase='finished';
+   if(g.flow.exploration)g.flow.exploration.phase='finished';
+   if(g.flow.exploration||g.flow.nodes.some(n=>n.decisionBrief)){
     recordOutcome(d,g,{kind:'delivery',status:'accepted',eventId:g.id+'@'+g.version});
    }
    learnFromAcceptedDelivery(d,g);
@@ -471,8 +473,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    if(g.paused||g.stage==='completed')fail('请先恢复未结束的目标');
    if(g.flow.status==='planning_failed'){g.flow.status='planning';g.flow.error=null;}
    else for(const n of g.flow.nodes.filter(n=>['failed','needs_input'].includes(n.status)&&(!input.nodeId||input.nodeId===n.id))){
-    if(n.marketBrief){
-     delete n.marketBrief;
+    if(n.marketBrief||n.decisionBrief){
+     delete n.marketBrief;delete n.decisionBrief;
      const model=currentGoalModel(g);
      if(model){g.flow.analysisRoute=analysisRoute(d,g.planningModelId);g.flow.model=structuredClone(model);}
     }
@@ -597,7 +599,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   else if(kind==='artifact_review'){
    const {artifact,record}=reviewArtifact(g,input);
    if(input.decision==='revise'){
-    if(g.flow.exploration)recordOutcome(d,g,{kind:'delivery',status:'rejected',eventId:record.id||artifact.id+'@'+artifact.artifactRevision,reason:record.reason});
+    if(g.flow.exploration||g.flow.nodes.some(n=>n.decisionBrief))recordOutcome(d,g,{kind:'delivery',status:'rejected',eventId:record.id||artifact.id+'@'+artifact.artifactRevision,reason:record.reason});
     const node=artifactProducer(g,artifact);
     node.artifactFeedback=[...(node.artifactFeedback||[]),record];
     if(node.capability==='audience.sms_draft'){node.smsEdit=record.reason;delete node.clarification;}
@@ -662,6 +664,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const scope=proposed.contract.decision.sources==='workspace'?'只查工作空间资料':
      sites.length?'优先查已授权的'+sites.join('和')+'，缺少数据时再查其他可用资料':'按允许的资料范围核对';
     event(g,'我会先核对「'+study.subject+'」的成交、排行和竞店售价。'+scope+'。确定方向后，再比较 1688 的同规格报价和起订条件。');
+   }else if(proposed.contract.decision.inquiry){
+    g.flow.calls+=planningCalls;
+    const {scope,localOnly,only,checks}=proposed.contract.decision.inquiry;
+    event(g,'我会先围绕「'+scope+'」核对两个问题。'+checks.map(c=>c.question).join('')+
+     (localOnly?'只使用工作空间资料。':only?'只查「'+only+'」。':'先查相关授权网站和已有资料，按允许范围补查公开正文。')+'比较方案后再动手。');
    }else if(methodSearch)beginExploration(g,proposed,planningCalls);
    for(const text of g.flow.earlyImageEdits||[]){
     const n=imageTarget(g.flow.nodes,text);if(n)(n.imageEdits??=[]).push(text);
@@ -708,7 +715,14 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    if(live.flow.calls+remaining>=live.flow.policy.maxCalls)return false;
    live.flow.calls++;return true;
   });
-  const record=entry=>transaction(d=>{check();const run=d.runs.find(row=>row.id===n.runId);(run.trace??=[]).push(entry);});
+  const record=entry=>transaction(d=>{
+   check();const run=d.runs.find(row=>row.id===n.runId);
+   (run.trace??=[]).push(entry);
+   if(entry.phase==='investigation_design'){
+    const goal=find(d,g.id);
+    event(goal,'这轮我会比较'+entry.options.map(o=>'「'+o.label+'」').join('和')+'。\n'+entry.checks.map(c=>c.question+' '+c.test).join('\n'));
+   }
+  });
   const upstream=new Set();
   const visit=id=>{if(upstream.has(id))return;upstream.add(id);g.flow.nodes.find(step=>step.id===id)?.dependsOn.forEach(visit);};
   n.dependsOn.forEach(visit);
@@ -725,6 +739,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    ...revisionFeedback.map(feedback=>'本文件修改要求：'+feedback.reason)].filter(Boolean).join('\n');
   const input={...inputs(g),...(g.skillData?.financials?{financials:g.skillData.financials}:{}),observations,research:researchStep?.investigation,taskMemory:taskMemory(g,steps),question:objective,revisionFeedback,knowledgeRecall:g.flow.nodes.find(x=>x.recall)?.recall};
   if(g.flow.exploration&&!/^(external_|connector_tool_)/.test(n.capability))input.exploration=explorationEvidence(g);
+  const decisionBrief=steps.find(step=>step.decisionBrief)?.decisionBrief;
+  if(decisionBrief&&!/^(external_|connector_tool_)/.test(n.capability))input.decisionBrief=decisionBrief;
   input.decisionAction=action?{purpose:action.purpose,completion:action.completion,directionIds:action.directionIds}:undefined;
   input.employeeProfile=employeeProfileForTask(n.assignment?.profile,g.text);
   if(workspaceOnly&&/^(connector_tool_|external_)/.test(n.capability))return blocked('本任务限定仅使用工作空间资料，未调用外部连接器。','authorization');
@@ -996,7 +1012,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    return applyCandidateSourcingMethod(result,{goal:brief,candidates:records},skillWeb,workspaceOnly);
   }
   if(n.capability==='evidence.collect'){
-   const study=g.flow.plan.contract?.decision?.marketStudy;
+   const inquiry=g.flow.plan.contract?.decision?.inquiry;
+   const study=inquiry||g.flow.plan.contract?.decision?.marketStudy;
    const recall=await knowledge.search({...g.knowledge,...(workspaceOnly?{mode:'bm25'}:{}),query:study?.subject||action?.query||g.text,sku:''});let web=null,notice='';
    const plannedResearch=g.flow.nodes.some(step=>step.capability==='research.compare');
    const methodsOnly=g.flow.nodes.some(step=>step.capabilityProposal)&&g.flow.nodes.every(step=>
@@ -1009,7 +1026,13 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const findings=input.exploration?.observations||[];
    const discovery=collectResearch(getData(),g),body=[...cited.map(row=>row.title+'\n'+row.body+'\n来源：'+row.evidence),...attached,...recall.hits.map(h=>`[${h.id}] ${h.title} v${h.revision}\n${h.text}\n来源：${h.source}`),...findings.map(row=>'['+row.id+'] '+row.text+'\n来源：'+row.source),...(web?.results||[]).map((r,i)=>`[web-${i}] ${r.title}\n${r.snippet}\n${r.url}（未核验网页线索）`),...discovery.candidates.map(c=>`${c.name||c.sku}：${c.price} 元；${c.source}`)].join('\n\n');
    if(study){
-    const marketBrief=await investigateMarket({
+    const investigate=inquiry?investigateDecision:investigateMarket;
+    const priorMethods=inquiry?findComparable(d,g,{capabilities:capabilities(),limit:3})
+     .filter(m=>m.outcomes.delivery==='accepted'&&m.outcomes.effect!=='worse')
+     .map(({checks,outcomes})=>({checks,outcomes})):undefined;
+    const receipt=await investigate({
+     priorMethods,
+     design:trackedCall(g,'设计调查与备选方案',n.runId),review:trackedCall(g,'比较方案与反证',n.runId),
      study,request:brief,sites:browserSites(),workspaceOnly,model:g.flow.model,check,reserveCall,record,
      call:trackedCall(g,'研判市场与竞店',n.runId),web:skillWeb,publicAllowed:!g.initiative&&!privateWebSubject(g.text),
      local:[...attachmentEvidence(g.attachments),...cited.map(r=>({source:r.title,text:r.body})),...recall.hits.map(r=>({source:r.title,id:r.id,text:r.text}))],
@@ -1018,9 +1041,16 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
       executionKey:n.runId+'-'+role,maxActions:4,snapshotOnly:!g.flow.model})
     });
     check();
-    if(!marketSourcesCurrent(marketBrief,browserSites()))return blocked('市场调查期间网站连接发生变化，请重新调查。');
+    if(!studySourcesCurrent(receipt,browserSites()))return blocked('调查期间网站连接发生变化，请重新调查。');
+    const citations=receipt.rows.map(r=>'['+r.id+'] '+r.source+' · '+r.text+'\n'+(r.url||r.observedAt||r.ref||''));
+    if(inquiry){
+     if(inquiry.only&&!receipt.rows.length)return {...blocked('限定来源「'+inquiry.only+'」没有可核实的记录，未使用其他来源。请核对网站授权和用途。'),decisionBrief:receipt};
+     const attempts=receipt.attempts.map(a=>[a.source,a.query,a.status].filter(Boolean).join(' · '));
+     return {...output('调查与决策依据',[receipt.summary,...citations,...attempts].join('\n\n')),
+      summary:receipt.summary,decisionBrief:receipt,recall,discovery};
+    }
+    const marketBrief=receipt;
     if(marketBrief.required.length)return {...blocked('缺少指定来源的可核实数据：'+marketBrief.required.join('、')+'。请核对网站授权和登录后重试。\n'+marketBrief.summary),marketBrief};
-    const citations=marketBrief.rows.map(r=>'['+r.id+'] '+r.source+' · '+r.text+'\n'+(r.url||r.observedAt||r.ref||''));
     return {...output('市场与竞店调查记录',[marketBrief.summary,...citations,body].filter(Boolean).join('\n\n')),
      summary:marketBrief.summary,marketBrief,recall,discovery};
    }
@@ -1057,6 +1087,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   const discovery=rankedCandidates.length?{status:'found',candidates:rankedCandidates}:g.flow.nodes.find(x=>x.discovery)?.discovery;
   if(!input.candidates&&rows.length)input.candidates=rows.map(r=>({sku:r.sku,name:r.title,price:r.price,source:r.url,facts:r.facts,photo:r.photo}));
   if(discovery?.status==='found'&&!input.candidates)input.candidates=discovery.candidates;
+  if(decisionBrief&&!pick&&(n.capability==='copy.video'||n.capability==='analysis.reason'&&!researchStep)){
+   const draft=await applyDecision({request:brief,model:g.flow.model,check,reserveCall,call:modelCall,feedback:revisionFeedback},decisionBrief,n.capability==='copy.video');
+   await record({phase:'apply_decision',choice:decisionBrief.decision.choice.id,origin:draft.generated?'model':'trial'});
+   return output(draft.title,draft.body,draft.evidence);
+  }
   if(n.capability==='analysis.reason'){
    const {crmAudience,...goalData}=g.skillData||{};
    if(g.attachments?.length&&g.attachments.every(file=>file.kind==='image')&&/图片|照片|这张图|这幅图|图中|图里|截图/.test(brief)&&!g.flow.nodes.some(step=>step.capability.startsWith('image.'))){
@@ -1223,7 +1258,8 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   try{
    if(g.initiative&&!initiativeEvidenceCurrent(g.initiative.evidence))return false;
    sources.resolve(g,d);
-   if(basis.marketBrief&&!marketSourcesCurrent(basis.marketBrief,browserSites()))return false;
+   const receipt=basis.marketBrief||basis.decisionBrief;
+   if(receipt&&!studySourcesCurrent(receipt,browserSites()))return false;
    if(basis.recall)knowledge.assertRecall(basis.recall,d);
    if(basis.discovery)assertResearch(d,basis.discovery);
    if(basis.preparation)assertContentEvidence(d,basis.preparation);
@@ -1336,9 +1372,9 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  }
  async function execute(id,nodeId){
   const snapshot=await transaction(d=>{const g=find(d,id),n=g.flow.nodes.find(n=>n.id===nodeId);if(g.paused||g.flow.refreshNodes?.length||!n||!runnable(g,n)||!dependenciesReady(g.flow.nodes,n))return null;
-   const market=g.flow.nodes.find(step=>step.marketBrief&&step.status==='succeeded');
-   if(market&&!reviewSourcesCurrent(d,g,market)){
-    queueRefresh(g,[market.id]);return null;
+   const studied=g.flow.nodes.find(step=>(step.marketBrief||step.decisionBrief)&&step.status==='succeeded');
+   if(studied&&!reviewSourcesCurrent(d,g,studied)){
+    queueRefresh(g,[studied.id]);return null;
    }
    if(g.flow.plan?.deliberation?.adaptive){
     const gate=deliberationGate(g,readyNodes(g));
@@ -1404,7 +1440,15 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const pick=g.flow.nodes.find(step=>step.capability==='sourcing.1688'&&step.status==='succeeded');
     if(pick)pick.offers=pick.offers.map(row=>row.sku===result.recheckedOffer.sku?result.recheckedOffer:row);
    }
-   if(result)for(const key of ['recall','marketBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result?.decisionBrief&&n.status==='succeeded'){
+    const receipt=result.decisionBrief;
+    const revision=1+(d.methodDefinitions?.findLast(row=>row.goalId===g.id&&row.goalVersion===g.version)?.revision||0);
+    receipt.methodRevision=revision;
+    rememberMethod(d,g,{name:receipt.subject+'的决策方法',criteria:receipt.checks,operations:[{capability:n.capability,objective:n.objective}]},revision);
+    recordOutcome(d,g,{kind:'trial',status:receipt.partial?'inconclusive':'passed',revision,eventId:n.runId,
+     evidenceIds:receipt.decision.ids,reason:receipt.partial?'资料不足或方案引用未通过核对':'调查问题取得对应原文'});
+   }
+   if(result)for(const key of ['recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);
@@ -1412,9 +1456,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    if(result?.trace?.length)r.trace=result.trace;
    Object.assign(r,{status:result?.nextReadSource?'needs_input':result?.continueAnalysis?'succeeded':n.status,result:result||null,error:result?.nextReadSource?result.missing[0]:n.error,finishedAt:n.finishedAt});recordEmployeeStrategyDelivery(d,r);if(result?.report&&!g.flow.refreshNodes?.length)g.messages.push({id:randomUUID(),role:'coordinator',author:'目标总控',at:now(),text:result.report.text,artifactIds:result.report.artifactIds||result.report.imageIds,links:result.report.source?[{title:'查看所选商品',url:result.report.source,snippet:''}]:[],reportVersion:g.version});
    else if(!g.flow.refreshNodes?.length){
-    const text=result?.marketBrief&&!n.error?result.summary:n.title+'：'+(n.error||result.summary);
+    const investigation=result?.marketBrief||result?.decisionBrief;
+    const text=investigation&&!n.error?result.summary:n.title+'：'+(n.error||result.summary);
     if(!n.error?.includes('所选商品的参考图')||snapshot.n.error!==n.error){
-     event(g,text,!result?.marketBrief&&(n.status==='succeeded'||result?.continueAnalysis)?'flow-activity':undefined);
+     event(g,text,!investigation&&(n.status==='succeeded'||result?.continueAnalysis)?'flow-activity':undefined);
      if(n.status==='succeeded')Object.assign(g.messages.at(-1),{runId:n.runId,goalVersion:g.version});
      if(n.error)g.messages.at(-1).artifactIds=readyDeliverables(g).map(a=>a.id);
     }
@@ -1554,7 +1599,13 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    }
   });
   if(getData().goals.some(needsRecovery))await transaction(d=>{for(const g of d.goals.filter(needsRecovery))recoverDeliveries(d,g);});
-  const repair=getData().goals.find(g=>g.mode==='flow'&&!g.paused&&g.flow.status==='blocked'&&g.flow.model&&(g.flow.repairAttempts||0)<1&&g.flow.nodes.some(n=>n.status==='needs_capability')&&!g.flow.nodes.some(n=>n.imageJobId||n.status==='running')&&g.flow.calls<g.flow.policy.maxCalls);
+  // A blocked final operation must not discard its already delivered prerequisite.
+  const canReplan=g=>{
+   const remaining=g.flow.plan?.contract?.decision?.inquiry?.remainingDelivery;
+   if(remaining&&g.flow.nodes.some(n=>n.capability===remaining.after&&n.status==='succeeded'))return false;
+   return g.flow.nodes.some(n=>n.status==='needs_capability');
+  };
+  const repair=getData().goals.find(g=>g.mode==='flow'&&!g.paused&&g.flow.status==='blocked'&&g.flow.model&&(g.flow.repairAttempts||0)<1&&canReplan(g)&&!g.flow.nodes.some(n=>n.imageJobId||n.status==='running')&&g.flow.calls<g.flow.policy.maxCalls);
   if(repair)await transaction(d=>{const g=find(d,repair.id),old=g.flow;const reasons=old.nodes.filter(n=>n.status==='needs_capability').map(n=>({task:n.objective,proposedCapability:n.capability,reason:n.error}));const calls=old.calls;reset(g);g.flow.calls=calls;g.flow.repairAttempts=1;g.flow.repairContext=reasons;event(g,'新能力尚未验证，总控将保留构想并自动尝试另一条执行路径。本轮最多自动修订一次，调用预算继续累计。');});
   const waiting=getData().goals.find(g=>g.mode==='flow'&&!g.paused&&g.flow.status==='planning');if(waiting)await plan(waiting.id);
   if(getData().goals.some(g=>g.flow?.mainImageAdjustment&&g.flow.plan)){

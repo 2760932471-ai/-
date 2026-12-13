@@ -134,12 +134,18 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  const hasOtherMethod=active.some(node=>!infrastructure.has(node.capability)&&node.capability!=='analysis.reason');
  const needOpenAnalysis=!hasOtherMethod&&!contract.unresolvedRequests?.length;
  const requirements=contract.requirements.filter(req=>!req.fallback||needOpenAnalysis);
+ const remaining=contract.decision.inquiry?.remainingDelivery;
+ const followsDraft=new Set();
  for(const [i,request] of (contract.unresolvedRequests||[]).entries()){
-  const proposed=active.some(node=>(!isRegistered(node.capability)||catalogById.get(node.capability)?.type==='connector')&&([node.title,node.objective,node.capabilityProposal?.description].some(description=>description?.includes(request))||node.addressesRequests?.includes(request)));
-  if(proposed)continue;
+  const proposed=active.filter(node=>(!isRegistered(node.capability)||catalogById.get(node.capability)?.type==='connector')&&([node.title,node.objective,node.capabilityProposal?.description].some(description=>description?.includes(request))||node.addressesRequests?.includes(request)));
+  const after=remaining?.request===request?remaining.after:'evidence.collect';
+  if(proposed.length){
+   if(remaining?.request===request)for(const node of proposed)followsDraft.add(node.id);
+   continue;
+  }
   const id='unsupported_'+(i+1);
   requirements.push({id,capability:'unavailable.'+id,title:'待接入能力：'+request.slice(0,90),objective:request.slice(0,1200),
-   acceptance:'接入并验证对应能力后，按要求提交可核验的实际成果',dependsOn:['evidence.collect']});
+   acceptance:'接入并验证对应能力后，按要求提交可核验的实际成果',dependsOn:[after]});
  }
  const matching=capability=>[...nodes.values()].filter(node=>node.capability===capability);
  const satisfying=req=>matching(req.capability).filter(node=>node.deliverableKey===req.deliverableKey);
@@ -186,7 +192,7 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  }
  for(const req of requirements){
   for(const node of satisfying(req)){
-   if(req.capability==='evidence.collect'&&contract.decision.marketStudy){
+   if(req.capability==='evidence.collect'&&(contract.decision.marketStudy||contract.decision.inquiry)){
     node.title=req.title;node.objective=req.objective;
    }
    if(!node.acceptance.includes(req.acceptance)){
@@ -214,6 +220,15 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
   for(const input of catalogById.get(node.capability)?.inputs||[]){
    const sources=producers.get(input);
    if(sources?.length===1&&!reaches(sources[0].id,node.id)&&!reaches(node.id,sources[0].id))requireDependency(node,sources[0].id);
+  }
+ }
+ // An extra planner node cannot turn evidence collection into a post-hoc check.
+ if(contract.decision.inquiry){
+  const first=matching('evidence.collect')[0];
+  const draft=remaining&&matching(remaining.after)[0];
+  for(const node of nodes.values()){
+   if(node!==first&&node!==summary&&!reaches(node.id,first.id))requireDependency(node,first.id);
+   if(draft&&followsDraft.has(node.id))requireDependency(node,draft.id);
   }
  }
  // Direction is known only for platform dependencies. For unrelated model
@@ -350,7 +365,7 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
 
  const imageGuide=contract.requirements.some(req=>req.capability.startsWith('image.'))?
   ' 对图片步骤，只有用户想先试构图、看小样或对照多种创意时才给出顶层 imageUses:[{kind:"main"|"detail",use:"composition"|"variants",quote:"用户原话"}]。quote 须逐字引用能说明试稿意图的原话。正式交付和精修省略此项。不指定任何模型或接口。':'';
- const messages=[{role:'system',content:planningInstructions+imageGuide+' '+deliberationInstructions+' 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
+ const messages=[{role:'system',content:planningInstructions+imageGuide+' '+deliberationInstructions+' 如果受众、实践案例或外部条件会改变执行方案，设置顶层 investigateBeforeAction:true，由平台先调查和比较候选。已经安排 decision.inquiry 时不要重复检索或在调查前执行。 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
   goal:contract.brief,decision:contract.decision,decisionFrame:base.decisionFrame,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
   ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,
@@ -373,18 +388,23 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   // A planner can discover consequential ambiguity in an otherwise open-ended
   // request. A preference or a missing connector must not pause doable work.
   const ask=raw?.clarification;
-  if(!concrete&&!contract.unresolvedRequests.length&&!hasTaskMaterial(goal)&&!goal.scenario?.answer&&!delegatesDecision(contract.brief)&&
+  if(raw?.investigateBeforeAction!==true&&!contract.decision.inquiry&&!concrete&&!contract.unresolvedRequests.length&&!hasTaskMaterial(goal)&&!goal.scenario?.answer&&!delegatesDecision(contract.brief)&&
      !/你(?:来)?决定|你看着办|按(?:现有信息|假设|默认)|先做再问|不用(?:再)?问/.test(goal.text)&&
      Array.isArray(raw?.nodes)&&raw.nodes.length===0&&['subject','outcome'].includes(ask?.missing)&&text(ask.question,240)&&
      Array.isArray(ask.alternatives)&&ask.alternatives.length===2&&ask.alternatives.every(a=>text(a,200))&&
      ask.alternatives[0].trim()!==ask.alternatives[1].trim()){
    return {question:ask.question.trim(),questionKind:ask.missing,contract};
   }
+  if(raw?.investigateBeforeAction===true&&!raw.nodes?.length){
+   const candidate=buildGoalContract(goal,{investigationRequested:true});
+   if(candidate.decision.inquiry)return rulesPlan(candidate,settings);
+  }
   if(!Array.isArray(raw?.nodes)||!raw.nodes.length)throw new Error('总控未返回任务步骤');
   const researchRequested=raw.nodes.some(n=>n?.capability==='research.compare');
   const reviewRequested=raw.nodes.some(n=>n?.capability==='delivery.review');
-  if(researchRequested||reviewRequested||raw.researchQuestions?.length){
-   contract=buildGoalContract(goal,{modelQuestions:raw.researchQuestions,researchRequested,reviewRequested});
+  const investigationRequested=raw.investigateBeforeAction===true;
+  if(investigationRequested||researchRequested||reviewRequested||raw.researchQuestions?.length){
+   contract=buildGoalContract(goal,{modelQuestions:raw.researchQuestions,investigationRequested,researchRequested,reviewRequested});
   }
   const defaults=contract===base.contract?base:rulesPlan(contract,settings);
   checked=reconcileFlow(contract,completeKnownSteps(raw,defaults,settings.maxNodes),settings);

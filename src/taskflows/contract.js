@@ -1,3 +1,4 @@
+import {decisionStudyRequest,videoRequest} from './decision-study.js';
 import {marketStudyRequest} from './market-study.js';
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
 import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
@@ -47,7 +48,7 @@ function clarification(goal,criteria,request){
  return null;
 }
 
-export function buildGoalContract(goal,{modelQuestions=[],researchRequested=false,reviewRequested=false}={}){
+export function buildGoalContract(goal,{modelQuestions=[],investigationRequested=false,researchRequested=false,reviewRequested=false}={}){
  const brief=businessBrief(goal),criteria=sourcingIntent(brief);
  const cdp=cdpPreviewRequest(goal);
  if(cdp){
@@ -124,6 +125,16 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  const compare=!audience&&!criteria&&(researchRequested||!skills.length&&comparisonGoal.test(actions)&&(!comparison.test(actions)||nonProduct.test(actions)));
  const profitDecision=!!criteria&&(profitComparison.test(positive)||criteria.periodGoal||criteria.minUnitMargin!=null||criteria.minMarginRate!=null);
  const decision=decisionBrief([actions,requestParts(goal.scenario?.answer).requested].filter(Boolean).join('，'),criteria,{compare,profit:profitDecision,excluded,modelQuestions:audience?[]:modelQuestions});
+ // Evidence collection owns any requested public searches for an open brief.
+ const video=!criteria&&!audience&&videoRequest(actions);
+ const canInvestigate=!criteria&&!audience&&!goal.requestedTemplate&&!goal.initiative&&!goal.attachments?.length&&
+  !goal.references?.length&&!Object.keys(goal.skillData||{}).length&&!browserRequested&&!urls.length&&
+  skills.every(skill=>skill.capability==='web.search')&&!analysisMethodRequest&&!requestedImages(positive).length;
+ const inquiry=canInvestigate&&decisionStudyRequest({request:actions,excluded,decision,video,proposed:investigationRequested});
+ if(inquiry){
+  if(inquiry.localOnly)decision.sources='workspace';
+  skills=skills.filter(skill=>skill.capability!=='web.search');
+ }
  const requirements=[],pending=[],excludedCapabilities=new Set();
  const replaced=new Set(skills.flatMap(skill=>skill.supersedes));
  function add(id,capability,title,acceptance,dependsOn,extra={}){
@@ -204,6 +215,11 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
    continue;
   }
   const audienceCopy=audience&&audience.wantsCopy&&output.id==='selling'&&!/卖点|商品文案|产品文案/.test(actions);
+  if(inquiry&&video&&output.id==='selling'&&!/卖点|商品文案|产品文案/.test(actions))continue;
+  if(inquiry&&video&&output.id==='script'){
+   add(output.id,output.capability,'制作拍摄分镜脚本','根据已核对的方向交付可拍摄的画面、时长和口播，不将脚本当作视频成片。',[selected]);
+   continue;
+  }
   const wanted=output.imageKind?images.includes(output.imageKind):!audienceCopy&&output.matches.test(actions);
   if(wanted)add(output.id,output.capability,output.title,output.acceptance,[selected]);
   else if(audienceCopy||imagesOnly||(output.imageKind?excludedImages.includes(output.imageKind):output.matches.test(excluded)))excludedCapabilities.add(output.capability);
@@ -222,7 +238,12 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  if(!profit.test(positive)&&profit.test(excluded))excludedCapabilities.add('finance.calculate');
  const unresolvedRequests=actions.split('，').filter(s=>
   (!audience?.wantsOutreach&&/发(?:送)?(?:一封)?邮件/.test(s))||
-  /导出.{0,8}(?:PPT|PDF|Excel|幻灯片)|(?:制作|生成|剪辑|输出)(?![^，]*脚本).{0,6}(?:成片|视频)|(?:直接|自动|立即)(?:下单|付款|发布|上架)/.test(s));
+  /导出.{0,8}(?:PPT|PDF|Excel|幻灯片)|(?:直接|自动|立即)(?:下单|付款|发布|上架)/.test(s)||
+  (!(inquiry&&video)&&/(?:制作|生成|剪辑|输出)(?![^，]*脚本).{0,6}(?:成片|视频)/.test(s)));
+ if(inquiry&&video?.render){
+  inquiry.remainingDelivery={request:'输出视频成片',after:'copy.video'};
+  unresolvedRequests.push(inquiry.remainingDelivery.request);
+ }
  if(!unresolvedRequests.length&&requirements.every(r=>r.capability==='evidence.collect')){
   const missing=requestedMissingOperation(actions);
   if(missing)unresolvedRequests.push(missing);
@@ -252,6 +273,14 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
  }
  if(methodLookup&&!methodLookup.evidenceQuery)excludedCapabilities.add('web.search');
  if(decision.sources==='workspace'){excludedCapabilities.add('web.search');excludedCapabilities.add('web.read');}
+ if(inquiry&&requirements.every(req=>['evidence.collect','analysis.reason','research.compare','copy.video','delivery.review'].includes(req.capability))){
+  decision.inquiry=inquiry;
+  excludedCapabilities.add('web.search');
+  excludedCapabilities.add('web.read');
+  const evidence=requirements.find(req=>req.capability==='evidence.collect');
+  evidence.title=evidence.objective='调查需求、对照案例并确定方向';
+  evidence.acceptance='分别记录需求、同类做法的原文与来源，比较备选方案，说明反例、资料缺口和下一步试验。';
+ }
  const leaves=requirements.filter(n=>!requirements.some(other=>other.dependsOn.includes(n.capability)));
  add('summary','result.compile','核验与汇总','逐项核验请求的交付物，给出建议、依据、限制与仍待确认的事项。',leaves.map(n=>n.capability));
  decision.unknowns=[...pending,...decision.questions.map(question=>question.query)];
