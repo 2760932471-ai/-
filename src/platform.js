@@ -41,7 +41,7 @@ import {createExperienceAnalytics} from './workforce/experience-analytics.js';
 import {interruptEmployeeLearning} from './workforce/experience-queue.js';
 import {createTeamManager} from './workforce/team.js';
 import {runEmployee} from './workforce/runtime.js';
-import {callModel,requireChatModel} from './workforce/model.js';
+import {callModel,requireChatModel,analysisRoute} from './workforce/model.js';
 import {executeSkill} from './workforce/skills.js';
 import {randomUUID} from 'node:crypto';
 import {readFile,mkdir,writeFile,rename} from 'node:fs/promises';
@@ -128,11 +128,11 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  const production=createProductionManager({getData:()=>data,transaction,images,event});
  function workspaceSkill(id,input,options={}){
   if(id==='browser.investigate'||id.startsWith('analysis.')||id.startsWith('planning.')){
-   const modelId=options.model?.id||data.flowSettings?.modelId;
+   const modelId=Object.hasOwn(options,'model')?options.model?.id:analysisRoute(data).id;
    let model;
    try{model=requireChatModel(data,modelId,options.model?.revision);}catch{}
    const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
-   return executeSkill(id,input,{...options,model,modelCall,check,definitions:()=>connectors.definitions(),invoke:connectors.invoke,sites:connectors.browserSites});
+   return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,definitions:()=>connectors.definitions(),invoke:connectors.invoke,sites:connectors.browserSites});
   }
   if(id.startsWith('connector_tool_')||id.startsWith('external_'))return connectors.invoke(id,input,options);
   if(id==='web.search'||id==='web.read'){
@@ -148,14 +148,14 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  }
  const connectorReader=createInitiativeConnectorReader(connectors);
  function currentInitiativeModel(){
-  try{return requireChatModel(data,data.flowSettings?.modelId);}catch{return null;}
+  try{return requireChatModel(data,analysisRoute(data).id);}catch{return null;}
  }
  function withInitiativeModel(decide){
   return async context=>{
-   const model=requireChatModel(data,data.flowSettings?.modelId);
+   const model=requireChatModel(data,analysisRoute(data).id);
    const revision=model.revision;
    const decision=await decide({...context,model,modelCall});
-   if(data.flowSettings?.modelId!==model.id)throw conflict('总控模型已经切换，调查将在下次调度时重试');
+   if(analysisRoute(data).id!==model.id)throw conflict('总控模型已经切换，调查将在下次调度时重试');
    requireChatModel(data,model.id,revision);
    return decision;
   };
@@ -181,6 +181,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
    for(const run of d.runs.filter(r=>r.goalId===g.id&&r.purpose==='flow_skill'&&r.status==='interrupted')){
     if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);
    }
+   for(const call of g.flow.modelCalls||[])if(call.status==='running')Object.assign(call,{status:'interrupted',finishedAt:now()});
    if(flows.recoverExploration(d,g))continue;
    for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){
     n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];

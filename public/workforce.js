@@ -209,19 +209,33 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  function directoryModels(){
   return [...data().models,...(state.images?.models||[]).map(m=>({...m,type:'image'}))];
  }
+ const generationLabels={queued:'排队中',running:'生成中',succeeded:'出图成功',failed:'出图失败',unknown:'结果待确认'};
+ function generationHistory(item){
+  if(!item)return '';
+  const source=item.credentialSource===item.secretEnv?item.credentialSource:item.credentialSource==='MODEL_SECRET_PRIMARY'?'复用同一 API 根地址的 MODEL_SECRET_PRIMARY':item.credentialSource;
+  const rows=[['concept','文生图'],['reference','参考图生成']].map(([key,label])=>{
+   const job=item.recent?.[key];
+   const detail=job?.status==='succeeded'?`<button type="button" class="text-button" data-image-view="${esc(job.id)}">查看图片</button>`:esc(job?.error||'');
+   return `<div><strong>${label}</strong> · ${job?esc(generationLabels[job.status]):'尚未调用'} ${detail}</div>`;
+  });
+  return `<section class="generation-history" aria-label="本配置最近出图记录"><div>凭证来源 · ${esc(source||'尚未连接')}</div>${rows.join('')}</section>`;
+ }
  function modelStatus(m){
   if(m.type==='image'){
    if(!m.enabled)return '已停用';
    if(!m.credentialConfigured)return m.provider==='codex_local'?'待连接':'缺少密钥';
+   const latest=Object.values(m.recent||{}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
+   if(latest)return (latest.mode==='reference'?'参考图':'文生图')+' · '+generationLabels[latest.status];
    if(m.lastTest?.revision!==m.revision)return '已配置';
-   return m.lastTest.status==='succeeded'?'已核验':'检查失败';
+   return m.lastTest.status==='succeeded'?'已识别 · 未出图':'检查失败';
   }
+  if(m.enabled===false)return '已停用';
   if(m.lastTest?.revision===m.revision&&m.lastTest.status==='failed')return '测试失败';
   if(!m.credentialConfigured)return '待配置';
   return m.lastTest?.revision===m.revision&&m.lastTest.status==='succeeded'?'可调用':'待测试';
  }
  function abilityBadge(status){
-  const tone=['可调用','可复用','已核验'].includes(status)?'good':['测试失败','检查失败'].includes(status)?'bad':'pending';
+  const tone=['可调用','可复用'].includes(status)||status.endsWith('出图成功')?'good':status.endsWith('失败')?'bad':'pending';
   return `<span class="ability-status ${tone}">${esc(status)}</span>`;
  }
  function directorySkills(){
@@ -255,8 +269,9 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    const id=esc(item.id),isLocal=item.provider==='codex-local',image=item.type==='image';
    const name=isSkill?`<a href="#ai-config/skills/${encodeURIComponent(item.id)}">${esc(item.name)}</a>`:`<button type="button" data-model-edit="${id}">${esc(item.name)}</button>`;
    const glyph=image?'M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5 M15 8h1':isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
-   const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.isDefault?'默认出图':''].filter(Boolean).join(' · '):(isLocal?'本机 Codex':item.model||item.endpoint);
-   const action=image&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.isDefault?'默认出图':''].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
+   const analyst=!image&&!isSkill&&state.flows?.analysisRoute?.id!==item.id&&modelStatus(item)==='可调用';
+   const action=analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
     <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
@@ -550,11 +565,15 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    ${local&&item?.bridge?bridgeCard(item):local?'<p class="model-help">本机 Codex 使用服务端已登录的账号。保存后可查看桥接环境并测试。</p>':''}
    `}
    <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':draft.busy?'处理中…':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
+   ${image&&!draft.dirty?generationHistory(item):''}
+   ${image&&item?.isDefault?`<div><button type="button" class="text-button" data-image-create ${draft.dirty||draft.busy?'disabled':''}>自定义生成主图或详情图 →</button></div>`:''}
    <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
-   <footer><span>${image?'测试只检查连接，不生成图片。实际出图需服务商授权。':'先保存当前配置，再测试连接。'}</span><div>
+   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':'先保存当前配置，再测试连接。'}</span><div>
    ${image&&item&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
+   ${image&&item?`<button type="button" class="secondary" data-image-trial="${esc(item.id)}" ${canTest&&!['queued','running'].includes(item.recent?.concept?.status)?'':'disabled'}>试生成 1 张</button>`:''}
    <button type="button" class="secondary" ${image?'data-image-test':'data-model-test'}="${esc(item?.id||'')}" ${canTest?'':'disabled'}>测试连接</button>
-   <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form></div>`;
+   <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form>
+   ${image&&item?imagesUI.gallery((state.images.jobs||[]).filter(job=>job.modelId===item.id)):''}</div>`;
  }
  document.addEventListener('input',event=>{
   const input=event.target,form=input.closest('.model-config-sheet');
@@ -564,7 +583,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   form.querySelector('.model-connection-state').textContent='有未保存的修改';
   form.querySelector('#model-error').textContent='';
   form.querySelector('[type=submit]').disabled=modelDraft.busy;
-  form.querySelectorAll('footer [type=button]').forEach(b=>b.disabled=true);
+  form.querySelectorAll('footer [type=button],[data-image-create]').forEach(b=>b.disabled=true);
  });
  document.addEventListener('change',event=>{
   if(event.target.id!=='model-provider'||!modelDraft)return;
@@ -597,18 +616,30 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   }
  });
  document.addEventListener('click',async event=>{
-  const button=event.target.closest('[data-image-default],[data-image-test]');
+  const analyst=event.target.closest('[data-analysis-default]');
+  if(analyst){
+   analyst.disabled=true;
+   const {revision,parallel,maxNodes,maxCalls}=state.flows.settings;
+   try{
+    await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,parallel,maxNodes,maxCalls,modelId:analyst.dataset.analysisDefault,framework:true})});
+    await refresh();toast('已设置新任务的默认分析模型');
+   }catch(error){toast(error.message);}finally{analyst.disabled=false;}
+   return;
+  }
+  const button=event.target.closest('[data-image-default],[data-image-test],[data-image-trial]');
   if(!button||button.disabled)return;
-  const id=button.dataset.imageDefault||button.dataset.imageTest;
+  const id=button.dataset.imageDefault||button.dataset.imageTest||button.dataset.imageTrial;
   const item=state.images?.models?.find(m=>m.id===id);
   const draft=button.closest('#image-config-form')?modelDraft:null;
   if(!item||draft?.busy||draft?.dirty)return;
-  const testing=!!button.dataset.imageTest;
+  const testing=!!button.dataset.imageTest,trial=!!button.dataset.imageTrial;
+  if(trial&&!window.confirm('使用 '+item.model+' 生成 1 张陶瓷杯测试图？这会调用服务商，可能产生费用。仅测试文生图，不发送工作空间资料。'))return;
   button.disabled=true;
   if(draft){draft.busy=true;draft.error='';button.closest('form').inert=true;}
   try{
-   await post('images/models/'+encodeURIComponent(id)+(testing?'/test':'/default'),{revision:draft?.revision??item.revision,defaultId:state.images.config.id});
-   toast(testing?'连接检查通过，未发起生图。':'新图片任务将使用 '+item.model);
+   await post('images/models/'+encodeURIComponent(id)+(trial?'/trial':testing?'/test':'/default'),{revision:draft?.revision??item.revision,defaultId:state.images.config.id,
+    ...(trial?{confirmed:true,requestId:crypto.randomUUID()}:{})});
+   toast(trial?'试生成已排队，结果将在当前配置中显示。':testing?'连接检查通过，未发起生图。':'新图片任务将使用 '+item.model);
   }catch(error){
    if(draft)draft.error=error.message;else toast(error.message);
   }finally{

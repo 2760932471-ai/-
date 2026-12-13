@@ -23,7 +23,7 @@ export function createDiscussionUI({state,api,esc,receive,render,targets,drafts,
    const reason=unavailableReason(model);
    return `<option value="${esc(model.id)}" ${model.id===saved?'selected':''} ${reason?'disabled':''}>${esc(model.name)}${reason?' · '+reason:''}</option>`;
   }).join('');
-  return `<span class="composer-model"><select id="chat-model" aria-label="对话模型"><option value="" ${saved?'':'selected'}>${state.images?.previewOnly?'模型 · 本地预览':'模型 · 默认'}</option>${missing?`<option value="${esc(saved)}" selected disabled>原模型已移除，请重选</option>`:''}${options}${models.length?'':'<option disabled>尚未配置模型</option>'}<option value="@configure">管理模型连接…</option></select></span>`;
+  return `<span class="composer-model"><select id="chat-model" title="仅选择本次讨论的回复模型，不改变任务分析或图片模型" aria-label="对话模型"><option value="" ${saved?'':'selected'}>${state.images?.previewOnly?'模型 · 本地预览':'模型 · 默认'}</option>${missing?`<option value="${esc(saved)}" selected disabled>原模型已移除，请重选</option>`:''}${options}${models.length?'':'<option disabled>尚未配置模型</option>'}<option value="@configure">管理模型连接…</option></select></span>`;
  }
  function selectedModel(){
   const id=$('#chat-model')?.value;

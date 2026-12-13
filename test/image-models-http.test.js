@@ -6,10 +6,10 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 
 test('image models share the directory and editor with chat models but keep independent credentials and defaults',async t=>{
- const dir=await mkdtemp('/tmp/image-models-http-');let browser;
+ const dir=await mkdtemp('/tmp/image-models-http-');let browser,page;
  const child=spawn(process.execPath,['--import','./scripts/fixtures/image-platform.mjs','src/server.js'],{
   cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
-  env:{...process.env,PORT:'0',DATA_DIR:dir,AGENT_ALLOWED_HOSTS:'api.openai.com',IMAGE_SECRET_TEST:'fixture-image-private',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
+  env:{...process.env,PORT:'0',DATA_DIR:dir,AGENT_ALLOWED_HOSTS:'api.openai.com',MODEL_SECRET_PRIMARY:'fixture-chat-private',IMAGE_SECRET_TEST:'fixture-image-private',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
  });
  t.after(async()=>{await browser?.close();if(child.exitCode===null){child.kill();await once(child,'exit');}await rm(dir,{recursive:true,force:true});});
  let base;
@@ -27,7 +27,7 @@ test('image models share the directory and editor with chat models but keep inde
  if(process.env.BROWSER_TEST_PLAYWRIGHT){
   const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
   browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
-  const page=await browser.newPage({viewport:{width:1440,height:960}}),errors=[];
+  page=await browser.newPage({viewport:{width:1440,height:960}});const errors=[];
   page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(error.message));
   await page.goto(base+'/#ai-config/models');
   const back=page.getByRole('link',{name:'返回模型列表'});
@@ -41,7 +41,19 @@ test('image models share the directory and editor with chat models but keep inde
    await form.getByRole('button',{name:'保存模型'}).click();
    await page.waitForURL('**/#ai-config/models/edit/*');
    await form.locator('[data-image-test]:enabled').click();
-   await form.locator('.model-connection-state').filter({hasText:'已核验'}).waitFor();
+   await form.locator('.model-connection-state').filter({hasText:'已识别 · 未出图'}).waitFor();
+   if(model===flare){
+    page.once('dialog',dialog=>dialog.dismiss());
+    await form.locator('[data-image-trial]').click();
+    assert.equal((await (await fetch(base+'/api/images')).json()).jobs.length,0);
+    page.once('dialog',dialog=>dialog.accept());
+    await form.locator('[data-image-trial]').click();
+    await form.locator('.generation-history').filter({hasText:'文生图 · 出图成功'}).waitFor();
+    assert.match(await form.locator('.generation-history').innerText(),/参考图生成 · 尚未调用/);
+    await form.locator('[data-image-view]').click();
+    await page.locator('#image-result-dialog img').waitFor();
+    await page.keyboard.press('Escape');
+   }
    await back.click();
   }
   const row=model=>page.locator('.ability-table tr').filter({hasText:model});
@@ -83,12 +95,36 @@ test('image models share the directory and editor with chat models but keep inde
   const second=await send('images/models',{...profile,model:sun});
   await send('images/models/'+second.id+'/test',{revision:second.revision});
   await send('images/models/'+second.id+'/default',{revision:second.revision,defaultId:first.id});
+  const trial=await send('images/models/'+first.id+'/trial',{confirmed:true,requestId:crypto.randomUUID(),revision:first.revision});
+  assert.equal(trial.model,flare);
   await send('images/models/'+first.id,{...first,name:'场景图'},'PUT');
  }
  const current=await (await fetch(base+'/api/images')).json();
  assert.equal(current.config.model,sun);assert.equal(current.config.lastTest.status,'succeeded');
  assert.equal(current.models.length,2);assert.equal(current.models[0].name,'场景图');
- assert.equal(current.jobs.length,0);assert(!JSON.stringify(current).includes('fixture-image-private'));
+ assert.equal(current.jobs.length,1);assert.equal(current.jobs[0].trial,true);assert.equal(current.jobs[0].model,flare);assert(!JSON.stringify(current).includes('fixture-image-private'));
  const workforce=await (await fetch(base+'/api/workforce')).json();
  assert.deepEqual(workforce.models.map(m=>m.name),['通用模型']);
+ if(page){
+  const astra='gpt-6.3-astra';
+  const analyst=await send('models',{name:astra,model:astra,provider:'api',secretEnv:'MODEL_SECRET_PRIMARY',endpoint:profile.endpoint+'/chat/completions'});
+  await send('models/'+analyst.id+'/test',{});
+  await page.unroute('**/api/goals');
+  await page.goto(base+'/#ai-config/models');
+  await page.reload();
+  await page.locator('.ability-table tr').filter({hasText:astra}).filter({hasText:'默认分析'}).waitFor();
+  const g=await send('goals',{requestId:crypto.randomUUID(),executionMode:'flow',text:'仅使用工作空间资料，帮我分析哪些产品适合本季试销'});
+  await page.goto(base+'/#overview/goal/'+g.id);
+  const card=page.locator('.analysis-summary');
+  await card.getByText(/候选商品在本季是否有复购/).first().waitFor({timeout:15000});
+  assert.match(await card.innerText(),/gpt-6.3-astra/);
+  await card.getByText(/分析框架与调用记录/).click();
+  await card.getByText(/构建分析框架 · gpt-6.3-astra · 已返回/).waitFor();
+  await card.getByText(/调查方法与取证记录/).click();
+  await card.locator('.flow-policy').getByText('按商品核对试销台账的复购订单').waitFor();
+  await card.getByText(/调查方法与取证记录/).click();
+  await page.setViewportSize({width:1440,height:1260});
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({path:'/tmp/analysis-summary.png'});
+ }
 });

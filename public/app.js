@@ -621,7 +621,7 @@ function syncCreationPage(){
  createFiles.reset();sourceGoal=source;createMembersTouched=false;createKindManual=kind==='listing'||!!only;
  createRequestId=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
  createStep=1;createPermission='draft';$('#goal').value=text;$('#pick-example').hidden=!!assignedEmployee||!!creationTemplate;
- $('#create-model').innerHTML='<option value="">工作空间默认模型</option>'+(state.workforce.models||[]).filter(m=>m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision).map(m=>`<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+ $('#create-model').innerHTML=`<option value="">工作空间默认模型 · ${esc(state.flows?.analysisRoute?.model||'基础组合')}</option>`+(state.workforce.models||[]).filter(m=>m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision).map(m=>`<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
  $('#team-recommendation').textContent='';$('#goal-kind').value=kind;$('#create-store').value='未关联店铺';$('#create-store').readOnly=false;
  $('#create-connected-store').innerHTML='<option value="">未关联店铺 · 仅草案</option>'+(state.integrations?.stores||[]).filter(s=>s.enabled).map(s=>`<option value="${esc(s.id)}">${esc(s.name)} · ${esc(s.platform)}</option>`).join('');
  $('#create-sku').value=kind==='listing'?'DEMO-JF-001':'全店汇总';$('#create-product').value=kind==='listing'?'角阀':'经营分析';$('#create-price').value='29.90';

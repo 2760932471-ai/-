@@ -1,0 +1,180 @@
+import test from 'node:test';
+import {referencePng} from './helpers/image-reference.js';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {createPlatform} from '../src/platform.js';
+import {generateImage,testImageConnection} from '../src/image-transport.js';
+import {analysisRoute,requireChatModel} from '../src/workforce/model.js';
+
+const astra='gpt-6.3-astra',flare='gpt-image-2.6-flare';
+const root='https://gateway.example.com/v1';
+const chat={provider:'api',name:'分析',model:astra,endpoint:root+'/chat/completions',secretEnv:'MODEL_SECRET_PRIMARY'};
+const profile={provider:'openai',model:flare,enabled:true,endpoint:root,secretEnv:'IMAGE_SECRET_PRIMARY'};
+const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=';
+async function setup(t,options={}){
+ const dir=await mkdtemp('/tmp/workbench-roles-');
+ const env={MODEL_SECRET_PRIMARY:'test-chat-key-only',IMAGE_SECRET_PRIMARY:undefined,AGENT_ALLOWED_HOSTS:'gateway.example.com'};
+ for(const [name,value] of Object.entries(env)){
+  const old=process.env[name];
+  if(value===undefined)delete process.env[name];else process.env[name]=value;
+  t.after(()=>{if(old===undefined)delete process.env[name];else process.env[name]=old;});
+ }
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const p=await createPlatform(dir,{modelCall:async()=>({message:{content:'OK'}}),...options});
+ const m=await p.workforce.saveModel(null,chat);
+ assert.equal(p.flows.view().modelReady,false);
+ await p.workforce.testModel(m.id);
+ await p.pump();
+ return {dir,p,m};
+}
+
+test('an open decision uses the verified analyst and compiles a framework even when the plan omitted exploration',async t=>{
+ const models=[];
+ const {p,m}=await setup(t,{modelCall:async(model,messages)=>{
+  const reply=value=>({message:{content:JSON.stringify(value)}});
+  if(messages.length===1)return reply('连接成功');
+  models.push(model.model);
+  const request=JSON.parse(messages.at(-1).content);
+  if(request.phase==='compose_method')return reply({
+   name:'核对试销记录',criteria:[{id:'demand',question:'有复购吗？',test:'核对复购订单'}],
+   operations:[{id:'probe',capability:'evidence.collect',objective:'核对历史销量',query:'试销台账',satisfies:['demand']}]
+  });
+  if(request.candidates)return reply({reviews:[]});
+  return reply({name:'试销分析',rationale:'对比季节性需求',deliberation:{mode:'direct'},nodes:[
+   {id:'evidence',title:'核对资料',objective:'核对已有资料',acceptance:'保留来源',capability:'evidence.collect',dependsOn:[]},
+   {id:'analysis',title:'分析方向',objective:'分析本季试销方向',acceptance:'提供有来源的结论',capability:'analysis.reason',dependsOn:['evidence']},
+   {id:'summary',title:'汇总',objective:'核验分析结果',acceptance:'实际交付可检查',capability:'result.compile',dependsOn:['analysis']}
+  ]});
+ }});
+ assert.equal(p.flows.view().analysisRoute.id,m.id);
+ const goal=await p.create({executionMode:'flow',requestId:crypto.randomUUID(),text:'仅使用工作空间资料，帮我分析哪些产品适合本季试销'});
+ const current=()=>p.goals().find(g=>g.id===goal.id).flow;
+ for(let i=0;i<6&&!current().exploration?.method;i++)await p.pump();
+ const f=current();
+ assert.equal(f.analysisRoute.source,'auto');
+ assert.equal(f.model.model,astra);
+ assert.equal(f.plan.planner,'model');
+ assert.equal(f.exploration?.method?.origin,'model');
+ assert.equal(f.exploration.method.criteria[0].question,'有复购吗？');
+ assert.deepEqual(f.modelCalls.map(c=>c.model),models);
+ assert(models.length>=2&&models.every(name=>name===astra));
+ assert(f.modelCalls.every(c=>c.status==='returned'&&c.finishedAt&&!c.messages));
+ const compose=f.modelCalls.find(c=>c.phase==='构建分析框架');
+ assert.equal(p.run(compose.runId).input.model.model,astra);
+ await p.flows.saveSettings({...p.flows.view().settings,modelId:''});
+ assert.equal(p.flows.view().modelReady,false);
+ await p.flows.saveSettings({...p.flows.view().settings,modelId:'@auto'});
+ assert.equal(p.flows.view().modelReady,true);
+});
+test('automatic routing does not choose arbitrary chat models or admit an image alias for reasoning',async t=>{
+ const {p,m}=await setup(t);
+ const tested={...m,lastTest:{status:'succeeded',revision:m.revision}};
+ const other={...tested,model:'other',id:'other'};
+ const image={...tested,model:flare,id:'image'};
+ assert(!analysisRoute({models:[other,image]}).id);
+ assert(!analysisRoute({models:[tested],flowSettings:{modelId:null,revision:2}}).id);
+ assert.equal(analysisRoute({models:[other,tested],flowSettings:{modelId:other.id}}).id,other.id);
+ assert.throws(()=>requireChatModel({models:[image]},image.id));
+ await assert.rejects(p.workforce.saveModel(null,{...chat,model:flare}),/图片模型/);
+});
+test('primary secret stays on the exact tested API root, image defaults and test generations use the ordinary transport',async t=>{
+ const requests=[];
+ const transport={resolve:async()=>[{address:'8.8.8.8',family:4}],fetch:async(url,options)=>{
+  requests.push({url,auth:options.headers.Authorization,body:options.body&&JSON.parse(options.body)});
+  return Response.json({data:options.body?[{b64_json:png}]:[{id:flare}]});
+ }};
+ const {dir,p}=await setup(t,{imageCall:(c,input)=>generateImage(c,input,transport),imageTest:c=>testImageConnection(c,transport)});
+ const sun=await p.images.saveModel(null,{...profile,model:'gpt-image-2.6-sunburst'});
+ const img=await p.images.saveModel(null,profile);
+ assert.equal(img.credentialSource,'MODEL_SECRET_PRIMARY');
+ assert.equal(p.images.view().config.id,img.id);
+ for(const patch of [{endpoint:'https://other.example.com/v1'},{endpoint:root+'-other'},{secretEnv:'IMAGE_SECRET_ISOLATED' }]){
+  const model=await p.images.saveModel(null,{...profile,...patch});
+  assert.equal(model.ready,false);
+ }
+ await p.images.test(img.id,img.revision);
+ assert.deepEqual(p.images.view().config.recent,{});
+ const request={revision:img.revision,requestId:crypto.randomUUID(),confirmed:true};
+ await assert.rejects(p.images.trial(img.id,{...request,confirmed:false}),/确认/);
+ const job=await p.images.trial(img.id,request);
+ assert.equal((await p.images.trial(img.id,request)).id,job.id);
+ await assert.rejects(p.images.trial(img.id,{...request,requestId:crypto.randomUUID()}),/已有/);
+ await p.images.pump();
+ assert.equal(p.images.view().config.recent.concept.status,'succeeded');
+ assert.equal(requests.length,2);
+ assert.equal(requests[0].url,root+'/models');
+ assert.equal(requests[1].url,root+'/images/generations');
+ assert.equal(requests[1].body.model,flare);
+ assert.equal(requests[1].auth,'Bearer test-chat-key-only');
+ process.env.IMAGE_SECRET_PRIMARY='test-image-key-only';
+ await p.images.setDefault(sun.id,{revision:sun.revision,defaultId:img.id});
+ assert.equal(p.images.view().config.id,sun.id);
+ await assert.rejects(p.images.create({requestId:crypto.randomUUID(),description:'自定义陶瓷杯主图',size:'1024x1024',mode:'concept',confirmed:true,expectedModelId:img.id,expectedRevision:img.revision}),/默认出图模型/);
+ await p.images.test(img.id,img.revision);
+ assert.equal(requests.at(-1).auth,'Bearer test-image-key-only');
+ assert.doesNotMatch(await readFile(dir+'/platform.json','utf8'),/test-(chat|image)-key-only/);
+});
+
+test('1688 planning, a narrowed supplier probe and the requested product images use distinct transports',async t=>{
+ const sequence=[],query='带柄保温马克杯';
+ const offers=['701','702'].map((sku,i)=>({sku,title:query+' '+(i+1)+'号',price:16+i,terms:'元/件',url:'https://detail.1688.com/offer/'+sku+'.html'}));
+ const {p}=await setup(t,{
+  modelCall:async(model,messages)=>{
+   if(messages.length===1)return {message:{content:'connected'}};
+   const input=JSON.parse(messages.at(-1).content);
+   sequence.push({id:model.model,phase:input.phase||'plan'});
+   if(input.phase==='compose_method')return {message:{content:JSON.stringify({
+    name:'冬季杯具选型',criteria:[{id:'supply',question:'保温杯有可比较的供货报价吗？',test:'核查两个不同商品的报价'}],
+    operations:[{id:'probe',capability:'sourcing.1688',objective:'核对保温方向的供应',query,satisfies:['supply']}]
+   })}};
+   return {message:{content:'{}'}};
+  },
+  offerSearch:async term=>{sequence.push({id:'1688',term});return term===query?offers:[];},
+  offerDetail:async sku=>({sku,quote:offers.find(o=>o.sku===sku),photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg',facts:['容量：500ml']}),
+  skillIndexRead:async()=>null,searchCall:async()=>[],webPageRead:async()=>null,
+  selectImageSkill:async()=>({name:'场景图',guidance:'日光拍摄'}),
+  photoDownload:async()=>referencePng,
+  imageCall:(c,input)=>generateImage(c,input,{
+   resolve:async()=>[{address:'8.8.8.8',family:4}],
+   fetch:async(url,{body,headers})=>{
+    assert.equal(url,root+'/images/edits');
+    assert.equal(headers.Authorization,'Bearer test-chat-key-only');
+    assert(body.get('image').size>0);
+    sequence.push({id:body.get('model'),secret:c.secretEnv});
+    return Response.json({data:[{b64_json:png}]});
+   }
+  })
+ });
+ await p.images.saveModel(null,profile);
+ const g=await p.create({executionMode:'flow',requestId:crypto.randomUUID(),text:'在1688选一款适合冬季卖的杯子，并生成商品主图和商品详情页图片'});
+ let f;
+ for(let i=0;i<25;i++){
+  await p.pump();await p.images.pump();
+  f=p.goals().find(goal=>goal.id===g.id).flow;
+  if(f.nodes.filter(n=>n.imageJobId&&n.status==='succeeded').length===2)break;
+ }
+ const debug=JSON.stringify([sequence,f.nodes.map(n=>[n.capability,n.status,n.error])]);
+ assert.equal(f.plan?.planner,'rules',debug);
+ assert.equal(f.modelCalls[0].status,'returned');
+ assert.equal(f.exploration?.method?.origin,'model',debug);
+ const firstProbe=sequence.findIndex(row=>row.id==='1688');
+ assert(firstProbe>0&&sequence.slice(0,firstProbe).some(row=>row.id===astra&&row.phase==='compose_method'),debug);
+ assert.equal(sequence[firstProbe].term,query,debug);
+ assert(f.modelCalls.every(c=>c.model===astra));
+ assert.equal(sequence.filter(row=>row.id===flare&&row.secret==='MODEL_SECRET_PRIMARY').length,2,debug);
+ assert.equal(f.nodes.filter(n=>n.imageModel===flare&&n.status==='succeeded').length,2,debug);
+});
+
+test('a failed analysis request is visible without persisting gateway error text',async t=>{
+ const {p}=await setup(t,{modelCall:async(_model,messages)=>{
+  if(messages.length===1)return {message:{content:'connected'}};
+  throw Error('模型服务 HTTP 403，网关返回 private-error-here');
+ }});
+ const g=await p.create({executionMode:'flow',requestId:crypto.randomUUID(),text:'只用工作空间资料，分析本季试销方向'});
+ await p.pump();
+ const flow=p.goals().find(goal=>goal.id===g.id).flow;
+ assert.equal(flow.plan.planner,'rules');
+ assert.equal(flow.modelCalls[0].status,'failed');
+ assert.equal(flow.modelCalls[0].failure,'HTTP 403');
+ assert.doesNotMatch(JSON.stringify(flow.modelCalls),/private-error-here/);
+});

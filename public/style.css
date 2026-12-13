@@ -334,6 +334,17 @@ main.conversation-page {padding:0}
 .chat-log .message-actions {margin:0;gap:8px}
 .chat-log .message-action-icon {display:inline-flex;align-items:center;gap:5px;width:auto;height:30px;min-height:30px;min-width:0;padding:0 6px;border:0;background:transparent;border-radius:6px;color:var(--muted);font-size:12px;font-weight:400;line-height:1;cursor:pointer}
 .chat-log .message-action-icon svg {width:16px;height:16px;flex:none}
+.analysis-summary {margin:0 0 16px 40px;max-width:760px;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:white;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+.analysis-summary header {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.analysis-summary header span {color:var(--primary);font-size:13px}
+.analysis-summary header small {color:var(--muted);font-size:13px}
+.analysis-summary p {margin:6px 0 0}
+.analysis-summary p strong {color:var(--muted);font-weight:500;margin-right:12px}
+.analysis-summary summary {cursor:pointer;color:var(--primary);padding-top:8px;font-size:13px}
+.analysis-summary li {margin-top:5px}
+.analysis-summary ol,.analysis-summary ul {padding-left:20px;margin:6px 0}
+.generation-history {padding:14px 18px;background:#f7f8fa;line-height:2;font-size:14px;border-radius:8px;overflow-wrap:anywhere}
+@media(max-width:640px){.analysis-summary{margin-left:0;padding:12px}.analysis-summary summary{min-height:40px}}
 .flow-activity {margin:0 0 14px 40px;color:var(--muted);max-width:76ch}
 .flow-activity>summary {display:inline-flex;align-items:center;gap:8px;list-style:none;cursor:pointer;min-height:36px;padding:0 6px;border-radius:6px;font-size:14px;line-height:1.4}
 .flow-activity>summary::-webkit-details-marker {display:none}

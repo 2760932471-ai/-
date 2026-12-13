@@ -429,7 +429,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     <label class="library-query"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="flow-catalog-search" aria-label="搜索任务流名称或内容" placeholder="搜索名称或内容" value="${esc(catalogQuery)}"></label>
     <a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
     <div class="flow-table-scroll" role="region" aria-label="任务流目录" tabindex="0"><table><thead><tr><th scope="col">任务流</th><th scope="col">来源</th><th scope="col">步骤</th><th scope="col">操作</th></tr></thead><tbody>${templateRows(templates)}</tbody></table></div></section>
-   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="">基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.credentialConfigured&&m.lastTest?.status==='succeeded'?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">选择模型后，总控可判断模板适用性、生成新任务流与能力构想；业务数据只发给所选模型服务。</p><div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>每轮执行调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><p class="field-hint">上限控制运行资源，不限制可以提出什么方案；不是精确费用预算。已有执行使用创建时的设置快照。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
+   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · gpt-6.3-astra</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.credentialConfigured&&m.lastTest?.status==='succeeded'?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式只选通过测试的 Astra 6.3。开放任务可先调用分析模型提出判断标准并验证。图片步骤使用独立的默认图片模型。</p><div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>每轮执行调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><p class="field-hint">上限控制运行资源，不限制可以提出什么方案；不是精确费用预算。已有执行使用创建时的设置快照。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
     <p class="field-hint">新能力设计可保留为待验证方案。真实店铺操作需要单独授权。</p></section></details></div>`;
  }
  document.addEventListener('input',event=>{
@@ -597,6 +597,57 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function disclosure(key){
   return `data-flow-activity="${esc(key)}" ${expandedPanels.has(key)?'open':''}`;
  }
+ // Summarize validated decisions and execution receipts, never raw model responses.
+ function analysisSummary(g){
+  const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
+  if(!route&&!calls.length&&!f.model&&!f.nodes.some(n=>n.imageJobId))return '';
+  const legacy=!route&&!calls.length;
+  const session=f.exploration,method=session?.method,decision=plan?.deliberation;
+  const analyst=f.model?.model||f.model?.name||route?.model;
+  const source={task:'本任务指定',workspace:'工作空间指定',auto:'自动选择',rules:'基础组合'}[route?.source];
+  const planning=calls.filter(c=>c.phase==='目标分析与规划').at(-1);
+  const stage={retrieving:'正在查找适用方法',composing:'正在构建分析框架',piloting:'正在小样本验证',reviewing:'正在核对试验结果',revising:'正在修订判断标准'}[session?.phase];
+  const outcome=legacy?'旧任务 · 无逐次调用记录':plan?.planner==='model'?'已采用模型计划':plan?.planner==='template'?'按指定任务流执行':
+   planning?.status==='running'?'正在分析目标':f.status==='planning_failed'?'规划失败':
+   f.status==='awaiting_context'?'等待澄清':planning?'已回退到基础组合':plan?'基础组合 · 未调用规划模型':'等待规划';
+  const detail=(label,value)=>value?`<p><strong>${label}</strong>${esc(value)}</p>`:'';
+  const options=decision?.options||[],rules=method?.criteria||[];
+  const basis=rules.length?rules.map(r=>r.question).join('、'):options.length?options.map(o=>o.label).join('、'):plan?.rationale;
+  const review=currentDecisionReview(g);
+  const latest=review?.reason||session?.trials?.filter(t=>!t.invalidated).at(-1)?.feedback?.reason;
+  const verify=rules[0]?.test||options[0]?.test;
+  const queries=[...new Set((session?.trials||[]).filter(t=>!t.invalidated&&t.query).map(t=>t.query))];
+  const chosen=method?.origin==='model'?'模型提出':method?'基础方法':'';
+  const results=(session?.observations||[]).map(row=>row.title).filter(Boolean);
+  const callState={running:'调用中',returned:'已返回',failed:'调用失败',interrupted:'服务中断'};
+  const records=calls.map(c=>`<li>${esc(c.phase)} · ${esc(c.model)} · ${esc(callState[c.status]||c.status)}${c.failure?' · '+esc(c.failure):''}
+   <time datetime="${esc(c.startedAt)}">${esc(new Date(c.startedAt).toLocaleTimeString('zh-CN',{hour12:false}))}</time>
+   ${c.runId?`<button class="text-button" type="button" data-run="${esc(c.runId)}">查看记录</button>`:''}</li>`);
+  const jobs=state.images?.jobs||[];
+  const pictures=f.nodes.filter(n=>n.capability?.startsWith('image.')).map(n=>{
+   const job=jobs.find(j=>j.id===n.imageJobId);
+   const status={queued:'排队中',running:'生成中',succeeded:'出图成功',failed:'出图失败',unknown:'结果待确认'}[job?.status];
+   const model=n.imageJobId?(job?.model||n.imageModel):state.images?.config?.model;
+   return n.title+' · '+(n.imageJobId?(model||'模型未记录')+' · '+(status||'已提交，请查看步骤'):'尚未提交'+(model&&state.images?.config?.ready?' · 当前默认 '+model:''));
+  });
+  const checks=options.map(o=>`<li><b>${esc(o.label)}</b> · ${esc(o.rationale)}<br>验证方法 · ${esc(o.test)}</li>`).join('');
+  const reason=planning&&plan?.planner==='rules'?(planning.status==='failed'?'模型调用失败，按目标要求组合步骤':'返回的计划未通过任务流校验'):route?.reason;
+  return `<section class="analysis-summary" aria-label="总控分析摘要">
+   <header><strong>总控分析</strong><span>${esc(analyst||'基础组合')}</span><small>${esc(outcome)}</small></header>
+   ${detail('当前进度',stage)}${detail(rules.length?'判断标准':options.length?'待验证方向':'规划依据',basis?.slice(0,240))}
+   ${detail('验证方法',verify?.slice(0,160))}${detail('最新判断',latest)}${detail('说明',reason)}${pictures.length?detail('图片任务',[...new Set(pictures)].slice(0,2).join('，')):''}
+   <details ${disclosure(g.id+'/'+g.version+'/model-calls')}><summary>分析框架与调用记录${legacy?'':' · '+calls.length+' 次分析请求'}</summary>
+    ${detail('选模方式',source)}${detail('目标',decision?.objective)}${detail('约束',decision?.constraints?.join('、'))}
+    ${detail('待核实',decision?.unknowns?.join('、'))}${checks?'<ul>'+checks+'</ul>':''}
+    ${detail('分析方法',method?method.name+' · '+chosen:null)}
+    ${detail('检索内容',queries.join('、'))}${detail('完成条件',decision?.completion)}
+    ${detail('取证结果',session?(session.observations?.length||0)+' 条观察，'+(session.trials?.length||0)+' 次试验':null)}
+    ${detail('资料来源',[...new Set(results)].slice(0,4).join('、'))}
+    ${records.length?'<ol>'+records.join('')+'</ol>':legacy?'<p>旧任务没有逐次记录，无法确认实际调用次数。</p>':'<p>本轮暂未调用分析模型。</p>'}
+    ${investigationDetails(g)}
+    ${pictures.length>2?detail('全部图片步骤',pictures.join('，')):''}
+   </details></section>`;
+ }
  function discussionMessages(g,messageView){
   const parts=[],entries=[];
   const receipts=new Set(g.flow.nodes.flatMap(n=>(n.artifactIds||[]).map(id=>n.title+'：'+g.artifacts.find(a=>a.id===id)?.title)));
@@ -614,7 +665,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    if(receipt)entries.push(m);
    else{flush();parts.push(messageView(m,g));}
   }
-  flush();return parts.join('');
+  flush();
+  const summary=analysisSummary(g);
+  if(summary)parts.splice(Math.max(1,parts.length-1),0,summary);
+  return parts.join('');
  }
  function discussion(g,messageView,legacyReport){
   const final=['review','completed'].includes(g.stage);
@@ -635,7 +689,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function extraFacts(g){
   return `<details class="task-extra-facts"><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。保存后会新建计划版本。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存并重新规划</button></form></details>`;
  }
- document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
+ document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-cdp-preview]');if(!button)return;

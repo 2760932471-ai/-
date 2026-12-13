@@ -33,7 +33,7 @@ import {resolveMissingCapability} from '../workforce/capability-method.js';
 import {reviewDeliverables} from './review.js';
 import {attachAcceptanceChecks,evaluatePlanChecks} from './acceptance.js';
 import {selectionCheckpoint,profitComparison,productProfitDetail,deliveryFiles,invalidateBranches,resolveImageProduct} from './deliveries.js';
-import {publicModel,requireChatModel} from '../workforce/model.js';
+import {analysisRoute,publicModel,requireChatModel} from '../workforce/model.js';
 import {executeSkill} from '../workforce/skills.js';
 import {prepareContent,assertContentEvidence,imageOutputs,mainImageDescription} from '../workforce/content-preparation.js';
 import {collectResearch,assertResearch} from '../workforce/research.js';
@@ -57,11 +57,48 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  const chatSkills=createDiscussionSkills({inputs,enqueue});
  const settings=()=>({...flowDefaults(),...getData().flowSettings,capabilityDefinitions:capabilityDefinitions()});
  const capabilities=()=>availableFlowCapabilities(capabilityDefinitions());
- const exploration=createExplorationRuntime({getData,transaction,methodSearch,modelCall,knowledge,skillWeb,skillCall,offerSearch,capabilities,initiativeEvidenceCurrent,event});
+ const exploration=createExplorationRuntime({getData,transaction,methodSearch,modelCall,trackedCall,knowledge,skillWeb,skillCall,offerSearch,capabilities,initiativeEvidenceCurrent,event});
  const find=(d,id)=>d.goals.find(g=>g.id===id&&g.mode==='flow')||fail('任务流目标不存在');
- const currentModel=()=>{const id=settings().modelId,m=getData().models.find(m=>m.id===id);return m&&publicModel(m).credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?m:null;};
+ const currentModel=()=>{
+  const route=analysisRoute(getData());
+  return route.id?requireChatModel(getData(),route.id,route.revision):null;
+ };
+ // Log actual transport attempts separately from selection, result validation and acceptance.
+ function trackedCall(goal,phase,runId){
+  return async (model,...args)=>{
+   const id=randomUUID();
+   await transaction(d=>{
+    const live=find(d,goal.id),run=runId&&d.runs.find(r=>r.id===runId);
+    if(live.version!==goal.version||live.paused||runId&&run?.status!=='running')fail('目标或步骤已变更');
+    const selected=requireChatModel(d,model.id,model.revision);
+    const info={model:selected.model||selected.name,modelId:selected.id,revision:selected.revision};
+    if(run)run.input.model=info;
+    const calls=live.flow.modelCalls??=[];
+    calls.push({...info,id,phase,runId,status:'running',startedAt:now()});
+    if(calls.length>100)calls.shift();
+   });
+   let status='failed',failure;
+   try{
+    const response=await modelCall(model,...args);
+    status='returned';
+    return response;
+   }catch(error){
+    // Only record known transport categories, never a provider's error body.
+    const http=/^模型服务 HTTP (\d{3})/.exec(error.message);
+    failure=http?'HTTP '+http[1]:error.name==='TimeoutError'?'请求超时':'未获得可用响应';
+    throw error;
+   }finally{
+    await transaction(d=>{
+     const live=find(d,goal.id);
+     const flow=live.version===goal.version?live.flow:live.flow.history?.find(f=>f.version===goal.version);
+     const row=flow?.modelCalls?.find(item=>item.id===id);
+     if(row)Object.assign(row,{status,failure,finishedAt:now()});
+    });
+   }
+  };
+ }
  const currentGoalModel=g=>g.planningModelId?requireChatModel(getData(),g.planningModelId):currentModel();
- const view=()=>({settings:settings(),modelReady:!!currentModel(),employees:flowEmployees,templates:[...flowTemplates,...(getData().flowTemplates||[])],capabilities:capabilities(),limits:{codeExecution:'新能力设计可保存；任意生成代码的隔离执行器尚未接通',externalWrites:'任务流当前不直接写入店铺；请使用已授权的店铺操作入口'}});
+ const view=()=>({settings:settings(),analysisRoute:analysisRoute(getData()),modelReady:!!currentModel(),employees:flowEmployees,templates:[...flowTemplates,...(getData().flowTemplates||[])],capabilities:capabilities(),limits:{codeExecution:'新能力设计可保存；任意生成代码的隔离执行器尚未接通',externalWrites:'任务流当前不直接写入店铺；请使用已授权的店铺操作入口'}});
  function create(d,input,initiative=null){
   if(typeof input.text!=='string'||!input.text.trim()||input.text.length>2000)throw new Error('请填写 1–2000 字目标');
   const id=randomUUID(),text=input.text.trim(),g={id,roomId:randomUUID(),text,kind:'analysis',mode:'flow',members:[],participants:[],createdAt:now(),updatedAt:now(),version:1,stage:'plan',paused:false,repliesPaused:false,scope:{store:'未关联店铺',sku:'目标范围',product:'',platform:'按目标选择资料来源'},criterion:'交付符合各任务验收标准的实际结果；说明来源、假设与限制',permission:'draft',owner:'你',coordinator:'目标总控',facts:{confirmed:false},proposal:null,messages:[{id:randomUUID(),role:'human',author:'你',text,at:now()}],queue:[],artifacts:[],audit:[],tasks:[],skillData:{},knowledge:{baseIds:d.knowledge.bases.filter(b=>b.enabled).map(b=>b.id),mode:'bm25',topK:8},runtime:{status:'idle',completed:[]},flow:{status:'planning',version:1,plan:null,nodes:[],calls:0,planningAttempts:0,history:[]}};
@@ -105,7 +142,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  }
  function reset(g){
   const old=g.flow;ensureArtifactReviews(g);g.artifacts.forEach(a=>{if(a.version===g.version&&a.status!=='superseded')supersedeArtifact(g,a,'目标或任务计划已更新');});g.version++;
-  g.flow={status:'planning',version:g.version,plan:null,nodes:[],calls:0,planningAttempts:0,history:[...(old.history||[]),{version:old.version,plan:old.plan,nodes:old.nodes,calls:old.calls}].slice(-10)};g.stage='plan';g.tasks=[];g.runtime={status:'idle',completed:[]};
+  g.flow={status:'planning',version:g.version,plan:null,nodes:[],calls:0,planningAttempts:0,history:[...(old.history||[]),{version:old.version,plan:old.plan,nodes:old.nodes,calls:old.calls,modelCalls:old.modelCalls,analysisRoute:old.analysisRoute}].slice(-10)};g.stage='plan';g.tasks=[];g.runtime={status:'idle',completed:[]};
  }
  function validateEvidence(g,d=getData()){
   assertExplorationEvidence(g, knowledge, capabilities(), d);
@@ -437,6 +474,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     if(n.capability==='analysis.reason'&&!g.flow.model&&!g.flow.nodes.some(step=>step.capability==='research.compare'&&step.status==='succeeded')){
      const model=currentGoalModel(g);
      if(!model)fail('请先选择已通过连接测试的分析模型，再继续此步骤。');
+     g.flow.analysisRoute=analysisRoute(d,g.planningModelId);
      g.flow.model=structuredClone(model);
     }
     if(n.imageJobId){
@@ -572,18 +610,22 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
  }
  async function saveSettings(input){return transaction(d=>{
   const old={...flowDefaults(),...d.flowSettings};if(input.revision!==old.revision)fail('总控设置已更新');
-  if(input.modelId&&!d.models.some(m=>m.id===input.modelId))throw new Error('所选模型连接不存在，请刷新后重新选择');
+  const automatic=input.modelId==='@auto';
+  if(!automatic&&input.modelId&&!d.models.some(m=>m.id===input.modelId&&!/^gpt-image-/i.test(m.model)))throw new Error('所选模型连接不存在，请刷新后重新选择');
   for(const [key,min,max]of [['parallel',1,4],['maxNodes',2,16],['maxCalls',4,40]])if(!Number.isInteger(input[key])||input[key]<min||input[key]>max)throw new Error(key+' 配置超出允许范围');
-  d.flowSettings={revision:old.revision+1,modelId:input.modelId||null,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
+  d.flowSettings={revision:old.revision+1,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
  });}
  async function saveTemplate(id,input){return transaction(d=>{const g=find(d,id);if(g.version!==input.expectedVersion)fail('目标版本已变化');if(g.stage!=='completed')fail('验收目标后才可沉淀为复用模板');const plan=validateFlow(g.flow.plan,settings());d.flowTemplates??=[];const existing=d.flowTemplates.find(t=>t.sourceGoal===g.id&&t.sourceVersion===g.version);if(existing)return existing;const t={...plan,id:randomUUID(),description:plan.rationale,sourceGoal:g.id,sourceVersion:g.version,createdAt:now()};d.flowTemplates.push(t);return t;});}
  async function plan(id){
   const snapshot=await transaction(d=>{const g=find(d,id);if(g.paused||g.flow.status!=='planning')return null;g.flow.status='planning_running';g.flow.planningAttempts++;g.flow.policy=structuredClone(settings());
+   g.flow.analysisRoute=analysisRoute(d,g.planningModelId);
+   g.flow.modelCalls??=[];
    try{const model=currentGoalModel(g);g.flow.model=model?structuredClone(model):null;}
    catch(error){g.flow.status='planning_failed';g.flow.error=error.message;event(g,'所选规划模型暂不可用：'+error.message);sync(g);return null;}
    sync(g);return g;});if(!snapshot)return;
   let proposed,error,previousMethods,planningCalls=0;
-  const planModelCall=(...args)=>{planningCalls++;return modelCall(...args);};
+  const propose=trackedCall(snapshot,'目标分析与规划');
+  const planModelCall=(...args)=>{planningCalls++;return propose(...args);};
   try{
    if(snapshot.initiative&&!initiativeEvidenceCurrent(snapshot.initiative.evidence))throw Error('立项时的调查依据已变化，需要重新核对资料');
    previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,planModelCall,getData().flowTemplates||[],previousMethods,getData().employees);}catch(e){error=String(e.message).slice(0,800);}
@@ -624,6 +666,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
   return cleanOffers([{...offer,photo:offerPhoto(detail.photo)||offer.photo,photos:offerPhotos(detail.photos,offer.photos),facts:offerFacts([...(Array.isArray(detail.facts)?detail.facts:[]),...(offer.facts||[])])},detail.quote])[0];
  }
  async function perform(g,n){
+  const modelCall=trackedCall(g,n.title,n.runId);
   const d=getData();
   assertExplorationEvidence(g,knowledge,capabilities(),d);
   if(g.initiative){
@@ -637,7 +680,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    return blocked('筛选条件已准备好，请在授权浏览器中执行人群预览。');
   }
   const resolveExperience=employeeStrategyResolver(getData,transaction,{id:n.runId,goalId:g.id,goalVersion:g.version});
-  const taskSkill=async(id,input,options)=>id.startsWith('connector_tool_')?skillCall(id,input,options):skillCall(id,await prepareEmployeeSkill(id,withAttachmentMaterial(id,input,g.attachments),d.employeeExperiences,n.assignment?.employeeId,resolveExperience),options);
+  const taskSkill=async(id,input,options)=>id.startsWith('connector_tool_')?skillCall(id,input,options):skillCall(id,await prepareEmployeeSkill(id,withAttachmentMaterial(id,input,g.attachments),d.employeeExperiences,n.assignment?.employeeId,resolveExperience),{model:g.flow.model,...options,modelCall});
   const upstream=new Set();
   const visit=id=>{if(upstream.has(id))return;upstream.add(id);g.flow.nodes.find(step=>step.id===id)?.dependsOn.forEach(visit);};
   n.dependsOn.forEach(visit);
@@ -1053,7 +1096,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const designObjective=action?[n.objective,'构图与表现方向：'+action.purpose].join('\n'):n.objective;
    const description=kind==='main'?mainImageDescription(prep,brief,designObjective):[designObjective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400);
    const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description,mode,referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep,visualMethods,flowRun:{nodeId:n.id,runId:n.runId,version:g.version}});
-   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,preparation:prep,artifacts:[],
+   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,imageModel:j.model,preparation:prep,artifacts:[],
     ...(j.suppliedExperienceIds?.length?{trace:[{phase:'experience',status:'supplied',employeeExperienceIds:j.suppliedExperienceIds}]}:{})};
   }
   if(n.capability==='content.review'){
@@ -1220,10 +1263,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    g.flow.decisionReview={...initial,runId,status:'reviewing'};
    d.runs.unshift({id:runId,agentId:'taskflow',agentName:'目标总控',purpose:'decision_review',goalId:g.id,goalVersion:g.version,
     status:'running',createdAt:now(),startedAt:now(),input:{basisNodeId:basis.id,basisRunId,nodeIds:[...new Set(gate.actions.map(row=>row.nodeId))]}});
-   return {runId,model,context};
+   return {runId,model,context,id:g.id,version:g.version};
   });
   if(!snapshot)return;
-  const result=await chooseAfterObservation(modelCall,snapshot.model,snapshot.context);
+  const result=await chooseAfterObservation(trackedCall(snapshot,'核对证据与下一步',snapshot.runId),snapshot.model,snapshot.context);
   await transaction(d=>{
    const g=find(d,id),run=d.runs.find(row=>row.id===snapshot.runId);
    const pending=g.flow.decisionReview,basis=g.flow.nodes.find(node=>node.id===run.input.basisNodeId);
@@ -1321,7 +1364,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const pick=g.flow.nodes.find(step=>step.capability==='sourcing.1688'&&step.status==='succeeded');
     if(pick)pick.offers=pick.offers.map(row=>row.sku===result.recheckedOffer.sku?result.recheckedOffer:row);
    }
-   if(result)for(const key of ['recall','discovery','preparation','imageJobId','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['recall','discovery','preparation','imageJobId','imageModel','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);

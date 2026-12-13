@@ -84,7 +84,7 @@ function requiredConstraints(contract){
 export function attachDeliberation(plan,contract,raw){
  const defaultMode=initialDecisionMode(contract);
  const locked=fixedLookup(contract)||contract.decision.cdpPreview||plan.planner==='template';
- const mode=locked?'direct':knownMode(raw?.mode)?raw.mode:defaultMode;
+ const mode=locked?'direct':defaultMode==='open'?'open':knownMode(raw?.mode)?raw.mode:defaultMode;
  const options=mode==='open'?checkedOptions(raw?.options):[];
  // The planner may prioritize one of several independent probes. The runtime
  // considers this order only among nodes whose dependencies are ready.

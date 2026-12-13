@@ -2,6 +2,7 @@ import {callLocalCodex,codexEnvironment} from './codex-local.js';
 import {validateDestination} from '../agents/registry.js';
 export function validateModel(input,previous){
  const name=String(input.name||'').trim(),model=String(input.model||'').trim(),endpoint=String(input.endpoint||'').trim(),secretEnv=String(input.secretEnv||'').trim();
+ if(/^gpt-image-/i.test(model))throw new Error('请通过「添加模型 → 图片模型」配置生图模型');
  const provider=input.provider||'api';if(!['api','codex-local'].includes(provider))throw new Error('不支持的模型接入方式');
  if(provider==='codex-local'){if(!name||name.length>80||model.length>120)throw new Error('请填写连接名称；模型标识可留空');if(previous&&input.revision!==previous.revision)throw new Error('模型配置已更新，请重新打开');const timeoutMs=Number(input.timeoutMs||120000);if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>300000)throw new Error('本机Codex超时范围为1000–300000毫秒');return {id:previous?.id,provider,name,model,endpoint:'',secretEnv:'',timeoutMs,revision:(previous?.revision||0)+1,lastTest:null};}
  if(!name||name.length>80||!model||model.length>120)throw new Error('请填写模型连接名称和模型标识');
@@ -15,10 +16,31 @@ export function validateModel(input,previous){
 export function publicModel(model){return {...model,...(model.provider==='codex-local'?{bridge:codexEnvironment()}:{}),credentialConfigured:model.provider==='codex-local'?process.env.ENABLE_CODEX_LOCAL==='1':!!process.env[model.secretEnv]};}
 export function requireChatModel(data,id,expectedRevision){
  const model=data.models.find(config=>config.id===id);
- if(!model||model.enabled===false)throw new Error('所选对话模型不存在或已停用，请重新选择');
+ if(!model||model.enabled===false||/^gpt-image-/i.test(model.model))throw new Error('所选对话模型不存在或已停用，请重新选择');
  if(expectedRevision!==undefined&&model.revision!==expectedRevision)throw new Error('所选对话模型配置已改变，请重新选择后发送');
  if(!publicModel(model).credentialConfigured||model.lastTest?.status!=='succeeded'||model.lastTest.revision!==model.revision)throw new Error('所选对话模型尚未就绪，请检查连接并通过测试后重试');
  return model;
+}
+// Return only the selected role and display metadata. Credentials stay in the registry.
+export function analysisRoute(data,taskModelId){
+ const settings=data.flowSettings;
+ const id=taskModelId||settings?.modelId;
+ // A legacy user who explicitly saved an empty model selected rules only.
+ const rules=settings?.routing==='rules'||(!settings?.routing&&settings?.modelId===null);
+ const source=taskModelId?'task':id?'workspace':rules?'rules':'auto';
+ const preferred='gpt-6.3-astra';
+ if(source==='rules')return {source,reason:'工作空间已选择基础组合'};
+ const candidates=id?data.models.filter(m=>m.id===id):data.models.filter(m=>m.provider==='api'&&m.model===preferred);
+ for(const item of candidates){
+  try{
+   const m=requireChatModel(data,item.id);
+   // Keep legacy planners' method opt-in. The preferred analyst and
+   // newly selected workspace analysts build a framework for open goals.
+   const framework=m.model===preferred||settings?.framework===true;
+   return {source,id:m.id,model:m.model||m.name,revision:m.revision,framework};
+  }catch{}
+ }
+ return {source,reason:id?'指定的分析模型未就绪，请检查密钥和连接测试':preferred+' 未配置或尚未通过连接测试'};
 }
 export async function callModel(model,messages,tools=[],options={}){
  if(model.provider==='codex-local')return callLocalCodex(model,messages,tools,options);

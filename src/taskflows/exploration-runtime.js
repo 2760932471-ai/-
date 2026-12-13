@@ -17,15 +17,18 @@ export function beginExploration(goal, plan, planningCalls = 0, emptyCollection 
   if (goal.flow.exploration) return;
   if (goal.requestedTemplate || plan.contract?.decision?.cdpPreview || plan.contract?.criteria?.literalQuery ||
       plan.contract?.synthesizeReadings || plan.contract?.requiredReadUrls?.length || plan.deliberation?.mode !== 'open') return;
-  // A planner can omit the opt-in. When the first real collection finds nothing,
-  // a generic analysis with no other investigation path can still try a method.
-  const investigateGap = emptyCollection && goal.flow.model && !plan.deliberation.adaptive &&
-    !plan.contract.analysisMethodRequest && plan.contract.skillEvidenceQuery === undefined &&
-    !plan.contract.unresolvedRequests?.length && !goal.attachments?.length && !goal.references?.length &&
-    !Object.keys(goal.skillData || {}).length && !goal.initiative &&
+  // Preserve fixed inputs and existing specialist paths. For open decisions,
+  // the analyst's framework policy can start the method cycle even if its
+  // generated plan omitted exploreMethods or only proposed a direct action.
+  const openInputs = !goal.initiative && !goal.attachments?.length && !goal.references?.length &&
+    !Object.keys(goal.skillData||{}).length && !plan.contract.unresolvedRequests?.length &&
+    !plan.contract.analysisMethodRequest && plan.contract.skillEvidenceQuery === undefined;
+  const investigateGap = emptyCollection && goal.flow.model && !plan.deliberation.adaptive && openInputs &&
     plan.nodes.some(node=>node.capability==='analysis.reason') && plan.nodes.every(node=>
       ['evidence.collect','analysis.reason','result.compile'].includes(node.capability));
-  if (!plan.exploreMethods && !delegatesDecision(goal.text) && !investigateGap) return;
+  const needsFramework = goal.flow.analysisRoute?.framework && openInputs &&
+    plan.nodes.some(n=>n.capability==='sourcing.1688'||n.capability==='analysis.reason');
+  if (!plan.exploreMethods && !needsFramework && !delegatesDecision(goal.text) && !investigateGap) return;
   const outstanding = goal.flow.nodes.filter(node=>node.status!=='succeeded').length;
   const available = Math.max(0,goal.flow.policy.maxCalls - goal.flow.calls - planningCalls - outstanding);
   if (available < 1) return;
@@ -88,7 +91,7 @@ export function assertExplorationEvidence(goal, knowledge, capabilities, data) {
 }
 
 export function createExplorationRuntime(services) {
-  const {getData,transaction,methodSearch,modelCall,knowledge,capabilities,event} = services;
+  const {getData,transaction,methodSearch,knowledge,capabilities,event} = services;
   const findGoal = (data,id) => data.goals.find(goal => goal.id === id && goal.mode === 'flow');
   async function step(goalId) {
     const snapshot = await transaction(data => {
@@ -122,6 +125,8 @@ export function createExplorationRuntime(services) {
     });
     if (!snapshot) return;
     const {goal,command} = snapshot;
+    const phase={retrieve:'检索与筛选方法',compose:'构建分析框架',probe:'小样本验证',review:'评估试验结果',revise:'修订分析框架'}[command.kind];
+    const modelCall=services.trackedCall?.(goal,phase,command.id) || services.modelCall;
     const session = goal.flow.exploration;
     const plan = goal.flow.plan;
     const policy = plan.contract.decision.sources === 'workspace' || privateWebSubject(goal.text) ? 'workspace':'available';
