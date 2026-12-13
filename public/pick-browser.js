@@ -1,5 +1,5 @@
 import {offerPhoto,offerPhotos} from './offer-photos.js';
-import {businessBrief,sourcingIntent,sourcingSearch,sourcingURL,decisionOrder,selectedOffer,quoteCoverage} from './sourcing.js';
+import {businessBrief,sourcingIntent,sourcingBasis,sourcingSearch,sourcingURL,decisionOrder,selectedOffer,quoteCoverage} from './sourcing.js';
 import {readOfferCards} from './offer-cards.js';
 
 export function createPickBrowser({state,act,esc,render}){
@@ -34,7 +34,7 @@ export function createPickBrowser({state,act,esc,render}){
  }
  const workspaceOnly=g=>g.flow.plan?.contract?.decision?.sources==='workspace';
  const storageKey=g=>'pick1688-'+g.id+'-'+g.version;
- const criteria=g=>g.flow.plan?.contract?.criteria||sourcingIntent(businessBrief(g));
+ const criteria=g=>sourcingBasis(g,g.flow.plan?.contract?.criteria);
  function searchKey(g,search){
   return search.directionId?storageKey(g)+'/'+encodeURIComponent(search.directionId)+'/'+encodeURIComponent(search.query):storageKey(g);
  }

@@ -45,6 +45,8 @@ test('scoped searches follow the observed direction, and ignore old reviews, unc
  const basis=nodes.find(n=>n.capability==='evidence.collect');
  const review={version:2,basisNodeId:basis.id,basisRunId:basis.runId,status:'proceed',directionId:'desk'};
  goal.flow.decisionReview=review;
+ assert.equal(sourcingSearch(goal),null,'an adaptive review cannot stand in for the market study');
+ basis.marketBrief={rows:[],attempts:[],bindings:[]};
  assert.equal(sourcingSearch(goal).query,directions[1][1]);
  goal.flow.decisionReview={...review,basisRunId:'discarded'};
  assert.equal(sourcingSearch(goal),null);

@@ -186,6 +186,9 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  }
  for(const req of requirements){
   for(const node of satisfying(req)){
+   if(req.capability==='evidence.collect'&&contract.decision.marketStudy){
+    node.title=req.title;node.objective=req.objective;
+   }
    if(!node.acceptance.includes(req.acceptance)){
     node.acceptance=(req.acceptance+' '+node.acceptance).slice(0,1000);
     corrections.push('补齐验收要求：'+node.title);
@@ -267,7 +270,7 @@ function rulesPlan(contract,settings){
  const match=!contract.unresolvedRequests?.length&&flowTemplates.find(template=>template.nodes.length===capabilities.length&&template.nodes.every(node=>capabilities.includes(node.capability)));
  const first=contract.requirements.find(req=>!infrastructure.has(req.capability)&&!req.fallback);
  const scope=contract.decision.sources==='workspace'?'资料范围限于当前工作空间。':'';
- const rationale=scope+(first?'先'+first.title+'。':'')+(contract.decision.questions.length?
+ const rationale=scope+(contract.decision.marketStudy?'先调查需求与竞店，再核实 1688 供货条件。':first?'先'+first.title+'。':'')+(contract.decision.questions.length?
   '按'+(contract.decision.criteria.join('、')||'备选方案的适用条件')+'比较收集到的依据，再给建议。':
   contract.decision.audience?'客户名单需要有来源的标签报表，触达情况以发送回执为准。':
   '结合现有依据交付结果，标明仍需核实的条件。');

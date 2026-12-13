@@ -614,8 +614,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const detail=(label,value)=>value?`<p><strong>${label}</strong>${esc(value)}</p>`:'';
   const options=decision?.options||[],frame=plan?.decisionFrame;
   const rules=method?.criteria||(options.length?[]:frame?.tests)||[];
-  const basis=rules.length?rules.map(r=>r.question).join('、'):options.length?options.map(o=>o.label).join('、'):plan?.rationale;
+  const basis=rules.length?rules.map(r=>r.question).join(' '):options.length?options.map(o=>o.label).join('、'):plan?.rationale;
   const review=currentDecisionReview(g);
+  const market=f.nodes.find(n=>n.marketBrief)?.marketBrief;
   const latest=review?.reason||session?.trials?.filter(t=>!t.invalidated).at(-1)?.feedback?.reason;
   const verify=rules[0]?.test||options[0]?.test;
   const queries=[...new Set((session?.trials||[]).filter(t=>!t.invalidated&&t.query).map(t=>t.query))];
@@ -639,6 +640,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return `<section class="analysis-summary" aria-label="总控分析摘要">
    <header><strong>总控分析</strong><span>${esc(analyst||'基础组合')}</span><small>${esc(outcome)}</small></header>
    ${detail('当前进度',stage)}${detail(rules.length?'判断标准':options.length?'待验证方向':'规划依据',basis?.slice(0,240))}
+   ${market?detail('选品调查',market.attempts.map(a=>a.source+' · '+(a.count?a.count+' 条':a.status)).join('，'))+detail('搜索方向',market.query?market.query+' · '+market.method:market.required?.length?'等待指定来源':'暂未找到可核实的细分款，保留品类范围'):''}
    ${detail('验证方法',verify?.slice(0,160))}${detail('最新判断',latest)}${detail('说明',reason)}${pictures.length?detail('图片任务',[...new Set(pictures)].slice(0,2).join('，')):''}
    <details ${disclosure(g.id+'/'+g.version+'/model-calls')}><summary>分析框架与调用记录${legacy?'':' · '+calls.length+' 次分析请求'}</summary>
     ${detail('选模方式',source)}${detail('目标',decision?.objective)}${detail('约束',decision?.constraints?.join('、'))}
@@ -646,6 +648,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     ${detail('分析方法',method?method.name+' · '+chosen:frame?frame.direction+' · 基础框架':null)}
     ${detail('检索内容',queries.join('、'))}${detail('修订依据',session?.revisions?.at(-1)?.reason)}${detail('完成条件',decision?.completion)}
     ${detail('取证结果',session?(session.observations?.length||0)+' 条观察，'+(session.trials?.length||0)+' 次试验':null)}
+    ${market?.rows.length?'<ul>'+market.rows.map(row=>'<li>'+esc([row.id,row.source,row.text,row.observedAt||row.url].filter(Boolean).join(' · '))+'</li>').join('')+'</ul>':''}
     ${detail('资料来源',[...new Set(results)].slice(0,4).join('、'))}
     ${records.length?'<ol>'+records.join('')+'</ol>':legacy?'<p>旧任务没有逐次记录，无法确认实际调用次数。</p>':'<p>本轮暂未调用分析模型。</p>'}
     ${investigationDetails(g)}

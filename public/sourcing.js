@@ -117,6 +117,8 @@ export function sourcingIntent(text){
  if(selection<0)return null;
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
+  .replace(/^(?:然后|再|接着)(?=(?:在|从|去)?(?:1688|阿里巴巴))/,'')
+  .replace(/(?:适合|合适)(?:在)?(?:春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|当季|这个季节)?(?:销售|售卖|卖)的?/g,'')
   .replace(/(?:至少|不少于)?\s*(?:\d+|[一二两三四五六七八九十]+)家(?:不同的?|独立的?)?(?:供应商|供货商|商家|厂家|店铺|卖家)(?:的)?/g,'')
   .replace(/(?:适合|面向)?(?:新店|老店)?小批量(?:试卖|测款|试单)的?|最(?:赚钱|有利润)的?|性价比最高的?/g,'')
   .replace(/(?:再|并且|并|然后|之后|后|同时)?(?:直接|自动)?(?:作图|做图|出图|生图|(?:生成|制作|做)(?:商品|淘宝)?(?:主图|详情图)|(?:比较|计算|测算)(?:各款|单件|每件)?(?:利润|收益)|(?:给我|给出)(?:选品)?清单).*$/,'')
@@ -210,6 +212,11 @@ export function sourcingPilot(goal){
 export function sourcingDirections(goal,node){
  const plan=goal.flow?.plan,criteria=plan?.contract?.criteria||sourcingIntent(businessBrief(goal));
  if(!node||!criteria)return [];
+ const market=goal.flow?.nodes?.find(n=>n.capability==='evidence.collect'&&n.status==='succeeded')?.marketBrief;
+ if(market?.query&&!criteria.literalQuery){
+  const queries=[...new Set([market.query,criteria.query].filter(Boolean))];
+  return queries.map(query=>({query,directionId:'market/'+query}));
+ }
  const {supported,rejected}=sourcingPilot(goal);
  if(supported.length)return supported.map(({query,directionId})=>({query,directionId}));
  const fallback=criteria.query&&!rejected.has(criteria.query)?[{query:criteria.query,directionId:''}]:[];
@@ -234,6 +241,8 @@ export function sourcingSearch(goal){
  const flow=goal.flow,plan=flow?.plan;
  const node=flow?.nodes?.find(n=>n.capability==='sourcing.1688');
  if(!node || goal.paused || plan===null || plan?.contract?.decision?.sources==='workspace')return null;
+ if(plan?.contract?.decision?.marketStudy&&!plan.contract.criteria?.literalQuery&&
+    !flow.nodes.some(n=>n.capability==='evidence.collect'&&n.status==='succeeded'&&n.marketBrief))return null;
  if(!plan&&!['needs_input','succeeded','running'].includes(node.status))return null;
  if(node.dependsOn?.some(id=>!flow.nodes.some(n=>n.id===id&&n.status==='succeeded')))return null;
  const adaptive=plan?.deliberation?.adaptive && plan.deliberation.mode==='open' && flow.model &&
@@ -305,13 +314,23 @@ export function sourcingPriority(criteria,text){
  if(criteria?.demandGoal)return 'marketDemand';
  return /利润|毛利|收益|盈利|赚/.test(text)?'unitMargin':'quote';
 }
+// Keep the observed subtype with the selection basis across browser capture,
+// detail refreshes, report generation and final acceptance.
+export function sourcingBasis(goal,criteria=sourcingIntent(businessBrief(goal))){
+ const study=goal.flow?.nodes?.find(n=>n.capability==='evidence.collect'&&n.status==='succeeded')?.marketBrief;
+ return criteria&&!criteria.literalQuery&&study?.query?{...criteria,marketQuery:study.query}:criteria;
+}
+
 export function decisionOrder(rows,criteria,text,investigation){
  const ranked=rankedOffers(rows,criteria);
  const priority=sourcingPriority(criteria,text);
  // A quote which fails a purchase condition can never become the fallback winner.
  const feasible=ranked.filter(r=>r.eligibility==='eligible');
  const rest=ranked.filter(r=>r.eligibility!=='eligible');
- if(priority==='repeat'&&feasible.some(r=>r.repurchase!=null)){
+ if(priority==='quote'&&criteria.marketQuery){
+  const preferred=r=>r.cost!==null&&matchesSourcingQuery(r,criteria.marketQuery);
+  feasible.sort((a,b)=>Number(preferred(b))-Number(preferred(a)));
+ }else if(priority==='repeat'&&feasible.some(r=>r.repurchase!=null)){
   feasible.sort((a,b)=>(b.repurchase??-1)-(a.repurchase??-1));
  }else if(priority==='supply'){
   const metrics=new Set(feasible.filter(r=>r.fulfillment).map(r=>r.fulfillment.label));
@@ -459,7 +478,7 @@ export function comparisonSummary(rows,winner,criteria){
 }
 
 export function goalSelection(goal,nodes=goal.flow?.nodes||[]){
- const brief=businessBrief(goal),criteria=sourcingIntent(brief);
+ const brief=businessBrief(goal),criteria=sourcingBasis(goal);
  const pick=nodes.find(node=>node.capability==='sourcing.1688'&&node.status==='succeeded');
  const research=nodes.find(node=>node.capability==='research.compare'&&node.status==='succeeded');
  const rows=pick&&criteria?decisionOrder(cleanOffers(pick.offers),criteria,brief,research?.investigation):[];
@@ -497,9 +516,14 @@ export function sourcingReport(g){
   unitMargin:()=>eligible.some(r=>r.margin==null||r.assumedSaleUnit),
   quote:()=>false
  };
- const provisional=unverified.length>0||needsEvidence[priority]();
+ const market=g.flow.nodes.find(n=>n.capability==='evidence.collect')?.marketBrief;
+ const provisional=unverified.length>0||needsEvidence[priority]()||priority==='quote'&&!!market&&(!market.corroborated||!matchesSourcingQuery(selected,market.query));
  const verdict=provisional?'初筛候选，优先核实':'推荐商品';
  const lines=['从 '+rows.length+' 款'+criteria.query+'里，'+(provisional?'建议优先核实':'我推荐')+'「'+selected.title+'」。','采购页展示价 ¥'+selected.price+'；'+(selected.repurchase===null?'页面未披露回购率。':'页面回购率 '+selected.repurchase+'%。')+(selected.margin===null?(selected.market?.margin?'已按零售展示价另作情景估算，实际单件收益待确认。':'销售规格、售价或成本尚未齐全，利润待核算。'):(criteria.grams?'按每单 '+criteria.grams+' 克折算采购成本 ¥'+selected.cost+'，':'')+'按售价 ¥'+selected.retail+'、'+expenseDescription({...criteria,expenses:selected.expenses})+'，估算单件收益 ¥'+selected.margin.toFixed(2)+'。'),'卖点建议：'+pitch];
+ if(market){
+  lines.push('选品前调查 · '+market.summary);
+  if(market.query&&!matchesSourcingQuery(selected,market.query))lines.push('最终候选与调查方向不同，仍需核对实际零售表现。');
+ }
  if(selected.margin!=null&&quoteUnit(selected.terms)==null)lines.push('这项试算暂按一份展示报价对应一件销售商品。页面尚未注明报价单位，需核实实际包装及适用阶梯价。');
  if(g.scenario?.answer)lines.push('本次使用场景：'+g.scenario.answer+'。');
  if(selected.salesBasis)lines.push('店铺口径：'+selected.salesBasis.period+'，实际销售 '+selected.salesBasis.units+' 件，成交均价 ¥'+selected.salesBasis.price+'。来源：'+selected.salesBasis.source+'。');

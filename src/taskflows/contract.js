@@ -1,3 +1,4 @@
+import {marketStudyRequest} from './market-study.js';
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
 import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
@@ -129,7 +130,11 @@ export function buildGoalContract(goal,{modelQuestions=[],researchRequested=fals
   if(replaced.has(capability)||requirements.some(req=>req.capability===capability&&req.deliverableKey===extra.deliverableKey))return;
   requirements.push({id,capability,title,objective:title,acceptance,dependsOn,...extra});
  }
- add('evidence','evidence.collect','收集相关证据','记录本次查到的资料及其来源，标记缺失或矛盾的信息。',[]);
+ const study=marketStudyRequest(criteria,actions,excluded,decision);
+ if(study){
+  decision.marketStudy=study;
+  add('evidence','evidence.collect','调查市场需求与竞店表现','先核对品类成交或排行、竞店款式与售价，记录来源、缺口和优先验证的搜索方向。',[]);
+ }else add('evidence','evidence.collect','收集相关证据','记录本次查到的资料及其来源，标记缺失或矛盾的信息。',[]);
  const upstream=['evidence.collect'];
  if(audience){
   decision.audience=audience;

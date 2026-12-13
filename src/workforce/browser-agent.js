@@ -19,10 +19,11 @@ function checkedSnapshot(result,sessionId){
 }
 
 export async function runBrowserAgent(input,{model,modelCall,definitions,invoke,sites=()=>[],check=()=>{},record=async()=>{},
-  reserveCall=async()=>true,executionKey=randomUUID(),maxActions=12}={}){
+  reserveCall=async()=>true,executionKey=randomUUID(),maxActions=12,snapshotOnly=false}={}){
   const {requested,excluded}=requestParts(input.goal);
   if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
-  if(!model||!modelCall)return analysisBlocked('浏览器调查需要已连接的总控执行模型。');
+  if(snapshotOnly&&!input.browserSiteId)return analysisBlocked('只读快照需要绑定已登记网站。');
+  if(!snapshotOnly&&(!model||!modelCall))return analysisBlocked('浏览器调查需要已连接的总控执行模型。');
   const catalog=typeof definitions==='function'?definitions():definitions||[];
   const available=catalog.filter(row=>row.type==='connector'&&row.readOnly&&!row.blockers?.length);
   const snapshots=available.filter(row=>row.toolName==='workbench_browser_snapshot');
@@ -57,6 +58,7 @@ export async function runBrowserAgent(input,{model,modelCall,definitions,invoke,
     if(!site.ready)throw Error('网站“'+site.name+'”尚不可调用：'+site.blockers.join('；'));
     if(input.browserConnectionId&&input.browserConnectionId!==site.executorId)throw Error('指定的执行浏览器与网站绑定不一致');
     if(entryUrl&&new URL(entryUrl).origin!==new URL(site.endpoint).origin)throw Error('任务网址与指定的网站连接不一致');
+    if(snapshotOnly)entryUrl=site.endpoint;
     entryUrl||=site.endpoint;
    }
   }catch(error){return analysisBlocked(String(error.message||error));}
@@ -90,6 +92,15 @@ export async function runBrowserAgent(input,{model,modelCall,definitions,invoke,
   try{
     if(site){const entry={phase:'browser_site_selected',siteId:site.id,siteName:site.name,siteRevision:site.revision,connectorId:chosen.connectorId,entryUrl};trace.push(entry);await record(entry);}
     page=await call(chosen,{sessionId,...(entryUrl?{entryUrl}:{})});
+    // Trusted market-study callers can read an authorized landing report
+    // without enabling navigation, generated actions or an unbound URL.
+    if(snapshotOnly){
+      if(page.blocked)return analysisBlocked(page.blocked);
+      return {status:'succeeded',summary:'已读取授权入口当前可见内容',trace,missing:[],
+        artifacts:[{title:page.title||'入口页面',body:page.text,evidence:page.url,
+          browserObservation:{sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,snapshotOnly:true}}],
+        metrics:{pages:1}};
+    }
     for(let turn=0;turn<maxActions;turn++){
       if(page.blocked){reason=page.blocked;break;}
       checkTarget();
@@ -109,7 +120,8 @@ export async function runBrowserAgent(input,{model,modelCall,definitions,invoke,
         const used=pages.filter(row=>refs.some(ref=>ref.snapshotId===row.snapshotId));
         return {status:'succeeded',summary:'浏览器已完成本次调查',missing:[],trace,
           artifacts:used.map(row=>({title:row.title||'浏览器页面记录',body:row.text,evidence:row.url,
-            browserObservation:{sessionId,snapshotId:row.snapshotId,observedAt:row.observedAt,tables:row.tables},
+            browserObservation:{sessionId,snapshotId:row.snapshotId,observedAt:row.observedAt,tables:row.tables,
+              quotes:refs.filter(ref=>ref.snapshotId===row.snapshotId).slice(0,8).map(ref=>ref.quote.slice(0,400))},
             scope:'当前页面可见范围'})),metrics:{pages:used.length}};
       }
       if(decision.action==='blocked'){reason=String(decision.reason||'浏览器需要人工处理当前页面').slice(0,400);break;}
