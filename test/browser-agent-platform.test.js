@@ -161,7 +161,7 @@ async function marketWorkspace(t,{observe,review,design,offers,snapshot,options}
  }
  return setupData;
 }
-const faucetGoal='在1688搜寻合适的水龙头产品，并生成商品主图和商品详情页图片';
+const faucetGoal='参考达摩盘和边界BI竞店，在1688搜寻合适的水龙头产品，并生成商品主图和商品详情页图片';
 const faucetOffers=['普通水龙头','厨房抽拉水龙头','冷热抽拉水龙头'].map((title,i)=>({title,sku:String(301+i),
  price:10+i*10,terms:'元/件',url:'https://detail.1688.com/offer/'+(301+i)+'.html'}));
 
@@ -191,7 +191,7 @@ test('open sourcing reads both registered reports before any 1688 search and app
  assert.equal(sourcingSearch(goal).query,'抽拉水龙头');
  assert.equal(p.run(evidence.runId).trace.filter(r=>r.phase==='browser_site_selected').length,2);
  assert(goal.messages.some(m=>m.text.includes('960')&&m.text.includes('89 元')&&m.card!=='flow-activity'));
- assert(goal.flow.modelCalls.some(c=>c.phase==='研判市场与竞店'&&c.status==='returned'));
+ assert(goal.flow.modelCalls.some(c=>c.phase==='研判选品依据'&&c.status==='returned'));
 });
 
 test('a required login blocks supplier probes and images, then retry rechecks both sites',async t=>{
@@ -399,4 +399,101 @@ test('open seasonal requests choose an evidenced category before the supplier se
   assert(g.messages.some(m=>m.text.includes('优先查「'+expected+'」')));
  }
  assert.deepEqual(queries,['羊毛袜','保温杯']);
+});
+
+const delegatedRequest='帮我看看最近有什么适合卖的，卖什么我还没想好，在1688上选品，选完帮我出主图和商品详情页的图片';
+test('41f1c1c4 replay: a permanent analysis rejection stops repeated calls and forbids a made-up product, search and images',async t=>{
+ const seen=[];
+ let recovered=false;
+ const {p}=await setup(t,{market:{design:()=>({})},options:{
+  skillIndexRead:async()=>null,webPageRead:async()=>null,modelCall:async(model,messages)=>{
+   if(messages.length===1)return {message:{content:'connected'}};
+   seen.push(model.model);
+   if(recovered){
+    const plan={strategy:'sample',reason:'先低成本测试一个易展示的清洁用品。',test:'拿样测试去毛效果。',
+     preferred:'静电除毛刷',options:[{query:'静电除毛刷',reason:'沙发清洁效果便于展示。',risk:'在细软面料上可能留下刮痕。'}]};
+    return {message:{content:JSON.stringify(JSON.parse(messages[1].content).phase==='sourcing_study_design'?plan:{})}};
+   }
+   throw Object.assign(new Error('模型服务 HTTP 400 provider echo not-for-the-workbench'),{
+    modelFailure:{httpStatus:400,code:'invalid_request_error',param:'model',message:'not-for-the-workbench'}});
+  },offerSearch:async term=>{seen.push(term);return [];},imageCall:async()=>seen.push('image')
+ }});
+ const {id}=await p.create({executionMode:'flow',requestId:'fail-41f1c1c4',text:delegatedRequest});
+ for(let i=0;i<12;i++)await p.pump();
+ const goal=p.goals().find(g=>g.id===id);
+ const md=decisionMarkdown(goal,{serverVersion:supervisorVersion});
+ assert.deepEqual(seen,['gpt-6.3-astra']);
+ assert.equal(goal.flow.modelCalls.length,1);
+ assert.equal(goal.flow.modelIssue?.failure,'HTTP 400 · invalid_request_error · model');
+ assert.equal(goal.flow.nodes.find(n=>n.marketBrief)?.status,'needs_input',md);
+ assert.equal(sourcingSearch(goal),null);
+ assert.equal(goal.flow.status,'blocked');
+ assert.match(md,/HTTP 400/);
+ assert.match(md,/重新测试/);
+ assert.doesNotMatch(md+JSON.stringify(goal),/not-for-the-workbench|完出主图|亚马逊电商产品主图视频拍摄/);
+ recovered=true;
+ await p.action(id,{kind:'retry',nodeId:goal.flow.nodes.find(n=>n.marketBrief).id,expectedVersion:goal.version});
+ for(let i=0;i<8&&!seen.includes('静电除毛刷');i++)await p.pump();
+ const current=p.goals().find(g=>g.id===id);
+ assert.equal(current.flow.modelIssue,undefined);
+ assert.equal(current.flow.modelCalls.filter(c=>c.status==='failed').length,1);
+ assert.equal(current.flow.nodes.find(n=>n.marketBrief)?.marketBrief.query,'静电除毛刷');
+ assert.equal(sourcingSearch(current)?.query,'静电除毛刷');
+ assert(!seen.includes('image'));
+});
+
+test('41f1c1c4 replay: a model trial drives the actual SKU and both images without consulting unrelated registered websites',async t=>{
+ const queries=[],pictures=[],reviews=[];
+ const query='便携去毛球刷';
+ const rows=[...Array.from({length:40},(_,i)=>({sku:String(800+i),title:'亚马逊电商产品主图视频拍摄 宣传片独立站video短视频制作',price:1})),
+  {sku:'901',title:query+' 短柄',price:10,repurchase:5},{sku:'902',title:query+' 长柄',price:12,repurchase:45}]
+  .map(row=>({...row,terms:'元/件',url:'https://detail.1688.com/offer/'+row.sku+'.html'}));
+ const {p,calls}=await marketWorkspace(t,{
+  design:()=>({strategy:'sample',preferred:query,feature:'长柄',reason:'先试不需要安装、又能直接展示效果的小物件，优先长柄以便握持。',
+   test:'拿样在毛衣袖口试刷，勾丝就改款。',
+   options:[{query,reason:'通勤时可随手打理毛衣袖口。',risk:'某些面料可能勾丝。'},
+    {query:'桌面理线槽',reason:'桌面安装前后对比直观。',risk:'可能不适配桌面厚度。'}],checks:[]}),
+  offers:input=>{reviews.push(input);return {sku:'902',against:'901',metric:'feature',values:['长柄','短柄'],focus:'context'};},
+  options:{offerSearch:async term=>{queries.push(term);return rows;},
+   webPageRead:async url=>{queries.push(url);return null;},
+   offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg',facts:['材质：塑料']}),
+   selectImageSkill:async()=>({name:'使用场景',guidance:'真实光照'}),photoDownload:async()=>referencePng,
+   imageCall:async(config,input)=>{
+    pictures.push(config.model);
+    return {base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=',width:1,height:1};
+   }
+  }});
+ calls.length=0;
+ const key='IMAGE_SECRET_TRIAL',old=process.env[key];process.env[key]='test-only';
+ t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
+ for(const model of ['gpt-image-2.6-flare','gpt-image-2.6-sunburst']){
+  await p.images.saveModel(null,{provider:'openai',model,enabled:true,endpoint:'https://api.openai.com/v1',secretEnv:key});
+ }
+ const {id}=await p.create({executionMode:'flow',requestId:'pass-41f1c1c4',text:delegatedRequest});
+ const current=()=>p.goals().find(g=>g.id===id);
+ for(let i=0;i<24&&current().stage!=='review';i++){await p.pump();await p.images.pump();}
+ const g=current();
+ const debug=JSON.stringify([queries,g.flow.status,g.flow.nodes.map(n=>[n.capability,n.status,n.error])]);
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(queries,[query],debug);
+ assert.deepEqual(reviews[0]?.candidates.map(r=>r.sku),['901','902'],debug);
+ assert.equal(reviews[0].marketQuery,query);
+ assert.match(reviews[0].test,/袖口/);
+ assert.equal(reviews[0].trialFeature,'长柄');
+ assert.match(reviews[0].trial.risk,/勾丝/);
+ assert.match(sourcingReport(g).text,/试样取舍.*长柄.*短柄/);
+ assert.equal(goalSelection(g).winner.sku,'902',debug);
+ assert.deepEqual(pictures,['gpt-image-2.6-sunburst','gpt-image-2.6-sunburst'],debug);
+ for(const node of g.flow.nodes.filter(n=>n.imageModel))assert.equal(node.preparation.candidate.sku,'902');
+ assert.equal(g.stage,'review',debug);
+ const visible=g.messages.filter(m=>m.card!=='flow-activity').map(m=>m.text).join('\n');
+ assert.match(visible,/通勤时/);
+ assert.match(visible,/勾丝/);
+ assert.match(visible,/未证实/);
+ assert.doesNotMatch(visible,/完出主图|亚马逊电商产品主图视频拍摄|未登记网站/);
+ const md=decisionMarkdown(g,{serverVersion:supervisorVersion});
+ assert.match(md,/桌面理线槽/);
+ assert.match(md,/试查假设/);
+ assert.match(md,/原品类 · 由总控提出方向/);
+ assert.match(md,/复核 SKU · 902/);
 });

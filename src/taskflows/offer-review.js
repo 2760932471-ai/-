@@ -1,5 +1,5 @@
 import {askStudy} from './study-sources.js';
-import {sourcingPriority,verifiedOfferChoice,matchesSourcingQuery} from '../../public/sourcing.js';
+import {sourcingPriority,verifiedOfferChoice,matchesSourcingQuery,offerFacts} from '../../public/sourcing.js';
 
 const metrics={
  price:['展示价','元'],repurchase:['采购方回购率','%'],dispatchHours:['标注发货时限','小时'],
@@ -15,7 +15,7 @@ const directions={
 
 function card(row){
  const {sku,title,price,terms,repurchase,dispatchHours,firstBatchCost,margin,minimumOrder}=row;
- return {sku,title,price,terms,repurchase,dispatchHours,firstBatchCost,margin,minimumOrder};
+ return {sku,title,price,terms,repurchase,dispatchHours,firstBatchCost,margin,minimumOrder,facts:offerFacts(row.facts).slice(0,8)};
 }
 
 export function visualDirection(review,sku,kind){
@@ -24,7 +24,7 @@ export function visualDirection(review,sku,kind){
   '以本款实物和委托要求为准，不照搬其他候选。采购价、回购率、动销假设和竞店数据不可作为图片文案。';
 }
 
-const proposalGuide='复核供应候选。按目标、市场原文与实际可比指标决定试样款。不能用批发数据推断零售销量。每项都来自 candidates，禁止生成新 SKU。尊重 explicitPriority 和市场方向，一般保留初筛首选 baseline。只有用户委托综合选择（priority 为 quote）时，可以因更高采购方回购率、更低首批货款或更短发货时限改选，改选时 against 必须是原首选。metric 为 price、repurchase、firstBatchCost、dispatchHours、margin 中两款都有数字的一项，values 原样依次引用两款的该字段。focus 按商品挑选画面重点 shape（外形）、detail（结构）或 context（使用场景）。仅输出 {"sku":"首选编号","against":"对照编号","metric":"字段名","values":[首选数值,对照数值],"focus":"画面重点"}。不足以比较就返回 {}。';
+const proposalGuide='复核供应候选。按目标、市场原文与实际可比指标决定试样款。不能用批发数据推断零售销量。每项都来自 candidates，禁止生成新 SKU。尊重 explicitPriority 和市场方向，一般保留初筛首选 baseline。只有用户委托综合选择（priority 为 quote）时，可以因更高采购方回购率、更低首批货款或更短发货时限改选，改选时 against 必须是原首选。metric 为 price、repurchase、firstBatchCost、dispatchHours、margin 中两款都有数字的一项，values 原样依次引用两款的该字段。若有试样偏好 trialFeature，综合选择时也可依据这种特征改选，metric 填 feature，values 第一项为 trialFeature，第二项为对照款的相应差异特征。两项都必须是对应标题或 facts 中独有的逐字短语。focus 按商品挑选画面重点 shape（外形）、detail（结构）或 context（使用场景）。仅输出 {"sku":"首选编号","against":"对照编号","metric":"字段名","values":[首选数值,对照数值],"focus":"画面重点"}。不足以比较就返回 {}。';
 
 export async function reviewOffers(ctx,{ranked,criteria,market,methods}){
  const eligible=ranked.filter(r=>r.eligibility==='eligible');
@@ -36,6 +36,8 @@ export async function reviewOffers(ctx,{ranked,criteria,market,methods}){
  if(candidates.length>1){
   const raw=await askStudy(ctx,ctx.call,'sourcing_offer_review',proposalGuide,{
    priority,explicitPriority:criteria.priceFirst?'price':criteria.decisionPriority,marketQuery:criteria.marketQuery,
+   approach:market?.design?.strategy,rationale:market?.design?.reason,trialFeature:criteria.trialFeature,
+   trial:market?.tentative?{reason:market.reason,risk:market.risk}:undefined,
    checks:market?.design?.checks,options:market?.design?.options,test:market?.design?.test,
    observations:(market?.rows||[]).filter(row=>market.ids?.includes(row.id)||market.comparisonIds?.includes(row.id))
     .slice(0,6).map(({id,text,kinds})=>({id,text,kinds})),
@@ -68,13 +70,17 @@ export function summarizeOffers(review,ranked,criteria,request){
  const changed=first.sku!==review.baseline;
  const priority=sourcingPriority(criteria,request);
  const marketFit=criteria.marketQuery&&matchesSourcingQuery(first,criteria.marketQuery);
- const basis=criteria.priceFirst&&priority==='quote'?'按指定的低价优先条件比较。':marketFit?'与调查方向「'+criteria.marketQuery+'」一致。':criteria.marketQuery?'暂缺符合条件的调查款，只保留同品类试样。':'';
+ const basis=criteria.priceFirst&&priority==='quote'?'按指定的低价优先条件比较。':marketFit?(criteria.tentative?'符合试样假设「':'与调查方向「')+criteria.marketQuery+(criteria.tentative?'」。':'」一致。'):criteria.marketQuery?'暂缺符合条件的调查款，只保留同品类试样。':'';
  const route={single:'仅一款符合条件，未作双款复核',no_model:'未连接可用分析模型，按规则初筛',budget:'复核预算不足，按规则初筛',
   abstained:'模型未给出可比较的两款，按规则初筛',invalid:'模型建议未通过报价或条件核对，保留初筛结果',failed:'模型复核请求未完成，保留初筛结果',adopted:'模型复核已通过报价核对'}[review.status];
  const lines=['共比较 '+ranked.length+' 款，符合采购条件 '+eligible.length+' 款。'+basis+route+'。',
   (changed?'改为优先试样':'优先试样')+label(first)+'。'+(runner?'对照款'+label(runner)+'。':'')];
  let reason=priorities[priority]+'，先核实样品与对应报价规格。';
- if(decision){
+ if(decision?.metric==='feature'){
+  const [feature,other]=decision.values;
+  reason='按查报价前定下的试样偏好，首选款标有「'+feature+'」，对照款标有「'+other+'」。拿样时要确认实际发货规格。';
+  if(first.price>runner.price)reason+='首选展示价多 ¥'+(first.price-runner.price).toFixed(2)+'，需核实溢价能否接受。';
+ }else if(decision){
   const [name,unit]=metrics[decision.metric];
   const [a,b]=decision.values;
   const delta=Math.round(Math.abs(a-b)*100)/100;

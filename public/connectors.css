@@ -38,3 +38,13 @@ dialog.connector-editor{position:fixed;inset:0 0 0 auto;margin:0;width:min(640px
 .connector-page-rule{border:0;border-top:1px solid var(--line,#f0f1f3);margin:0;padding:12px 0 0;min-width:0}
 .connector-page-rule legend{padding:0 8px 0 0;color:var(--secondary-text);font-size:13px}
 .connector-page-rule .connector-link{justify-self:start}
+
+.workspace-search{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:8px 0 22px;padding:16px 18px;border:1px solid #dce6fc;border-radius:10px;background:#f7faff}
+.workspace-search.compact{margin:0 26px 22px}
+.workspace-search h3{display:flex;align-items:center;gap:10px;margin:0;font-size:15px;font-weight:600}
+.workspace-search .badge.green{color:#12734d;background:#e0f6eb}
+.workspace-search p,.workspace-search small{margin:4px 0 0;font-size:13px;line-height:1.6;font-weight:400;color:#586a86}
+.workspace-search p[role=status]{color:#124fd1}
+.workspace-search .action-buttons{margin:0;flex-shrink:0;justify-content:flex-end;align-items:center;font-size:14px}
+.workspace-search a.secondary{display:inline-flex;align-items:center;text-decoration:none}
+@media(max-width:760px){.workspace-search,.workspace-search.compact{align-items:flex-start;flex-direction:column;gap:12px;padding:14px}.workspace-search.compact{margin:0 14px 14px}.workspace-search h3{flex-wrap:wrap}.workspace-search .action-buttons{flex-wrap:wrap;justify-content:flex-start}}

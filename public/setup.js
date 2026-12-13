@@ -109,5 +109,5 @@ export function createSetupUI({state,api,esc,badge,toast,refresh,render,switchWo
   try{const row=await post('integrations/market/publish',{id:b.dataset.marketPublish,revision:Number(b.dataset.revision),confirmed:true});toast(listingStatus[row.status]);await refresh();render(true);}
   catch(error){toast(error.message);}finally{b.disabled=false;}
  });
- return {readQuotes:browser.readQuotes,previewCdp:browser.previewCdp,cdpReady:browser.cdpReady,searchPage,storesPage,marketPage,update};
+ return {searchConnection:browser.searchConnection,readQuotes:browser.readQuotes,previewCdp:browser.previewCdp,cdpReady:browser.cdpReady,searchPage,storesPage,marketPage,update};
 }

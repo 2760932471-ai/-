@@ -51,7 +51,7 @@ function configuration(row) {
  };
 }
 
-export function createConnectorsUI({state,api,esc,toast=()=>{},refresh=async()=>{},render=()=>{},currentWorkspace=()=>globalThis.sessionStorage?.getItem('workspaceId')||'default'}) {
+export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=()=>{},refresh=async()=>{},render=()=>{},currentWorkspace=()=>globalThis.sessionStorage?.getItem('workspaceId')||'default'}) {
  const $=selector=>document.querySelector(selector);
  const paths={browser:'M3 4h18v16H3zM3 9h18',plus:'M12 5v14M5 12h14',close:'M6 6l12 12M18 6 6 18',search:'M10 3a7 7 0 1 0 .01 0M15 15l6 6',arrow:'m9 5 7 7-7 7',mcp:'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2M14 11a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2',http:'m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18',tools:'m12 3 2.2 6.8 6.8 2.2-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z',info:'M12 3a9 9 0 1 0 .01 0M12 11v6M12 7h.01'};
  const icon=name=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]||paths.tools}"/></svg>`;
@@ -72,7 +72,7 @@ export function createConnectorsUI({state,api,esc,toast=()=>{},refresh=async()=>
    <td>${website(row)?'网页观察与查询':row.transport==='browser'?'预览 CDP 人群':button('tools',`${(row.tools||[]).filter(t=>t.enabled&&!t.blockedReason).length} 个工具 ${icon('arrow')}`,'connector-link',`data-connector-id="${esc(row.id)}"`)}</td>
    <td>${status(row)}</td><td class="connector-time">${row.transport==='browser'&&!website(row)?'—':esc(date(row.lastTest?.at||row.lastTest?.testedAt))}</td>
    <td>${button('edit','配置','connector-link',`data-connector-id="${esc(row.id)}"`)}</td>
-  </tr>`).join('')||`<tr><td colspan="6" class="connector-empty">${rows().length?'没有匹配的连接器，请调整名称或接入方式。':'还没有连接器。'}</td></tr>`;
+  </tr>`).join('')||`<tr><td colspan="6" class="connector-empty">${rows().length?'没有匹配的连接器，请调整名称或接入方式。':'还没有添加其他连接器。'}</td></tr>`;
  }
  function page() {
   mount();
@@ -87,14 +87,15 @@ export function createConnectorsUI({state,api,esc,toast=()=>{},refresh=async()=>
   });
   return `<section class="panel connector-panel" aria-label="连接器目录">
    <div class="connector-lead"><div><h2>连接器</h2><p>接入外部工具，供总控与数字员工按需调用。</p></div>${button('add',`${icon('plus')}添加连接器`,'primary')}</div>
-   <div class="connector-toolbar"><label class="connector-search">${icon('search')}<input id="connector-search" type="search" aria-label="搜索连接器或工具" placeholder="搜索连接器或工具" value="${esc(query)}"></label><select id="connector-filter" aria-label="筛选接入方式"><option value="all"${filter==='all'?' selected':''}>全部方式</option><option value="mcp"${filter==='mcp'?' selected':''}>MCP</option><option value="http"${filter==='http'?' selected':''}>HTTP API</option><option value="browser"${filter==='browser'?' selected':''}>浏览器</option></select><span class="connector-total" aria-live="polite">共 ${filterConnectors(rows(),query,filter).length} 个连接器</span></div>
+   ${searchConnection()}
+   <div class="connector-toolbar"><label class="connector-search">${icon('search')}<input id="connector-search" type="search" aria-label="搜索连接器或工具" placeholder="搜索连接器或工具" value="${esc(query)}"></label><select id="connector-filter" aria-label="筛选接入方式"><option value="all"${filter==='all'?' selected':''}>全部方式</option><option value="mcp"${filter==='mcp'?' selected':''}>MCP</option><option value="http"${filter==='http'?' selected':''}>HTTP API</option><option value="browser"${filter==='browser'?' selected':''}>浏览器</option></select><span class="connector-total" aria-live="polite">其他连接器 ${filterConnectors(rows(),query,filter).length} 个</span></div>
    ${state.connectors==null?'<p class="connector-empty" role="status">正在读取连接器配置…</p>':`<div class="connector-scroll"><table class="connector-table"><thead><tr><th scope="col">连接名称</th><th scope="col">接入方式</th><th scope="col">工具</th><th scope="col">状态</th><th scope="col">最近检测</th><th scope="col">操作</th></tr></thead><tbody id="connector-rows">${listRows()}</tbody></table></div>`}
-   <footer class="connector-list-footer"><span>${icon('tools')}通过测试的工具和网站可供总控调用。浏览器任务使用网站关联的执行浏览器。</span><span><a href="#ai-config/stores">店铺授权</a> · <a href="#ai-config/market">浏览器工具</a></span></footer>
+   <footer class="connector-list-footer"><span>${icon('tools')}通过测试的工具和网站可供总控调用。浏览器任务使用网站关联的执行浏览器。</span><span><a href="#ai-config/stores">店铺授权</a> · <a href="#ai-config/market" data-market-method="browser">浏览器工具</a></span></footer>
   </section>`;
  }
  function updateList() {
   const target=$('#connector-rows');if(target)target.innerHTML=listRows();
-  const total=$('.connector-total');if(total)total.textContent=`共 ${filterConnectors(rows(),query,filter).length} 个连接器`;
+  const total=$('.connector-total');if(total)total.textContent=`其他连接器 ${filterConnectors(rows(),query,filter).length} 个`;
  }
  function mount() {
   if(mounted)return;mounted=true;

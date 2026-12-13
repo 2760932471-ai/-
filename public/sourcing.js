@@ -4,8 +4,46 @@ import {requestParts,asksForMethod,privateWebSubject} from './goal-language.js';
 import {currentDecisionReview,selectedPlanAction} from './deliberation.js';
 
 const sourcePlatform = /1688|阿里巴巴/;
-const selectGoods = /选品|筛选|找|搜|挑|选购|推荐|比价|(?:对比|比较).{1,25}(?:报价|进价|价格)|选货|选款|选(?!择)|寻(?:找|源)/;
+const selectGoods = /(?:看看|看下)?有什么(?:好卖|适合卖|合适卖)|选品|筛选|找|搜|挑|选购|推荐|比价|(?:对比|比较).{1,25}(?:报价|进价|价格)|选货|选款|选(?!择)|寻(?:找|源)/;
 const purchaseOnly = /(?:只|仅)(?:要|需要|做|改|制作|生成|重新制作).{0,6}(?:主图|详情图|文案|海报)|已有(?:商品|货源|商品链接)|选完了|(?:已经|已)选(?:好|定)/;
+const deliverableAction=/(?:并且|然后|接着|同时|并|再)?(?:请|帮我|给我|替我|为我)?(?:生成|制作|设计|撰写|输出|写|做|出)(?:一[张套份]?|几张|(?:\d+|[一二三四五六七八九十]+)[张版份套])?(?:商品|产品|淘宝)?(?:主图|详情(?:页)?(?:的)?(?:图(?:片)?|长图|文案)?|海报|配图|视频(?:脚本)?|短视频(?:脚本)?|卖点(?:文案)?|标题|文案|清单|报告)/;
+const servicePurchase=/(?:服务|服务商|供应商|摄影师|设计师|拍摄团队|设计团队)(?:的?(?:报价|价格))?$/;
+const creativeService=/(?:商品|产品|电商|主图|详情页?|宣传片|短视频|网店|模特|亚马逊|淘宝|视频|直播|店铺).{0,12}(?:代拍|代做|拍摄(?!支架|灯光|设备|器材|背景|工具|道具|配件|套装|补光|架|灯)(?:服务|制作|团队)?|摄影服务|摄影师|视频制作|制作服务|修图|精修|外包|美工|代运营|设计服务|代设计|装修服务)|(?:拍摄|摄影|设计|代做|美工|代拍|定制)(?:服务|主图|详情页|短视频)|视频剪辑服务/i;
+// Creative agencies often list work by the deliverable ("白底图") and
+// production process ("建模渲染") without including the word 服务.
+function offersCreativeWork(title=''){
+ const asset=/电商|网店|详情(?:页|图)|主图|白底图|效果图|场景图|宣传片|[店首]页装修|店铺装修/;
+ const production=/建模|渲染|抠图|精修|代做|美工|拍照服务|产品拍照|做图|(?:网店|店铺|首页)装修|(?:主图|详情页|效果图|海报|白底图)(?:制作|设计)|拍照设计/;
+ return creativeService.test(title)||asset.test(title)&&production.test(title);
+}
+export function serviceMismatch(row,query){
+ return offersCreativeWork(row?.title)&&!offersCreativeWork(query)&&!servicePurchase.test(query);
+}
+const delegatedCategory=/你帮我挑|你来选|你觉得(?:能|可以|会)?(?:卖得好|好卖|适合卖)|随便(?:挑|选)|什么都(?:行|可以)|(?:最近|当前|现在|当下)?(?:卖得(?:比较)?好|好卖|热销|畅销)的(?:商品|东西|产品|货品)(?:$|[，。])|适合卖的[，。]|有什(?:么|麽)好卖|没(?:有)?(?:想好|确定|决定|选好)|没主意|不知道(?:要)?卖什么|你(?:来|帮我)?(?:定|决定)|你看着办|卖(?:点|些)?什么|选什么|有什么(?:适合|合适).*(?:卖|售)|(?:适合|合适)(?:销售|售卖|卖)的(?:商品|产品|东西)/;
+const genericCategory=/^(?:(?:这个季节|当季|本季|应季|时令|[春夏秋冬][天季]|现在|最近|当前|这个月)(?:卖|销售|售卖)?(?:得好|的)?(?:东西|商品|产品|品|货)?|(?:什么|不知道|不确定|还没定|卖什么好|你来|都可以))$/;
+
+// Requested deliverables belong to their own steps. Keep a purchased service
+// and a literal search intact, even when its title mentions photography.
+function sourcingClause(value){
+ if(servicePurchase.test(value))return value;
+ // Discard the whole instruction after a completion marker, including
+ // temporal fillers. A noun before the marker is still a valid subject.
+ const output=value.search(deliverableAction);
+ if(output>=0||/(?:作图|做图|出图|生图)/.test(value)){
+  const prefix=output<0?value:value.slice(0,output);
+  value=prefix.split(/(?:选|挑|找|搜)(?:完|好|定)(?:品)?(?:了|以后|之后|后)?/)[0];
+  if(/^(?:之后|后面|稍后|最后|接着|然后|顺便|先|再|到时|你|也|并|就|等|确认|确定|一下|同时|随后|\s)*$/.test(value))return '';
+ }
+ return value.replace(/你(?:来|帮我)(?=选|挑)/,'').replace(/(找|挑|选|搜)(?:个(?!性)|款(?!式))(?=.{2})/,'$1');
+}
+export function isSourcingQuery(value,{literalQuery=false}={}){
+ if(typeof value!=='string'||!value.trim()||value.length>60||/[\r\n<>]/.test(value))return false;
+ if(literalQuery||servicePurchase.test(value))return true;
+ if(/(?:销量|成交量|购买记录|成交数据|真实成交|售后风险|退货率|销路|热度)(?:优先|越[高低]越好|最高|最低|为主|决定|排序|为准|第一|$)/.test(value))return false;
+ if(/^(?:请|先|可以|帮我|只|仅|去|再|还要|必须|务必)*(?:参考|调研|研究|调查|分析|查(?:找|看|询|一下|数据|最近|榜)|看看|根据|用(?:这个|一下|已有|现有)|使用(?:已有|现有|平台)|从(?:平台|网站|这里)|比较|对比)|(?:达摩盘|边界\s*BI|竞店|竞品调研|销量排行|报表|数据源|销售数据|市场需求|选品方向|主图|详情页|商品图|宣传片制作|拍摄服务|视频制作)/i.test(value))return false;
+ return !deliverableAction.test(value)&&!delegatedCategory.test(value)&&!genericCategory.test(value)&&!/(?:主图|详情页)(?:和|与|及|的|图片|图|$)/.test(value)&&
+  !/^(?:商品|产品|品类|类目|东西|品|货|款|个|完了?|好后|应季商品|零售商品|实物(?:商品)?|实体(?:商品)?|随便|什么都可以)$/.test(value);
+}
 const decisionFactors=[
  ['minimumOrder','(?:低)?(?:起订量?|起批量?)'],
  ['repeat','(?:复购|回购)(?:率)?'],
@@ -113,7 +151,7 @@ export function sourcingIntent(text){
  if(purchaseOnly.test(requested)&&!/(?:在|从|去)?(?:1688|阿里巴巴)(?:平台|上)?(?:找|搜|选|挑|比价)/.test(requested))return null;
  if(selectGoods.test(excluded)&&!/(?:1688|阿里巴巴)(?:平台|上)?(?:找|搜|选|挑|比价)/.test(requested))return null;
  const clauses=requested.split(/[，、]/);
- const selection=clauses.findIndex(c=>selectGoods.test(c)&&!asksForMethod(c)&&!/选完品|选好的|所选|已选|入选|首选|(?:之前|上次|先前|已经).*(?:选|找|搜)|(?:选|找|搜)(?:到|好)的|选择(?:模型|图片|颜色|模板)/.test(c));
+ const selection=clauses.findIndex(c=>selectGoods.test(c)&&!asksForMethod(c)&&!/^(?:选完(?:品)?|选好(?:的|后))|所选|已选|入选|首选|(?:之前|上次|先前|已经).*(?:选|找|搜)|(?:选|找|搜)(?:到|好)的|选择(?:模型|图片|颜色|模板)/.test(c));
  if(selection<0)return null;
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
@@ -125,17 +163,22 @@ export function sourcingIntent(text){
   .replace(/(?:预计售价|目标售价|零售价|售价|每件其他成本|单件其他成本|其他成本|预算|进价上限|起订量|采购单价)\s*(?:为|约|是|按|不超过)?[：:¥￥ ]*\d+.*$/,'')
   .replace(/想?(?:在|去|从|通过|到)?(?:1688|阿里巴巴)(?:平台|网站)?上?/g,'').replace(/对比|(?:的)?(?:报价|进价|价格)$/g,'')
   .replace(/(?:优先(?:考虑|看)?)?(?:最低价|(?:价格|进价|成本|单价|报价)最低|最便宜|低价优先)的?/g,'')
-  .replace(/请|帮我|给我|帮忙|自动|卖得(?:比较)?好(?:的)?|热销的?|畅销的?|筛选|挑选|选购|找一下|寻找|搜索|搜寻|找出|搜|选品|选货|选款|推荐|比较|比价|找|挑|选|(?:[一二两三四五六七八九十几多]|\d+)款|一个|一些|性价比高|(?:利润|收益|毛利)(?:较|更)?高|高性价比|高利润|高收益|高毛利|低进价|划算|低起订量?|具有|适合|合适|进行|对应|某个|优先|并且|而且|同时|商品|产品|品类|类目/g,'')
+  .replace(/请|帮我|给我|帮忙|自动|卖得(?:比较)?好(?:的)?|热销的?|畅销的?|筛选|挑选|选购|找一下|寻找|搜索|搜寻|选出|找出|搜|选品|选货|选款|推荐|比较|比价|找|挑|选|(?:[一二两三四五六七八九十几多]|\d+)款|一个|一些|性价比高|(?:利润|收益|毛利)(?:较|更)?高|高性价比|高利润|高收益|高毛利|低进价|划算|低起订量?|具有|适合|合适|进行|对应|某个|优先|并且|而且|同时|商品|产品|品类|类目/g,'')
   .replace(/^[\s、和且并的在上以]+|[\s、的和且并]+$/g,'').trim();
  const quoted=requested.match(/(?:搜(?:索)?|查找|关键词(?:[为是：:]|\s)*|按(?:照)?原词)\s*[“「『"]([^”」』"\n]{1,60})[”」』"]/u);
  const literalQuery=!!(quoted || /关键词(?:[：:为是 ]+)|(?:只|仅)(?:在(?:1688|阿里巴巴)(?:平台|上)?)?(?:搜|查找)|按(?:照)?原词/.test(requested) || /扩词|改写(?:搜索词|关键词)|换词/.test(excluded));
  // A shopping window or an explicit delegation is not a product keyword.
  // Keep literal user queries intact, including quoted search terms.
- const undecided=/没(?:有)?(?:想好|确定|决定|选好)|没主意|不知道(?:要)?卖什么|你(?:来|帮我)?(?:定|决定)|你看着办|卖什么|选什么/;
- const occasion=/^(?:这个季节|当季|本季|应季|时令|[春夏秋冬][天季]|现在|最近|当前|这个月)(?:卖|销售|售卖)?(?:得好|的)?(?:东西|品|货)?$/;
- const unspecified=s=>!explicit&&!literalQuery&&(occasion.test(s)||undecided.test(s)||/^(?:什么|不知道|不确定|还没定|卖什么好|你来|都可以)$/.test(s));
- const category=quoted?.[1]?.trim() || (explicit?[explicit[1]]:clauses.slice(selection)).map(value=>cleanCategory(literalQuery?value.replace(/(?:只|仅)(?=在(?:1688|阿里巴巴)|搜|查找)/g,''):value))
-  .find(s=>s&&!unspecified(s)&&!/^(?:要|高|较高|高的|越高越好|品|货|款|东西|最佳|热卖|好卖|销量最高)$|作图|做图|出图|生成|制作|上架|售价|成本|毛利|利润|性价比|测款|起订|预算|补货|运费|判断|卖点|清单/.test(s));
+ // When the user explicitly delegates the choice, adjacent clauses are
+ // criteria, sources and outputs. Only a sourcing clause or an explicit
+ // category can supply an item. Otherwise let the analyst propose one.
+ const delegated=delegatedCategory.test(requested)&&!literalQuery;
+ const itemClauses=clauses.slice(selection).filter(c=>!delegated||selectGoods.test(c.replace(/可选|备选|候选|首选|已选/g,''))||servicePurchase.test(c));
+ const category=quoted?.[1]?.trim() || (explicit?[explicit[1]]:itemClauses)
+  .map(value=>literalQuery||explicit?value:sourcingClause(value))
+  .filter(value=>!delegatedCategory.test(value)||literalQuery||explicit||/卖什么.{0,12}(?:先|还|就)(?:查|找|搜|选)/.test(value))
+  .map(value=>cleanCategory(literalQuery?value.replace(/(?:只|仅)(?=在(?:1688|阿里巴巴)|搜|查找)/g,''):value))
+  .find(s=>isSourcingQuery(s,{literalQuery})&&(!/^(?:要|高|较高|高的|越高越好|品|货|款|东西|最佳|热卖|好卖|销量最高)$|作图|做图|出图|生成|制作|上架|售价|成本|毛利|利润|性价比|测款|起订|预算|补货|运费|判断|卖点|清单/.test(s)||servicePurchase.test(s)));
  // A scenario can supply a missing category, but its examples never request new work.
  text=[requested,requestParts(scenario).requested].join('，');
  const money=label=>{
@@ -146,7 +189,7 @@ export function sourcingIntent(text){
  const expenses=money('单件其他成本|每件其他成本|其他成本');
  const basis={query:(category||'').slice(0,60),retail,expenses};
  if(literalQuery)basis.literalQuery=true;
- else if(!explicit&&!category&&(undecided.test(requested)||/这个季节|当季|本季|应季|时令|[春夏秋冬][天季]/.test(requested)))basis.openCategory=true;
+ else if(!explicit&&!category&&(delegatedCategory.test(requested)||/这个季节|当季|本季|应季|时令|[春夏秋冬][天季]/.test(requested)))basis.openCategory=true;
  if(/最便宜|最低价|(?:低价|价格|进价|单价|报价|成本)(?:最低|优先|第一|越低越好)|优先(?:考虑|看)?(?:低价|价格|进价|报价|低成本)/.test(text))basis.priceFirst=true;
  const minimums=comparisonMinimums(requested);
  if(Object.keys(minimums).length)basis.minimums=minimums;
@@ -222,13 +265,13 @@ export function sourcingDirections(goal,node){
  if(!node||!criteria)return [];
  const market=goal.flow?.nodes?.find(n=>n.capability==='evidence.collect'&&n.status==='succeeded')?.marketBrief;
  if(market?.query&&!criteria.literalQuery){
-  const queries=[...new Set([market.query,criteria.query].filter(Boolean))];
+  const queries=[...new Set([market.query,criteria.query].filter(query=>isSourcingQuery(query,criteria)))];
   return queries.map(query=>({query,directionId:'market/'+query}));
  }
  const {supported,rejected}=sourcingPilot(goal);
- if(supported.length)return supported.map(({query,directionId})=>({query,directionId}));
+ if(supported.length)return supported.filter(({query})=>isSourcingQuery(query,criteria)).map(({query,directionId})=>({query,directionId}));
  if(criteria.openCategory)return [];
- const fallback=criteria.query&&!rejected.has(criteria.query)?[{query:criteria.query,directionId:''}]:[];
+ const fallback=isSourcingQuery(criteria.query,criteria)&&!rejected.has(criteria.query)?[{query:criteria.query,directionId:''}]:[];
  if(criteria.literalQuery||plan?.deliberation?.mode!=='open'||plan.deliberation.adaptive!==true)return fallback;
  const review=currentDecisionReview(goal);
  const choice=selectedPlanAction(goal,node);
@@ -239,7 +282,7 @@ export function sourcingDirections(goal,node){
   if(!action.directionIds?.length)continue;
   if(review?.directionId && !action.directionIds?.includes(review.directionId))continue;
   const query=typeof action.query==='string'?action.query.trim():'';
-  if(!query||rejected.has(query)||query.length>100||!respectsSourcingSpecs(criteria.query,query)||privateWebSubject(query)||/[<>\r\n]|https?:\/\//i.test(query)||searches.some(s=>s.query===query))continue;
+  if(!isSourcingQuery(query,criteria)||rejected.has(query)||!respectsSourcingSpecs(criteria.query,query)||privateWebSubject(query)||/https?:\/\//i.test(query)||searches.some(s=>s.query===query))continue;
   searches.push({query,directionId:node.id+'/'+(action.directionIds||[]).join('+')+'/'+query});
   if(searches.length>=3)break;
  }
@@ -273,7 +316,7 @@ export function matchesSourcingQuery(row,query){
  const normalize=text=>String(text||'').normalize('NFKC').toLowerCase();
  const text=normalize([row?.title,...offerFacts(row?.facts)].filter(Boolean).join(' '));
  const normalized=normalize(query).trim();
- if(!normalized||!respectsSourcingSpecs(normalized,text))return false;
+ if(!normalized||serviceMismatch(row,query)||!respectsSourcingSpecs(normalized,text))return false;
  if(text.includes(normalized))return true;
  const words=[...sourcingWords.segment(normalized)].filter(token=>token.isWordLike);
  return words.length>0 && words.every(({segment})=>text.includes(segment));
@@ -329,7 +372,7 @@ export function sourcingBasis(goal,criteria=sourcingIntent(businessBrief(goal)))
  const study=goal.flow?.nodes?.find(n=>n.capability==='evidence.collect'&&n.status==='succeeded')?.marketBrief;
  if(!criteria||criteria.literalQuery)return criteria;
  const decision=goal.flow?.nodes?.find(n=>n.capability==='sourcing.1688'&&n.status==='succeeded')?.offerReview?.decision;
- return {...criteria,...(criteria.openCategory&&study?.query?{query:study.query}:{}),...(study?.query?{marketQuery:study.query}:{}),...(decision?{offerDecision:decision}:{})};
+ return {...criteria,...(criteria.openCategory&&study?.query?{query:study.query}:{}),...(study?.query?{marketQuery:study.query,...(study.tentative?{tentative:true}:{})}:{}),...(study?.design?.feature?{trialFeature:study.design.feature}:{}),...(decision?{offerDecision:decision}:{})};
 }
 
 // Recheck the analyst's cited values whenever the order is recomputed, including
@@ -343,6 +386,17 @@ export function verifiedOfferChoice(feasible,criteria,priority,decision){
  if(sku!==first.sku&&(priority!=='quote'||criteria.priceFirst||a.cost==null||a.quoteNotes?.length))return;
  const preferred=r=>!criteria.marketQuery||matchesSourcingQuery(r,criteria.marketQuery);
  if(preferred(first)&&!preferred(a))return;
+ // A feature can change a delegated pick only if declared before the
+ // listings were read and then verified against two different listings.
+ if(metric==='feature'){
+  if(priority!=='quote'||criteria.priceFirst||values[0]!==criteria.trialFeature||(!preferred(a)||!preferred(b))||
+     (first!==a&&first!==b)||!values.every(v=>typeof v==='string'&&/^[\p{L}\d.-]{2,18}$/u.test(v)))return;
+  const labels=[a,b].map(row=>[row.title,...offerFacts(row.facts)].join(' '));
+  if([a,b].some((row,i)=>row.cost==null||row.quoteNotes?.length||!matchesSourcingQuery(row,criteria.query)||
+     !labels[i].includes(values[i])||labels[i].includes(values[1-i])||
+     /(?:非|不含|不是|不带|无|没有|不支持)$/.test(labels[i].split(values[i])[0])))return;
+  return a;
+ }
  const candidates=feasible.filter(r=>preferred(r)===preferred(a)&&r.cost!=null);
  if(typeof metric!=='string'||!['price','repurchase','firstBatchCost','dispatchHours','margin'].includes(metric)||
     ![a,b].every((r,i)=>Number.isFinite(r[metric])&&r[metric]===values[i]))return;
@@ -388,7 +442,7 @@ export function decisionOrder(rows,criteria,text,investigation){
  if(investigation&&['marketDemand','unitMargin','quote'].includes(priority))marketComparisons(feasible,criteria,investigation,scenarioExpenses,priority);
  return feasible.concat(rest);
 }
-export function cleanOffers(rows){
+export function cleanOffers(rows,accept){
  if(!Array.isArray(rows))return [];
  const seen=new Map(),out=[];
  for(const row of rows.slice(0,100)){
@@ -429,7 +483,8 @@ export function cleanOffers(rows){
   const item={...(salesBasis?{salesBasis}:{}),...(photos.length?{photo:photos[0],photos}:{}),...(offerFacts(row.facts).length?{facts:offerFacts(row.facts)}:{}),sku:id,title:row.title.trim().slice(0,160),price:row.price,url:url.origin+'/offer/'+id+'.html',terms,...(notes.length?{quoteNotes:notes.slice(0,6)}:{}),repurchase:Number.isFinite(row.repurchase)&&row.repurchase>=0&&row.repurchase<=100?row.repurchase:null};
   Object.assign(item,seller);seen.set(id,item);out.push(item);
  }
- return out.slice(0,40);
+ // Filter after merging same-SKU conflicts and before unrelated results can fill the shortlist.
+ return (typeof accept==='function'?out.filter(accept):out).slice(0,40);
 }
 
 function trialComparable(rows){
@@ -454,6 +509,7 @@ function fulfillmentRecord(terms){
 }
 function assessPurchase(r,criteria,unit,minimumOrder,cost,retail,margin){
  const missing=[],excluded=[];
+ if(serviceMismatch(r,criteria.query))excluded.push('这是拍摄或设计等服务，不能作为实物商品报价');
  const lotLimit=criteria.maxMinimumOrder;
  if(lotLimit){
   if(r.quoteNotes?.length||!minimumOrder||minimumOrder.unit!==lotLimit.unit)missing.push('需确认以'+lotLimit.unit+'计的起订量（上限 '+lotLimit.count+' '+lotLimit.unit+'）');
@@ -561,7 +617,8 @@ export function sourcingReport(g){
  const verdict=provisional?'初筛候选，优先核实':'推荐商品';
  const lines=['从 '+rows.length+' 款'+criteria.query+'里，'+(provisional?'建议优先核实':'我推荐')+'「'+selected.title+'」。','采购页展示价 ¥'+selected.price+'；'+(selected.repurchase===null?'页面未披露回购率。':'页面回购率 '+selected.repurchase+'%。')+(selected.margin===null?(selected.market?.margin?'已按零售展示价另作情景估算，实际单件收益待确认。':'销售规格、售价或成本尚未齐全，利润待核算。'):(criteria.grams?'按每单 '+criteria.grams+' 克折算采购成本 ¥'+selected.cost+'，':'')+'按售价 ¥'+selected.retail+'、'+expenseDescription({...criteria,expenses:selected.expenses})+'，估算单件收益 ¥'+selected.margin.toFixed(2)+'。'),'卖点建议：'+pitch];
  if(market){
-  lines.push('选品前调查 · '+market.summary);
+  lines.push('选品前判断 · '+market.summary);
+  if(pick?.offerReview?.sku===selected.sku&&pick.offerReview.decision?.metric==='feature')lines.push('试样取舍 · '+pick.offerReview.reason);
   if(market.query&&!matchesSourcingQuery(selected,market.query))lines.push('最终候选与调查方向不同，仍需核对实际零售表现。');
  }
  if(selected.margin!=null&&quoteUnit(selected.terms)==null)lines.push('这项试算暂按一份展示报价对应一件销售商品。页面尚未注明报价单位，需核实实际包装及适用阶梯价。');

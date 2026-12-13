@@ -40,7 +40,7 @@ test('paired bridge opens the approved search and returns its quotes without unr
  assert.equal(unrelated.value.phase,'unavailable');assert.equal(unrelated.value.rows,undefined);
 });
 
-test('remembered search permission only grants background 1688 searches to that active workbench and workspace',async t=>{
+test('remembered search permission only grants background 1688 searches to the authorized workbench and workspace',async t=>{
  const previous=globalThis.chrome;
  t.after(()=>{if(previous)globalThis.chrome=previous;else delete globalThis.chrome;});
  const scope='https://console-test-3000.app.github.dev/workbench/',workspace='sales',goalId=crypto.randomUUID();
@@ -64,7 +64,7 @@ test('remembered search permission only grants background 1688 searches to that 
   assert((await send(update)).error,JSON.stringify(update));
  }
  for(const update of [{url:scope+'#overview'},{url:sender.url.replace('.app.','-2.app.')},
-   {url:sender.url.replace('/workbench/','/')},{tab:{...sender.tab,active:false}},{frameId:3},{tab:{...sender.tab,incognito:true}}]){
+   {url:sender.url.replace('/workbench/','/')},{frameId:3},{tab:{...sender.tab,incognito:true}}]){
   assert((await send({},update)).error);
  }
  assert.deepEqual((await send({action:'status'})).value,{installed:true,paired:false,searchGranted:true,version:'1.9.0'});
@@ -73,7 +73,7 @@ test('remembered search permission only grants background 1688 searches to that 
  assert.equal((await send({action:'status'})).value.searchGranted,false);
  allow=true;
  assert.equal(tabs.length,0);
- const replies=await Promise.all([send(),send(),send()]);
+ const replies=await Promise.all([send(),send(),send({},{tab:{...sender.tab,active:false}})]);
  assert(replies.every(r=>r.value===true));
  assert.equal((await send()).value,true);
  assert.equal(tabs.length,1);
@@ -120,4 +120,61 @@ test('the extension popup saves and revokes only a task workspace and wakes the 
  assert.equal(nodes['#forget-search'].hidden,false);
  await nodes['#forget-search'].onclick();
  assert.deepEqual(store,{});assert.equal(nodes['#forget-search'].hidden,true);
+});
+
+test('connect 1688 before there is a goal, confirm in a bound extension tab, reuse or revoke per workspace',async t=>{
+ const previous=globalThis.chrome;
+ t.after(()=>{if(previous)globalThis.chrome=previous;else delete globalThis.chrome;});
+ let external,internal,nonce=5;
+ const scope='https://test-3000.app.github.dev/',workspace='demo-team';
+ const config={tab:{id:1,windowId:3,active:true},frameId:0,url:scope+'#ai-config/connectors',documentId:'doc'};
+ const tabs=new Map();
+ const store=()=>{
+  const values={};
+  return {get:async key=>({[key]:structuredClone(values[key])}),set:async obj=>Object.assign(values,structuredClone(obj)),remove:async key=>delete values[key]};
+ };
+ globalThis.chrome={
+  runtime:{getURL:path=>'chrome-extension://test/'+path,getManifest:()=>({version:'1.9.1'}),
+   onMessage:{addListener:fn=>{internal=fn;}},onMessageExternal:{addListener:fn=>{external=fn;}}},
+  permissions:{contains:async({origins})=>origins.every(host=>host==='https://s.1688.com/*')},
+  storage:{session:store(),local:store()},
+  tabs:{query:async()=>[...tabs.values()],get:async id=>tabs.get(id),update:async()=>{},
+   create:async data=>{const tab={...data,id:++nonce};tabs.set(tab.id,tab);return tab;}}
+ };
+ await import('../browser-connector/worker.js?preflight-consent');
+ const send=(action,from=config,extra={})=>new Promise(resolve=>{
+  if(external({op:'workspaceBrowser',action,workspace,...extra},from,resolve)!==true)resolve({error:'ignored'});
+ });
+ const confirm=(op,tab,extra={})=>new Promise(resolve=>internal({op,id:new URL(tab.url).searchParams.get('request')},
+  {tab,url:tab.url,frameId:0,...extra},resolve));
+ assert.equal((await send('status')).value.searchGranted,false);
+ assert((await send('connectSearch',{...config,url:scope+'#overview/home'})).error);
+ assert((await send('connectSearch',{...config,frameId:1})).error);
+ assert.equal((await send('connectSearch')).value.confirmationRequired,true);
+ const first=tabs.get(6);
+ assert((await confirm('approveSearch',first)).error);
+ assert((await confirm('searchGrantReview',first,{url:config.url})).error);
+ assert.deepEqual((await confirm('searchGrantReview',first)).value,{scope,workspace});
+ assert((await confirm('approveSearch',first,{tab:{id:77}})).error);
+ assert.equal((await send('status')).value.searchGranted,false);
+ await send('connectSearch');assert.equal(tabs.size,1);
+ tabs.delete(first.id);
+ await send('connectSearch');const second=tabs.get(7);
+ assert((await confirm('approveSearch',first)).error);
+ await confirm('searchGrantReview',second);
+ assert.equal((await confirm('cancelSearch',second)).value.approved,false);
+ assert.equal((await send('status')).value.searchGranted,false);
+ await send('connectSearch');const last=tabs.get(8);
+ await confirm('searchGrantReview',last);
+ assert.equal((await confirm('approveSearch',last)).value.approved,true);
+ assert((await confirm('approveSearch',last)).error);
+ assert.deepEqual((await send('status')).value,{installed:true,version:'1.9.1',paired:false,searchGranted:true});
+ for(const goalId of ['task1','task2']){
+  const page={...config,tab:{id:nonce+40,windowId:3},documentId:goalId,url:scope+'#overview/goal/'+goalId+'/steps'};
+  assert.equal((await send('openSearch',page,{key:crypto.randomUUID(),goalId,query:'保温杯'})).value,true);
+ }
+ assert.equal([...tabs.values()].filter(tab=>tab.url.includes('s.1688.com')).length,2);
+ await send('revokeSearch',config,{workspace:'other'});
+ assert.equal((await send('status')).value.searchGranted,true);
+ await send('revokeSearch');assert.equal((await send('status')).value.searchGranted,false);
 });

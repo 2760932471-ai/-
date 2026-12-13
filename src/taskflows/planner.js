@@ -285,7 +285,7 @@ function rulesPlan(contract,settings){
  const match=!contract.unresolvedRequests?.length&&flowTemplates.find(template=>template.nodes.length===capabilities.length&&template.nodes.every(node=>capabilities.includes(node.capability)));
  const first=contract.requirements.find(req=>!infrastructure.has(req.capability)&&!req.fallback);
  const scope=contract.decision.sources==='workspace'?'资料范围限于当前工作空间。':'';
- const rationale=scope+(contract.decision.marketStudy?'先调查需求与竞店，再核实 1688 供货条件。':first?'先'+first.title+'。':'')+(contract.decision.questions.length?
+ const rationale=scope+(contract.decision.marketStudy?'先判断选品要解决的问题，再核实 1688 供货条件。':first?'先'+first.title+'。':'')+(contract.decision.questions.length?
   '按'+(contract.decision.criteria.join('、')||'备选方案的适用条件')+'比较收集到的依据，再给建议。':
   contract.decision.audience?'客户名单需要有来源的标签报表，触达情况以发送回执为准。':
   '结合现有依据交付结果，标明仍需核实的条件。');
@@ -365,7 +365,7 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
 
  const imageGuide=contract.requirements.some(req=>req.capability.startsWith('image.'))?
   ' 对图片步骤，只有用户想先试构图、看小样或对照多种创意时才给出顶层 imageUses:[{kind:"main"|"detail",use:"composition"|"variants",quote:"用户原话"}]。quote 须逐字引用能说明试稿意图的原话。正式交付和精修省略此项。不指定任何模型或接口。':'';
- const messages=[{role:'system',content:planningInstructions+imageGuide+' '+deliberationInstructions+' 如果受众、实践案例或外部条件会改变执行方案，设置顶层 investigateBeforeAction:true，由平台先调查和比较候选。已经安排 decision.inquiry 时不要重复检索或在调查前执行。 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
+ const messages=[{role:'system',content:planningInstructions+imageGuide+' '+deliberationInstructions+' 先判断本次决策真正缺什么。已有条件足够可直接执行，只有受众、实践案例或外部条件会改变执行方案时才设置顶层 investigateBeforeAction:true，由平台先调查和比较候选。已经安排 decision.inquiry 时不要重复检索或在调查前执行。 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
   goal:contract.brief,decision:contract.decision,decisionFrame:base.decisionFrame,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
   ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,

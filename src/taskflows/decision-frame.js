@@ -32,9 +32,10 @@ export function decisionFrame(contract, now=new Date()){
   check('baseline','变化在同一口径下仍然存在吗？','比较相同时段、对象和分母，剔除记录缺漏或统计规则变化。','基线 同期 口径');
   check('contrast','变化集中在哪个环节？','找到变化前后差异最大的环节，再对照未受影响的一组。若两组同步变化，先查共同因素。','环节 分组 异常 原因');
  }else if(market){
-  check('demand','哪些方向有真实购买信号？','对齐时期与渠道，区分搜索热度、批发报价和零售成交。只见热度的方向先做试销。','零售 成交 复购 需求 品类');
-  if(decision.marketStudy)check('competition','竞店在卖哪些款、卖什么价？','对照竞店款式、成交和价格带，优先核查有购买信号的细分方向。','竞店 竞品 价格带');
-  check('viability','哪些候选适合低成本试销？','按同规格核对进货、起订量、运费和退货成本。缺少成交或履约数据时不承诺利润。','成本 起订量 运费 退货 试销');
+  if(!criteria||criteria.openCategory||criteria.demandGoal||decision.marketStudy?.research||/好卖|热销|卖得|近期|趋势|需求/.test(requested))check('demand','哪些方向有真实购买信号？','对齐时期与渠道，区分搜索热度、批发报价和零售成交。只见热度的方向先做试销。','零售 成交 复购 需求 品类');
+  if(decision.marketStudy?.competition)check('competition','竞店在卖哪些款、卖什么价？','对照竞店款式、成交和价格带，优先核查有购买信号的细分方向。','竞店 竞品 价格带');
+  if(criteria)check('viability','哪些候选符合本次采购条件？','按同规格核对进货、起订量、运费和退货成本。缺少成交或履约数据时不承诺利润。','成本 起订量 运费 退货 试销');
+  else check('viability','哪些方向适合小规模验证？','先确认销售场景、首批预算与售后难度，再核实成本。','场景 成本 风险');
  }else if(improve){
   check('bottleneck','最值得先改的是哪个环节？','按环节比较耗时、损失或流失，优先核实影响最大的环节。','环节 耗时 瓶颈 反馈');
   check('control','改动会引入什么代价？','选两组相近样本，只改变一个条件，对照结果、额外成本和质量。','对照 试点 成本 质量');

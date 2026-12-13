@@ -24,7 +24,7 @@ function sourceLine(observation){
  return [label,...new Set([observation.title,observation.source,observation.period,observation.url].filter(Boolean))].join(' · ');
 }
 
-function marketChannel(observation){
+export function marketChannel(observation){
  if(observation.kind==='ledger')return '本店';
  const identity=[observation.url,observation.source,observation.title,observation.text].filter(Boolean).join(' ');
  if(/1688\.com|阿里巴巴批发/.test(observation.url||''))return '';

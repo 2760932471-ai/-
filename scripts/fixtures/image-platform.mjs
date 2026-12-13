@@ -6,7 +6,7 @@ globalThis.fetch=async(url,options)=>{if(new URL(url).hostname!=='api.openai.com
  if(new URL(url).pathname==='/v1/chat/completions'){
   if(p.model!=='gpt-6.3-astra')throw Error('unexpected model');
   const input=p.messages.length>1?JSON.parse(p.messages.at(-1).content):{};
-  const answer=input.phase==='compose_method'?{
+  const answer=input.request==='test_model_connection'?{ok:true}:input.phase==='compose_method'?{
    name:'试销记录复核',criteria:[{id:'repeat',question:'候选商品在本季是否有复购？',test:'按商品核对试销台账的复购订单'}],
    operations:[{id:'probe',capability:'evidence.collect',objective:'读取试销记录',query:'试销台账',satisfies:['repeat']}]
   }:input.goal?{name:'本季选品分析',rationale:'核对当季需求和小批量试销数据',nodes:[

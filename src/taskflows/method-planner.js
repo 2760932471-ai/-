@@ -96,14 +96,14 @@ export function fallbackMethod(context) {
   add('lookup','evidence.collect',frame?.subject||brief,'检索当前资料并核对原文',all);
   // Never send a term learned from a private source to public search.
   if(local){
-    if(frame)add('contrast','evidence.collect',frame.queries[1],frame.tests[1].test,all.slice(1).length?all.slice(1):all);
+    if(frame?.tests?.[1])add('contrast','evidence.collect',frame.queries[1],frame.tests[1].test,all.slice(1).length?all.slice(1):all);
   }else{
     const specific=actions.find(a=>['web.search','research.compare','sourcing.1688'].includes(a.capability)&&a.query);
     const questions=items(contract.decision?.questions).map(q=>q.query);
     const query=specific?.query||questions[0]||frame?.queries[0]||brief;
     add('public_lookup',specific?.capability==='sourcing.1688'?'sourcing.1688':'web.search',
       query,criteria[0].test,[all[0]]);
-    if(frame)add('contrast','web.search',questions[1]||frame.queries[1],frame.tests[1].test,all.slice(1).length?all.slice(1):all);
+    if(frame?.tests?.[1])add('contrast','web.search',questions[1]||frame.queries[1],frame.tests[1].test,all.slice(1).length?all.slice(1):all);
   }
   if(lesson&&frame){
     criteria.push({id:'prior_case',question:line(lesson.question),test:line(lesson.test),source:prior.id});
@@ -124,9 +124,13 @@ export function reviseLookup(session,feedback,frame){
   let op,reason;
   if(feedback.kind==='method_gap'&&failed.capability==='web.search'){
     const lead=observations.find(row=>row.nodeId===failed.id&&row.factType==='web.lead'&&feedback.evidenceIds.includes(row.id));
-    if(!lead||method.operations.some(row=>row.capability==='web.read'))return null;
+    if(!lead||method.operations.some(row=>row.capability==='web.read'&&
+      (row.inputBindings?.url?.fromNode===failed.id||items(row.dependsOn).includes(failed.id))))return null;
+    const used=new Set(method.operations.map(row=>row.id));
+    let id='read_lead';
+    for(let i=2;used.has(id);i++)id='read_lead_'+i;
     reason='检索摘要还不能核实判断，读取本轮命中的原文并核对适用范围。';
-    op={id:'read_lead',capability:'web.read',inputBindings:{url:{fromNode:failed.id,observationId:lead.id,factType:'web.lead',field:'url'}}};
+    op={id,capability:'web.read',inputBindings:{url:{fromNode:failed.id,observationId:lead.id,factType:'web.lead',field:'url'}}};
   }else if(feedback.kind==='missing_evidence'&&failed.id==='lookup'){
     const query=frame.queries[0];
     if(!query||method.operations.some(op=>op.query===query&&op.capability==='evidence.collect'))return null;

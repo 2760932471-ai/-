@@ -125,9 +125,10 @@ export function checkTrial({node, result, observations = [], previousObservation
   if (webRows.length === rows.length && (hasRepeatedOrigin && origins.size === 1 || sameExcerpt)) {
     return feedback('method_gap','网页线索的来源或引文重复，需读取原文并补查独立依据。',webRows,true);
   }
-  if (method?.origin==='fallback' && node.capability==='web.search' && rows.every(row=>row.factType==='web.lead') &&
-      !list(method.operations).some(op=>op.capability==='web.read')) {
-    return feedback('method_gap','当前只有搜索摘要，需要核对原文。',rows,true);
+  if (node.capability==='web.search' && rows.every(row=>row.factType==='web.lead')) {
+    const pendingRead=list(method?.operations).some(op=>op.capability==='web.read'&&
+      (op.inputBindings?.url?.fromNode===node.id||list(op.dependsOn).includes(node.id)));
+    return feedback('method_gap','当前只有搜索摘要，需要核对原文。',rows,!pendingRead);
   }
   return feedback('supported','试验取得了可引用记录，可以按当前方法继续核查。',rows,false);
 }

@@ -5,7 +5,7 @@ export function explorationEvidence(goal, session = goal.flow?.exploration) {
   const empty = {observations: [], criteria: [], limitations: []};
   if (!session || session.goalVersion !== goal.version) return empty;
   const observations = (session.observations || []).filter(row =>
-    row.goalId === goal.id && row.goalVersion === goal.version && row.id && row.runId
+    row.goalId === goal.id && row.goalVersion === goal.version && row.id && row.runId && row.factType !== 'web.lead'
   ).map(row => ({
     id: row.id, title: short(row.title), text: short(row.text, 1400),
     kind: row.factType, source: short(row.url || row.source, 500), runId: row.runId
@@ -32,14 +32,14 @@ function readingNotes(frame,rows){
       const found=terms.filter(term=>text.includes(term));
       return {row,text,score:found.length};
     })).filter(entry=>entry.score).sort((a,b)=>
-      Number(a.row.kind==='web.lead')-Number(b.row.kind==='web.lead')||b.score-a.score);
+      b.score-a.score);
     const distinct=new Set();
     const evidence=[];
     for(const {row,text} of matches){
       const key=text.replace(/\s/g,'').slice(0,160);
       if(distinct.has(key))continue;
       distinct.add(key);
-      evidence.push((row.kind==='web.lead'?'检索摘要':'资料摘录')+' ['+row.id+'] “'+short(text,160)+'”');
+      evidence.push('资料摘录'+' ['+row.id+'] “'+short(text,160)+'”');
       if(evidence.length===2)break;
     }
     notes.push([item.question,...(evidence.length?evidence:['现有记录尚未匹配到相关指标。']),'下一步 · '+item.test].join('\n'));
@@ -73,7 +73,7 @@ export async function explorationAnalysis({goal, session = goal.flow?.exploratio
   }
   const cited = new Set(recommendations.flatMap(item => item.citations));
   const references = cited.size ? rows.filter(row => cited.has(row.id)) :
-    [...rows].sort((a,b)=>Number(a.kind==='web.lead')-Number(b.kind==='web.lead')).slice(0,8);
+    rows.slice(0,8);
   const title = recommendations.length ? '调查结果与建议' : '阶段调查记录';
   const body = ['目标 · ' + goal.text];
   if (recommendations.length) body.push(...recommendations.map(item =>

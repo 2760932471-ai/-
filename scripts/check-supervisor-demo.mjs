@@ -56,13 +56,28 @@ try{
    return {get:async k=>structuredClone(k===null?values:{[k]:values[k]}),
     set:async v=>Object.assign(values,structuredClone(v)),remove:async keys=>[keys].flat().forEach(k=>delete values[k])};
   };
-  let external;
-  globalThis.chrome={runtime:{onMessage:{addListener(){}},onMessageExternal:{addListener:fn=>{external=fn;}}},
+  let external,internal;
+  const getURL=path=>'chrome-extension://mbbgfpiakdofbpceibocmbbnenocfdeb/'+path;
+  const manifest=JSON.parse(await readFile(ext+'/manifest.json'));
+  globalThis.chrome={runtime:{getURL,getManifest:()=>manifest,onMessage:{addListener:fn=>{internal=fn;}},onMessageExternal:{addListener:fn=>{external=fn;}}},
    permissions:{contains:async({origins})=>origins.every(o=>o==='https://s.1688.com/*')},
    storage:{session:storage(),local:storage()},
    tabs:{
+    update:async id=>{if(id===1)await page.bringToFront();},
     query:async({url})=>url.includes('s.1688.com')?[...tabs].map(([id,p])=>({id,windowId:5,url:p.url()})):[],
     create:async({url,active,windowId})=>{
+     if(url.startsWith(getURL('authorize.html'))){
+      assert.equal(active,true);
+      const tab=await ctx.newPage(),id=6;
+      await tab.exposeFunction('authorizeBridge',cmd=>new Promise(resolve=>{
+       internal(cmd,{tab:{id,windowId,active:true},frameId:0,url},resolve);
+      }));
+      await tab.addInitScript(()=>{window.chrome.runtime={sendMessage:(msg,cb)=>window.authorizeBridge(msg).then(cb)};});
+      await tab.route(base+'/authorize.html*',r=>r.fulfill({contentType:'text/html',path:ext+'/authorize.html'}));
+      await tab.route(base+'/authorize.js',r=>r.fulfill({contentType:'text/javascript',path:ext+'/authorize.js'}));
+      await tab.goto(base+'/authorize.html'+new URL(url).search);
+      return {id,windowId,url};
+     }
      assert.equal(active,false);assert.equal(windowId,5);
      const tab=await ctx.newPage(),id=tabs.size+10;
      tabs.set(id,tab);await tab.goto(url);await page.bringToFront();
@@ -89,17 +104,40 @@ try{
   await page.locator('.analysis-bar').waitFor();
   await page.locator('.analysis-summary').getByText(/抽拉管回收空间受限/).first().waitFor();
  };
+ // Connect from the workbench before creating any goal, with no toolbar popup.
+ await page.goto(base+'/#ai-config/connectors');
+ const card=page.locator('[data-search-connection]');
+ const opened=ctx.waitForEvent('page');
+ await card.getByRole('button',{name:'连接 1688',exact:true}).click();
+ const confirm=await opened;
+ await confirm.locator('#approve:enabled').waitFor();
+ assert.equal(await confirm.locator('#scope').textContent(),base+'/');
+ assert.equal(await confirm.locator('#workspace').textContent(),'default');
+ await confirm.locator('#approve').click();
+ await page.bringToFront();
+ await card.getByText('已连接',{exact:true}).waitFor();
+ assert.equal(queries.length,0,'A workspace grant must not open 1688 before a goal');
+ if(process.env.CHECK_SCREENSHOT)await page.screenshot({path:process.env.CHECK_SCREENSHOT});
+ // Creating or switching a workspace may change the URL or reload the app.
+ // An unrelated team at the same address must never inherit this grant.
+ const workspace=async()=>page.locator('[data-workspaces]:visible').first().click();
+ await workspace();
+ await page.locator('[data-workspace-new]').click();
+ await page.locator('#workspace-form [name=name]').fill('未授权的第二个工作空间');
+ await page.locator('#workspace-save').click();
+ await page.locator('[data-workspace-name]').first().filter({hasText:'未授权的第二个工作空间'}).waitFor();
+ await page.goto(base+'/#ai-config/connectors');
+ await card.getByText('待连接',{exact:true}).waitFor();
+ assert.notEqual(await card.getAttribute('data-cloud-workspace'),'default');
+ await workspace();
+ await page.locator('[data-workspace-switch=default]').click();
+ await page.locator('[data-workspace-name]').first().filter({hasText:'我的工作空间'}).waitFor();
+ await page.goto(base+'/#ai-config/connectors');
+ await card.getByText('已连接',{exact:true}).waitFor();
+ assert.equal(await card.getAttribute('data-cloud-workspace'),'default');
+ await page.reload();
+ await card.getByText('已连接',{exact:true}).waitFor();
  await submit();
- await page.locator('.analysis-bar').getByText(/扩展中连接|允许自动打开/).waitFor();
- assert.equal(queries.length,0,'No grant must leave Chrome tabs untouched');
- assert.equal(ctx.pages().length,1);
- // Equivalent to the single explicit grant in the popup, not a session pairing.
- const workspace=await page.locator('.chat-area').getAttribute('data-cloud-workspace');
- assert(workspace);
- const grant={scope:base+'/',workspace};
- if(worker)await worker.evaluate(searchGrant=>chrome.storage.local.set({searchGrant}),grant);
- else await chrome.storage.local.set({searchGrant:grant});
- await page.evaluate(()=>document.dispatchEvent(new Event('commerce-cloud-ready')));
  const assertResult=async count=>{
   await page.locator('.analysis-summary').getByText(/12 款报价/).first().waitFor();
   assert.deepEqual(queries,Array(count).fill('水龙头'));
@@ -122,8 +160,11 @@ try{
  await page.reload();
  await submit();
  await assertResult(2);
+ await page.goto(base+'/#ai-config/connectors');
+ await card.getByRole('button',{name:'断开 1688'}).click();
+ await card.getByText('待连接',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);
- console.log('PASS real Chromium, packaged connector, one explicit grant, two unattended 12-offer runs, decision card and Markdown export. External data simulated.',simulated?'Chrome extension APIs simulated.':'Chrome extension installed.');
+ console.log('PASS real Chromium, packaged connector, one explicit grant, isolated workspaces, two unattended 12-offer runs, decision card and Markdown export. External data simulated.',simulated?'Chrome extension APIs simulated.':'Chrome extension installed.');
 }catch(e){
  if(page)console.error((await page.locator('body').innerText({timeout:2000}).catch(()=>'' )).slice(-1200));
  throw e;

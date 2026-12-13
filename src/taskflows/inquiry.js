@@ -1,4 +1,5 @@
 import {observationSeason} from '../../public/market-comparison.js';
+import {comparisonTopic} from './study-sources.js';
 
 // A research step can return to the scheduler once. Each round saves its queries,
 // sources and outstanding questions before another tool call is made.
@@ -216,7 +217,7 @@ function researchArtifact(investigation){
  const sections=investigation.rounds.flatMap(round=>round.questions.map(q=>{
   const sources=investigation.observations.filter(o=>o.questionId===q.id);
   const lines=sources.map(o=>[
-   (o.strength==='lead'?'网页线索':'知识库文档')+' · '+o.title, o.text,
+   (o.strength==='lead'?'网页线索':o.kind==='study'?'已核对原文':'知识库文档')+' · '+o.title, o.text,
    '来源 '+o.source+' · 检索于 '+o.observedAt.slice(0,10)+(o.period?' · 数据期间 '+o.period:'')
   ].join('\n'));
   return [(labels[q.kind]||q.kind)+' · '+q.query, ...(lines.length?lines:['未检索到结果'])].join('\n');
@@ -224,14 +225,31 @@ function researchArtifact(investigation){
  return {title:'比较依据与待核事项',body:[...sections,...investigation.gaps].join('\n\n')||'缺少可用于比较的证据。',evidence:'本轮检索记录和原始来源；网页搜索摘要用于定位线索。'};
 }
 
-export async function researchComparison({goal,node,brief,focusQuery,offers=[],integrations,knowledge,modelCall}){
+// Reuse authenticated excerpts inside an exclusive study. No second search
+// may widen the original scope or turn an unrelated source into a match.
+function fromStudy(question,study,offers,brief){
+ const relevant=(study.rows||[]).filter(row=>{
+  if(!row.siteId||!row.snapshotId)return false;
+  if(question.kind==='demand')return row.kinds?.includes('demand');
+  if(question.kind==='retail')return /零售价|售价|到手价|成交价/.test(row.text);
+  return true;
+ });
+ const observations=relevant.slice(0,maxHits).map(row=>observationFor(question,{...row,title:row.source},'study',
+  row.observedAt||new Date().toISOString(),offers,brief)).filter(Boolean);
+ return {observations,hits:[],notices:[]};
+}
+export async function researchComparison({goal,node,brief,focusQuery,offers=[],integrations,knowledge,modelCall,study}){
  const previous=node.investigation;
  if(previous?.phase==='complete')return {status:'succeeded',summary:'已整理比较依据',investigation:previous,
   recall:node.recall,artifacts:[researchArtifact(previous)]};
- const seeds=previous?.rounds?.[0]?.questions||questionsFor(brief,focusQuery);
- const questions=previous?.phase==='followup'?previous.nextQuestions:seeds;
- const webReady=brief.sources!=='workspace'&&!!integrations?.view?.().search?.ready;
- const batches=await Promise.all(questions.map(q=>collect(q,{knowledge,integrations,goal,brief,offers,webReady})));
+ const policy=brief.marketStudy||brief.inquiry;
+ const limited=!!(study?.only||policy?.only);
+ const allowed=q=>!policy?.avoidCompetition||!comparisonTopic.test(q.query);
+ const seeds=(previous?.rounds?.[0]?.questions||questionsFor(brief,focusQuery)).filter(allowed);
+ const questions=previous?.phase==='followup'?previous.nextQuestions.filter(allowed):seeds;
+ const webReady=!limited&&policy?.publicSearch!==false&&brief.sources!=='workspace'&&!!integrations?.view?.().search?.ready;
+ const batches=await Promise.all(questions.map(q=>limited?fromStudy(q,study||{},offers,brief):
+  collect(q,{knowledge,integrations,goal,brief,offers,webReady})));
  const prior=previous?.observations||[];
  const records=batches.flatMap(b=>b.observations);
  const observations=[...prior,...records.map((o,i)=>({...o,id:'r'+(prior.length+i+1)}))];
@@ -241,7 +259,7 @@ export async function researchComparison({goal,node,brief,focusQuery,offers=[],i
  const rounds=[...(previous?.rounds||[]),{questions,notices}];
  const reserve=(goal.flow?.nodes||[]).filter(n=>n.id!==node.id&&n.status!=='succeeded').length;
  const hasBudget=(goal.flow?.policy?.maxCalls??24)-(goal.flow?.calls??0)>reserve;
- const options=previous?.phase==='followup'?[]:followUpOptions(brief,offers,questions,observations);
+ const options=limited||previous?.phase==='followup'?[]:followUpOptions(brief,offers,questions,observations).filter(allowed);
  const selectedBases=new Set(goal.knowledge?.baseIds||[]);
  const canSearch=()=>webReady||hits.size||knowledge?.view?.().documents?.some(doc=>doc.enabled&&selectedBases.has(doc.baseId));
  if(hasBudget&&options.length&&canSearch()){

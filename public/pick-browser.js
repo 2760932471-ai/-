@@ -97,7 +97,7 @@ export function createPickBrowser({state,act,esc,render}){
   try{tab=window.open(sourcingURL(search.query)+'#pick-'+key,'_blank');}catch{}
   if(!tab){
    mark(g,'popup');
-   jobs.set(storage,{last:0,phase:'popup',nextOpen:Date.now()+30000,message:'浏览器拦截了新标签页。在此任务点扩展的「允许自动打开 1688」，或允许此站点弹窗后手动打开一次。'});
+   jobs.set(storage,{last:0,phase:'popup',nextOpen:Date.now()+30000,message:'浏览器拦截了新标签页。请先在「AI 基础能力配置 → 连接器」连接 1688，或手动打开。'});
    render(true);return;
   }
   try{tab.opener=null;}catch{}
@@ -122,11 +122,11 @@ export function createPickBrowser({state,act,esc,render}){
   if(!s||!node||node.status!=='needs_input'||g.paused||!entry||entry.busy||Date.now()-entry.last<2500||Date.now()-s.at>lifetime)return;
   entry.last=Date.now();entry.busy=true;const {query,directionId}=search;
   const getReply=()=>new Promise(resolve=>request({op:'pick1688',key:s.key,query},res=>resolve(
-   !res||res.error?{phase:'unpaired',message:res?.error||'当前浏览器未连接。请在本任务页点击扩展，连接当前工作台。'}:res)));
+   !res||res.error?{phase:'unpaired',message:res?.error||'当前浏览器未连接。请在「AI 基础能力配置 → 连接器」连接 1688。'}:res)));
   getReply().then(async res=>{
    if(jobs.get(key)!==entry||!stillWaiting(g,search)||session(g,search)?.key!==s.key)return;
    if(!res.phase&&Array.isArray(res.rows)&&res.rows.length<2){
-    entry.phase='install';entry.message='检测到旧版连接器。更新到 1.9.0 后，工作台会自动向下浏览并读取更多商品。';
+    entry.phase='install';entry.message='检测到旧版连接器。更新到 1.9.1 后，工作台会自动向下浏览并读取更多商品。';
     if(!res.rows?.length)return;
    }else entry.phase=res.phase||'scanning';
    const rows=res.rows||[];
@@ -179,7 +179,7 @@ export function createPickBrowser({state,act,esc,render}){
   <p role="status">${esc(entry.message||(!attached||expired?'正在连接当前窗口，准备打开品类搜索。':'正在检测搜索页与浏览器连接器。'))}</p>
   <button class="secondary" data-pick-open="${esc(g.id)}" ${entry.opening?'disabled':''}>${attached?'重新打开 1688 搜索 ↗':'手动打开 1688 搜索 ↗'}</button>
   ${install?`<button class="secondary" data-pick-reconnect="${esc(g.id)}">重新检测浏览器连接</button>`:''}
-  ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器 v1.9.0</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。回到本任务页，点扩展里的「允许自动打开 1688」。自定义域名或旧版扩展请选「连接商品工作台」。</p>`:''}
+  ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器 v1.9.1</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。到 <a href="#ai-config/connectors">AI 基础能力配置 → 连接器</a> 点击「连接 1688」并确认一次。也可从扩展选择「允许自动打开 1688」。自定义域名请选「连接商品工作台」。</p>`:''}
   <p>可直接在目标讨论里发 1688 商品详情链接，工作台会尝试读取公开报价。需要使用已登录页面时，在同一 Chrome 窗口连接已安装的扩展。</p><details><summary>手动补充报价（可选）</summary><label>粘贴选中的商品卡片<textarea data-pick-paste="${esc(g.id)}" rows="2" placeholder="从 1688 搜索结果复制商品卡片，可逐件粘贴。"></textarea></label></details></section>`;
 
  }
@@ -244,8 +244,8 @@ export function createPickBrowser({state,act,esc,render}){
      openSearch(g,true);return;
     }
     entry.phase=entry.phase==='popup'?'popup':unpaired?'unpaired':'unavailable';
-    entry.message=timeout?'浏览器连接器未响应。请确认已启用连接器并刷新工作台，再在此任务页点扩展授权。':unpaired?reply.error+' 在此任务页点扩展，选择「允许自动打开 1688」。旧版请选「连接商品工作台」。':
-     reply?.error||'未连接当前浏览器，1688 标签页尚未打开。可先点击下方打开搜索，或在本任务页连接扩展后重新检测。';
+    entry.message=timeout?'浏览器连接器未响应。请在「AI 基础能力配置 → 连接器」检查 1688 连接。':unpaired?'请重新连接当前工作空间。在「AI 基础能力配置 → 连接器」连接 1688，之后的任务可复用。':
+     reply?.error||'未连接当前浏览器，1688 标签页尚未打开。请在「AI 基础能力配置 → 连接器」查看 1688 连接。';
    }
    render(true);
   }
@@ -290,7 +290,8 @@ export function createPickBrowser({state,act,esc,render}){
   checkGoals();
  }
  document.addEventListener('commerce-cloud-ready',()=>reconnect());
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkGoals();});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconnect();});
+ window.addEventListener('hashchange',()=>{if(visibleTask({id:state.goal}))reconnect();});
  setInterval(checkGoals,3000);window.addEventListener('focus',()=>{
   for(const key of jobs.keys())if(key.includes('-detail-')&&!jobs.get(key).busy)jobs.delete(key);
   reconnect();

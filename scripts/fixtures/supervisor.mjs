@@ -15,7 +15,7 @@ globalThis.fetch=async(url,options)=>{
  const {model,messages}=JSON.parse(options.body);
  if(model!=='gpt-6.3-astra')throw Error('Unexpected model in supervisor check');
  const input=messages.length>1?JSON.parse(messages.at(-1).content):{};
- let answer={};
+ let answer=input.request==='test_model_connection'?{ok:true}:{};
  if(input.templates)answer=basicFlow({text:input.goal});
  if(input.phase==='sourcing_study_design')answer={
   options:[{query:'抽拉水龙头',risk:'抽拉管回收空间受限'},{query:'恒温水龙头',risk:'冷热水接口可能不匹配'}],

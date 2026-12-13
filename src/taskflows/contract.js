@@ -1,5 +1,5 @@
 import {decisionStudyRequest,videoRequest} from './decision-study.js';
-import {marketStudyRequest} from './market-study.js';
+import {marketStudyRequest,procurementOnly} from './market-study.js';
 import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
 import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
@@ -142,9 +142,16 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
   requirements.push({id,capability,title,objective:title,acceptance,dependsOn,...extra});
  }
  const study=marketStudyRequest(criteria,actions,excluded,decision);
+ if(criteria&&procurementOnly(actions,excluded)){
+  decision.procurementOnly=true;
+  decision.questions=[];
+  excludedCapabilities.add('research.compare');
+  excludedCapabilities.add('web.search');
+  excludedCapabilities.add('web.read');
+ }
  if(study){
   decision.marketStudy=study;
-  add('evidence','evidence.collect','调查市场需求与竞店表现','先核对品类成交或排行、竞店款式与售价，记录来源、缺口和优先验证的搜索方向。',[]);
+  add('evidence','evidence.collect','判断选品方向与所需资料','根据目标和现有资料决定需要核实的问题，记录假设、来源、缺口与采购方向。',[]);
  }else add('evidence','evidence.collect','收集相关证据','记录本次查到的资料及其来源，标记缺失或矛盾的信息。',[]);
  const upstream=['evidence.collect'];
  if(audience){
@@ -278,8 +285,8 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
   excludedCapabilities.add('web.search');
   excludedCapabilities.add('web.read');
   const evidence=requirements.find(req=>req.capability==='evidence.collect');
-  evidence.title=evidence.objective='调查需求、对照案例并确定方向';
-  evidence.acceptance='分别记录需求、同类做法的原文与来源，比较备选方案，说明反例、资料缺口和下一步试验。';
+  evidence.title=evidence.objective='明确交付标准并判断所需依据';
+  evidence.acceptance='按需核实影响方案的资料，说明依据、缺口与改选条件。';
  }
  const leaves=requirements.filter(n=>!requirements.some(other=>other.dependsOn.includes(n.capability)));
  add('summary','result.compile','核验与汇总','逐项核验请求的交付物，给出建议、依据、限制与仍待确认的事项。',leaves.map(n=>n.capability));

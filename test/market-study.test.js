@@ -12,18 +12,19 @@ function run(options={}){
 
 test('delegation compiles market questions; literal and price-only searches remain direct',()=>{
  const plan=basicFlow({text:request});
- assert.deepEqual(study.sites,['demand','competition']);
+ assert.deepEqual(study.sites,[]);
  assert.equal(study.subject,'水龙头');
- assert(plan.decisionFrame.tests.some(t=>t.id==='competition'));
+ assert(!plan.decisionFrame.tests.some(t=>t.id==='competition'));
  const node=plan.nodes.find(n=>n.capability==='evidence.collect');
- assert.match(node.title,/竞店/);
+ assert.doesNotMatch(node.title,/竞店/);
  assert(plan.nodes.find(n=>n.capability==='sourcing.1688').dependsOn.includes(node.id));
  for(const text of ['在1688只搜「合适的水龙头」，不要扩词','在1688找水龙头，只查报价','在1688找合适的水龙头，不用市场调研']){
   const contract=basicFlow({text}).contract;
   assert(contract.criteria);
   assert.equal(contract.decision.marketStudy,undefined);
  }
- assert.deepEqual(basicFlow({text:request+'，不要使用达摩盘'}).contract.decision.marketStudy.sites,['competition']);
+ assert.deepEqual(basicFlow({text:request+'，不要使用达摩盘'}).contract.decision.marketStudy.sites,[]);
+ assert.deepEqual(basicFlow({text:request+'，参考达摩盘和边界 BI'}).contract.decision.marketStudy.sites,['demand','competition']);
  assert.equal(basicFlow({text:'在1688搜寻合适卖的杯子'}).contract.decision.marketStudy.subject,'杯子');
 });
 
@@ -51,14 +52,14 @@ test('reads public bodies using scoped queries and rejects snippet-only or inven
   reads.push(url);
   return {url,body:url.includes('peer')?'竞店 恒温水龙头 售价 159 元':'近30天 恒温水龙头 销量 215 件'};
  }};
- const result=await run({web,model:{},call:async()=>({message:{content:'{"query":"感应水龙头","ids":["m1","m2"]}'}})});
+ const result=await run({study:basicFlow({text:request+'，查市场需求和竞品'}).contract.decision.marketStudy,web,model:{},call:async()=>({message:{content:'{"query":"感应水龙头","ids":["m1","m2"]}'}})});
  assert.equal(queries.length,2);
  assert(queries.every(q=>q.includes('水龙头')&&!/1688|生成|主图|竞店后台/.test(q)));
  assert.equal(reads.length,2);
  assert.equal(result.query,'恒温水龙头');
  assert.equal(result.corroborated,true);
  assert.doesNotMatch(result.summary,/888/);
- assert.match(result.summary,/未登记网站/);
+ assert.doesNotMatch(result.summary,/未登记网站/);
 });
 
 test('absence, duplicate accounts, price alone and untrusted page fragments do not prove demand',async()=>{

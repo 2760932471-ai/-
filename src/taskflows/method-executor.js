@@ -1,5 +1,5 @@
 import {privateWebSubject, requestedWebUrls, requestParts, workspaceSourcesOnly} from '../../public/goal-language.js';
-import {cleanOffers, matchesSourcingQuery, respectsSourcingSpecs} from '../../public/sourcing.js';
+import {cleanOffers, isSourcingQuery, matchesSourcingQuery, respectsSourcingSpecs} from '../../public/sourcing.js';
 import {withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {validateToolArguments} from '../connectors-mcp.js';
 import {bm25, chunkText} from '../knowledge-retrieval.js';
@@ -134,11 +134,11 @@ async function offerProbe(context, query, contract) {
   const {offerSearch} = context;
   if (!offerSearch) return unavailable('未接入公开报价查询。', 'unavailable');
   const specs = contract?.criteria;
-  if (!allowedSearch(query) || !respectsSourcingSpecs(specs?.query, query) || (specs?.literalQuery && specs.query !== query)) {
+  if (!allowedSearch(query) || !isSourcingQuery(query, specs) || !respectsSourcingSpecs(specs?.query, query) || (specs?.literalQuery && specs.query !== query)) {
     return unavailable('采购试验关键词未满足目标搜索范围或原始规格。', 'authorization');
   }
   await context.charge('sourcing.1688');
-  const offers = cleanOffers(await offerSearch(query)).filter(offer => matchesSourcingQuery(offer, query)).slice(0, 5);
+  const offers = cleanOffers(await offerSearch(query), offer => matchesSourcingQuery(offer, query)).slice(0, 5);
   if (!offers.length) return unavailable('本轮没有找到规格匹配且可追溯的公开报价。');
   return evidenceResult('已取得 ' + offers.length + ' 份采购报价', '1688 公开报价 · ' + query, {quotes:offers}, {offers});
 }

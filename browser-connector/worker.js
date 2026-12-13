@@ -70,10 +70,64 @@ async function grantedWorkspace(cmd,sender,page){
   await chrome.permissions.contains({origins:['https://s.1688.com/*']});
 }
 function searchAllowed(cmd,sender,page){
- return sender.tab.active&&typeof cmd.goalId==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(cmd.goalId)&&
+ return typeof cmd.goalId==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(cmd.goalId)&&
   page.hash.split('/').slice(0,3).join('/')==='#overview/goal/'+cmd.goalId&&grantedWorkspace(cmd,sender,page);
 }
+function grantOrigin(page){
+ return page.protocol==='https:'&&(page.hostname.endsWith('.app.github.dev')||
+  page.hostname==='2760932471-ai.github.io'&&page.pathname.startsWith('/-/'))||
+  page.protocol==='http:'&&['127.0.0.1','localhost'].includes(page.hostname);
+}
+function grantContext(cmd,sender,page){
+ if(sender.frameId!==0||sender.tab.incognito||!grantOrigin(page)||!/^#ai-config\/(?:connectors|market)(?:\/|$)/.test(page.hash)||typeof cmd.workspace!=='string'||
+  !/^[a-zA-Z0-9_-]{1,100}$/.test(cmd.workspace))throw Error('请从当前工作空间连接 1688。');
+ return {scope:page.origin+page.pathname,workspace:cmd.workspace};
+}
+async function requestSearchConnection(cmd,sender,page){
+ const grant=grantContext(cmd,sender,page);
+ if(await grantedWorkspace(cmd,sender,page))return {searchGranted:true};
+ const now=Date.now(),{searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
+ const pending=Object.fromEntries(Object.entries(searchGrantRequests).filter(([,r])=>r.expires>now));
+ const old=Object.values(pending).find(r=>r.tabId===sender.tab.id&&r.documentId===sender.documentId&&r.scope===grant.scope&&r.workspace===grant.workspace);
+ if(old?.reviewTab){
+  try{
+   const tab=await chrome.tabs.get(old.reviewTab);
+   if(tab.url===old.url){await chrome.tabs.update(old.reviewTab,{active:true});return {confirmationRequired:true};}
+  }catch{} // A closed confirmation page must never prevent a new request.
+ }
+ if(old)delete pending[old.id];
+ const id=crypto.randomUUID();
+ const url=chrome.runtime.getURL('authorize.html')+'?request='+id;
+ pending[id]={id,url,...grant,tabId:sender.tab.id,documentId:sender.documentId,expires:now+300000};
+ await chrome.storage.session.set({searchGrantRequests:pending});
+ // The extension document binds its own tab on the first review. It can
+ // load before tabs.create resolves and must not depend on a second write.
+ await chrome.tabs.create({windowId:sender.tab.windowId,url,active:true});
+ return {confirmationRequired:true};
+}
+async function reviewSearchConnection(cmd,sender){
+ const {searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
+ const request=typeof cmd.id==='string'?searchGrantRequests[cmd.id]:null;
+ if(!request||request.id!==cmd.id||request.expires<=Date.now()||!sender.tab?.id||sender.frameId!==0||
+  sender.url!==request.url||sender.url!==chrome.runtime.getURL('authorize.html')+'?request='+cmd.id||
+  (request.reviewTab&&sender.tab.id!==request.reviewTab))throw Error('连接请求已失效，请回到工作台重新连接。');
+ if(cmd.op==='searchGrantReview'){
+  request.reviewTab=sender.tab.id;
+  await chrome.storage.session.set({searchGrantRequests});
+  return {scope:request.scope,workspace:request.workspace};
+ }
+ if(sender.tab.id!==request.reviewTab)throw Error('请先核对待连接的工作空间。');
+ if(cmd.op==='approveSearch'){
+  if(!await chrome.permissions.contains({origins:['https://s.1688.com/*']}))throw Error('请在扩展设置中允许访问 1688 搜索页后重试。');
+  await chrome.storage.local.set({searchGrant:{scope:request.scope,workspace:request.workspace}});
+ }
+ delete searchGrantRequests[cmd.id];
+ await chrome.storage.session.set({searchGrantRequests});
+ try{await chrome.tabs.update(request.tabId,{active:true});}catch{}
+ return {approved:cmd.op==='approveSearch'};
+}
 async function run(cmd,sender,restored=false){
+ if(['searchGrantReview','approveSearch','cancelSearch'].includes(cmd.op))return reviewSearchConnection(cmd,sender);
  if(cmd.op==='cdpPreview'||cmd.op==='cdpStatus'){
   const {cdpPair}=await chrome.storage.session.get('cdpPair');
   const paired=matchesPair(cdpPair,cmd,sender,restored);
@@ -153,6 +207,17 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
  if(cmd.op==='workspaceBrowser'){
   (async()=>{
    if(cmd.action==='cdpPreview'||cmd.action==='cdpStatus')return run({...cmd,op:cmd.action},sender,true);
+   if(cmd.action==='connectSearch')return requestSearchConnection(cmd,sender,page);
+   if(cmd.action==='revokeSearch'){
+    const grant=grantContext(cmd,sender,page),{searchGrant}=await chrome.storage.local.get('searchGrant');
+    if(searchGrant?.scope===grant.scope&&searchGrant.workspace===grant.workspace)await chrome.storage.local.remove('searchGrant');
+    const {searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
+    for(const [id,item] of Object.entries(searchGrantRequests)){
+     if(item.scope===grant.scope&&item.workspace===grant.workspace)delete searchGrantRequests[id];
+    }
+    await chrome.storage.session.set({searchGrantRequests});
+    return {searchGranted:false};
+   }
    const {pair}=await chrome.storage.session.get('pair');
    const paired=matchesPair(pair,cmd,sender,true)&&
     await chrome.permissions.contains({origins:cmd.action==='offerDetail'?['https://detail.1688.com/*']:cmd.action==='openSearch'?['https://s.1688.com/*']:['https://*.meituan.com/*','https://*.goofish.com/*']});

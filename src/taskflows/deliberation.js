@@ -1,5 +1,5 @@
 import {privateWebSubject,requestParts} from '../../public/goal-language.js';
-import {respectsSourcingSpecs} from '../../public/sourcing.js';
+import {respectsSourcingSpecs,isSourcingQuery} from '../../public/sourcing.js';
 
 // A user may explicitly delegate a choice, including on a subject with no domain template.
 export function delegatesDecision(text){
@@ -43,7 +43,7 @@ function checkedQuery(query,capability,contract){
  const value=line(query,capability==='sourcing.1688'?80:180);
  if(!value || /[\u0000-\u001f\u007f<>{}]|:\/\/|www\.|\bBearer\s|\b(?:sk-|ghp_|github_pat_)\S{12}/i.test(value) || privateWebSubject(value))return '';
  if(contract.decision.sources==='workspace' && (capability==='sourcing.1688' || capability==='web.search'))return '';
- if(capability==='sourcing.1688' && !respectsSourcingSpecs(contract.criteria?.query,value))return '';
+ if(capability==='sourcing.1688' && (!isSourcingQuery(value,contract.criteria)||!respectsSourcingSpecs(contract.criteria?.query,value)))return '';
  if(contract.decision.sources!=='workspace' && privateWebSubject(contract.brief))return '';
  return value;
 }

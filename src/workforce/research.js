@@ -32,7 +32,7 @@ function extract(body,origin){
    ...(supplierName?{supplierName:String(supplierName).slice(0,160)}:{}),...(supplierId?{supplierId:String(supplierId).slice(0,120)}:{})}];
  });
 }
-function searchQuery(g,question){
+function searchQuery(g,question,product){
  const generic=/^(自动)?选品$|^候选商品$|^经营分析$|^待比较候选$/;
  let text=g.text;
  if(g.scope?.product&&!generic.test(g.scope.product))text+=' '+g.scope.product;
@@ -42,13 +42,14 @@ function searchQuery(g,question){
  const topics=[['淋浴头','花洒'],['角阀'],['水龙头','龙头'],['浴巾'],['马桶'],['地漏']].find(words=>words.some(w=>active.includes(w)));
  const stripped=text.replace(/自动|选品|寻找|市面上|性价比|比较|候选|商品|产品|帮我|找一下|找找|推荐|高的|低价|搜索|供应商|请|给我|\s|[，。？！?！]/g,'').trim();
  const budget=[...text.matchAll(/预算(?:不超过|最多|在)?\s*(\d+(?:\.\d+)?)/g)].at(-1);
+ if(typeof product==='string')return {query:product,specific:!!product,maxPrice:budget?Number(budget[1]):null};
  return {query:topics?topics.join(' '):stripped||'商品 报价',topics,specific:!!topics||stripped.length>=2,maxPrice:budget?Number(budget[1]):null};
 }
-export function collectResearch(d,g,question=''){
- const q=searchQuery(g,question),baseIds=g.knowledge?.baseIds||[],docs=d.knowledge.documents.filter(doc=>doc.enabled&&baseIds.includes(doc.baseId)&&d.knowledge.bases.some(b=>b.id===doc.baseId&&b.enabled));
+export function collectResearch(d,g,question='',product=g.flow?.plan?.contract?.criteria?.query){
+ const q=searchQuery(g,question,product),baseIds=g.knowledge?.baseIds||[],docs=d.knowledge.documents.filter(doc=>doc.enabled&&baseIds.includes(doc.baseId)&&d.knowledge.bases.some(b=>b.id===doc.baseId&&b.enabled));
  const materials=d.materials.filter(m=>m.type==='document'&&!materialProblem(m,d.sources.find(s=>s.id===m.sourceId)));
  const rows=[...docs.map(doc=>({id:doc.id,title:doc.title,text:doc.body,source:doc.source,sku:doc.sku,provenance:{kind:'knowledge',id:doc.id,revision:doc.revision,baseId:doc.baseId}})),...materials.map(m=>({id:m.id,title:m.title,text:m.body,source:(d.sources.find(s=>s.id===m.sourceId)?.name||'来源')+' · '+m.title+' · '+(m.url||'内部登记'),sku:m.sku,provenance:{kind:'material',id:m.id,revision:m.revision,sourceId:m.sourceId}}))];
- const hits=bm25(q.query,rows).slice(0,12),candidates=[],seen=new Set();
+ const hits=q.query?bm25(q.query,rows).slice(0,12):[],candidates=[],seen=new Set();
  for(const hit of hits){
   if(q.topics&&!q.topics.some(t=>(hit.title+' '+hit.text).includes(t)))continue;
   for(const c of extract(hit.text,hit)){

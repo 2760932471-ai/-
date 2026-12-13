@@ -1,7 +1,7 @@
 import {imagePlan} from './image-routing.js';
 import {readAudienceRecords} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
-import {analysisStates,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -620,16 +620,17 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const rules=study?.checks||progress?.checks||market?.design?.checks||method?.criteria||(options.length?[]:frame?.tests)||[];
   const basis=rules.length?rules.map(r=>r.question).join(' '):options.length?options.map(o=>o.label).join('、'):plan?.rationale;
   const review=currentDecisionReview(g);
-  const studyMethod=study&&[(study.origin==='model'?'模型设计调查':'基础调查框架'),
-   {model:'模型比较并引用原文',hypothesis:'模型提出待验证假设',trial:'保留试验方案'}[study.decision.origin]].join(' · ');
+  const design=market?.design||study||progress;
+  const studyMethod=study?.strategy==='direct'?'按已有条件执行':study&&[(study.origin==='model'?'模型设计调查':'基础调查框架'),
+   {model:'模型比较并引用原文',hypothesis:'模型提出待验证假设',trial:'保留试验方案'}[study.decision.origin]].filter(Boolean).join(' · ');
   const sources=study?.rows||market?.rows;
   const latest=review?.reason||session?.trials?.filter(t=>!t.invalidated).at(-1)?.feedback?.reason;
   const verify=market?.design?.test||progress?.test||rules[0]?.test||options[0]?.test;
   const queries=[...new Set([...(study?.attempts||market?.attempts||progress?.attempts||[]),...(session?.trials||[])].filter(t=>!t.invalidated&&t.query).map(t=>t.query))];
   const chosen=method?.origin==='model'?'模型提出':method?method.sourceIds?.length?'基础方法与历史案例':'基础方法':'';
-  const results=(session?.observations||[]).map(row=>row.title).filter(Boolean);
+  const results=(session?.observations||[]).filter(row=>row.factType!=='web.lead').map(row=>row.title).filter(Boolean);
   const callState={running:'调用中',returned:'已返回',failed:'调用失败',interrupted:'服务中断'};
-  const records=calls.map(c=>`<li>${esc(c.phase)} · ${esc(c.model)} · ${esc(callState[c.status]||c.status)}${c.failure?' · '+esc(c.failure):''}
+  const records=calls.map(c=>`<li>${esc(c.phase)} · ${esc(c.model)} · ${esc(callState[c.status]||c.status)}${modelCallDetail(c)?' · '+esc(modelCallDetail(c)):''}
    <time datetime="${esc(c.startedAt)}">${esc(new Date(c.startedAt).toLocaleTimeString('zh-CN',{hour12:false}))}</time>
    ${c.runId?`<button class="text-button" type="button" data-run="${esc(c.runId)}">查看记录</button>`:''}</li>`);
   const jobs=state.images?.jobs||[];
@@ -655,19 +656,21 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const pictureSteps=[...new Set(pictures)].slice(0,2);
   const taskSummary=pictureSteps.length===2&&pictureSteps[0].slice(pictureSteps[0].indexOf(' · '))===pictureSteps[1].slice(pictureSteps[1].indexOf(' · '))?
    [pictureSteps.map(t=>t.split(' · ')[0]).join('、')+pictureSteps[0].slice(pictureSteps[0].indexOf(' · '))]:pictureSteps;
-  const decisionNote=market?.required?.length?'等待指定来源 · '+market.required.join('、'):market?.query?
-   market.query+' · '+market.method:market?.openCategory?'尚无可核对的品类成交记录，暂未确定采购词':'暂未找到可核实的细分款，保留品类范围';
+  const decisionNote=market?.review?.status==='rejected'?'复核后已暂停搜索':market?.required?.length?'等待指定来源 · '+market.required.join('、'):market?.query?
+   market.query+' · '+market.method:market?.openCategory?'尚未确定安全的采购词':'按原品类核实供货条件';
   return `<section class="analysis-summary" tabindex="-1" aria-label="总控分析摘要">
    <header><strong>总控分析</strong><span>${esc(analyst||(legacy?'模型未记录':plan?'基础组合':'准备中'))}</span><small>${esc(studyMethod||outcome)}</small></header>
    ${versionNote?`<p class="decision-warning">${esc(versionNote)}</p>`:''}
    ${detail('模型请求',count)}
+   ${design?.strategy?detail({direct:'按现有条件执行',research:'调查目的',sample:'试样依据'}[design.strategy],design.reason):''}
    ${detail('当前进度',stage)}${detail(rules.length?'判断标准':options.length?'待验证方向':'规划依据',basis?.slice(0,240))}
    ${progress?detail('调查方案',progress.options.map(o=>(o.query||o.label)+'（'+o.risk+'）').join('、'))+
     detail('调查进度',routeSummary||'正在核对可用资料'):''}
-   ${study?detail('成功标准',study.success)+detail('调查记录',routeSummary||'暂无可核实来源')+
+   ${study?detail('成功标准',study.success)+detail('调查记录',routeSummary||(study.strategy==='direct'?'':'暂无可核实来源'))+
     detail(study.partial?'试验方向':study.decision.rejected?'调整方向':'采用方向',study.decision.choice.label+' · '+study.decision.reason)+detail('改选条件',study.decision.counter)+detail('尚待核实',study.missing.join('、')):''}
-   ${market?detail('调查假设',market.design?.options?.map(o=>o.query+'（'+o.risk+'）').join('、'))+
-    detail('选品调查',routeSummary||'尚无可核对的市场记录')+detail('比较依据',compared)+
+   ${market?detail('调查假设',market.design?.options?.map(o=>o.query+'（'+(o.reason?o.reason+'，':'')+o.risk+'）').join('、'))+
+    detail('选品调查',routeSummary||(!design?.strategy||design.strategy==='research'?'尚无可核对的市场记录':''))+detail('比较依据',compared)+
+    detail('优先核对的特征',market.design?.feature)+detail('试查依据',market.tentative?market.reason+' 主要风险 · '+market.risk:'')+
     detail('竞店记录',rival&&!compared?.includes(rival.text)?rival.source+' · '+rival.text:null)+detail('搜索方向',revision||decisionNote):''}
    ${selected?'<div class="analysis-pick">'+detail('实际选款',selected.title+' · ¥'+selected.price+' · '+pick.offers.length+' 款报价')+
     detail(evaluation?.decision&&evaluation.sku===selected.sku?'对照款':'其他报价',offerComparison(pick,selected))+
@@ -727,7 +730,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const quote=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers?.length;
   const active=g.flow.modelCalls?.findLast(c=>c.status==='running');
   const warning=versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
-  const status=[analyst||reason||outcome,active?'正在'+active.phase:count,study?(sources.size?'已核对 '+sources.size+' 个来源':'市场资料待核实'):'',quote?quote+' 款报价':''].filter(Boolean).join(' · ');
+  const mode=study?.design?.strategy||study?.strategy;
+  const sourceStatus=!study?'':mode==='direct'?'按已有条件执行':study.review?.status==='rejected'?'未选定方向':
+   study.tentative?'试样方向待验证':sources.size?'已核对 '+sources.size+' 个来源':evidence.marketBrief?'市场资料待核实':'资料待核实';
+  const status=[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>深度分析</button>
    <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>

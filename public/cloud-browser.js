@@ -63,18 +63,79 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
  function choose(role,current,picked){
   const list=candidates(role);return picked&&list.some(t=>String(t.id)===current)?current:list.length===1?String(list[0].id):'';
  }
+ // A persistent search grant is separate from the current tab's product
+ // pairing. On the connector list only request grant status, never tab data.
+ let checked=false,searchBusy=false,searchNote='',searchScan=0,scanSerial=0;
+ function ensureWorkspace(){
+  if(workspace!==currentWorkspace()){
+   reset();installed=false;searchGranted=false;extensionVersion='';nextScan=0;message='';workspace=currentWorkspace();
+   checked=searchBusy=false;searchNote='';searchScan=0;scanSerial++;
+  }
+ }
+ function searchConnection(compact=true){
+  ensureWorkspace();
+  if(compact&&!checked&&!searchBusy)queueMicrotask(()=>refreshSearch());
+  const modern=installed&&/^(\d+)\.(\d+)\.(\d+)/.test(extensionVersion)&&
+   extensionVersion.split('.').reduce((v,n)=>v*1000+Number(n),0)>=1009001;
+  const state=searchGranted?'已连接':!checked?'正在检测':installed?'待连接':'未检测到扩展';
+  const label=searchGranted?'在本工作空间发起选品，确定搜索词后自动打开 1688，读取本次报价和商品图。':
+   !checked?'正在检查当前 Chrome 的工作空间授权。':modern?'在扩展确认一次，后续任务可复用，无需逐个任务配对。':
+   installed?'更新扩展并刷新工作台，或点扩展的「允许自动打开 1688」。':'安装扩展后刷新工作台。自定义域名可在扩展中连接商品工作台。';
+  const action=modern?`<button type="button" class="${searchGranted?'text-button':'secondary'}" data-search-connection-action="${searchGranted?'revokeSearch':'connectSearch'}" ${searchBusy&&searchBusy!=='status'?'disabled':''}>${searchGranted?'断开 1688':'连接 1688'}</button>`:
+   checked?'<a class="secondary" href="/cloud-browser.zip" download="chrome-connector-1.9.1.zip">下载连接器 v1.9.1</a>':'';
+  return `<div class="workspace-search${compact?' compact':''}" data-search-connection data-cloud-workspace="${esc(workspace)}">
+   <div><h3>1688 自动选品 <span class="badge ${searchGranted?'green':''}">${state}</span> ${extensionVersion?'<small>v'+esc(extensionVersion)+'</small>':''}</h3>
+   <p>${label}</p>${searchNote?'<p role="status">'+esc(searchNote)+'</p>':''}</div>
+   <div class="action-buttons">${action}${compact?'<a href="#ai-config/market" data-market-method="browser">安装与设置</a>':''}</div>
+  </div>`;
+ }
+ async function refreshSearch(action='status'){
+  ensureWorkspace();
+  const card=document.querySelector('[data-search-connection]');
+  // A click takes precedence over a background poll. The full browser page
+  // has its own status poll, so only the compact card needs a periodic one.
+  if(!card||searchBusy&&!(searchBusy==='status'&&action!=='status'))return;
+  if(action==='status'&&(document.hidden||Date.now()<searchScan||!card.classList.contains('compact')))return;
+  const scope=workspace,serial=++scanSerial;
+  const before=JSON.stringify([checked,searchGranted,installed,extensionVersion,searchNote]);
+  searchBusy=action;searchScan=Date.now()+10000;
+  if(action!=='status')card.querySelector('[data-search-connection-action]')?.setAttribute('disabled','');
+  try{
+   const result=await external(action);
+   if(scope!==currentWorkspace()||serial!==scanSerial)return;
+   if(action==='status'){
+    checked=true;installed=!!result?.installed;extensionVersion=result?.version||'';
+    searchGranted=result?.searchGranted===true;searchNote='';
+   }else{
+    if(!result)throw Error('扩展未响应，请检查连接器版本并刷新工作台。');
+    searchGranted=result.searchGranted===true;
+    searchNote=result.confirmationRequired?'请在扩展打开的确认页核对工作台地址和工作空间。':'';
+    searchScan=0;
+   }
+  }catch(e){if(scope===currentWorkspace()&&serial===scanSerial)searchNote=e.message;}
+  finally{
+   if(serial===scanSerial){
+    searchBusy=false;
+    if(action!=='status'||before!==JSON.stringify([checked,searchGranted,installed,extensionVersion,searchNote])){
+     // Preserve the connector search field, open editor, and any draft.
+     if(document.querySelector('.browser-connector [data-search-connection]'))render(true);
+     else for(const card of document.querySelectorAll('[data-search-connection]'))card.outerHTML=searchConnection(card.classList.contains('compact'));
+    }
+   }
+  }
+ }
  function page(){
-  if(workspace!==currentWorkspace()){reset();installed=false;searchGranted=false;extensionVersion='';nextScan=0;message='';workspace=currentWorkspace();}
+  ensureWorkspace();
   const receipts=fills();
   const sources=candidates('source'),targets=candidates('target');
   return `<section class="panel browser-connector" data-cloud-workspace="${esc(workspace)}"><div class="section-title"><div><h2>浏览器连接器</h2><p>连接当前 Chrome 窗口，识别已打开的搜索结果、商品详情和发布表单。</p></div><span class="badge">${connected?'当前浏览器已连接':searchGranted?'1688 已授权':installed?'扩展已安装':'等待连接'}</span></div>
+  ${searchConnection(false)}
   <div class="section-title"><h3>当前窗口</h3><button class="text-button" data-cloud="tabs" ${pending?'disabled':''}>刷新连接状态</button></div>
   ${connected?`<p class="field-hint">${[tabs.filter(t=>t.role==='sourcing').length+' 个搜索页',sources.length+' 个商品页',targets.length+' 个发布表单'].join(' · ')}</p>${tabChoice('source',source,'选择要读取的商品','cloud-source')}${source?`<div class="action-buttons"><button class="secondary" data-cloud="read">读取这件商品</button><small>${esc(tabs.find(t=>String(t.id)===source)?.title||'')}</small></div>`:sources.length?'':'<p>打开商品详情页后，这里会显示可读取的商品。</p>'}`:'<p class="field-hint">连接后可直接读取已打开的商品。</p>'}
-  ${installed?`<p class="field-hint">${extensionVersion?'连接器 v'+esc(extensionVersion):'未报告版本，请检查是否需升级连接器'} · ${searchGranted?'本工作空间可自动打开 1688 搜索，授权可从扩展中撤销。':connected?'当前标签页可打开搜索。跨标签页使用时请在选品任务里授权。':'需要自动打开 1688 时，请在选品任务页点击扩展里的「允许自动打开 1688」。'}</p>`:''}
   <details class="cloud-setup" ${!installed&&!connected||setupExpanded?'open':''}><summary>安装、更新与连接</summary>
-  <p>仅做选品时，在 1688 任务页点击扩展的「允许自动打开 1688」，当前工作空间即可跨标签页复用。需要其他平台时再选择「连接商品工作台」。</p>
-  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.9.0</a>
-  <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.9.0。</p>
+  <p>在上方点击「连接 1688」，核对地址和工作空间后允许连接。需要其他平台时再选择「连接商品工作台」。</p>
+  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.9.1</a>
+  <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.9.1。</p>
   <p><strong>首次安装</strong>　在同一扩展管理页打开「开发者模式」，点击「加载已解压的扩展程序」，选择包含 <code>manifest.json</code> 的文件夹。</p>
   <p>安装或更新后刷新工作台。需要读取其他商品页或填写草稿时，点扩展中的「连接商品工作台」。</p>${connected?'<button class="text-button" data-cloud="disconnect">断开工作空间连接</button>':''}</details>
   <p role="status" class="field-hint">${esc(message)}</p>
@@ -88,13 +149,15 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
  }
  async function act(op,silent=false){
   if(pending)return;pending=true;const startWorkspace=currentWorkspace();
-  const beforeConnected=connected,before=JSON.stringify([installed,connected,searchGranted,extensionVersion,tabs,message,source,target]);
+  const serial=scanSerial;
+  const snapshot=()=>JSON.stringify([checked,installed,connected,searchGranted,extensionVersion,tabs,message,source,target,searchNote]);
+  const beforeConnected=connected,before=snapshot();
   if(op==='tabs'){detecting=true;nextScan=Date.now()+10000;}
   try{
    if(op==='tabs'){
     const status=await external('status');
-    if(currentWorkspace()!==startWorkspace)return;
-    installed=!!status?.installed;direct=!!status?.paired;
+    if(currentWorkspace()!==startWorkspace||serial!==scanSerial||searchBusy)return;
+    checked=true;searchNote='';installed=!!status?.installed;direct=!!status?.paired;
     searchGranted=status?.searchGranted===true;extensionVersion=status?.version||'';
     if(installed&&!direct){reset();message=searchGranted?'':'请按需要在扩展中选择连接方式。';return;}
     const found=await command(op);if(currentWorkspace()!==startWorkspace)return;
@@ -113,16 +176,23 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
     if(/(^|\.)meituan\.com$/.test(ref.host))saveFills([...fills(),{id:crypto.randomUUID(),title:filled.title,priceFen:Math.round(Number(filled.price)*100),sourceName:ref.host+' · '+ref.title}]);
     message='已填入网页的标题、描述和售价。请切换到闲鱼核对类目、图片和其他必填项，发布由你操作。';}
   }catch(e){if(currentWorkspace()!==startWorkspace)return;if(!silent||connected||op!=='tabs')message=e.message;if(op==='tabs')reset();}
-  finally{pending=false;detecting=false;if(!silent||before!==JSON.stringify([installed,connected,searchGranted,extensionVersion,tabs,message,source,target]))render(true);if(pairedDuringCheck){pairedDuringCheck=false;if(!connected&&document.querySelector('[data-cloud-workspace]'))act('tabs');}}
+  finally{pending=false;detecting=false;if(!silent||before!==snapshot())render(true);if(pairedDuringCheck){pairedDuringCheck=false;if(!connected&&document.querySelector('[data-cloud-workspace]'))act('tabs');}}
  }
  function autoScan(){
-  if(pending||document.hidden||Date.now()<nextScan||!document.querySelector('.browser-connector[data-cloud-workspace]'))return;
+  if(pending||searchBusy||document.hidden||Date.now()<nextScan||!document.querySelector('.browser-connector[data-cloud-workspace]'))return;
   if(document.activeElement?.closest('#cloud-draft,[data-cloud-receipt],.select-control')||document.querySelector('.select-trigger[aria-expanded=true]'))return;
   act('tabs',true);
  }
- setInterval(autoScan,1100);window.addEventListener('focus',()=>{nextScan=0;autoScan();});
- document.addEventListener('commerce-cloud-ready',()=>{if(!document.querySelector('.browser-connector[data-cloud-workspace]'))return;if(detecting)pairedDuringCheck=true;else act('tabs');});
+ function checkConnections(){
+  searchScan=0;refreshSearch();nextScan=0;autoScan();
+ }
+ setInterval(()=>{autoScan();refreshSearch();},1100);
+ window.addEventListener('focus',checkConnections);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkConnections();});
+ document.addEventListener('commerce-cloud-ready',()=>{searchScan=0;refreshSearch();if(!document.querySelector('.browser-connector[data-cloud-workspace]'))return;if(detecting)pairedDuringCheck=true;else act('tabs');});
  document.addEventListener('click',e=>{
+  const connect=e.target.closest('[data-search-connection-action]');
+  if(connect){refreshSearch(connect.dataset.searchConnectionAction);return;}
   const setup=e.target.closest('.cloud-setup > summary');
   if(setup&&connected){
    // Capture the user's choice synchronously so an automatic tab refresh can restore it.
@@ -162,5 +232,5 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh}){
   if(!quotes.size)throw Error('尚未读到带明确单价的商品。请在同一窗口打开商品详情，再点「从浏览器读取」。');
   return [...quotes.values()];
  }
- return {page,readQuotes,previewCdp,cdpReady};
+ return {page,searchConnection,readQuotes,previewCdp,cdpReady};
 }

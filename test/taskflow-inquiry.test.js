@@ -124,3 +124,20 @@ test('generic comparisons can prioritize a specific follow-up with no authority 
  assert.equal(final.investigation.rounds.length,2);
  assert(!searched.some(q=>q.includes('客户资料')||q.includes('注入')));
 });
+
+test('a follow-up comparison stays within the named, observed source and never sends a second search',async()=>{
+ const seen=[];
+ const only='星河报表';
+ const study={only,rows:[
+  {id:'m1',source:only,siteId:'approved',snapshotId:'s',observedAt:'2026-12-13T00:00:00Z',kinds:['demand'],text:'2025年12月 淘宝 1688 SKU 123 随行便携直饮杯 A601 销量 120 件'},
+  {id:'m2',source:'未核验的索引',kinds:['demand'],text:'2025年12月 淘宝 1688 SKU 456 销量 990 件'}]};
+ const limited={...brief,marketStudy:{avoidCompetition:true}};
+ const result=await researchComparison({goal,node:start,brief:limited,offers,study,focusQuery:'竞品价格',
+  ...dependencies(q=>seen.push(q),q=>seen.push(q))});
+ assert.deepEqual(seen,[]);
+ assert.equal(result.investigation.phase,'complete');
+ assert.equal(result.investigation.observations.length,1);
+ assert.equal(result.investigation.observations[0].source,only);
+ assert.doesNotMatch(result.artifacts[0].body,/竞品价格|990|知识库文档/);
+ assert.match(result.artifacts[0].body,/已核对原文.*星河报表/);
+});

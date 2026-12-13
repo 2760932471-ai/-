@@ -6,7 +6,7 @@ if(chrome.storage.local){
  chrome.storage.local.get('searchGrant').then(({searchGrant})=>{
   if(!searchGrant)return;
   forgetSearch.hidden=false;
-  popupStatus.textContent='已授权 '+searchGrant.scope+' 的一个工作空间。';
+  popupStatus.textContent='已授权 '+searchGrant.scope+' · 工作空间 '+searchGrant.workspace+'。';
  });
 }
 document.querySelector('#allow-search').onclick=async()=>{
@@ -18,7 +18,7 @@ document.querySelector('#allow-search').onclick=async()=>{
   })});
   const {scope,workspace,secure,route}=probe.result;
   const page=new URL(scope);
-  if(!secure||!workspace||!/^#overview\/goal\/[a-zA-Z0-9_-]{1,80}(?:\/|$)/.test(route))throw Error('请在工作台打开一个 1688 选品任务，再点此按钮。');
+  if(!secure||!workspace||!/^#(?:ai-config\/(?:connectors|market)(?:\/|$)|overview\/goal\/[a-zA-Z0-9_-]{1,80}(?:\/|$))/.test(route))throw Error('请在工作台打开「AI 基础能力配置 → 连接器」，再点此按钮。');
   if(!(page.protocol==='https:'&&(page.hostname.endsWith('.app.github.dev')||
     page.hostname==='2760932471-ai.github.io'&&page.pathname.startsWith('/-/'))||
     page.protocol==='http:'&&['127.0.0.1','localhost'].includes(page.hostname)))

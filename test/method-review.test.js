@@ -37,6 +37,18 @@ test('actual receipt changes the executable next branch and only rules for match
   assert.equal(checked([weekly],[monthly]).kind,'incompatible_data');
 });
 
+test('search-only hits stay unverified even with an unrelated or queued page read',()=>{
+  const observations=[{id:'lead',runId:'r1',factType:'web.lead',fields:{snippet:'一条尚未核实的排名'},url:'https://example.org/list'}];
+  for(const source of ['different-search',independent.id]){
+    const read={id:'read',capability:'web.read',inputBindings:{url:{fromNode:source}}};
+    const feedback=checkTrial({node:independent,method:{...method,operations:[independent,read]},
+      observations,result:{status:'succeeded'},runId:'r1'});
+    assert.equal(feedback.kind,'method_gap');
+    assert.equal(feedback.requiresRevision,source!==independent.id);
+    assert.match(feedback.reason,/核对原文/);
+  }
+});
+
 test('reprinted leads trigger a source check; arbitrary source IDs cannot authorize a revision', async () => {
   const leads = ['one','two'].map(id => ({id,runId:'r1',factType:'web.lead',fields:{originalUrl:'https://example.org/original'},url:'https://example.org/'+id}));
   const ctx = {node:independent,method,observations:leads,result:{status:'succeeded'},runId:'r1'};

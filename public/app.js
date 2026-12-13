@@ -717,7 +717,7 @@ function pickHint(){
  const intent=flow&&creationPickIntent($('#goal').value);
  const route=state.flows?.analysisRoute;
  const notes=[];
- if(intent?.openCategory)notes.push('总控会先查找能核对的销量或成交排行，再决定去 1688 搜什么。');
+ if(intent?.openCategory)notes.push('总控会结合你的条件提出试卖方向，按需核对资料，再查询 1688 报价。');
  else if(intent&&!intent.query)notes.push('可以补充目标客群、使用场景或采购条件，帮助总控确定选品方向。');
  if(flow&&state.flows&&state.flows.supervisorVersion!==supervisorVersion)
   notes.push('页面与总控服务版本不一致，请更新并重启工作台后再刷新。');
@@ -1096,7 +1096,7 @@ const attachmentUI=createTaskAttachmentUI({api,esc,icon,toast});
 const createFiles=attachmentUI.picker($('#task-attachments-picker'));
 const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attachmentUI});
 const setupUI=createSetupUI({state,api,esc,badge,toast,refresh,render,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default',switchWorkspace:async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();}});
-const connectorsUI=createConnectorsUI({state,api,esc,badge,toast,refresh,render,icon});
+const connectorsUI=createConnectorsUI({searchConnection:setupUI.searchConnection,state,api,esc,badge,toast,refresh,render,icon});
 connectorsUI.mount();
 const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentName,officeFormat,thumbnail:imagesUI.thumbnail,
  linkedText(text){const node=document.createElement('span');setArtifactText(node,text);return node.innerHTML;}});

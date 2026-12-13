@@ -139,6 +139,9 @@ test('a registered relevant site can supply an attributable record; private requ
    return {status:'succeeded',artifacts:[{body:'抖音热点榜显示受众关注水龙头水花。',browserObservation:{snapshotOnly:true,snapshotId:'snap'}}]};
   },web:{search:async()=>{calls.push('search');return [];}}};
  const result=await studyFor(request,options);
+ assert.deepEqual(calls,['trends'],'an attributable audience signal does not require a second channel');
+ calls.length=0;
+ await studyFor(request+'，找同行对照',options);
  assert.equal(result.bindings[0].id,'trends');
  assert.equal(result.rows[0].snapshotId,'snap');
  assert.deepEqual(calls,['trends','search','search']);
@@ -161,7 +164,7 @@ test('bogus citations, invalid model search terms and search snippets cannot sup
  assert.equal(result.decision.origin,'trial');
  assert.doesNotMatch(result.summary,/999万|虚构理由/);
  assert(!queries.join('').includes('bad.example'));
- assert.deepEqual(result.missing,['同类内容','近期数据的统计时间']);
+ assert.deepEqual(result.missing,['近期数据的统计时间']);
 });
 
 
@@ -246,4 +249,32 @@ test('indistinguishable checks trigger redesign; replacing all original options 
  const unverified=await studyFor(request,options);
  assert.equal(unverified.decision.origin,'trial');
  assert.doesNotMatch(unverified.summary,/改用/);
+});
+
+test('a brief can be executed without research or use just one independently designed check, including an explicit exclusion',async()=>{
+ const seen=[];
+ const plan={strategy:'direct',reason:'已有演示场景，只需把操作顺序拍清楚。',success:'新手可以复现操作。',
+  options:[{label:'一镜到底示范',risk:'手部可能挡住旋钮'}],checks:[]};
+ const web={search:async q=>{seen.push(q);return [];},read:async()=>assert.fail()};
+ const current=await studyFor(request,{model:{},design:async()=>reply(plan),web});
+ assert.deepEqual(seen,[]);
+ assert.equal(current.decision.origin,'direct');
+ assert.deepEqual(current.checks,[]);
+ assert.equal(current.partial,false);
+ const single=await studyFor(request+'，不需要做竞品调研',{model:{},web,design:async()=>reply({...plan,strategy:'research',
+  checks:[{id:'installation',question:'哪些安装步骤最容易出错？',test:'查阅安装说明并核实方向',terms:'安装 步骤 错误'},
+    {id:'comparison',question:'竞品讲了什么？',test:'比较开场',terms:'竞品 开场'}]})});
+ assert.deepEqual(single.checks.map(c=>c.id),['installation']);
+ assert.equal(seen.length,1);
+ assert.match(seen[0],/安装 步骤 错误/);
+ assert.doesNotMatch(JSON.stringify(single),/竞品|同类账号|达摩盘|边界 BI/);
+});
+test('when the user requests new facts a direct proposal cannot skip that step',async()=>{
+ const queries=[];
+ const study=await studyFor('查一下热点，帮我做一个抖音的短视频脚本',{model:{},design:async()=>reply({
+  strategy:'direct',success:'写一个开头',reason:'任何场景都能写。',options:[{label:'直接写',risk:'遗漏新数据'}],checks:[]}),
+  web:{search:async q=>{queries.push(q);return [];}}});
+ assert.ok(queries.length);
+ assert.equal(study.strategy,'research');
+ assert.ok(study.partial);
 });

@@ -15,7 +15,7 @@ const generic = new Set(['analysis.reason','evidence.collect','result.compile','
 export const explorationPending = g => stages.has(g.flow?.exploration?.phase);
 export function beginExploration(goal, plan, planningCalls = 0, emptyCollection = false) {
   if (goal.flow.exploration) return;
-  if (goal.requestedTemplate || plan.contract?.decision?.cdpPreview || plan.contract?.criteria?.literalQuery ||
+  if (goal.requestedTemplate || plan.contract?.decision?.procurementOnly || plan.contract?.decision?.cdpPreview || plan.contract?.criteria?.literalQuery ||
       plan.contract?.synthesizeReadings || plan.contract?.requiredReadUrls?.length || plan.deliberation?.mode !== 'open') return;
   // Preserve fixed inputs and existing specialist paths. For open decisions,
   // the analyst's framework policy can start the method cycle even if its
@@ -270,7 +270,7 @@ export function createExplorationRuntime(services) {
         trial.feedback = payload;
         run.result = payload;
         const evidenceIds = state.observations.filter(obs=>obs.runId===trial.runId).map(obs=>obs.id);
-        const status = trial.status!=='succeeded' ? 'failed' : !payload.requiresRevision && evidenceIds.length ? 'passed' : 'inconclusive';
+        const status = trial.status!=='succeeded' ? 'failed' : payload.kind==='supported' && !payload.requiresRevision && evidenceIds.length ? 'passed' : 'inconclusive';
         recordOutcome(data,live,{kind:'trial',status,revision:trial.revision,eventId:trial.runId,evidenceIds,reason:payload.reason,calls:trial.calls});
         if (payload.requiresRevision) state.gaps = [...new Set([...(state.gaps||[]),payload.reason])].slice(-20);
         const revise = payload.requiresRevision && state.revisions.length<state.limits.maxRevisions &&

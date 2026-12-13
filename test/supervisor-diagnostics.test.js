@@ -132,3 +132,22 @@ test('the quote reviewer can fall back without spending extra budget, leaking a 
  assert.equal(visualDirection({...reviewed,sku:'20',focus:'unknown'},'20','main'),'');
  assert.equal(visualDirection({...reviewed,sku:'20',focus:'detail'},'10','main'),'');
 });
+
+test('a purchasing preference declared before search can outweigh price only on exact contrasting listing features',async()=>{
+ const products=[{sku:'10',title:'抽拉水龙头 标准款',price:19,terms:'元/件'},
+  {sku:'20',title:'抽拉水龙头 可拆卸',price:21,terms:'元/件'}];
+ const policy={...criteria,trialFeature:'可拆卸'};
+ const feature={sku:'20',against:'10',metric:'feature',values:['可拆卸','标准款']};
+ const order=(rows,extra={})=>decisionOrder(rows,{...policy,offerDecision:feature,...extra},brief);
+ const chosen=order(products);
+ assert.equal(chosen[0].sku,'20');
+ const summary=summarizeOffers({decision:feature,baseline:'10',status:'adopted'},chosen,policy,brief);
+ assert.match(summary.reason,/可拆卸.*标准款.*2.00/);
+ assert.equal(order(products,{priceFirst:true})[0].sku,'10');
+ assert.equal(order(products,{maxUnitPrice:20})[0].sku,'10');
+ assert.equal(order(products,{trialFeature:'便携'})[0].sku,'10');
+ assert.equal(order(products,{offerDecision:{...feature,values:['可拆卸','不可拆']}})[0].sku,'10');
+ for(const title of ['抽拉水龙头 固定','抽拉水龙头 不支持可拆卸','抽拉水龙头 可拆卸或标准款','花洒 可拆卸']){
+  assert.equal(order([products[0],{...products[1],title}])[0].sku,'10',title);
+ }
+});

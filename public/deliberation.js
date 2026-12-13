@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.39.0';
+export const supervisorVersion='0.40.0';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -28,7 +28,7 @@ export function selectedPlanAction(goal,node){
 }
 
 export const analysisStates={
- adopted:'已采纳并核对',overruled:'已按原文核对后改选',no_choice:'模型判断证据不足，使用原文核对结果',no_model:'没有可用分析模型',
+ direct:'按已有条件执行',trial:'按假设试查，未证实销量',rejected:'复核后未采用备选',adopted:'已采纳并核对',overruled:'已按原文核对后改选',no_choice:'模型判断证据不足，使用原文核对结果',no_model:'没有可用分析模型',
  budget:'已为后续步骤保留调用预算',failed:'未取得模型响应',invalid:'返回内容未通过核对',
  abstained:'模型未推荐可比的候选，采用规则初筛',no_evidence:'没有可核实的原文',required_missing:'指定来源缺失',single:'仅一款符合条件'
 };
@@ -38,6 +38,10 @@ const browserPhases={
  unavailable:'未找到搜索页或连接器',verify:'等待网站验证',timeout:'连接器未响应',popup:'浏览器拦截了新标签页',
  exhausted:'当前页报价不足',install:'需更新连接器',complete:'搜索页采集完成',connecting:'正在连接浏览器'
 };
+export function modelCallDetail(call){
+ const t=call.transport;
+ return [call.failure,call.diagnostic?.hint,t?.tokenParameter,t?.instructionRole,t?.retries?'兼容重试 '+t.retries+' 次':''].filter(Boolean).join(' · ');
+}
 export function analysisStatus(g,serverVersion){
  const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
  const legacy=!f.supervisorVersion&&!route&&!calls.length;
@@ -58,7 +62,7 @@ export function analysisStatus(g,serverVersion){
  const failed=calls.filter(c=>c.status==='failed'||c.status==='interrupted').length;
  const count=calls.length?calls.length+' 次请求，'+returned+' 次返回'+(failed?'，'+failed+' 次未完成':''):
   legacy?'调用情况未知':f.status==='planning'?'等待规划':'暂无分析模型调用';
- return {outcome,analyst,legacy,reason,versionNote,count};
+ return {outcome,analyst,legacy,reason:f.modelIssue?[reason,'已停止重复调用，'+f.modelIssue.hint].filter(Boolean).join('。'):reason,versionNote,count};
 }
 
 export function liveStudy(g){
@@ -123,10 +127,13 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  row('执行预算',f.calls,'上限',f.policy?.maxCalls);
  title('规划与判断标准');
  row(outcome,routeNames[route?.source],analyst,count,reason);
+ const design=market?.design||brief||progress;
+ if(design?.strategy)row('执行方式',{research:'按需调查',direct:'按现有条件执行',sample:'先试样'}[design.strategy],design.reason);
  const checks=brief?.checks||market?.design?.checks||progress?.checks||session?.method?.criteria||plan?.decisionFrame?.tests||[];
  for(const c of checks.slice(0,8))row('核对',c.question,c.test);
- for(const o of (brief?.options||market?.design?.options||progress?.options||plan?.deliberation?.options||[]).slice(0,5))row('候选',o.label||o.query,o.risk||o.test);
+ for(const o of (brief?.options||market?.design?.options||progress?.options||plan?.deliberation?.options||[]).slice(0,5))row('候选',o.label||o.query,o.reason,o.risk||o.test);
  if(progress)row('尚未完成调查',analysisStates[progress.status],progress.success,progress.test);
+ if(design?.feature)row('优先核对的特征',design.feature);
  if(market?.design)row('调查设计',analysisStates[market.design.status],market.design.test);
  if(session?.method)row('方法',session.method.name,session.method.origin,session.phase);
  for(const trial of (session?.trials||[]).slice(-12))row('试验',trial.capability,trial.query,trial.invalidated?'已失效':trial.feedback?.kind,trial.feedback?.reason);
@@ -140,7 +147,8 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  if(market){
   if(market.review?.query)row('模型建议方向',market.review.query,market.review.ids?.join('、'));
   row('研判',analysisStates[market.review?.status],market.review?.note,market.method,market.comparison,market.comparisonIds?.join('、'));
-  row('方向',market.required?.length?'仍缺指定来源 '+market.required.join('、'):market.query||(market.openCategory?'尚未核实品类':'缺少细分款证据，保留品类'),market.ids?.join('、'));
+  if(market.tentative)row('试查假设',market.reason,market.risk,'未证实近期热销或盈利');
+  row('方向',market.review?.status==='rejected'?'复核后已暂停搜索':market.design?.strategy==='direct'?'按原品类核实供货条件':market.required?.length?'仍缺指定来源 '+market.required.join('、'):market.query||(market.openCategory?'尚未核实品类':'缺少细分款证据，保留品类'),market.ids?.join('、'));
  }
  if(brief){
   row('调查设计',brief.origin,brief.success);
@@ -149,7 +157,7 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
   row('改选条件',brief.decision?.counter,brief.decision?.next,brief.missing?.join('、'));
  }
  if(!study&&!session)row('本轮没有独立调查回执，不能据此宣称已查到市场数据。');
- for(const fact of (session?.observations||[]).slice(0,16))row('试验依据',fact.id,fact.title,fact.factType,fact.source,fact.runId);
+ for(const fact of (session?.observations||[]).slice(0,16))row(fact.factType==='web.lead'?'搜索线索（未核实）':'试验依据',fact.id,fact.title,fact.factType,fact.source,fact.runId);
  for(const n of f.nodes){
   if(n.analysisSkill)row('分析方法',n.analysisSkill.name,n.analysisSkill.source,n.analysisSkill.reason);
   if(n.status!=='succeeded')continue;
@@ -158,7 +166,7 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  }
  if(pick){
   title('1688 采集与候选比较');
-  row('原品类',plan?.contract?.criteria?.query,'当前来源',pick.offerSource||'暂无报价',browser?.query);
+  row('原品类',plan?.contract?.criteria?.query||(market?.openCategory||plan?.contract?.criteria?.openCategory?'由总控提出方向':'未指定'),'当前来源',pick.offerSource||'暂无报价',browser?.query);
   for(const a of browser?.activity||[])if(Object.hasOwn(browserPhases,a.phase))row(a.at,browserPhases[a.phase],a.count,a.extension&&'Chrome 连接器 v'+a.extension);
   for(const a of pick.sourceAttempts||[])row('取数',a);
   for(const a of pick.searchHistory||[])row('检索',a.query,'记录 '+(a.skus?.length||0)+' 款');
@@ -183,6 +191,6 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  }
  title('分析模型调用');
  row('仅记录实际任务请求。返回响应和采纳结果分开统计。',count);
- for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],c.failure,duration(c.startedAt,c.finishedAt),c.runId);
+ for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],modelCallDetail(c),duration(c.startedAt,c.finishedAt),c.runId);
  return lines.join('\n')+'\n';
 }
