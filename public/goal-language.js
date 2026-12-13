@@ -76,8 +76,8 @@ export function requestedImages(text) {
  const kinds = new Set();
  for (const clause of clauses) {
   if (/主图|海报|配图/.test(clause)) kinds.add('main');
-  if (/详情(?:页)?(?:图|图片)/.test(clause)) kinds.add('detail');
-  else if (/生图|作图|做图|出图|(?:生成|制作|做).{0,15}图片/.test(clause)) kinds.add('main');
+  if (/详情(?:页)?(?:图|图片)|详情页.{0,5}(?:出图|精修|定稿)|(?:生成|制作|设计|做).{0,8}详情页$/.test(clause)) kinds.add('detail');
+  else if (/生图|作图|做图|出图|试(?:试)?构图|(?:精修|精细改).{0,10}(?:参考图|商品图|实拍图)|(?:参考图|商品图|实拍图).{0,8}(?:精修|精细改)|(?:出|画|生成|制作|做).{0,15}(?:图片|构图草图|版创意(?:图|稿|构图)|创意图|版创意(?!文案|标题|脚本|方案))/.test(clause)) kinds.add('main');
  }
  return ['main', 'detail'].filter(kind => kinds.has(kind));
 }

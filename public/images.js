@@ -1,3 +1,4 @@
+import {imagePlan,imageRoles} from './image-routing.js';
 export function createImagesUI({state,api,esc,toast,refresh,render}){
  const $=s=>document.querySelector(s),post=(r,v,method='POST')=>api(r,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});
  let requestId='',goalId=null,submitting=false,imageView=0;const reading=new Map(),objectURLs=new Map();
@@ -8,7 +9,7 @@ export function createImagesUI({state,api,esc,toast,refresh,render}){
   const chat=state.workforce?.models?.find(m=>m.id===state.flows?.analysisRoute?.id&&m.secretEnv==='MODEL_SECRET_PRIMARY');
   const primaryRoot=/\/chat\/completions\/?$/.test(chat?.endpoint)?chat.endpoint.replace(/\/chat\/completions\/?$/,''):'';
   const preset={
-   openai:{endpoint:primaryRoot||'https://api.openai.com/v1',model:'gpt-image-2.6-flare',secretEnv:'IMAGE_SECRET_PRIMARY'},
+   openai:{endpoint:primaryRoot||'https://api.openai.com/v1',model:imageRoles.delivery.model,secretEnv:'IMAGE_SECRET_PRIMARY'},
    gemini:{endpoint:'https://generativelanguage.googleapis.com/v1beta',model:'gemini-2.5-flash-image',secretEnv:'IMAGE_SECRET_GEMINI'},
    codex_local:{endpoint:'',model:'Codex',secretEnv:''}
   }[provider];
@@ -23,7 +24,7 @@ export function createImagesUI({state,api,esc,toast,refresh,render}){
 npx --no-install codex login --device-auth
 ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    <label>模型标识<input name="model" required maxlength="120" value="${esc(v.model)}" ${compatible?'list="image-model-ids"':''} placeholder="填写服务商提供的图片模型 ID">
-    ${compatible?'<datalist id="image-model-ids"><option value="gpt-image-2.6-flare"></option><option value="gpt-image-2.6-sunburst"></option></datalist>':''}
+    ${compatible?'<datalist id="image-model-ids"><option value="gpt-image-2.6-sunburst"></option><option value="gpt-image-2.6-flare"></option></datalist>':''}
     <small>以服务商提供的标识和实际权限为准。每个模型单独保存。</small></label>
    <label>API 根地址<input name="endpoint" type="url" required value="${esc(v.endpoint)}" ${compatible?'':'readonly'}>
     <small>${compatible?'填写所用服务的 HTTPS 根地址，系统会自动添加 /images/generations 或 /images/edits。':'使用 Google Gemini 官方生图接口。'}</small></label>
@@ -32,8 +33,12 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    <label class="confirm-check"><input type="checkbox" name="enabled" ${v.enabled?'checked':''}>启用图片模型</label>
    ${data().previewOnly?'<p class="model-help">静态预览仅展示配置，实际生成需要运行工作台后端。</p>':''}`;
  }
- function card(){return `<section class="panel image-intro"><div><span class="eyebrow">IMAGE STUDIO</span><h2>直接生成商品图片</h2><p>描述你想要的画面，生成可预览、下载的 PNG。底图可选，企业知识会按描述自动检索。</p><span class="badge ${data().config.ready?'blue':''}">${data().config.ready?'图片服务已配置':'图片服务未连接'}</span></div><div class="action-buttons"><button class="primary" data-image-create>生成主图 / 详情图 ↗</button><button class="text-button" data-view="ai-config/models">管理图片模型</button></div></section>${gallery()}`;}
- function gallery(jobs=data().jobs){return jobs.length?`<section class="image-gallery"><div class="section-title"><h3>图片任务与作品</h3><small>已自动保存到当前工作空间</small></div><div class="image-grid">${jobs.slice(0,12).map(j=>`<article class="panel image-job"><div class="artifact-top"><strong>${j.trial?'模型试生成':j.mode==='concept'?'概念图片':'参考商品图生成'}</strong><span class="badge ${j.status==='succeeded'?'blue':''}">${labels[j.status]}</span></div><p>${esc(j.description)}</p><p class="field-hint">${esc(j.model||'')} · ${j.width&&j.height?j.width+' × '+j.height+' px':({'1024x1024':'1:1','1024x1536':'2:3','1536x1024':'3:2'}[j.size])} · ${esc(new Date(j.createdAt).toLocaleString('zh-CN'))}</p>${j.referenceTitle?`<p class="field-hint">参考图：${esc(j.referenceTitle)}</p>`:''}<p class="field-hint">${j.trial?'未发送工作空间资料':j.knowledgeSources.length?'引用 '+j.knowledgeSources.map(h=>esc(h.title)+' v'+h.revision).join('、'):'未命中相关企业知识'}</p>${j.error?`<p class="form-error">${esc(j.error)}</p>`:''}${j.status==='succeeded'?`<button class="primary" data-image-view="${j.id}">查看图片与下载</button>`:['failed','unknown'].includes(j.status)?'<p class="field-hint">未自动重试。确认服务端结果和费用后，可新建一次生成。</p>':'<p class="field-hint" role="status">图片生成可能需要几分钟，可离开此页，返回后查看结果。</p>'}</article>`).join('')}</div></section>`:'';}
+ function anyReady(){
+  const view=data();
+  return view.routes?Object.values(view.routes).some(route=>route.ready):view.config.ready;
+ }
+ function card(){return `<section class="panel image-intro"><div><span class="eyebrow">IMAGE STUDIO</span><h2>直接生成商品图片</h2><p>描述你想要的画面，生成可预览、下载的 PNG。底图可选，企业知识会按描述自动检索。</p><span class="badge ${anyReady()?'blue':''}">${anyReady()?'图片服务已配置':'图片服务未连接'}</span></div><div class="action-buttons"><button class="primary" data-image-create>生成主图 / 详情图 ↗</button><button class="text-button" data-view="ai-config/models">管理图片模型</button></div></section>${gallery()}`;}
+ function gallery(jobs=data().jobs){return jobs.length?`<section class="image-gallery"><div class="section-title"><h3>图片任务与作品</h3><small>已自动保存到当前工作空间</small></div><div class="image-grid">${jobs.slice(0,12).map(j=>`<article class="panel image-job"><div class="artifact-top"><strong>${j.trial?'模型试生成':j.mode==='concept'?'概念图片':'参考商品图生成'}</strong><span class="badge ${j.status==='succeeded'?'blue':''}">${labels[j.status]}</span></div><p>${esc(j.description)}</p><p class="field-hint">${esc([j.model,j.imageRoute?.reason].filter(Boolean).join(' · '))} · ${j.width&&j.height?j.width+' × '+j.height+' px':({'1024x1024':'1:1','1024x1536':'2:3','1536x1024':'3:2'}[j.size])} · ${esc(new Date(j.createdAt).toLocaleString('zh-CN'))}</p>${j.referenceTitle?`<p class="field-hint">参考图：${esc(j.referenceTitle)}</p>`:''}<p class="field-hint">${j.trial?'未发送工作空间资料':j.knowledgeSources.length?'引用 '+j.knowledgeSources.map(h=>esc(h.title)+' v'+h.revision).join('、'):'未命中相关企业知识'}</p>${j.error?`<p class="form-error">${esc(j.error)}</p>`:''}${j.status==='succeeded'?`<button class="primary" data-image-view="${j.id}">查看图片与下载</button>`:['failed','unknown'].includes(j.status)?'<p class="field-hint">未自动重试。确认服务端结果和费用后，可新建一次生成。</p>':'<p class="field-hint" role="status">图片生成可能需要几分钟，可离开此页，返回后查看结果。</p>'}</article>`).join('')}</div></section>`:'';}
  function goalAction(g){if(g.production)return '';return /主图|图片|配图|详情图/.test(g.text)?`<button type="button" class="text-button" data-image-create data-image-goal="${g.id}">生成图片 ↗</button>`:'';}
  function chatCard(m,g){
   if(m.uploadedJobs)return m.uploadedJobs.map(id=>{
@@ -41,10 +46,10 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    return job?`<small class="field-hint">${job.outputKind==='main'?'主图':'详情图'} · ${labels[job.status]} </small>`:'';
   }).join('');
   if(m.role==='human'||!m.imageRequest)return '';
-  const r=m.imageRequest,j=data().jobs.find(j=>j.goalId===g.id&&j.sourceMessageId===r.sourceMessageId),c=data().config;
+  const r=m.imageRequest,j=data().jobs.find(j=>j.goalId===g.id&&j.sourceMessageId===r.sourceMessageId),c=imagePlan(data(),{text:g.messages.find(row=>row.id===r.sourceMessageId)?.text});
   const stale=r.goalVersion!==g.version||r.contextRevision!==(g.chatContext?.revision||1);
   const blocked=data().previewOnly?'你正在使用免安装静态预览，没有生图后端。请打开已部署的完整平台；预览页不能调用 Gemini。':!c.ready?c.problem||'请在 AI基础能力配置 → 模型 启用图片模型。':g.paused?'目标已暂停，请先恢复目标。':stale?'目标或上下文已更新，请重新发送画面要求。':'';
-  return `<section class="image-chat-card"><div class="artifact-top"><strong>图片任务 · ${r.size==='1024x1536'?'2:3 详情模块':'1:1 主图'}</strong><span class="badge">${j?labels[j.status]:blocked?'等待连接或处理':'待确认生成'}</span></div>${j?`<p role="status">${j.error?esc(j.error):j.status==='succeeded'?'图片已生成，已保存到当前目标的交付物。':'图片任务已保存，生成可能需要几分钟，可继续聊天。'}</p>${j.status==='succeeded'?`<button class="primary" data-image-view="${j.id}">查看图片与下载</button>`:['failed','unknown'].includes(j.status)?`<p class="field-hint">没有自动重试，请先核对服务结果与额度。</p><button class="secondary" data-image-create data-image-goal="${g.id}">调整后新建生成</button>`:''}`:`${data().previewOnly?'<a class="text-button" href="https://github.com/2760932471-ai/-/blob/main/docs/完整平台部署与真实生图.md" target="_blank" rel="noopener noreferrer">如何打开可生图的完整平台 ↗</a>':''}<p>${esc(blocked||'沿用目标与最近讨论，使用 '+c.model+' 生成 1 张概念图，将消耗图片服务额度。')}</p><details><summary>查看画面要求</summary><p class="image-chat-description">${esc(r.description)}</p></details><div class="action-buttons">${blocked?'<button class="secondary" data-view="ai-config/models">查看图片模型</button>':`<button class="primary" data-image-chat="${r.sourceMessageId}" data-image-goal="${g.id}">确认生成 1 张图片</button>`}<button class="text-button" data-image-create data-image-goal="${g.id}" data-image-description="${esc(r.description)}">修改画面 / 使用参考图</button></div>`}</section>`;
+  return `<section class="image-chat-card"><div class="artifact-top"><strong>图片任务 · ${r.size==='1024x1536'?'2:3 详情模块':'1:1 主图'}</strong><span class="badge">${j?labels[j.status]:blocked?'等待连接或处理':'待确认生成'}</span></div>${j?`<p class="field-hint">${esc([j.model,j.imageRoute?.reason].filter(Boolean).join(' · '))}</p><p role="status">${j.error?esc(j.error):j.status==='succeeded'?'图片已生成，已保存到当前目标的交付物。':'图片任务已保存，生成可能需要几分钟，可继续聊天。'}</p>${j.status==='succeeded'?`<button class="primary" data-image-view="${j.id}">查看图片与下载</button>`:['failed','unknown'].includes(j.status)?`<p class="field-hint">没有自动重试，请先核对服务结果与额度。</p><button class="secondary" data-image-create data-image-goal="${g.id}">调整后新建生成</button>`:''}`:`${data().previewOnly?'<a class="text-button" href="https://github.com/2760932471-ai/-/blob/main/docs/完整平台部署与真实生图.md" target="_blank" rel="noopener noreferrer">如何打开可生图的完整平台 ↗</a>':''}<p>${esc(blocked||c.reason+'，使用 '+c.model+' 生成 1 张概念图，将消耗图片服务额度。')}</p><details><summary>查看画面要求</summary><p class="image-chat-description">${esc(r.description)}</p></details><div class="action-buttons">${blocked?'<button class="secondary" data-view="ai-config/models">查看图片模型</button>':`<button class="primary" data-image-chat="${r.sourceMessageId}" data-model="${esc(c.id)}" data-revision="${c.revision}" data-image-goal="${g.id}">确认生成 1 张图片</button>`}<button class="text-button" data-image-create data-image-goal="${g.id}" data-image-description="${esc(r.description)}">修改画面 / 使用参考图</button></div>`}</section>`;
  }
  function thumbnail(id){return `<div class="image-thumbnail" data-image-thumbnail="${esc(id)}"><span>正在读取图片…</span></div>`;}
  function releaseURL(node){const url=objectURLs.get(node);if(url){URL.revokeObjectURL(url);objectURLs.delete(node);}}
@@ -89,6 +94,16 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
  }
  document.addEventListener('toggle',e=>{if(e.target.open&&e.target.querySelector?.('[data-image-thumbnail]'))hydrate();},true);
  function productionCard(g){const p=g.production;if(!p)return '';return `<section class="action-card"><h3>${p.phase==='delivered'?'图片已交付':p.blocked?'自动制作暂时受阻':'正在自动制作图片'}</h3><p>${esc(p.blocked||'系统自动整理资料并生成目标要求的图片，无需再次填写卖点和目标人群。')}</p><div class="action-buttons"><button class="secondary" data-tab="facts">查看自动整理结果</button><button class="primary" data-tab="artifacts">查看图片交付</button>${p.blocked?'<button class="text-button" data-view="ai-config/models">管理图片模型</button><button class="text-button" data-view="ai-config/search">搜索与来源连接</button>':''}</div></section>`;}
+ function updateImagePlan(form){
+  const c=imagePlan(data(),{text:form.elements.description.value,mode:form.elements.mode.value});
+  if(form.dataset.model&&form.dataset.model!==c.id)form.elements.confirmed.checked=false;
+  form.dataset.model=c.id||'';
+  form.dataset.revision=c.revision;
+  $('#image-connection-note').textContent=c.ready?c.reason+' · 将调用 '+c.model:c.problem;
+ }
+ document.addEventListener('input',e=>{
+  if(e.target.form?.id==='image-create-form'&&['description','mode'].includes(e.target.name))updateImagePlan(e.target.form);
+ });
  function mount(){if($('#image-create-dialog'))return;document.body.insertAdjacentHTML('beforeend',`<dialog id="image-create-dialog" aria-labelledby="image-create-title"><form id="image-create-form"><div class="dialog-head"><div><span class="eyebrow">IMAGE STUDIO</span><h2 id="image-create-title">生成商品图片</h2></div><button type="button" class="icon-btn" data-image-close="image-create-dialog" aria-label="关闭">×</button></div><div id="image-connection-note" class="note"></div><fieldset class="image-modes"><legend>制作方式</legend><label class="platform-card"><input name="mode" type="radio" value="concept" checked><span><strong>文字生成 · 无需底图</strong><small>创意与构图示意，不代表真实 SKU</small></span></label><label class="platform-card"><input name="mode" type="radio" value="reference"><span><strong>参考商品图生成</strong><small>选用已审核、已授权的素材</small></span></label></fieldset><label id="image-reference-field" hidden>商品参考图<select name="referenceId"></select></label><label>描述商品与画面<textarea name="description" rows="5" required minlength="5" maxlength="2400" placeholder="例如：一款银色手持花洒的主图概念稿，白底，主体居中，柔和侧光；不添加认证、价格和未经确认的功能文字。"></textarea></label><label>画面比例<select name="size"><option value="1024x1024">1:1 · 方形主图</option><option value="1024x1536">2:3 · 竖版详情模块</option><option value="1536x1024">3:2 · 横版场景图</option></select></label><p class="field-hint">默认检索企业知识并保留引用；相关片段与选定图片会发送给你配置的生图服务。文字生成可以没有底图；用于实际商品销售时，仍需核对外观与实物一致。详情长图可分模块生成。</p><label class="confirm-check"><input type="checkbox" name="confirmed" required>确认通过已配置的图片服务生成 1 张图片，可能消耗该服务额度；结果审核后再使用</label><p class="form-error" role="alert"></p><div class="dialog-footer"><span>生成记录与图片会保存</span><button class="primary">开始生成图片 ↗</button></div></form></dialog><dialog id="image-result-dialog" aria-labelledby="image-result-title"><div class="dialog-head"><h2 id="image-result-title">生成的图片</h2><button class="icon-btn" data-image-close="image-result-dialog" aria-label="关闭">×</button></div><div id="image-result-body"></div></dialog>`);$('#image-create-dialog').addEventListener('cancel',e=>{if(submitting)e.preventDefault();});}
  function skillDetails(skill){
   if(!skill?.name)return '';
@@ -114,19 +129,34 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
  }
  document.addEventListener('close',event=>{if(event.target.id==='image-result-dialog'){imageView++;const body=$('#image-result-body');releaseURL(body);body.replaceChildren();}},true);
  document.addEventListener('change',e=>{if(e.target.matches('#image-create-form [name=mode]'))$('#image-reference-field').hidden=e.target.value!=='reference';});
- document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.imageChat){if(submitting)return;submitting=true;b.disabled=true;try{await post('images/jobs',{goalId:b.dataset.imageGoal,sourceMessageId:b.dataset.imageChat,confirmed:true});await refresh();render(true);toast('图片任务已提交，结果会回到当前对话');}catch(error){toast(error.message);}finally{submitting=false;b.disabled=false;}return;}if(b.hasAttribute('data-image-create')){mount();goalId=b.dataset.imageGoal||null;const g=state.goals.find(g=>g.id===goalId);requestId=crypto.randomUUID();const f=$('#image-create-form');f.reset();f.dataset.model=data().config.id||'';f.dataset.revision=data().config.revision;f.elements.description.value=b.dataset.imageDescription||g?.text||'';$('#image-reference-field').hidden=true;f.elements.referenceId.innerHTML='<option value="">选择参考商品图</option>'+(state.sources?.materials||[]).filter(m=>m.type==='image'&&!m.problem).map(m=>`<option value="${m.id}">${esc(m.title)} · ${esc(m.sku||'未绑定 SKU')}</option>`).join('');$('#image-connection-note').textContent=data().config.ready?'服务已配置：'+data().config.model+'。本次将实际调用图片服务。':data().config.problem||'请在 AI基础能力配置 → 模型 中添加图片模型。';f.querySelector('.form-error').textContent='';$('#image-create-dialog').showModal();}
+ document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.imageChat){if(submitting)return;submitting=true;b.disabled=true;try{await post('images/jobs',{goalId:b.dataset.imageGoal,sourceMessageId:b.dataset.imageChat,confirmed:true,expectedModelId:b.dataset.model,expectedRevision:Number(b.dataset.revision)});await refresh();render(true);toast('图片任务已提交，结果会回到当前对话');}catch(error){toast(error.message);}finally{submitting=false;b.disabled=false;}return;}if(b.hasAttribute('data-image-create')){mount();goalId=b.dataset.imageGoal||null;const g=state.goals.find(g=>g.id===goalId);requestId=crypto.randomUUID();const f=$('#image-create-form');f.reset();f.elements.description.value=b.dataset.imageDescription||g?.text||'';$('#image-reference-field').hidden=true;f.elements.referenceId.innerHTML='<option value="">选择参考商品图</option>'+(state.sources?.materials||[]).filter(m=>m.type==='image'&&!m.problem).map(m=>`<option value="${m.id}">${esc(m.title)} · ${esc(m.sku||'未绑定 SKU')}</option>`).join('');updateImagePlan(f);f.querySelector('.form-error').textContent='';$('#image-create-dialog').showModal();}
  if(b.dataset.imageView)openJob(b.dataset.imageView);if(b.dataset.imageClose&&!submitting)$('#'+b.dataset.imageClose).close();});
  document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='image-create-form')return;e.preventDefault();if(submitting)return;submitting=true;const b=e.submitter;b.disabled=true;const v=Object.fromEntries(new FormData(f));f.querySelector('.form-error').textContent='';try{await post('images/jobs',{...v,confirmed:v.confirmed==='on',requestId,goalId,expectedModelId:f.dataset.model,expectedRevision:Number(f.dataset.revision)});$('#image-create-dialog').close();await refresh();render(true);toast('已加入图片队列，可在对应的图片模型下查看进度');}catch(e){f.querySelector('.form-error').textContent=e.message;}finally{submitting=false;b.disabled=false;}});
  document.addEventListener('click',e=>{
   const trigger=e.target.closest('[data-product-upload]');if(!trigger)return;
-  if(data().previewOnly||!data().config.ready){toast(data().previewOnly?'静态预览不提供实时出图，请打开完整后端。':data().config.problem||'请先到 AI基础能力配置 → 模型 中添加图片模型。');return;}
+  if(data().previewOnly||!anyReady()){toast(data().previewOnly?'静态预览不提供实时出图，请打开完整后端。':data().config.problem||'请先到 AI基础能力配置 → 模型 中添加图片模型。');return;}
   const dialog=document.createElement('dialog');
   dialog.setAttribute('aria-label','上传商品图出图');
   dialog.innerHTML=`<form><div class="dialog-head"><h2>用商品实拍出图</h2><button type="button" class="icon-btn" aria-label="关闭">×</button></div><label>商品参考图<input required type="file" name="photo" accept="image/png,image/jpeg,image/webp"></label><small>PNG、JPEG 或 WebP，最大 5 MB</small><label>画面要求<textarea name="brief" maxlength="2000" rows="2" placeholder="例如：主图用白底，详情图放在洗手台场景中"></textarea></label><fieldset><legend>生成图片</legend><label class="confirm-check"><input type="checkbox" name="kind" value="main" checked>商品主图</label><label class="confirm-check"><input type="checkbox" name="kind" value="detail" checked>详情图</label></fieldset><p class="field-hint">原图会发送至当前图片服务，按所选张数调用。</p><p role="alert" class="form-error"></p><button class="primary" type="submit">生成并发回协作</button></form>`;
   document.body.append(dialog);const form=dialog.querySelector('form');
   form.elements.brief.value=document.querySelector('#chat-input')?.value||'';
   const id=trigger.dataset.productUpload, requestId=crypto.randomUUID();
-  const waiting=(state.goals.find(g=>g.id===id)?.flow?.nodes||[]).filter(n=>n.status==='needs_input'&&!n.imageJobId&&n.preparation?.candidate&&n.error?.includes('参考图'));
+  const goal=state.goals.find(g=>g.id===id);
+  let expectedModels;
+  function previewRoutes(){
+   const description=form.elements.brief.value.trim();
+   const lines=[];
+   expectedModels={};
+   for(const kind of new FormData(form).getAll('kind')){
+    const step=waiting.find(n=>n.capability==='image.'+kind&&(!form.elements.productSku?.value||n.preparation.candidate.sku===form.elements.productSku.value));
+    const c=imagePlan(data(),{text:description||goal?.text,kind,mode:'reference',plan:description?null:goal?.flow?.plan,edits:description?[]:step?.imageEdits});
+    expectedModels[kind]={id:c.id,revision:c.revision};
+    lines.push((kind==='main'?'主图':'详情图')+' · '+(c.ready?c.model+'（'+c.reason+'）':c.problem));
+   }
+   form.querySelector('.field-hint').textContent=[...lines,'原图会发送至所列图片服务，按所选张数调用。'].join('。');
+  }
+  form.addEventListener('input',previewRoutes);
+  const waiting=(goal?.flow?.nodes||[]).filter(n=>n.status==='needs_input'&&!n.imageJobId&&n.preparation?.candidate&&n.error?.includes('参考图'));
   const products=new Map(waiting.map(n=>[n.preparation.candidate.sku,n.preparation.candidate.name]));
   if(products.size){
    const label=document.createElement('label'),field=document.createElement('select');
@@ -135,6 +165,7 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    for(const [sku,name] of products)field.add(new Option(name+' · '+sku,sku));
    label.append(field);form.elements.photo.closest('label').before(label);
   }
+  previewRoutes();
   const workspace=sessionStorage.getItem('workspaceId');
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   dialog.querySelector('[type=button]').onclick=()=>dialog.close();
@@ -148,7 +179,7 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    try{
     const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('商品图读取失败'));reader.readAsDataURL(file);});
     if(sessionStorage.getItem('workspaceId')!==workspace)throw new Error('工作空间已变更，请重新打开');
-    await post('images/upload',{goalId:id,requestId,description:form.elements.brief.value.trim(),kinds,base64,productSku:form.elements.productSku?.value});
+    await post('images/upload',{goalId:id,requestId,description:form.elements.brief.value.trim(),kinds,base64,expectedModels,productSku:form.elements.productSku?.value});
     dialog.close();await refresh();toast('已提交 '+kinds.length+' 张图片，完成后会发回本目标');
    }catch(err){error.textContent=err.message;}finally{busy=false;controls.forEach(el=>el.disabled=false);}
   };

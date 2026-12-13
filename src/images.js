@@ -1,3 +1,4 @@
+import {imageRoles,imageRole,imageIntent} from '../public/image-routing.js';
 import {editedCampaignText,publicImageBrief} from './taskflows/review.js';
 import {mainImageLayout} from './workforce/main-image-layout.js';
 import {selectImageSkill as routeImageSkill} from './workforce/image-skill-routing.js';
@@ -65,11 +66,27 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
   });
   return trusted?{...c,secretEnv:'MODEL_SECRET_PRIMARY'}:c;
  }
+ // The legacy setting is a fallback for workspaces without role-specific
+ // connections. A historic default (including Flare) cannot override a role.
  function configuration(d=getData()){
-  const list=models(d),saved=list.find(m=>m.id===(d.defaultImageModelId||legacyId));
-  // Older installations persisted the first model even when nobody selected it.
-  if(d.imageDefaultExplicit||saved&&saved!==list[0])return saved||empty;
-  return list.find(m=>m.enabled&&m.provider==='openai'&&m.model==='gpt-image-2.6-flare')||saved||list[0]||empty;
+  const list=models(d).filter(m=>imageRole(m.model)!=='creative');
+  return list.find(m=>m.id===d.defaultImageModelId)||list.find(m=>m.enabled)||list[0]||empty;
+ }
+ function routeFor(d,role){
+  const list=models(d),target=imageRoles[role];
+  const candidates=list.filter(m=>m.model===target.model);
+  if(!candidates.length&&!list.some(m=>imageRole(m.model)))return configuration(d);
+  return candidates.find(m=>m.enabled&&imageReady(resolvedConfig(m,d)))||candidates.find(m=>m.enabled)||candidates[0]||null;
+ }
+ function routeView(d,role){
+  const c=routeFor(d,role),target=imageRoles[role];
+  if(!c)return {ready:false,model:target.model,problem:'「'+target.label+'」需要 '+target.model+'。请在「AI基础能力配置 → 模型」添加此图片模型。'};
+  const {id,model,revision,ready,problem}=describe(c,configuration(d).id);
+  return {id,model,revision,ready,problem};
+ }
+ function plan(request){
+  const intent=imageIntent(request);
+  return {...intent,...routeView(getData(),intent.role)};
  }
  function editableModels(d){
   d.imageModels??=models(d);
@@ -79,7 +96,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
  function describe(c,defaultId){
   const resolved=resolvedConfig(c),credentialConfigured=!!imageReady(resolved),isDefault=!!c.id&&c.id===defaultId;
   const problem=!c.id?'请在「AI基础能力配置 → 模型 → 添加模型」选择图片模型。'
-   :!c.enabled?'图片模型「'+c.model+'」已停用，请启用或切换默认图片模型。'
+   :!c.enabled?'图片模型「'+c.model+'」已停用，请在模型列表启用。'
    :credentialConfigured?'':c.provider==='codex_local'?'请检查服务端 Codex 安装和 ENABLE_CODEX_LOCAL 开关。'
    :'图片模型「'+c.model+'」缺少服务端密钥变量 '+c.secretEnv+'，请配置后重启服务。';
   const credentialSource=credentialConfigured?resolved.secretEnv||'Codex':'';
@@ -90,19 +107,23 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    recent[mode]??={id,mode,status,error,createdAt,finishedAt,trial};
    if(recent.concept&&recent.reference)break;
   }
-  return {...c,name:c.name||c.model,isDefault,credentialConfigured,credentialSource,ready:!problem,problem,recent};
+  return {...c,name:c.name||c.model,roleLabel:imageRoles[imageRole(c.model)]?.label,isDefault,credentialConfigured,credentialSource,ready:!problem,problem,recent};
  }
- function activeConfig(){
-  const c=configuration(),view=describe(c,c.id);
+ function activeConfig(intent){
+  const view=routeView(getData(),intent.role),c=routeFor(getData(),intent.role);
   if(!view.ready)fail('尚未连接可用生图服务。'+view.problem);
   return structuredClone(c);
  }
- function matchesDefault(d,c){const active=configuration(d);return active.id===c.id&&active.revision===c.revision;}
+ function matchesRoute(d,c,intent){
+  const active=routeFor(d,intent.role);
+  return active?.id===c.id&&active.revision===c.revision&&active.enabled&&!!imageReady(resolvedConfig(active,d));
+ }
  const publicJob=({config,signature,prompt,skillInput,skillGuidance,recall,reference,upload,...j})=>({...j,modelId:config?.id||legacyId,model:config?.model,knowledgeSources:(recall?.hits||[]).map(h=>({title:h.title,revision:h.revision,ordinal:h.ordinal})),referenceTitle:j.attachmentName||reference?.title||(j.contentEvidence?.offerPhoto?'1688 所选商品原图':null)||(upload?'客户上传的商品图':'')});
  function view(){
   const d=getData(),active=configuration(d);
   const list=models(d).map(c=>describe(c,active.id));
-  return {config:list.find(c=>c.isDefault)||describe(empty),models:list,jobs:(d.imageJobs||[]).slice(0,50).map(publicJob)};
+  const routes={delivery:routeView(d,'delivery'),creative:routeView(d,'creative')};
+  return {config:list.find(c=>c.isDefault)||describe(empty),routes,models:list,jobs:(d.imageJobs||[]).slice(0,50).map(publicJob)};
  }
  function profile(input){
   const provider=input.provider||'openai',enabled=input.enabled===true,name=String(input.name||'').trim();
@@ -122,15 +143,15 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
  function saveModel(id,input){
   return transaction(d=>{
    const list=editableModels(d),active=configuration(d),legacy=id===undefined;
-   const previous=legacy?active:id===null?null:list.find(m=>m.id===id);
+   const previous=legacy?(active.id?active:list.length===1?list[0]:empty):id===null?null:list.find(m=>m.id===id);
    if(id&&!previous)fail('找不到图片模型',404);
-   if(previous&&(input.revision!==previous.revision||legacy&&input.id&&input.id!==active.id))fail('生图配置已变化，请刷新',409);
+   if(previous&&(input.revision!==previous.revision||legacy&&input.id&&input.id!==previous.id))fail('生图配置已变化，请刷新',409);
    // Revisions are unique across profiles, including for legacy clients which send only a revision.
    const revision=list.reduce((max,m)=>Math.max(max,m.revision),0)+1;
    const next={...profile(input),id:previous?.id||'image-'+randomUUID(),revision};
    if(previous?.id)list[list.indexOf(previous)]=next;
    else list.push(next);
-   d.defaultImageModelId??=next.id;
+   if(imageRole(next.model)!=='creative')d.defaultImageModelId??=next.id;
    return describe(next,configuration(d).id);
   });
  }
@@ -141,7 +162,8 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    if(row.revision!==input.revision||input.defaultId!==configuration(d).id)fail('图片模型配置已变化，请刷新',409);
    const result=describe(row,id);
    if(!result.ready)fail(result.problem);
-   d.defaultImageModelId=id;d.imageDefaultExplicit=true;
+   if(imageRole(row.model)==='creative')fail('Flare 只用于创意探索，不能设为通用图片模型。');
+   d.defaultImageModelId=id;
    return result;
   });
  }
@@ -197,17 +219,22 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
  function current(j){const pinned=models(getData()).find(m=>m.id===(j.config.id||legacyId));if(!pinned?.enabled||pinned.revision!==j.config.revision)fail('生图配置已变更，请重新提交');if(j.reference){const m=reference(j.reference.id);if(m.revision!==j.reference.revision)fail('参考图已变更，请重新核对');}if(j.recall)knowledge.assertRecall(j.recall);assertContentEvidence(getData(),j.contentEvidence);if(j.goalId){const g=getData().goals.find(g=>g.id===j.goalId);if(!g||g.paused||g.version!==j.goalVersion)fail('目标已暂停或更新，本次结果不交付到旧版本');}}
  async function create(input,{preparation,visualMethods=[],flowRun}={}){
   if(preparation)assertContentEvidence(getData(),preparation);
+  let chatBrief;
   if(input.sourceMessageId){
    const goal=getData().goals.find(g=>g.id===input.goalId),source=goal?.messages.find(m=>m.id===input.sourceMessageId&&m.role==='human'),r=source?.imageRequest;
    if(!r)fail('图片请求不存在，请在当前目标重新提出画面要求');
    if(r.goalVersion!==goal.version||r.contextRevision!==contextSettings(goal).revision)fail('目标或对话上下文已变化，请重新提出画面要求',409);
+   chatBrief=source.text;
    input={...input,requestId:'chat-image-'+source.id,description:r.description,mode:'concept',size:r.size,referenceId:null};
   }
   if(!/^[a-zA-Z0-9_-]{8,100}$/.test(input.requestId||''))fail('图片请求编号无效');if(typeof input.description!=='string'||input.description.trim().length<5||input.description.length>2400)fail('请描述要生成的商品与画面（5–2400 字）');if(!['concept','reference'].includes(input.mode)||!['1024x1024','1024x1536','1536x1024'].includes(input.size))fail('图片类型或尺寸无效');if(input.confirmed!==true)fail('请确认生成用途与服务费用');
-  const normalized={description:input.description.trim(),mode:input.mode,size:input.size,goalId:input.goalId||null,sourceMessageId:input.sourceMessageId||null,referenceId:input.mode==='reference'?input.referenceId:null};if(preparation?.attachmentId&&input.mode==='reference')normalized.attachmentId=preparation.attachmentId;if(!normalized.sourceMessageId)delete normalized.sourceMessageId;if(input.outputKind){if(!['main','detail'].includes(input.outputKind))fail('图片交付类型无效');normalized.outputKind=input.outputKind;}const signature=JSON.stringify(normalized),old=getData().imageJobs?.find(j=>j.requestId===input.requestId);if(old){if(old.signature!==signature)fail('同一请求编号不能更换内容',409);return publicJob(old);}
-  const config=activeConfig();
-  if(input.expectedModelId&&(config.id!==input.expectedModelId||config.revision!==input.expectedRevision))fail('默认出图模型或配置已变化，请重新确认',409);
+  const normalized={description:input.description.trim(),mode:input.mode,size:input.size,goalId:input.goalId||null,sourceMessageId:input.sourceMessageId||null,referenceId:input.mode==='reference'?input.referenceId:null};if(preparation?.attachmentId&&input.mode==='reference')normalized.attachmentId=preparation.attachmentId;if(!normalized.sourceMessageId)delete normalized.sourceMessageId;if(input.outputKind){if(!['main','detail'].includes(input.outputKind))fail('图片交付类型无效');normalized.outputKind=input.outputKind;}
+  const signature=JSON.stringify(normalized),old=getData().imageJobs?.find(j=>j.requestId===input.requestId);if(old){if(old.signature!==signature)fail('同一请求编号不能更换内容',409);return publicJob(old);}
   const g=input.goalId?getData().goals.find(g=>g.id===input.goalId):null;
+  const intent=imageIntent({kind:input.outputKind,mode:input.mode,plan:flowRun?g?.flow?.plan:null,
+   text:chatBrief??(preparation&&g?g.text:input.description),edits:preparation&&Array.isArray(input.editNotes)?input.editNotes:[]});
+  const config=activeConfig(intent);
+  if(input.expectedModelId&&(config.id!==input.expectedModelId||config.revision!==input.expectedRevision))fail('出图模型或配置已变化，请重新确认',409);
   if(input.goalId&&(!g||g.paused))fail('目标不存在或已暂停');
   const attachment=normalized.attachmentId&&g?.attachments?.find(file=>file.id===normalized.attachmentId&&file.kind==='image');
   if(normalized.attachmentId&&(!attachment||typeof readGoalAttachment!=='function'))fail('当前任务中找不到选定的参考图片');
@@ -235,12 +262,12 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    }
    const duplicate=d.imageJobs?.find(j=>j.requestId===input.requestId);
    if(duplicate){if(duplicate.signature!==signature)fail('同一请求编号不能更换内容',409);return publicJob(duplicate);}
-   if(!matchesDefault(d,config))fail('配置已变化');
+   if(!matchesRoute(d,config,intent))fail('配置已变化');
    if((d.imageJobs||[]).filter(j=>['queued','running'].includes(j.status)).length>=10)fail('图片任务队列已满，请等待完成');
    knowledge.assertRecall(recall);
    if(ref&&reference(ref.id).revision!==ref.revision)fail('参考图已变化');
    if(preparation)assertContentEvidence(d,preparation);
-   const job={layoutName:layout?.name,skillInput:imageSkillInput(checked,preparation,liveGoal),...(visualMethods.length?{suppliedExperienceIds:[...new Set(visualMethods.map(m=>m.id))]}:{}),
+   const job={imageRoute:intent,layoutName:layout?.name,skillInput:imageSkillInput(checked,preparation,liveGoal),...(visualMethods.length?{suppliedExperienceIds:[...new Set(visualMethods.map(m=>m.id))]}:{}),
     ...(attachment?{attachmentName:attachment.name}:{}),contentEvidence:preparation||null,...normalized,
     ...(node?{flowNodeId:node.id,flowRunId:flowRun.runId,productOrdinal:node.productOrdinal,productSku:node.productSku}:{}),
     description:checked.description,claimOmissions:checked.omitted,id:randomUUID(),requestId:input.requestId,signature,config,recall,
@@ -260,7 +287,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
   if(!goal||goal.paused)fail('目标不存在或已暂停');
   const productSku=input.productSku||null;
   if(productSku!==null&&(typeof productSku!=='string'||productSku.length>160))fail('商品编号无效');
-  const upload=productUpload(base64), config=structuredClone(configuration());
+  const upload=productUpload(base64);
   const signature=JSON.stringify([goalId,upload.id,description,kinds,...(productSku?[productSku]:[])]);
   function existing(d){
    const rows=(d.imageJobs||[]).filter(j=>j.uploadRequest===requestId);
@@ -268,31 +295,39 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    return rows.length?rows.map(publicJob):null;
   }
   const prior=existing(getData());if(prior)return prior;
-  if(!config.enabled||!imageReady(resolvedConfig(config)))fail('图片服务未连接。'+describe(config,config.id).problem);
+  const choices=kinds.map(kind=>{
+   const step=goal.flow?.nodes?.find(n=>n.capability==='image.'+kind&&n.status==='needs_input'&&
+    n.preparation?.candidate&&(!productSku||n.preparation.candidate.sku===productSku));
+   const intent=imageIntent({kind,mode:'reference',text:description.trim()||goal.text,plan:description.trim()?null:goal.flow?.plan,edits:description.trim()?[]:step?.imageEdits});
+   const config=activeConfig(intent),expected=input.expectedModels?.[kind];
+   if(expected&&(expected.id!==config.id||expected.revision!==config.revision))fail('图片模型配置已变化，请重新确认',409);
+   return {config,intent};
+  });
   await files.save(upload.id,base64);
   return transaction(d=>{
    const prior=existing(d);if(prior)return prior;
    const g=d.goals.find(g=>g.id===goalId);
-   if(!g||g.paused||g.version!==goal.version||!matchesDefault(d,config))fail('目标或配置已变化，请重新提交');
+   if(!g||g.paused||g.version!==goal.version||choices.some(({config,intent})=>!matchesRoute(d,config,intent)))fail('目标或配置已变化，请重新提交');
    const jobs=d.imageJobs??=[];
    if(jobs.filter(j=>['queued','running'].includes(j.status)).length+kinds.length>10)fail('图片队列已满，请稍后再试');
    const waiting=(g.flow?.nodes||[]).filter(n=>n.status==='needs_input'&&!n.imageJobId&&!n.imageChangePending&&n.preparation?.candidate&&n.error?.includes('参考图')&&kinds.includes(n.capability.split('.')[1]));
    const skus=new Set(waiting.map(n=>n.preparation.candidate.sku));
    if(productSku&&!skus.has(productSku))fail('该商品的制图要求已更新，请重新选择商品',409);
    if(!productSku&&skus.size>1)fail('多款商品正在等待参考图，请选择本次上传对应的商品。',409);
-   const rows=kinds.map(kind=>{
+   const rows=kinds.map((kind,index)=>{
+    const {config,intent}=choices[index];
     const blockingStep=waiting.find(n=>n.capability==='image.'+kind&&(!productSku||n.preparation.candidate.sku===productSku));
     const checked=publicImageBrief({description,layoutBrief:g.text+'；'+description,edits:blockingStep?.imageEdits||[],preparation:blockingStep?.preparation||{},goal:g});
     const template=kind==='main'?mainImageLayout(checked.layoutBrief,checked.facts,checked.productName,true,checked.edits):null;
     const layout=template?.prompt||'竖版详情图，展示商品外观细节与使用场景';
-    return {id:randomUUID(),requestId:requestId+'-'+kind,layoutName:template?.name,skillInput:imageSkillInput(checked,blockingStep?.preparation,g),uploadRequest:requestId,signature,goalId,goalVersion:g.version,mode:'reference',outputKind:kind,size:kind==='main'?'1024x1024':'1024x1536',upload,config,status:'queued',
+    return {imageRoute:intent,id:randomUUID(),requestId:requestId+'-'+kind,layoutName:template?.name,skillInput:imageSkillInput(checked,blockingStep?.preparation,g),uploadRequest:requestId,signature,goalId,goalVersion:g.version,mode:'reference',outputKind:kind,size:kind==='main'?'1024x1024':'1024x1536',upload,config,status:'queued',
      ...(blockingStep?{flowNodeId:blockingStep.id,flowRunId:blockingStep.runId,productOrdinal:blockingStep.productOrdinal,productSku:blockingStep.productSku,contentEvidence:blockingStep.preparation}:{}),
      description:checked.description,claimOmissions:checked.omitted,createdAt:now(),prompt:['以所附实拍为商品依据，保留结构、颜色、外观和配件，不添加未经证实的功能或参数。',layout,'目标与画面要求：'+checked.layoutBrief,...checked.edits].join('\n')};
    });
    jobs.unshift(...rows);
    for(const row of rows){
     const step=waiting.find(n=>n.id===row.flowNodeId);
-    if(step){step.status='waiting_external';step.imageJobId=row.id;step.error=null;step.missing=[];}
+    if(step){step.status='waiting_external';step.imageJobId=row.id;step.imageModel=row.config.model;step.imageRoute=row.imageRoute;step.error=null;step.missing=[];}
    }
    g.messages.push({id:randomUUID(),at:now(),role:'human',author:'你',uploadedJobs:rows.map(j=>j.id),text:'已上传商品参考图。'+description+'（'+kinds.map(k=>k==='main'?'主图':'详情图').join('、')+'）'});
    g.updatedAt=now();return rows.map(publicJob);
@@ -341,7 +376,9 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    });
    if(!claimed)return;
    const requireDesignedMain=j.mode==='reference'&&(j.outputKind==='main'||(!j.outputKind&&j.layoutName&&j.size==='1024x1024'));
-   const prompt=j.trial?j.prompt:j.prompt+'\n\n总控为本次交付选用的拍摄方法（遵守实物依据、已确认文案和用户最新画面要求）：\n'+guidance;
+   const direction=j.imageRoute?.variants?'本次是一张创意对比稿。在一张图中分区并排展示不同构图与光影，按用户指定版数，未指定时展示两版。各版保持相同商品外观和颜色。':
+    j.imageRoute?.role==='creative'?'探索一种有辨识度的构图和光影，保留商品结构和颜色。':'';
+   const prompt=j.trial?j.prompt:direction+j.prompt+'\n\n总控为本次交付选用的拍摄方法（遵守实物依据、已确认文案和用户最新画面要求）：\n'+guidance;
    const out=await imageCall(resolvedConfig(j.config),{prompt,size:j.size,requireDesignedMain,referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})});
    const dimensions=validPNG(out.base64),sha256=imageDigest(out.base64);
    if(requireDesignedMain){
@@ -358,7 +395,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
     const g=d.goals.find(g=>g.id===j.goalId);
     if(!g)return;
     const product=j.productSku&&j.contentEvidence?.candidate;
-    const label=j.outputKind==='main'?'商品主图':j.outputKind==='detail'?'商品详情页图片模块':'';
+    const label=j.imageRoute?.role==='creative'?(j.imageRoute.variants?'创意对比稿':'构图试稿'):j.outputKind==='main'?'商品主图':j.outputKind==='detail'?'商品详情页图片模块':'';
     const title=label?(product?product.name+' · ':'')+label+(j.mode==='concept'?'（概念稿，待审核）':'（待审核）'):j.mode==='concept'?'商品概念图（待审核）':'商品参考图生成结果（待审核）';
     const offerSource=j.contentEvidence?.candidate?.source||'';
     const photoLabel=offerSource.startsWith('https://detail.1688.com/')?'1688 商品原图':'商品参考图';
@@ -366,7 +403,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
     const a={id:randomUUID(),imageJobId:j.id,layoutName:j.layoutName,selectedSkill,goalId:g.id,version:g.version,status:'draft',title,
      ...(j.flowNodeId?{taskId:j.flowNodeId,runId:j.flowRunId}:{}),...(product?{sku:product.sku,productOrdinal:j.productOrdinal}:{}),
      body:'图片已由已配置的图片服务生成。\n画面要求：'+j.description+'\n'+(j.mode==='concept'?'概念图不代表在售实物，不能直接当作商品实拍。':'发布前需核对生成图与实物一致性。'),
-     evidence:'图片模型：'+j.config.model+'；'+referenceSource+'；拍摄技能：'+selectedSkill.name+(selectedSkill.sourceUrl?' · '+selectedSkill.sourceUrl:'')};
+     evidence:'图片模型：'+j.config.model+(j.imageRoute?'（'+j.imageRoute.reason+'）':'')+'；'+referenceSource+'；拍摄技能：'+selectedSkill.name+(selectedSkill.sourceUrl?' · '+selectedSkill.sourceUrl:'')};
     g.artifacts.push(a);g.messages.push({id:randomUUID(),role:'agent',author:'图片制作',text:'图片已生成，可查看和下载；请核对实物一致性与使用条件后再发布。',artifactIds:[a.id],at:now()});g.updatedAt=now();
    });
   }catch(e){
@@ -406,5 +443,5 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
  }
  async function image(id){const base64=await readVerified(assertDelivery(id));const {selectedSkill}=assertDelivery(id);return {mime:'image/png',base64,...(selectedSkill?{selectedSkill}:{})};}
 
- return {view,save,saveModel,setDefault,trial,create,storeOfferPhoto,readProductPhoto,fromUpload,pump,image,test,prepareChat,assertDelivery,verifyArtifacts};
+ return {view,plan,save,saveModel,setDefault,trial,create,storeOfferPhoto,readProductPhoto,fromUpload,pump,image,test,prepareChat,assertDelivery,verifyArtifacts};
 }

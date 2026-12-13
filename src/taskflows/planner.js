@@ -1,3 +1,5 @@
+import {checkedImageUses} from '../../public/image-routing.js';
+import {decisionFrame} from './decision-frame.js';
 import {delegatesDecision} from './deliberation.js';
 import {attachmentInventory} from '../../public/task-attachment-context.js';
 import {assignFlowCapability,flowCapabilities,flowTemplates,availableFlowCapabilities} from './catalog.js';
@@ -278,6 +280,9 @@ function rulesPlan(contract,settings){
 function finishPlan(plan,proposal){
  const checked=attachAcceptanceChecks(plan,proposal,plan.contract);
  const result=attachDeliberation(checked,plan.contract,proposal?.deliberation);
+ const uses=checkedImageUses(result,proposal?.imageUses);
+ if(Object.keys(uses).length)result.imageUses=uses;
+ if(result.deliberation.mode==='open')result.decisionFrame=decisionFrame(plan.contract);
  if(proposal?.exploreMethods===true && result.deliberation.mode==='open') result.exploreMethods=true;
  return result;
 }
@@ -340,8 +345,10 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   return assignee.profile?{employeeId:assignee.employeeId,capability:req.capability,profile:assignee.profile}:null;
  }).filter(Boolean);
 
- const messages=[{role:'system',content:planningInstructions+' '+deliberationInstructions+' 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
-  goal:contract.brief,decision:contract.decision,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
+ const imageGuide=contract.requirements.some(req=>req.capability.startsWith('image.'))?
+  ' 对图片步骤，只有用户想先试构图、看小样或对照多种创意时才给出顶层 imageUses:[{kind:"main"|"detail",use:"composition"|"variants",quote:"用户原话"}]。quote 须逐字引用能说明试稿意图的原话。正式交付和精修省略此项。不指定任何模型或接口。':'';
+ const messages=[{role:'system',content:planningInstructions+imageGuide+' '+deliberationInstructions+' 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
+  goal:contract.brief,decision:contract.decision,decisionFrame:base.decisionFrame,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
   ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,
    evidence:goal.initiative.evidence.map(({id,title,excerpt})=>({id,title,excerpt})),scope:'完成内部验证、可逆工作及草稿，外部业务变更需经营者确认。'}}:{}),

@@ -8,18 +8,20 @@ export function createProductionManager({getData,transaction,images,event}){
   const revision=revisionRequest(g,kind,jobs);
   return 'auto-image-'+g.id+'-'+g.version+'-'+kind+(revision?'-review-'+revision.id:'');
  };
- const signature=g=>{const d=getData();return JSON.stringify([g.version,g.text,g.skillData,g.knowledge,d.knowledge.documents.map(x=>[x.id,x.revision,x.enabled]),d.knowledge.bases.map(x=>[x.id,x.enabled]),d.materials.map(x=>[x.id,x.revision,x.status]),d.sources.map(x=>[x.id,x.revision,x.enabled]),g.research?.at,!!g.researchRequest,images.view().config,g.production?.revisionRequests?.map(row=>[row.id,row.artifactId,row.reason]),d.imageJobs?.filter(j=>j.goalId===g.id).map(j=>[j.id,j.status])]);};
+ const signature=g=>{const d=getData();return JSON.stringify([g.version,g.text,g.skillData,g.knowledge,d.knowledge.documents.map(x=>[x.id,x.revision,x.enabled]),d.knowledge.bases.map(x=>[x.id,x.enabled]),d.materials.map(x=>[x.id,x.revision,x.status]),d.sources.map(x=>[x.id,x.revision,x.enabled]),g.research?.at,!!g.researchRequest,images.view().routes,g.production?.revisionRequests?.map(row=>[row.id,row.artifactId,row.reason]),d.imageJobs?.filter(j=>j.goalId===g.id).map(j=>[j.id,j.status])]);};
  const pending=()=>getData().goals.some(g=>managed(g)&&g.production?.signature!==signature(g));
  async function run(){
   const original=getData().goals.find(g=>managed(g)&&g.production?.signature!==signature(g));if(!original)return;
   const id=original.id,version=original.version,outputs=imageOutputs(original.text),prep=prepareContent(getData(),original);
-  let blocked='';const config=images.view().config;
+  let blocked='';
+  const jobs=getData().imageJobs||[];
+  const missing=outputs.filter(kind=>!jobs.some(job=>job.requestId===requestId(original,kind,jobs)))
+   .map(kind=>images.plan({text:original.text,kind,edits:[revisionRequest(original,kind,jobs)?.reason]})).find(route=>!route.ready);
   const searching=/(?:找|搜|选品|性价比)/.test(original.text);
   if(original.researchRequest)blocked='正在自动查找商品来源，完成后继续整理与生图。';
   else if(prep.missing.length)blocked=prep.missing.join('；');
   else if(searching&&!prep.candidate)blocked=original.webResearch?.results?.length?'已找到网页线索，但尚未取得可用商品记录。请连接可读取商品参数的供应商接口，系统将继续整理。':(/1688/.test(original.text)?'未找到可追溯至 1688 的商品记录；':'未找到可用商品记录；')+'请在 AI基础能力配置连接网络搜索 / 供应商来源。无需反复填写卖点和目标人群。';
-  else if(!config.ready)blocked='生图服务尚未就绪。'+config.problem;
-  const jobs=getData().imageJobs||[];
+  else if(missing)blocked='生图服务尚未就绪。'+missing.problem;
   await transaction(d=>{const g=d.goals.find(x=>x.id===id);if(!g||g.version!==version||g.paused)return;
    const fresh=!g.production||g.production.version!==version;
    g.autoContent=prep;if(prep.productName)g.scope.product=prep.productName;if(prep.selectedSku)g.scope.sku=prep.selectedSku;g.production={...g.production,version,outputs,blocked,phase:blocked?'blocked':'generating',signature:null};

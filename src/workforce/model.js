@@ -34,9 +34,9 @@ export function analysisRoute(data,taskModelId){
  for(const item of candidates){
   try{
    const m=requireChatModel(data,item.id);
-   // Keep legacy planners' method opt-in. The preferred analyst and
-   // newly selected workspace analysts build a framework for open goals.
-   const framework=m.model===preferred||settings?.framework===true;
+   // Scope and task intent decide when to probe. Legacy manual planners
+   // may still opt into the full cycle for broad, unspecified analyses.
+   const framework=source==='auto'||source==='task'||settings?.framework===true;
    return {source,id:m.id,model:m.model||m.name,revision:m.revision,framework};
   }catch{}
  }

@@ -57,10 +57,10 @@ test('image models share the directory and editor with chat models but keep inde
    await back.click();
   }
   const row=model=>page.locator('.ability-table tr').filter({hasText:model});
-  await row(flare).getByText(/默认出图/).waitFor();
-  await row(sun).getByRole('button',{name:'设为默认'}).click();
-  await row(sun).getByText(/默认出图/).waitFor();
-  await page.reload();await row(sun).getByText(/默认出图/).waitFor();
+  await row(flare).getByText(/试构图与多版创意/).waitFor();
+  assert.equal(await row(flare).getByRole('button',{name:'设为默认'}).count(),0);
+  await row(sun).getByText(/商品主图、详情页与精修/).waitFor();
+  await page.reload();await row(sun).getByText(/商品主图、详情页与精修/).waitFor();
   assert.equal(await page.locator('[data-model-edit]').count(),3);
   assert.equal(await page.locator('[data-cap-tab=images]').count(),0);
   await page.screenshot({path:'/tmp/image-model-list.png'});
@@ -68,6 +68,15 @@ test('image models share the directory and editor with chat models but keep inde
   assert.equal(await page.locator('[data-model-edit]').count(),1);
   await row(flare).locator('[data-model-edit]').click();
   assert.equal(await form.locator('[name=model]').inputValue(),flare);
+  await form.locator('[data-image-create]').click();
+  const prompt=page.locator('#image-create-form [name=description]');
+  await prompt.fill('陶瓷杯主图，先快速试构图');
+  assert.match(await page.locator('#image-connection-note').innerText(),/flare/);
+  await page.locator('#image-create-form [name=confirmed]').check();
+  await prompt.fill('根据参考图精修商品主图');
+  assert.match(await page.locator('#image-connection-note').innerText(),/sunburst/);
+  assert.equal(await page.locator('#image-create-form [name=confirmed]').isChecked(),false);
+  await page.keyboard.press('Escape');
   await form.locator('[name=name]').fill('场景图');
   await form.getByRole('button',{name:'保存模型'}).click();
   await form.locator('.model-connection-state').filter({hasText:'已配置'}).waitFor();
@@ -94,7 +103,7 @@ test('image models share the directory and editor with chat models but keep inde
   const first=await send('images/models',{...profile,model:flare});
   const second=await send('images/models',{...profile,model:sun});
   await send('images/models/'+second.id+'/test',{revision:second.revision});
-  await send('images/models/'+second.id+'/default',{revision:second.revision,defaultId:first.id});
+  assert.equal(second.model,sun);
   const trial=await send('images/models/'+first.id+'/trial',{confirmed:true,requestId:crypto.randomUUID(),revision:first.revision});
   assert.equal(trial.model,flare);
   await send('images/models/'+first.id,{...first,name:'场景图'},'PUT');

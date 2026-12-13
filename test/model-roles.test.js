@@ -87,7 +87,7 @@ test('primary secret stays on the exact tested API root, image defaults and test
  const sun=await p.images.saveModel(null,{...profile,model:'gpt-image-2.6-sunburst'});
  const img=await p.images.saveModel(null,profile);
  assert.equal(img.credentialSource,'MODEL_SECRET_PRIMARY');
- assert.equal(p.images.view().config.id,img.id);
+ assert.equal(p.images.view().config.id,sun.id);
  for(const patch of [{endpoint:'https://other.example.com/v1'},{endpoint:root+'-other'},{secretEnv:'IMAGE_SECRET_ISOLATED' }]){
   const model=await p.images.saveModel(null,{...profile,...patch});
   assert.equal(model.ready,false);
@@ -100,16 +100,16 @@ test('primary secret stays on the exact tested API root, image defaults and test
  assert.equal((await p.images.trial(img.id,request)).id,job.id);
  await assert.rejects(p.images.trial(img.id,{...request,requestId:crypto.randomUUID()}),/已有/);
  await p.images.pump();
- assert.equal(p.images.view().config.recent.concept.status,'succeeded');
+ assert.equal(p.images.view().models.find(m=>m.id===img.id).recent.concept.status,'succeeded');
  assert.equal(requests.length,2);
  assert.equal(requests[0].url,root+'/models');
  assert.equal(requests[1].url,root+'/images/generations');
  assert.equal(requests[1].body.model,flare);
  assert.equal(requests[1].auth,'Bearer test-chat-key-only');
  process.env.IMAGE_SECRET_PRIMARY='test-image-key-only';
- await p.images.setDefault(sun.id,{revision:sun.revision,defaultId:img.id});
+ await assert.rejects(p.images.setDefault(img.id,{revision:img.revision,defaultId:sun.id}),/创意探索/);
  assert.equal(p.images.view().config.id,sun.id);
- await assert.rejects(p.images.create({requestId:crypto.randomUUID(),description:'自定义陶瓷杯主图',size:'1024x1024',mode:'concept',confirmed:true,expectedModelId:img.id,expectedRevision:img.revision}),/默认出图模型/);
+ await assert.rejects(p.images.create({requestId:crypto.randomUUID(),description:'自定义陶瓷杯主图',size:'1024x1024',mode:'concept',confirmed:true,expectedModelId:img.id,expectedRevision:img.revision}),/出图模型/);
  await p.images.test(img.id,img.revision);
  assert.equal(requests.at(-1).auth,'Bearer test-image-key-only');
  assert.doesNotMatch(await readFile(dir+'/platform.json','utf8'),/test-(chat|image)-key-only/);
@@ -146,6 +146,7 @@ test('1688 planning, a narrowed supplier probe and the requested product images 
   })
  });
  await p.images.saveModel(null,profile);
+ const sun=await p.images.saveModel(null,{...profile,model:'gpt-image-2.6-sunburst'});
  const g=await p.create({executionMode:'flow',requestId:crypto.randomUUID(),text:'在1688选一款适合冬季卖的杯子，并生成商品主图和商品详情页图片'});
  let f;
  for(let i=0;i<25;i++){
@@ -161,8 +162,8 @@ test('1688 planning, a narrowed supplier probe and the requested product images 
  assert(firstProbe>0&&sequence.slice(0,firstProbe).some(row=>row.id===astra&&row.phase==='compose_method'),debug);
  assert.equal(sequence[firstProbe].term,query,debug);
  assert(f.modelCalls.every(c=>c.model===astra));
- assert.equal(sequence.filter(row=>row.id===flare&&row.secret==='MODEL_SECRET_PRIMARY').length,2,debug);
- assert.equal(f.nodes.filter(n=>n.imageModel===flare&&n.status==='succeeded').length,2,debug);
+ assert.equal(sequence.filter(row=>row.id===sun.model&&row.secret==='MODEL_SECRET_PRIMARY').length,2,debug);
+ assert.equal(f.nodes.filter(n=>n.imageModel===sun.model&&n.status==='succeeded').length,2,debug);
 });
 
 test('a failed analysis request is visible without persisting gateway error text',async t=>{

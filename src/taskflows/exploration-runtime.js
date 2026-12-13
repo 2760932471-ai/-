@@ -4,7 +4,7 @@ import {delegatesDecision} from './deliberation.js';
 import {privateWebSubject} from '../../public/goal-language.js';
 import {createExploration, claimCommand, commitCommand, reserveCall, recoverCommand, applyRevision} from './method-state.js';
 import {nextCommand, probeKey} from './pilot-scheduler.js';
-import {proposeMethod, compileMethod} from './method-planner.js';
+import {proposeMethod, compileMethod, fallbackMethod, reviseLookup} from './method-planner.js';
 import {bindInputs, describeCapabilities, normalizeReceipt} from './capability-contracts.js';
 import {executeProbe} from './method-executor.js';
 import {reviewTrial, proposeRevision, validateRevision} from './method-review.js';
@@ -28,7 +28,11 @@ export function beginExploration(goal, plan, planningCalls = 0, emptyCollection 
       ['evidence.collect','analysis.reason','result.compile'].includes(node.capability));
   const needsFramework = goal.flow.analysisRoute?.framework && openInputs &&
     plan.nodes.some(n=>n.capability==='sourcing.1688'||n.capability==='analysis.reason');
-  if (!plan.exploreMethods && !needsFramework && !delegatesDecision(goal.text) && !investigateGap) return;
+  const openQuestion = (plan.decisionFrame?.explore || !goal.flow.model && plan.decisionFrame?.direction==='改进') &&
+    openInputs && !plan.deliberation.adaptive &&
+    plan.nodes.some(n=>n.capability==='analysis.reason') &&
+    plan.nodes.every(n=>generic.has(n.capability)&&n.capability!=='research.compare');
+  if (!plan.exploreMethods && !openQuestion && !needsFramework && !delegatesDecision(goal.text) && !investigateGap) return;
   const outstanding = goal.flow.nodes.filter(node=>node.status!=='succeeded').length;
   const available = Math.max(0,goal.flow.policy.maxCalls - goal.flow.calls - planningCalls - outstanding);
   if (available < 1) return;
@@ -129,7 +133,8 @@ export function createExplorationRuntime(services) {
     const modelCall=services.trackedCall?.(goal,phase,command.id) || services.modelCall;
     const session = goal.flow.exploration;
     const plan = goal.flow.plan;
-    const policy = plan.contract.decision.sources === 'workspace' || privateWebSubject(goal.text) ? 'workspace':'available';
+    const policy = plan.contract.decision.sources === 'workspace' || privateWebSubject(goal.text) ||
+      /内部|未公开|商业机密|保密|客户信息|私有|订单编号|\b(?:confidential|private|credential)\b/i.test(goal.text) ? 'workspace':'available';
     const catalog = [...capabilities(),...derivedDefinitions(getData())];
     const context = {goal,plan,capabilities:catalog,observations:session.observations,sourcePolicy:policy,maxNodes:goal.flow.policy.maxNodes};
     const charge = async () => transaction(data => {
@@ -158,8 +163,14 @@ export function createExplorationRuntime(services) {
           break;
         }
         case 'compose': {
-          const method = await proposeMethod({...context,candidates:(session.candidates || []).filter(candidate=>isMethodCurrent(getData(),goal,candidate)),model:liveModel,modelCall:checkedModel});
+          const candidates=(session.candidates||[]).filter(candidate=>isMethodCurrent(getData(),goal,candidate));
+          const method = await proposeMethod({...context,candidates,model:liveModel,modelCall:checkedModel});
           payload = compileProposal(method,context);
+          if (method.origin==='model' && !payload.compiled.operations.length) {
+            const gaps=payload.compiled.gaps;
+            payload=compileProposal(fallbackMethod({...context,candidates}),context);
+            payload.compiled.gaps.push('模型方案没有可执行的检查，改用基础方法。',...gaps);
+          }
           break;
         }
         case 'probe': {
@@ -183,10 +194,11 @@ export function createExplorationRuntime(services) {
         case 'revise': {
           const feedback = session.trials.at(-1).feedback;
           const proposal = await proposeRevision({...context,method:session.method,feedback,model:liveModel,modelCall:checkedModel});
-          if (proposal) {
-            const {method,compiled,derived} = compileProposal(proposal.method,context);
-            const revision = validateRevision({session,proposal:{...proposal,method},compiled,feedback});
-            if (revision) payload = {...revision,derived};
+          for(const candidate of [proposal,reviseLookup(session,feedback,plan.decisionFrame)]){
+            if(!candidate)continue;
+            const {method,compiled,derived} = compileProposal(candidate.method,context);
+            const revision = validateRevision({session,proposal:{...candidate,method},compiled,feedback});
+            if (revision) {payload = {...revision,derived};break;}
           }
           break;
         }

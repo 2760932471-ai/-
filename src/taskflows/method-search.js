@@ -58,7 +58,7 @@ function localRows(data, request) {
         !currentMethodCase(data,item,goal||{knowledge:{baseIds:[...selected]}},request.sourcePolicy)) continue;
     rows.push(...rowsForText({
       origin: 'case', methodId, revision: item.revision, title: item.title || item.name || '已试用方法',
-      sourceGoal: item.sourceGoal, conditions: item.conditions, outcomes: item.outcomes
+      sourceGoal: item.sourceGoal, conditions: item.conditions, outcomes: item.outcomes, checks:item.checks
     }, item.text || item.excerpt));
   }
   return rows;
@@ -73,7 +73,7 @@ function candidate(row) {
   return {
     id: row.methodId, methodId: row.methodId, revision: row.revision, title: row.title,
     origin: row.origin, excerpt: text, sourceRef, applicability: 'needs_probe',
-    ...(row.origin === 'case' ? {sourceGoal: row.sourceGoal, conditions: row.conditions, outcomes: row.outcomes} : {})
+    ...(row.origin === 'case' ? {sourceGoal: row.sourceGoal, conditions: row.conditions, outcomes: row.outcomes, checks:row.checks} : {})
   };
 }
 

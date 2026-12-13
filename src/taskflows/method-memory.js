@@ -139,7 +139,7 @@ function historyRow(definition,outcomes) {
   ].filter(Boolean).join('\n').slice(0,2200);
   return {
     id:definition.methodId+'@'+definition.revision,methodId:definition.methodId,revision:definition.revision,
-    sourceGoal:definition.goalId,title:definition.title,name:definition.title,conditions:definition.conditions,
+    sourceGoal:definition.goalId,checks:definition.criteria,title:definition.title,name:definition.title,conditions:definition.conditions,
     excerpt:summary,text:summary,
     outcomes:{trials:trials.length,passed:trials.filter(row=>row.status==='passed').length,
       failed:trials.filter(row=>row.status==='failed').length,delivery:delivery||null,effect:effect||null,

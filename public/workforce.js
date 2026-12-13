@@ -220,6 +220,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   });
   return `<section class="generation-history" aria-label="本配置最近出图记录"><div>凭证来源 · ${esc(source||'尚未连接')}</div>${rows.join('')}</section>`;
  }
+ const imageRolesConfigured=()=>state.images?.models?.some(m=>m.roleLabel);
  function modelStatus(m){
   if(m.type==='image'){
    if(!m.enabled)return '已停用';
@@ -269,9 +270,9 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    const id=esc(item.id),isLocal=item.provider==='codex-local',image=item.type==='image';
    const name=isSkill?`<a href="#ai-config/skills/${encodeURIComponent(item.id)}">${esc(item.name)}</a>`:`<button type="button" data-model-edit="${id}">${esc(item.name)}</button>`;
    const glyph=image?'M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5 M15 8h1':isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
-   const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.isDefault?'默认出图':''].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
+   const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.roleLabel||(!imageRolesConfigured()&&item.isDefault?'默认出图':'')].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
    const analyst=!image&&!isSkill&&state.flows?.analysisRoute?.id!==item.id&&modelStatus(item)==='可调用';
-   const action=analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const action=analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
     <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
@@ -545,14 +546,14 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   const back='<a class="emp-back" href="#ai-config/models">← 返回模型列表</a>';
   const item=directoryModels().find(model=>model.id===state.modelEdit);
   const image=state.newImageModel||item?.type==='image';
-  const help=image?'主图、详情图和对话出图使用默认图片模型。可在模型列表切换默认项。':'测试通过后，可在新建任务和对话中选择这个模型。';
+  const help=image?'总控按用途选择图片模型。Sunburst 负责主图、详情页和精修，Flare 负责试构图和多版创意。两种模型需分别添加，缺少时会提示补齐。':'测试通过后，可在新建任务和对话中选择这个模型。';
   const title=`<header class="model-heading"><h1>${item&&image?'配置图片模型':'配置模型'}</h1><p>${help}</p></header>`;
   if(state.modelEdit&&!item)return title+'<div class="model-config-content">'+back+'<p>'+(!state.workforce?'正在读取模型…':'找不到这条模型连接。')+'</p></div>';
   if(!modelDraft)modelDraft={id:item?.id,revision:item?.revision,image,values:image?imagesUI.modelValues(item?.provider,item):modelValues(item),dirty:false,busy:false,error:''};
   const draft=modelDraft,v=draft.values,local=v.provider==='codex-local';
   const input=(id,name,value,attributes='')=>`<input id="model-${id}" name="${name}" value="${esc(value)}" ${attributes}>`;
-  const status=!item?image&&!state.images?.models?.length?'保存后作为默认图片模型':'待保存'
-   :image?item.problem||((item.isDefault?'默认出图 · ':'')+modelStatus(item)):modelStatus(item);
+  const status=!item?'待保存'
+   :image?item.problem||((item.roleLabel?item.roleLabel+' · ':!imageRolesConfigured()&&item.isDefault?'默认出图 · ':'')+modelStatus(item)):modelStatus(item);
   const types=item?'':`<nav class="model-types" aria-label="模型用途"><a href="#ai-config/models/new" ${image?'':'aria-current="page"'}>对话模型</a><a href="#ai-config/models/new/image" ${image?'aria-current="page"':''}>图片模型</a></nav>`;
   const canTest=item&&!draft.dirty&&!draft.busy&&(!image||item.ready&&!state.images?.previewOnly);
   return title+`<div class="model-config-content">${back}<form id="${image?'image':'model'}-config-form" class="model-config-sheet">
@@ -566,10 +567,10 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    `}
    <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':draft.busy?'处理中…':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
    ${image&&!draft.dirty?generationHistory(item):''}
-   ${image&&item?.isDefault?`<div><button type="button" class="text-button" data-image-create ${draft.dirty||draft.busy?'disabled':''}>自定义生成主图或详情图 →</button></div>`:''}
+   ${image&&item?`<div><button type="button" class="text-button" data-image-create ${draft.dirty||draft.busy?'disabled':''}>按用途生成图片 →</button></div>`:''}
    <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
    <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':'先保存当前配置，再测试连接。'}</span><div>
-   ${image&&item&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
+   ${image&&item&&!imageRolesConfigured()&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
    ${image&&item?`<button type="button" class="secondary" data-image-trial="${esc(item.id)}" ${canTest&&!['queued','running'].includes(item.recent?.concept?.status)?'':'disabled'}>试生成 1 张</button>`:''}
    <button type="button" class="secondary" ${image?'data-image-test':'data-model-test'}="${esc(item?.id||'')}" ${canTest?'':'disabled'}>测试连接</button>
    <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form>

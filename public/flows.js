@@ -1,3 +1,4 @@
+import {imagePlan} from './image-routing.js';
 import {readAudienceRecords} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {currentDecisionReview} from './deliberation.js';
@@ -611,13 +612,14 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    planning?.status==='running'?'正在分析目标':f.status==='planning_failed'?'规划失败':
    f.status==='awaiting_context'?'等待澄清':planning?'已回退到基础组合':plan?'基础组合 · 未调用规划模型':'等待规划';
   const detail=(label,value)=>value?`<p><strong>${label}</strong>${esc(value)}</p>`:'';
-  const options=decision?.options||[],rules=method?.criteria||[];
+  const options=decision?.options||[],frame=plan?.decisionFrame;
+  const rules=method?.criteria||(options.length?[]:frame?.tests)||[];
   const basis=rules.length?rules.map(r=>r.question).join('、'):options.length?options.map(o=>o.label).join('、'):plan?.rationale;
   const review=currentDecisionReview(g);
   const latest=review?.reason||session?.trials?.filter(t=>!t.invalidated).at(-1)?.feedback?.reason;
   const verify=rules[0]?.test||options[0]?.test;
   const queries=[...new Set((session?.trials||[]).filter(t=>!t.invalidated&&t.query).map(t=>t.query))];
-  const chosen=method?.origin==='model'?'模型提出':method?'基础方法':'';
+  const chosen=method?.origin==='model'?'模型提出':method?method.sourceIds?.length?'基础方法与历史案例':'基础方法':'';
   const results=(session?.observations||[]).map(row=>row.title).filter(Boolean);
   const callState={running:'调用中',returned:'已返回',failed:'调用失败',interrupted:'服务中断'};
   const records=calls.map(c=>`<li>${esc(c.phase)} · ${esc(c.model)} · ${esc(callState[c.status]||c.status)}${c.failure?' · '+esc(c.failure):''}
@@ -627,10 +629,12 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const pictures=f.nodes.filter(n=>n.capability?.startsWith('image.')).map(n=>{
    const job=jobs.find(j=>j.id===n.imageJobId);
    const status={queued:'排队中',running:'生成中',succeeded:'出图成功',failed:'出图失败',unknown:'结果待确认'}[job?.status];
-   const model=n.imageJobId?(job?.model||n.imageModel):state.images?.config?.model;
-   return n.title+' · '+(n.imageJobId?(model||'模型未记录')+' · '+(status||'已提交，请查看步骤'):'尚未提交'+(model&&state.images?.config?.ready?' · 当前默认 '+model:''));
+   const proposed=imagePlan(state.images,{text:g.text,kind:n.capability.split('.')[1],edits:n.imageEdits,plan});
+   const actual=job?.imageRoute||n.imageRoute;
+   return [n.title,...(n.imageJobId?[job?.model||n.imageModel||'模型未记录',actual?.reason,status||'已提交，请查看步骤']
+    :['尚未提交',proposed.ready?'计划用 '+proposed.model:proposed.problem,proposed.reason])].filter(Boolean).join(' · ');
   });
-  const checks=options.map(o=>`<li><b>${esc(o.label)}</b> · ${esc(o.rationale)}<br>验证方法 · ${esc(o.test)}</li>`).join('');
+  const checks=rules.map(r=>`<li><b>${esc(r.question)}</b><br>${esc(r.test)}</li>`).join('')+options.map(o=>`<li><b>${esc(o.label)}</b> · ${esc(o.rationale)}<br>验证方法 · ${esc(o.test)}</li>`).join('');
   const reason=planning&&plan?.planner==='rules'?(planning.status==='failed'?'模型调用失败，按目标要求组合步骤':'返回的计划未通过任务流校验'):route?.reason;
   return `<section class="analysis-summary" aria-label="总控分析摘要">
    <header><strong>总控分析</strong><span>${esc(analyst||'基础组合')}</span><small>${esc(outcome)}</small></header>
@@ -639,8 +643,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    <details ${disclosure(g.id+'/'+g.version+'/model-calls')}><summary>分析框架与调用记录${legacy?'':' · '+calls.length+' 次分析请求'}</summary>
     ${detail('选模方式',source)}${detail('目标',decision?.objective)}${detail('约束',decision?.constraints?.join('、'))}
     ${detail('待核实',decision?.unknowns?.join('、'))}${checks?'<ul>'+checks+'</ul>':''}
-    ${detail('分析方法',method?method.name+' · '+chosen:null)}
-    ${detail('检索内容',queries.join('、'))}${detail('完成条件',decision?.completion)}
+    ${detail('分析方法',method?method.name+' · '+chosen:frame?frame.direction+' · 基础框架':null)}
+    ${detail('检索内容',queries.join('、'))}${detail('修订依据',session?.revisions?.at(-1)?.reason)}${detail('完成条件',decision?.completion)}
     ${detail('取证结果',session?(session.observations?.length||0)+' 条观察，'+(session.trials?.length||0)+' 次试验':null)}
     ${detail('资料来源',[...new Set(results)].slice(0,4).join('、'))}
     ${records.length?'<ol>'+records.join('')+'</ol>':legacy?'<p>旧任务没有逐次记录，无法确认实际调用次数。</p>':'<p>本轮暂未调用分析模型。</p>'}

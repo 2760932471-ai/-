@@ -1054,7 +1054,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    if(prep.missing.length)return blocked(prep.missing.join('；'));
    if(/找|搜|选品/.test(brief)&&!prep.candidate)return blocked('尚未找到有来源的候选商品记录，不能虚构在售商品图片。');
    if((pick||boundImage)&&prep.candidate?.sku!==target.sku)return blocked('图片素材与所选 SKU 不一致，请核对本轮商品。');
-   const config=images.view().config;if(!config.ready)return {...blocked('图片服务未就绪。'+config.problem,'unavailable'),preparation:prep};
+   const config=images.plan({text:g.text,kind,edits:n.imageEdits,plan:g.flow.plan});if(!config.ready)return {...blocked('图片服务未就绪。'+config.problem,'unavailable'),preparation:prep};
    const listing=ranked.length&&(boundImage||/上架|淘宝|天猫/.test(brief))&&!/概念图|概念稿/.test(brief);
    if((pick||boundImage)&&!prep.attachmentId&&!prep.referenceId&&(listing||n.requireReference||prep.offerPhoto)){
     const sku=prep.candidate?.sku;
@@ -1096,7 +1096,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    const designObjective=action?[n.objective,'构图与表现方向：'+action.purpose].join('\n'):n.objective;
    const description=kind==='main'?mainImageDescription(prep,brief,designObjective):[designObjective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400);
    const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description,mode,referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep,visualMethods,flowRun:{nodeId:n.id,runId:n.runId,version:g.version}});
-   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,imageModel:j.model,preparation:prep,artifacts:[],
+   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,imageModel:j.model,imageRoute:j.imageRoute,preparation:prep,artifacts:[],
     ...(j.suppliedExperienceIds?.length?{trace:[{phase:'experience',status:'supplied',employeeExperienceIds:j.suppliedExperienceIds}]}:{})};
   }
   if(n.capability==='content.review'){
@@ -1364,7 +1364,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     const pick=g.flow.nodes.find(step=>step.capability==='sourcing.1688'&&step.status==='succeeded');
     if(pick)pick.offers=pick.offers.map(row=>row.sku===result.recheckedOffer.sku?result.recheckedOffer:row);
    }
-   if(result)for(const key of ['recall','discovery','preparation','imageJobId','imageModel','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['recall','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);

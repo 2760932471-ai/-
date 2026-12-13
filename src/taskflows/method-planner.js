@@ -73,18 +73,69 @@ export function fallbackMethod(context) {
   const {plan,brief,local,contract}=options(context);
   const optionsFromPlan=items(plan.deliberation?.options).filter(row=>validId(row.id)&&row.test);
   const criteria=optionsFromPlan.map(row=>({id:row.id,question:row.label,test:row.test,source:'hypothesis'}));
+  const frame=plan.decisionFrame;
+  if(!criteria.length && frame)for(const {id,question,test} of frame.tests){
+    criteria.push({id,question,test,source:'hypothesis'});
+  }
   if(!criteria.length)criteria.push({id:'investigate',question:line(brief)||'调查可行方向',
     test:'对照来源、适用条件与反例，再决定哪些方向值得继续查证。',source:'hypothesis'});
+  // A prior accepted case can contribute one additional *local* test,
+  // never old answers, search URLs or connector arguments.
+  const prior=items(context.candidates).find(c=>c.origin==='case'&&c.outcomes?.delivery==='accepted'&&
+    c.outcomes?.effect!=='worse'&&c.outcomes?.passed>0&&items(c.checks).length);
+  const lesson=items(prior?.checks).find(check=>line(check.question)&&line(check.test)&&
+    !criteria.some(c=>c.question===check.question||c.id==='prior_case'));
   const actions=items(plan.deliberation?.actions);
-  const operations=[{id:'lookup',capability:'evidence.collect',query:line(brief,180),objective:'检索可访问的已有资料并核对原文',satisfies:criteria.map(c=>c.id)}];
-  if(!local){
+  const operations=[];
+  const add=(id,capability,query,objective,satisfies)=>{
+    if(query && !operations.some(op=>op.capability===capability&&op.query===query)){
+      operations.push({id,capability,query:line(query,180),objective,satisfies});
+    }
+  };
+  const all=criteria.map(c=>c.id);
+  add('lookup','evidence.collect',frame?.subject||brief,'检索当前资料并核对原文',all);
+  // Never send a term learned from a private source to public search.
+  if(local){
+    if(frame)add('contrast','evidence.collect',frame.queries[1],frame.tests[1].test,all.slice(1).length?all.slice(1):all);
+  }else{
     const specific=actions.find(a=>['web.search','research.compare','sourcing.1688'].includes(a.capability)&&a.query);
-    const query= specific?.query || contract.decision?.questions?.[0] || brief;
-    operations.push({id:'public_lookup',capability:specific?.capability==='sourcing.1688'?'sourcing.1688':'web.search',
-      query:line(query,180),objective:'查找调查方向与独立来源，保留待核实条件',satisfies:criteria.map(c=>c.id)});
+    const questions=items(contract.decision?.questions).map(q=>q.query);
+    const query=specific?.query||questions[0]||frame?.queries[0]||brief;
+    add('public_lookup',specific?.capability==='sourcing.1688'?'sourcing.1688':'web.search',
+      query,criteria[0].test,[all[0]]);
+    if(frame)add('contrast','web.search',questions[1]||frame.queries[1],frame.tests[1].test,all.slice(1).length?all.slice(1):all);
   }
-  return {name:'根据当前资料核对目标与备选方向',origin:'fallback',criteria,operations,
-    constraints:items(plan.deliberation?.constraints),sourceIds:[]};
+  if(lesson&&frame){
+    criteria.push({id:'prior_case',question:line(lesson.question),test:line(lesson.test),source:prior.id});
+    add('check_case','evidence.collect',frame.subject+' '+line(lesson.question,90),'用当前记录复查历史方法的适用性',['prior_case']);
+  }
+  return {name:frame?frame.direction+' · '+frame.subject:'根据当前资料核对目标与备选方向',
+    origin:'fallback',criteria,operations,constraints:items(plan.deliberation?.constraints),sourceIds:lesson&&frame?[prior.id]:[]};
+}
+
+// A failed or unavailable model can still refine a read-only investigation.
+// Keep prior observations intact by adding a distinct probe, never changing
+// the goal, evidence scope, business constraints or execution permissions.
+export function reviseLookup(session,feedback,frame){
+  if(!frame||!feedback||session.method?.origin!=='fallback')return null;
+  const {method,observations}=session;
+  const failed=method.operations.find(op=>op.id===feedback.nodeId);
+  if(!failed)return null;
+  let op,reason;
+  if(feedback.kind==='method_gap'&&failed.capability==='web.search'){
+    const lead=observations.find(row=>row.nodeId===failed.id&&row.factType==='web.lead'&&feedback.evidenceIds.includes(row.id));
+    if(!lead||method.operations.some(row=>row.capability==='web.read'))return null;
+    reason='检索摘要还不能核实判断，读取本轮命中的原文并核对适用范围。';
+    op={id:'read_lead',capability:'web.read',inputBindings:{url:{fromNode:failed.id,observationId:lead.id,factType:'web.lead',field:'url'}}};
+  }else if(feedback.kind==='missing_evidence'&&failed.id==='lookup'){
+    const query=frame.queries[0];
+    if(!query||method.operations.some(op=>op.query===query&&op.capability==='evidence.collect'))return null;
+    reason='按主题没有找到资料，补用第一项判断标准中的可观察指标查找记录。';
+    op={id:'metric_lookup',capability:'evidence.collect',query};
+  }else return null;
+  const next={...op,objective:reason,satisfies:failed.satisfies};
+  return {reason,feedbackId:feedback.feedbackId,evidenceIds:feedback.evidenceIds,editedOperationIds:[op.id],
+    method:{...method,operations:[...method.operations,next]}};
 }
 
 const proposalGuide=[
@@ -101,7 +152,7 @@ export async function proposeMethod(context) {
   const fallback=()=>fallbackMethod(context);
   if(!context.model || !context.modelCall)return fallback();
   const {brief,capabilities,plan}=options(context);
-  const payload={phase:'compose_method',decision:brief,constraints:plan.deliberation?.constraints || [],
+  const payload={phase:'compose_method',decision:brief,decisionFrame:plan.decisionFrame,constraints:plan.deliberation?.constraints || [],
     candidateMethods:items(context.candidates).slice(0,3).map(row=>({id:row.id,title:row.title,excerpt:line(row.excerpt,1300),
       applicability:row.applicability,source:row.sourceRef?.sourceId})),initialOptions:plan.deliberation?.options || [],
     observations:items(context.observations).slice(0,8).map(row=>({id:row.id,text:line(row.text,600),factType:row.factType})),
