@@ -176,3 +176,53 @@ test('an unfamiliar selected 1688 item uses its public category, then reuses its
  assert.equal(second.selectedSkill.discovery,'reused');assert.equal(second.selectedSkill.revision,job.selectedSkill.revision);
  assert.equal(queries.length,1);
 });
+
+test('legacy image profile migrates in place, new defaults affect only new jobs, and edits are isolated',async t=>{
+ const {dir}=await fixture(t);
+ const storage=dir+'/platform.json',d=JSON.parse(await readFile(storage,'utf8'));
+ d.imageConfig={...config,provider:'openai',model:'gpt-image-2.6-flare',revision:7};
+ delete d.imageModels;delete d.defaultImageModelId;
+ await writeFile(storage,JSON.stringify(d));
+ const calls=[],tests=[];
+ const options={imageReady:()=>true,imageCall:async c=>{calls.push(c.model);return {base64:png,width:1,height:1};},imageTest:async c=>tests.push(c.model)};
+ const {images}=await createPlatform(dir,options);
+ const flare=images.view().config;
+ assert.equal(flare.model,d.imageConfig.model);assert.equal(flare.revision,7);
+ assert.equal(flare.isDefault,true);assert.equal(images.view().models.length,1);
+ const first=await images.create(request);
+ // Simulate a job enqueued by the previous version without a profile ID.
+ const legacy=JSON.parse(await readFile(storage,'utf8'));delete legacy.imageJobs[0].config.id;
+ await writeFile(storage,JSON.stringify(legacy));
+ const p=await createPlatform(dir,options);
+ const sun=await p.images.saveModel(null,{...config,model:'gpt-image-2.6-sunburst'});
+ assert.notEqual(sun.id,flare.id);assert.equal(sun.isDefault,false);
+ await p.images.test(sun.id,sun.revision);
+ assert.deepEqual(tests,[sun.model]);assert.equal(p.images.view().config.lastTest,undefined);
+ await p.images.setDefault(sun.id,{defaultId:flare.id,revision:sun.revision});
+ await assert.rejects(p.images.setDefault(flare.id,{defaultId:flare.id,revision:flare.revision}),/已变化/);
+ await assert.rejects(p.images.save({...config,revision:flare.revision}),/已变化/);
+ assert.equal((await p.images.create(request)).id,first.id);
+ const second=await p.images.create({...request,requestId:'image-model-next-job'});
+ assert.equal(second.model,sun.model);
+ await p.images.pump();await p.images.pump();
+ assert.deepEqual(calls.sort(),[flare.model,sun.model].sort());
+ assert.equal(p.images.view().jobs.find(j=>j.id===first.id).model,flare.model);
+ const updated=await p.images.saveModel(flare.id,{...flare,enabled:false});
+ await assert.rejects(p.images.setDefault(flare.id,{defaultId:sun.id,revision:updated.revision}),/已停用/);
+ await assert.rejects(p.images.saveModel(flare.id,flare),/已变化/);
+ const restarted=await createPlatform(dir,options),view=restarted.images.view();
+ assert.equal(view.models.length,2);assert.equal(view.config.id,sun.id);assert.equal(view.config.lastTest.status,'succeeded');
+ assert.equal(view.models.find(m=>m.id===flare.id).enabled,false);
+ assert(!restarted.workforce.view().models.some(m=>m.id===sun.id));
+});
+
+test('empty, missing-key and disabled image model states describe how to unblock without fabricating availability',async t=>{
+ const dir=await mkdtemp('/tmp/image-model-test-');t.after(()=>rm(dir,{recursive:true,force:true}));
+ const {images}=await createPlatform(dir,{imageReady:()=>false});
+ assert.deepEqual(images.view().models,[]);assert.match(images.view().config.problem,/添加模型/);
+ const model=await images.saveModel(null,config);
+ assert(!model.ready);assert.match(model.problem,/IMAGE_SECRET_TEST/);
+ await assert.rejects(images.create(request),/IMAGE_SECRET_TEST/);
+ const disabled=await images.saveModel(model.id,{...model,enabled:false});
+ assert.match(disabled.problem,/已停用/);
+});

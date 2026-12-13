@@ -1011,7 +1011,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    if(prep.missing.length)return blocked(prep.missing.join('；'));
    if(/找|搜|选品/.test(brief)&&!prep.candidate)return blocked('尚未找到有来源的候选商品记录，不能虚构在售商品图片。');
    if((pick||boundImage)&&prep.candidate?.sku!==target.sku)return blocked('图片素材与所选 SKU 不一致，请核对本轮商品。');
-   const config=images.view().config;if(!config.enabled||!config.credentialConfigured)return {...blocked('图片服务未就绪，请在 AI基础能力配置连接图片模型。','unavailable'),preparation:prep};
+   const config=images.view().config;if(!config.ready)return {...blocked('图片服务未就绪。'+config.problem,'unavailable'),preparation:prep};
    const listing=ranked.length&&(boundImage||/上架|淘宝|天猫/.test(brief))&&!/概念图|概念稿/.test(brief);
    if((pick||boundImage)&&!prep.attachmentId&&!prep.referenceId&&(listing||n.requireReference||prep.offerPhoto)){
     const sku=prep.candidate?.sku;

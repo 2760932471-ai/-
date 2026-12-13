@@ -19,7 +19,11 @@ try{
  await form.locator('[name=title]').fill('露营灯报价');assert.equal(await form.locator('[name=title]').getAttribute('aria-invalid'),null);
  await form.getByRole('button',{name:'关闭资料登记'}).click();await page.locator('.sidebar-create').click();await page.locator('#goal').fill('在1688上选品');await page.locator('#submit-task').click();assert.match(await page.locator('#form-error').textContent(),/品类/);
  await page.locator('#goal').fill('在1688上找高性价比的露营灯，预计售价 89 元，单件其他成本 12 元');
- const next=ctx.waitForEvent('page');await page.locator('#submit-task').click();const search=await next;await search.waitForURL('https://s.1688.com/**');
+ await page.locator('#submit-task').click();
+ await page.locator('.goal-tabs [data-tab=tasks]').click();
+ await page.locator('[data-pick-open]').waitFor();
+ assert.equal(ctx.pages().length,1);
+ const next=ctx.waitForEvent('page');await page.locator('[data-pick-open]').click();const search=await next;await search.waitForURL('https://s.1688.com/**');
  assert.equal(new URL(search.url()).searchParams.get('keywords'),'露营灯');const rows=await search.evaluate(readOfferCards);assert.equal(rows.length,auto?1:2);
  await page.bringToFront();await page.locator('.goal-tabs [data-tab=tasks]').click();const paste=page.locator('[data-pick-paste]');await page.locator('.pick-import').waitFor();
  const step=page.locator('[data-flow-node=pick1688]');await step.locator('summary').click();await step.locator('[data-run]').click();
@@ -60,5 +64,5 @@ try{
  await page.locator('.goal-tabs [data-tab=artifacts]').click();await page.locator('.delivery-report').waitFor();
  assert.equal(await page.locator('.delivery-report a').getAttribute('href'),'https://detail.1688.com/offer/1200.html');
  assert.deepEqual(errors,[]);
- console.log('PASS inline validation, category clarification, automatic category search tab, two sourced offers and unit estimates ('+(process.argv.includes('--auto')?'simulated extension transport':'manual paste')+')');
+ console.log('PASS inline validation, category clarification, on-demand category search tab, two sourced offers and unit estimates ('+(process.argv.includes('--auto')?'simulated extension transport':'manual paste')+')');
 }finally{await browser.close();if(server&&server.exitCode===null){server.kill();await once(server,'exit');}if(dir)await rm(dir,{recursive:true,force:true});}

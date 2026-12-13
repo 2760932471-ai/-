@@ -205,13 +205,23 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  let skillFilter='';
  function skillSource(s){return s.type==='method'?'总控收录':s.type==='external'||s.type==='connector'?'连接器':'内置';}
  function skillStatus(s){return s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
+ // Merge only for the settings directory. Chat and employee pickers keep their own eligible models.
+ function directoryModels(){
+  return [...data().models,...(state.images?.models||[]).map(m=>({...m,type:'image'}))];
+ }
  function modelStatus(m){
+  if(m.type==='image'){
+   if(!m.enabled)return '已停用';
+   if(!m.credentialConfigured)return m.provider==='codex_local'?'待连接':'缺少密钥';
+   if(m.lastTest?.revision!==m.revision)return '已配置';
+   return m.lastTest.status==='succeeded'?'已核验':'检查失败';
+  }
   if(m.lastTest?.revision===m.revision&&m.lastTest.status==='failed')return '测试失败';
   if(!m.credentialConfigured)return '待配置';
   return m.lastTest?.revision===m.revision&&m.lastTest.status==='succeeded'?'可调用':'待测试';
  }
  function abilityBadge(status){
-  const tone=['可调用','可复用'].includes(status)?'good':status==='测试失败'?'bad':'pending';
+  const tone=['可调用','可复用','已核验'].includes(status)?'good':['测试失败','检查失败'].includes(status)?'bad':'pending';
   return `<span class="ability-status ${tone}">${esc(status)}</span>`;
  }
  function directorySkills(){
@@ -228,7 +238,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   return [...directory,{...preview,requires:['人群筛选条件','已授权的 CDP 页面'],inputPolicy:'由任务总控调度，在已配对的浏览器完成预览。',blockers:ready?[]:['请配置并启用 CDP 浏览器连接器。']}];
  }
  function capabilityDirectory(tab){
-  const isSkill=tab==='skills',records=isSkill?directorySkills():data().models;
+  const isSkill=tab==='skills',records=isSkill?directorySkills():directoryModels();
   const query=capabilityQueries[tab],needle=query.trim().toLowerCase();
   const categories=isSkill?[...new Set(records.flatMap(item=>item.categories||[]))].sort((a,b)=>a.localeCompare(b,'zh-CN')):[];
   const options=[['','全部技能'],['learned','总控收录'],['内置','内置技能'],['连接器','连接器技能'],...categories.map(c=>['category/'+c,c])];
@@ -238,17 +248,17 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
     const matches=skillFilter==='learned'?item.type==='method':skillFilter.startsWith('category/')?item.categories?.includes(skillFilter.slice(9)):skillSource(item)===skillFilter;
     if(!matches)return false;
    }
-   return [item.name,item.description,item.id,item.model,isSkill?skillSource(item):item.provider,...(item.categories||[]),...(item.methods||[]),...(item.guidance||[])]
+   return [item.name,item.description,item.id,item.model,isSkill?skillSource(item):item.provider,isSkill?'':item.type==='image'?'图片模型':'对话模型',...(item.categories||[]),...(item.methods||[]),...(item.guidance||[])]
     .join(' ').toLowerCase().includes(needle);
   });
   const rows=visible.map(item=>{
-   const id=esc(item.id),isLocal=item.provider==='codex-local';
+   const id=esc(item.id),isLocal=item.provider==='codex-local',image=item.type==='image';
    const name=isSkill?`<a href="#ai-config/skills/${encodeURIComponent(item.id)}">${esc(item.name)}</a>`:`<button type="button" data-model-edit="${id}">${esc(item.name)}</button>`;
-   const glyph=isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
-   const description=isSkill?item.description:(isLocal?'本机 Codex':item.model||item.endpoint);
-   const action=isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const glyph=image?'M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5 M15 8h1':isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
+   const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.isDefault?'默认出图':''].filter(Boolean).join(' · '):(isLocal?'本机 Codex':item.model||item.endpoint);
+   const action=image&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
-    <td>${item.type==='method'?'技能方法':isSkill?'技能':'模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
+    <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
   const blank=needle?'没有匹配的能力':isSkill&&skillFilter==='learned'?'总控尚未收录公开技能方法':isSkill?'当前没有匹配的技能':'尚未添加模型连接';
   return `<section class="ability-directory"><div class="ability-toolbar"><h2>能力目录 <small id="ability-count">${visible.length} 项</small></h2>
@@ -305,7 +315,6 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  if(tab==='models'&&state.modelForm)return modelPage();
  if(tab==='connectors')body=connectorsUI.page();
  else if(tab==='market')body=setupUI.marketPage();
- else if(tab==='images')body=imagesUI.configPage();
  else if(tab==='search')body=setupUI.searchPage();
  else if(tab==='stores')body=setupUI.storesPage();
  else if(tab==='external')body=businessUI.externalPage();
@@ -319,8 +328,8 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   body=capabilityDirectory(tab);
  }
  const sections=[['skills','技能'],['models','模型'],['connectors','连接器']];
- const primaryTab=['images'].includes(tab)?'models':['market','stores','search','external'].includes(tab)?'connectors':['catalog'].includes(tab)?'skills':tab;
- const related=tab==='models'?'<button class="text-button" data-cap-tab="images">图片生成配置 →</button>':tab==='skills'?'<button class="text-button" data-cap-tab="catalog">能力建设进度 →</button>':'';
+ const primaryTab=['market','stores','search','external'].includes(tab)?'connectors':['catalog'].includes(tab)?'skills':tab;
+ const related=tab==='skills'?'<button class="text-button" data-cap-tab="catalog">能力建设进度 →</button>':'';
  const previous=$('.config-section-nav');
  const sameTab=previous?.dataset.active===tab&&previous.dataset.positioned==='true';
  const left=previous?.scrollLeft||0;
@@ -519,58 +528,93 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  }
  function modelPage(){
   const back='<a class="emp-back" href="#ai-config/models">← 返回模型列表</a>';
-  const title='<header class="model-heading"><h1>配置模型</h1><p>测试通过后，可在新建任务和对话中选择这个模型。</p></header>';
-  const item=data().models.find(model=>model.id===state.modelEdit);
+  const item=directoryModels().find(model=>model.id===state.modelEdit);
+  const image=state.newImageModel||item?.type==='image';
+  const help=image?'主图、详情图和对话出图使用默认图片模型。可在模型列表切换默认项。':'测试通过后，可在新建任务和对话中选择这个模型。';
+  const title=`<header class="model-heading"><h1>${item&&image?'配置图片模型':'配置模型'}</h1><p>${help}</p></header>`;
   if(state.modelEdit&&!item)return title+'<div class="model-config-content">'+back+'<p>'+(!state.workforce?'正在读取模型…':'找不到这条模型连接。')+'</p></div>';
-  if(!modelDraft)modelDraft={id:item?.id,revision:item?.revision,values:modelValues(item),dirty:false,busy:false,error:''};
+  if(!modelDraft)modelDraft={id:item?.id,revision:item?.revision,image,values:image?imagesUI.modelValues(item?.provider,item):modelValues(item),dirty:false,busy:false,error:''};
   const draft=modelDraft,v=draft.values,local=v.provider==='codex-local';
   const input=(id,name,value,attributes='')=>`<input id="model-${id}" name="${name}" value="${esc(value)}" ${attributes}>`;
-  const status=item?modelStatus(item):'待保存';
-  return title+`<div class="model-config-content">${back}<form id="model-config-form" class="model-config-sheet">
-   <div class="model-fields"><div class="model-pair"><label>显示名称${input('name','name',v.name,'required maxlength="80" placeholder="例如：运营分析模型"')}</label>
+  const status=!item?image&&!state.images?.models?.length?'保存后作为默认图片模型':'待保存'
+   :image?item.problem||((item.isDefault?'默认出图 · ':'')+modelStatus(item)):modelStatus(item);
+  const types=item?'':`<nav class="model-types" aria-label="模型用途"><a href="#ai-config/models/new" ${image?'':'aria-current="page"'}>对话模型</a><a href="#ai-config/models/new/image" ${image?'aria-current="page"':''}>图片模型</a></nav>`;
+  const canTest=item&&!draft.dirty&&!draft.busy&&(!image||item.ready&&!state.images?.previewOnly);
+  return title+`<div class="model-config-content">${back}<form id="${image?'image':'model'}-config-form" class="model-config-sheet">
+   <div class="model-fields">${types}${image?imagesUI.modelFields(v):`<div class="model-pair"><label>显示名称${input('name','name',v.name,'required maxlength="80" placeholder="例如：运营分析模型"')}</label>
    <label>接口类型<select name="provider" id="model-provider"><option value="api" ${local?'':'selected'}>兼容 OpenAI API</option><option value="codex-local" ${local?'selected':''}>本机 Codex</option></select></label></div>
    ${local?'':`<label>接口地址${input('endpoint','endpoint',v.endpoint,'required type="url" placeholder="https://api.example.com/v1/chat/completions"')}<small>填写模型服务提供的完整 HTTPS Chat Completions 地址。</small></label>
    <label>密钥环境变量名${input('secret','secretEnv',v.secretEnv,'required maxlength="73" pattern="MODEL_SECRET_[A-Z0-9_]{1,60}" placeholder="MODEL_SECRET_PRIMARY"')}<small>填写服务器保存密钥的变量名。接口域名须加入 AGENT_ALLOWED_HOSTS。</small></label>`}
    <label>模型标识${input('id','model',v.model,(local?'':'required ')+'maxlength="120" placeholder="'+(local?'留空使用本机 Codex 默认模型':'填写服务商提供的模型 ID')+'"')}</label>
    <label>调用超时（毫秒）${input('timeout','timeoutMs',v.timeoutMs,'required type="number" min="1000" step="1" max="'+(local?'300000':'60000')+'"')}</label>
    ${local&&item?.bridge?bridgeCard(item):local?'<p class="model-help">本机 Codex 使用服务端已登录的账号。保存后可查看桥接环境并测试。</p>':''}
-   <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
+   `}
+   <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':draft.busy?'处理中…':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
    <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
-   <footer><span>先保存当前配置，再测试连接。</span><div>${item?`<button type="button" class="secondary" data-model-test="${esc(item.id)}" ${draft.dirty||draft.busy?'disabled':''}>测试连接</button>`:'<button type="button" class="secondary" disabled>测试连接</button>'}
+   <footer><span>${image?'测试只检查连接，不生成图片。实际出图需服务商授权。':'先保存当前配置，再测试连接。'}</span><div>
+   ${image&&item&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
+   <button type="button" class="secondary" ${image?'data-image-test':'data-model-test'}="${esc(item?.id||'')}" ${canTest?'':'disabled'}>测试连接</button>
    <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form></div>`;
  }
  document.addEventListener('input',event=>{
-  const input=event.target,form=input.closest('#model-config-form');
+  const input=event.target,form=input.closest('.model-config-sheet');
   if(!modelDraft||!form||!Object.hasOwn(modelDraft.values,input.name))return;
-  modelDraft.values[input.name]=input.value;modelDraft.dirty=true;modelDraft.error='';
+  if(input.id==='model-provider')return;
+  modelDraft.values[input.name]=input.type==='checkbox'?input.checked:input.value;modelDraft.dirty=true;modelDraft.error='';
   form.querySelector('.model-connection-state').textContent='有未保存的修改';
   form.querySelector('#model-error').textContent='';
   form.querySelector('[type=submit]').disabled=modelDraft.busy;
-  form.querySelector('footer [type=button]').disabled=true;
+  form.querySelectorAll('footer [type=button]').forEach(b=>b.disabled=true);
  });
  document.addEventListener('change',event=>{
   if(event.target.id!=='model-provider'||!modelDraft)return;
-  modelDraft.values.provider=event.target.value;modelDraft.dirty=true;
+  if(modelDraft.image){
+   const {name,enabled}=modelDraft.values;
+   modelDraft.values={...imagesUI.modelValues(event.target.value),name,enabled};
+  }else modelDraft.values.provider=event.target.value;
+  modelDraft.dirty=true;modelDraft.error='';
   if(modelDraft.values.provider==='api'&&Number(modelDraft.values.timeoutMs)>60000)modelDraft.values.timeoutMs='30000';
   render(true);
  });
  document.addEventListener('submit',async event=>{
   const form=event.target;
-  if(form.id!=='model-config-form'||!modelDraft)return;
+  if(!['model-config-form','image-config-form'].includes(form.id)||!modelDraft)return;
   event.preventDefault();const draft=modelDraft;if(draft.busy)return;
   draft.busy=true;
   form.inert=true;
   try{
-   const result=await api('models'+(draft.id?'/'+encodeURIComponent(draft.id):''),{method:draft.id?'PUT':'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({...draft.values,timeoutMs:Number(draft.values.timeoutMs),revision:draft.revision})});
+   const path=draft.image?'images/models':'models';
+   const result=await api(path+(draft.id?'/'+encodeURIComponent(draft.id):''),{method:draft.id?'PUT':'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...draft.values,...(draft.image?{}:{timeoutMs:Number(draft.values.timeoutMs)}),revision:draft.revision})});
    await refresh();
-   if(draft===modelDraft){modelDraft=null;navigate('ai-config/models/edit/'+encodeURIComponent(result.id));toast('模型已保存，可以测试当前配置。');}
+   if(draft===modelDraft){modelDraft=null;navigate('ai-config/models/edit/'+encodeURIComponent(result.id));toast(result.problem||'模型已保存，可以测试当前配置。');}
   }catch(error){
    draft.error=error.message;
    if(draft===modelDraft)render(true);
   }finally{
    draft.busy=false;form.inert=false;
    if(draft===modelDraft)render(true);
+  }
+ });
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-image-default],[data-image-test]');
+  if(!button||button.disabled)return;
+  const id=button.dataset.imageDefault||button.dataset.imageTest;
+  const item=state.images?.models?.find(m=>m.id===id);
+  const draft=button.closest('#image-config-form')?modelDraft:null;
+  if(!item||draft?.busy||draft?.dirty)return;
+  const testing=!!button.dataset.imageTest;
+  button.disabled=true;
+  if(draft){draft.busy=true;draft.error='';button.closest('form').inert=true;}
+  try{
+   await post('images/models/'+encodeURIComponent(id)+(testing?'/test':'/default'),{revision:draft?.revision??item.revision,defaultId:state.images.config.id});
+   toast(testing?'连接检查通过，未发起生图。':'新图片任务将使用 '+item.model);
+  }catch(error){
+   if(draft)draft.error=error.message;else toast(error.message);
+  }finally{
+   await refresh();
+   if(draft)draft.busy=false;
+   render(true);
   }
  });
  let skillId;

@@ -18,7 +18,7 @@ export function createProductionManager({getData,transaction,images,event}){
   if(original.researchRequest)blocked='正在自动查找商品来源，完成后继续整理与生图。';
   else if(prep.missing.length)blocked=prep.missing.join('；');
   else if(searching&&!prep.candidate)blocked=original.webResearch?.results?.length?'已找到网页线索，但尚未取得可用商品记录。请连接可读取商品参数的供应商接口，系统将继续整理。':(/1688/.test(original.text)?'未找到可追溯至 1688 的商品记录；':'未找到可用商品记录；')+'请在 AI基础能力配置连接网络搜索 / 供应商来源。无需反复填写卖点和目标人群。';
-  else if(!config.enabled||!config.credentialConfigured)blocked='生图服务尚未就绪。请在 AI基础能力配置 → 图片生成连接图片服务，系统会继续当前目标，不会用文字简报替代图片。';
+  else if(!config.ready)blocked='生图服务尚未就绪。'+config.problem;
   const jobs=getData().imageJobs||[];
   await transaction(d=>{const g=d.goals.find(x=>x.id===id);if(!g||g.version!==version||g.paused)return;
    const fresh=!g.production||g.production.version!==version;

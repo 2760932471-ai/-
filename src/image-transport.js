@@ -86,7 +86,23 @@ export async function generateImage(config,input,{fetch:request=fetch,resolve,co
 }
 export async function testImageConnection(config,{fetch:request=fetch,resolve}={}){
  if(config.provider==='codex_local')return runCodexImage();
- if(imageProvider(config)!=='gemini')throw safe('当前只读连接检查适用于 Gemini');if(!imageCredentialState(config))throw safe('请先配置 IMAGE_SECRET_GEMINI 或指定的密钥变量');
- const key=process.env[config.secretEnv],endpoint=config.endpoint+'/models/'+config.model,signal=AbortSignal.timeout(20000);
- try{await validateDestination(endpoint,resolve);const response=await request(endpoint,{headers:{'x-goog-api-key':key},signal,redirect:'error'});if(!response.ok)throw safe('Gemini 连接检查返回 HTTP '+response.status+'；请检查密钥、模型是否可用及项目权限');const raw=(await bytes(response,256000,signal)).toString('utf8');if(raw.includes(key))throw safe('响应包含敏感凭证，已拒绝保存');const value=JSON.parse(raw);if(value.name!=='models/'+config.model||!value.supportedGenerationMethods?.includes('generateContent'))throw safe('Gemini 未返回匹配的可调用模型');return {model:config.model};}catch(e){throw e.imageSafe?e:safe('Gemini 连接检查未完成，请检查网络域名和服务配置');}
+ const gemini=imageProvider(config)==='gemini',label=gemini?'Gemini':'Images';
+ if(!imageCredentialState(config))throw safe('请先配置服务器密钥变量 '+config.secretEnv);
+ const key=process.env[config.secretEnv],signal=AbortSignal.timeout(20000);
+ const endpoint=config.endpoint+'/models'+(gemini?'/'+config.model:'');
+ const headers=gemini?{'x-goog-api-key':key}:{Authorization:'Bearer '+key};
+ try{
+  await validateDestination(endpoint,resolve);
+  const response=await request(endpoint,{headers,signal,redirect:'error'});
+  if(!response.ok)throw safe(label+' 连接检查返回 HTTP '+response.status+'。请核对密钥、模型权限和服务商的 /models 支持情况。');
+  const raw=(await bytes(response,gemini?256000:2000000,signal)).toString('utf8');
+  if(raw.includes(key))throw safe('响应包含敏感凭证，已拒绝保存');
+  const value=JSON.parse(raw);
+  if(gemini){
+   if(value.name!=='models/'+config.model||!value.supportedGenerationMethods?.includes('generateContent'))throw safe('Gemini 未返回匹配的可调用模型');
+  }else if(!Array.isArray(value.data)||!value.data.some(row=>row?.id===config.model)){
+   throw safe('服务商的模型列表中未找到该标识，请核对模型名称或访问权限。');
+  }
+  return {model:config.model};
+ }catch(e){throw e.imageSafe?e:safe(label+' 连接检查未完成，请检查 AGENT_ALLOWED_HOSTS、网络和服务配置');}
 }

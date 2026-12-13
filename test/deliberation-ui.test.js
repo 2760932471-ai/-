@@ -8,7 +8,7 @@ function browser(t,sendMessage){
  const values=new Map(),scheduled=[],clicks=[],opened=[],tabs=[],listeners=new Map();
  const globals={
   document:{hidden:false,addEventListener:(name,fn)=>{if(name==='click')clicks.push(fn);const list=listeners.get(name)||[];list.push(fn);listeners.set(name,list);}},
-  window:{addEventListener(){},open(){const tab={closed:false,document:{body:{}},close(){this.closed=true;},location:{replace(url){opened.push(url);}}};tabs.push(tab);return tab;}},
+  window:{addEventListener(){},open(url){opened.push(url);const tab={};tabs.push(tab);return tab;}},
   setInterval:fn=>scheduled.push(fn),
   sessionStorage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)},
   chrome:sendMessage?{runtime:{sendMessage:(extension,cmd,reply)=>sendMessage(cmd,reply)}}:undefined
@@ -82,15 +82,20 @@ test('a changed search direction cannot receive an earlier browser read at the s
  assert.deepEqual(writes,[['browserOffers',{expectedVersion:2,...sourcingSearch(revised),rows},goal.id]]);
 });
 
-test('a task reserves a user-initiated tab but waits for the approved query before navigating, even in the background',t=>{
- const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+test('planning never opens a tab and only visible approved collection dispatches the search',t=>{
+ const commands=[],bg=browser(t,(cmd,reply)=>{commands.push(cmd);reply({value:true});});
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
  const ui=createPickBrowser({state,esc:String,render(){},act(){}});
  goal.flow.nodes[0].status='pending';
- const tab=ui.reserve();ui.attach(goal,tab);document.hidden=true;
- bg.tick();assert.equal(bg.tabs.length,1);assert.deepEqual(bg.opened,[]);
- goal.flow.nodes[0].status='needs_input';bg.tick();
- assert.equal(bg.tabs.length,1);assert.equal(new URL(bg.opened[0]).searchParams.get('keywords'),'防漏保温杯');
- bg.tick();assert.equal(bg.opened.length,1);
+ bg.tick();assert.doesNotMatch(ui.panel(goal),/data-pick-open/);
+ document.hidden=true;goal.flow.nodes[0].status='needs_input';bg.tick();
+ assert.deepEqual(commands,[]);assert.deepEqual(bg.opened,[]);
+ document.hidden=false;state.view='ai-config';bg.tick();
+ state.view='overview';state.home=true;bg.tick();
+ assert.deepEqual(commands,[]);assert.deepEqual(bg.opened,[]);
+ state.home=false;bg.tick();
+ assert.deepEqual(commands.map(c=>[c.action,c.query]),[['openSearch','防漏保温杯']]);
+ assert.deepEqual(bg.opened,[]);
 });
 
 test('reconnecting resumes a failed automatic open instead of keeping the old one-shot failure',t=>{
@@ -127,11 +132,13 @@ test('an unresponsive extension times out and allows another connection attempt'
  assert.match(ui.panel(goal),/搜索页已在当前窗口打开/);
 });
 
-test('a changed task closes a reserved tab and never opens its old search',t=>{
- const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
- const ui=createPickBrowser({state,esc:String,render(){},act(){}});
- const tab=ui.reserve();ui.attach(goal,tab);goal.version++;
- bg.tick();assert.equal(tab.closed,true);assert.deepEqual(bg.opened,[]);
+test('a successful public quote lookup skips the browser entirely',t=>{
+ const commands=[],bg=browser(t,cmd=>commands.push(cmd)),goal=pickGoal();
+ createPickBrowser({state:{goal:goal.id,goals:[goal]},esc:String,render(){},act(){}});
+ for(const status of ['pending','running','succeeded']){
+  goal.flow.nodes[0].status=status;bg.tick();bg.clickOpen(goal.id);
+ }
+ assert.deepEqual(commands,[]);assert.deepEqual(bg.opened,[]);
 });
 
 test('a paired content-script bridge opens and returns offers when external Chrome messaging is unavailable',async t=>{

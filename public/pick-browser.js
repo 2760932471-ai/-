@@ -3,7 +3,7 @@ import {businessBrief,sourcingIntent,sourcingSearch,sourcingURL,decisionOrder,se
 import {readOfferCards} from './offer-cards.js';
 
 export function createPickBrowser({state,act,esc,render}){
- const extension='mbbgfpiakdofbpceibocmbbnenocfdeb',jobs=new Map(),reserved=new Map(),bridgeWaits=new Map();
+ const extension='mbbgfpiakdofbpceibocmbbnenocfdeb',jobs=new Map(),bridgeWaits=new Map();
  const estimates=new Map(),lifetime=12*60*60*1000;
  const workspace=()=>sessionStorage.getItem('workspaceId')||'default';
  document.addEventListener('commerce-cloud-result',event=>{
@@ -45,6 +45,8 @@ export function createPickBrowser({state,act,esc,render}){
    return saved&&(!saved.query||saved.query===search.query)?saved:null;
   }catch{return null;}
  }
+ // The selected goal ID survives navigation to settings and the task list.
+ const visibleTask=g=>g.id===state.goal&&!document.hidden&&!state.home&&!state.creating&&(!state.view||state.view==='overview');
  function waitingSearch(g){
   if(!g||g.mode!=='flow'||g.paused||g.stage==='completed'||workspaceOnly(g)||g.flow.calls>=g.flow.policy?.maxCalls)return null;
   const pick=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
@@ -58,26 +60,16 @@ export function createPickBrowser({state,act,esc,render}){
  function bindSession(g,search,key){
   sessionStorage.setItem(searchKey(g,search),JSON.stringify({key,query:search.query,at:Date.now()}));
  }
- function reserve(){
-  const tab=window.open('about:blank','_blank');
-  if(tab){
-   tab.opener=null;
-   try{tab.document.title='正在准备 1688 搜索';tab.document.body.textContent='总控正在分析目标并确定搜索方向，确认后会在此打开 1688。可先返回工作台查看进度。';}catch{}
-  }
-  return tab;
- }
- function attach(g,tab){if(tab&&!tab.closed)reserved.set(storageKey(g),{tab,goalId:g.id,version:g.version});}
- function openSearch(g,prepared){
+ function openSearch(g){
   const search=waitingSearch(g);
   if(!search)return;
   const key=crypto.randomUUID();
-  const tab=prepared&&!prepared.closed?prepared:window.open('about:blank','_blank');
+  const tab=window.open(sourcingURL(search.query)+'#pick-'+key,'_blank');
   if(!tab){
    jobs.set(searchKey(g,search),{last:0,phase:'popup',message:'浏览器拦截了新标签页。请允许此工作台弹出窗口后，再点击打开搜索。'});
    render(true);return;
   }
   tab.opener=null;
-  tab.location.replace(sourcingURL(search.query)+'#pick-'+key);
   jobs.delete(searchKey(g,search));
   try{bindSession(g,search,key);}catch{}
   render(true);
@@ -108,7 +100,7 @@ export function createPickBrowser({state,act,esc,render}){
    const rows=res.rows||[];
    if(!rows.length){
     entry.message=res.message;
-    if(res.phase==='unavailable'&&Date.now()-s.at>12000&&g.id===state.goal&&!document.hidden)autoOpen(g,entry,search,s);
+    if(res.phase==='unavailable'&&Date.now()-s.at>12000&&visibleTask(g))autoOpen(g,entry,search,s);
     return;
    }
    if(rows.every(r=>node.offers?.some(o=>o.url===r.url&&o.price===r.price&&o.terms===r.terms&&o.repurchase===r.repurchase&&(!r.supplierName||r.supplierName===o.supplierName)&&(!r.supplierId||r.supplierId===o.supplierId)))){entry.message=res.message||'当前报价已保存，继续检测搜索页。';return;}
@@ -200,14 +192,6 @@ export function createPickBrowser({state,act,esc,render}){
   request({op:'workspaceBrowser',action:'openSearch',key,query},finish);
  }
  function checkGoals(){
-  for(const [key,saved] of reserved){
-   const g=state.goals.find(row=>row.id===saved.goalId&&row.version===saved.version);
-   if(!g||saved.tab.closed||g.stage==='completed'||workspaceOnly(g)){
-    if(!saved.tab.closed)saved.tab.close();reserved.delete(key);continue;
-   }
-   if(waitingSearch(g)){reserved.delete(key);openSearch(g,saved.tab);}
-   else if(g.flow.nodes.some(n=>n.capability==='sourcing.1688'&&n.status==='succeeded')){saved.tab.close();reserved.delete(key);}
-  }
   for(const g of state.goals){
    if(g.mode!=='flow'||g.paused||workspaceOnly(g))continue;
    const waiting=g.flow.nodes.filter(n=>n.status==='needs_input'&&(n.error?.includes('所选商品的参考图')||n.detailDeadline)&&n.preparation?.candidate);
@@ -234,7 +218,7 @@ export function createPickBrowser({state,act,esc,render}){
    if(!search)continue;
    const key=searchKey(g,search);if(!jobs.has(key))jobs.set(key,{last:0});const entry=jobs.get(key),saved=session(g,search);
    if(saved&&Date.now()-saved.at<=lifetime)scan(g,entry,search);
-   else if(g.id===state.goal&&!document.hidden){if(saved)sessionStorage.removeItem(key);autoOpen(g,entry,search);}
+   else if(visibleTask(g)){if(saved)sessionStorage.removeItem(key);autoOpen(g,entry,search);}
   }
  }
  function reconnect(goalId=state.goal){
@@ -249,5 +233,5 @@ export function createPickBrowser({state,act,esc,render}){
  });
 
  function photoStatus(g,n){return jobs.get(storageKey(g)+'-detail-'+n.preparation?.candidate?.sku)?.message||'';}
- return {reserve,attach,panel,photoStatus,pairingAttributes:g=>sourcingIntent(businessBrief(g))?' data-cloud-workspace="'+esc(workspace())+'"':'',hasQuery:g=>workspaceOnly(g)||!!waitingSearch(g)};
+ return {panel,photoStatus,pairingAttributes:g=>sourcingIntent(businessBrief(g))?' data-cloud-workspace="'+esc(workspace())+'"':'',hasQuery:g=>workspaceOnly(g)||!!waitingSearch(g)};
 }

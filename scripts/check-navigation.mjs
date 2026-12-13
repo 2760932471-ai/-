@@ -90,7 +90,7 @@ try {
  await page.reload();await page.locator('[data-kb-tab=sources][aria-current=page]').waitFor();
 
  // Old bookmarks still land on the current business pages and survive reloads.
- for(const [old,current,selector] of [['applications','flows','[data-flow-template-create]'],['connections','ai-config/models','[data-model-new]'],['flows/skills','ai-config/skills','.ability-directory'],['ai-config/sources','knowledge/sources','[data-source-new]'],['runs','operations/logs','.runtime-ledger']]){
+ for(const [old,current,selector] of [['applications','flows','[data-flow-template-create]'],['connections','ai-config/models','[data-model-new]'],['ai-config/images','ai-config/models','[data-model-new]'],['flows/skills','ai-config/skills','.ability-directory'],['ai-config/sources','knowledge/sources','[data-source-new]'],['runs','operations/logs','.runtime-ledger']]){
   await page.evaluate(hash=>{location.hash=hash;},old);await at(current);await page.locator(selector).first().waitFor();
  }
  await page.goto(entry+'#ai-config/models');await page.reload();await configTab('models').waitFor();await selectedTab('models');

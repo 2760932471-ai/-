@@ -192,7 +192,7 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   if(n.capability==='sourcing.1688')return n.status==='failed'?retry:'';
   if(n.detailDeadline&&n.error?.includes('正在读取所选商品'))return '<small>工作台正在收集属性，完成后会继续。</small>';
   if(n.error?.includes('所选商品的参考图'))return '<small role="status">'+esc(pickBrowser.photoStatus(g,n)||'正在尝试获取白底图或商品图，取到后会继续生图。')+'</small><button class="secondary" data-flow-retry="'+id+'" data-goal="'+goal+'">立即重新取图</button><button class="text-button" data-product-upload="'+goal+'">使用我自己的底图</button>';
-  if(n.imageJobId)return `<button class="primary" data-flow-retry="${id}" data-goal="${goal}" data-previous-image="${esc(n.imageJobId)}">从生图步骤继续</button><button class="text-button" data-view="ai-config/images">查看生图配置</button>`;
+  if(n.imageJobId)return `<button class="primary" data-flow-retry="${id}" data-goal="${goal}" data-previous-image="${esc(n.imageJobId)}">从生图步骤继续</button><button class="text-button" data-view="ai-config/models">查看图片模型</button>`;
   if(needsResearchSources(g,n))return '<button class="primary" data-view="knowledge">补充比较资料</button>'+retry;
   if(n.capability==='analysis.reason'&&!g.flow.model&&!g.flow.nodes.some(step=>step.capability==='research.compare'&&step.status==='succeeded')){
    if(state.flows?.modelReady)return retry;
@@ -200,7 +200,7 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   }
   if(n.capability==='market.offers')return '<button class="primary" data-view="ai-config/market" data-market-method="browser">在浏览器中处理</button><button class="text-button" data-view="ai-config/market" data-market-method="api">管理授权接口</button>'+retry;
   const images=n.capability.startsWith('image.')&&/服务|模型/.test(n.error||'');
-  return (images?'<button class="primary" data-view="ai-config/images">打开连接配置</button>':'<button class="secondary" data-tab="facts">查看与补充资料</button>')+retry;
+  return (images?`<button class="primary" data-view="ai-config/models${state.images?.models?.length?'':'/new/image'}">${state.images?.models?.length?'查看图片模型':'添加图片模型'}</button>`:'<button class="secondary" data-tab="facts">查看与补充资料</button>')+retry;
  }
  function investigationDetails(goal){
   const session=goal.flow.exploration;

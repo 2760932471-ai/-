@@ -110,6 +110,15 @@ const server = http.createServer(async (req, res) => {
     if(url.pathname==='/api/images'&&req.method==='GET')return json(res,200,platform.images.view());
     if(url.pathname==='/api/images/config'&&req.method==='PUT')return json(res,200,await platform.images.save(await body(req)));
     if(url.pathname==='/api/images/test'&&req.method==='POST')return json(res,200,await platform.images.test());
+    if(url.pathname==='/api/images/models'&&req.method==='POST')return json(res,201,await platform.images.saveModel(null,await body(req)));
+    const imageModel=url.pathname.match(/^\/api\/images\/models\/([a-zA-Z0-9_-]+)(?:\/(test|default))?$/);
+    if(imageModel){
+      const [,id,op]=imageModel;
+      if(!op&&req.method==='PUT')return json(res,200,await platform.images.saveModel(id,await body(req)));
+      if(op==='test'&&req.method==='POST')return json(res,200,await platform.images.test(id,(await body(req)).revision));
+      if(op==='default'&&req.method==='POST')return json(res,200,await platform.images.setDefault(id,await body(req)));
+      return json(res,405,{error:'请求方法无效'});
+    }
     if(url.pathname==='/api/images/upload'&&req.method==='POST')return json(res,202,await platform.images.fromUpload(await body(req,7020000)));
     if(url.pathname==='/api/images/jobs'&&req.method==='POST')return json(res,202,await platform.images.create(await body(req)));
     const imageMatch=url.pathname.match(/^\/api\/images\/jobs\/([a-zA-Z0-9_-]+)\/image$/);

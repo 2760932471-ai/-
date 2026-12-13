@@ -48,11 +48,93 @@ function assertCurrentImageStep(job,goal){
 }
 export function createImages({getData,transaction,knowledge,files,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
  let running=false;
- const configuration=()=>getData().imageConfig||{provider:'codex_local',revision:0,enabled:false,model:'Codex',endpoint:'',secretEnv:''};
- const publicJob=({config,signature,prompt,skillInput,skillGuidance,recall,reference,upload,...j})=>({...j,knowledgeSources:(recall?.hits||[]).map(h=>({title:h.title,revision:h.revision,ordinal:h.ordinal})),referenceTitle:j.attachmentName||reference?.title||(j.contentEvidence?.offerPhoto?'1688 所选商品原图':null)||(upload?'客户上传的商品图':'')});
- const view=()=>({config:{...configuration(),credentialConfigured:imageReady(configuration()),ready:!!(configuration().enabled&&imageReady(configuration()))},jobs:(getData().imageJobs||[]).slice(0,50).map(publicJob)});
- const save=input=>transaction(d=>{const c=configuration();const provider=input.provider||'openai';if(!['openai','gemini','codex_local'].includes(provider))fail('图片服务类型无效');if(input.revision!==c.revision)fail('生图配置已变化，请刷新',409);if(provider==='codex_local'){d.imageConfig={provider,endpoint:'',secretEnv:'',model:'Codex',enabled:input.enabled===true,revision:c.revision+1};return {...d.imageConfig,credentialConfigured:imageReady(d.imageConfig),ready:d.imageConfig.enabled&&imageReady(d.imageConfig)};}let url;try{url=new URL(input.endpoint);}catch{fail('请输入生图服务的 HTTPS API 根地址');}if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.hostname.includes('.'))fail('生图接口根地址无效');if(!/^IMAGE_SECRET_[A-Z0-9_]{1,60}$/.test(input.secretEnv||''))fail('只填写 IMAGE_SECRET_ 开头的环境变量名');if(typeof input.model!=='string'||!input.model.trim()||input.model.length>120)fail('请填写图片模型名称');const endpoint=url.href.replace(/\/$/,'');if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(input.model.trim())))fail('Gemini 请选择官方 API 地址与有效图片模型名称');d.imageConfig={provider,endpoint,model:input.model.trim(),secretEnv:input.secretEnv,enabled:input.enabled===true,revision:c.revision+1};return {...d.imageConfig,credentialConfigured:imageReady(d.imageConfig),ready:d.imageConfig.enabled&&imageReady(d.imageConfig)};});
- async function test(){const c=structuredClone(configuration());if(!c.enabled)fail('请先保存并启用图片服务');try{await imageTest(c);return await transaction(d=>{if(d.imageConfig?.revision!==c.revision||!d.imageConfig.enabled)fail('检查期间配置已变化',409);d.imageConfig.lastTest={status:'succeeded',revision:c.revision,at:now(),scope:c.provider==='codex_local'?'codex_account':'model_access'};return d.imageConfig.lastTest;});}catch(e){await transaction(d=>{if(d.imageConfig?.revision===c.revision)d.imageConfig.lastTest={status:'failed',revision:c.revision,at:now(),scope:c.provider==='codex_local'?'codex_account':'model_access'};});throw e.imageSafe||e.status?e:new Error('连接检查未完成，请检查环境配置');}}
+ // Treat the legacy single profile and any jobs pinned to it as the same model.
+ const legacyId='image-default';
+ const empty={provider:'codex_local',revision:0,enabled:false,model:'Codex',endpoint:'',secretEnv:''};
+ const models=d=>d.imageModels??(d.imageConfig?[{...d.imageConfig,id:legacyId}]:[]);
+ const configuration=(d=getData())=>models(d).find(m=>m.id===(d.defaultImageModelId||legacyId))||empty;
+ function editableModels(d){
+  d.imageModels??=models(d);
+  if(d.imageConfig){d.defaultImageModelId??=legacyId;delete d.imageConfig;}
+  return d.imageModels;
+ }
+ function describe(c,defaultId){
+  const credentialConfigured=!!imageReady(c),isDefault=!!c.id&&c.id===defaultId;
+  const problem=!c.id?'请在「AI基础能力配置 → 模型 → 添加模型」选择图片模型。'
+   :!c.enabled?'图片模型「'+c.model+'」已停用，请启用或切换默认图片模型。'
+   :credentialConfigured?'':c.provider==='codex_local'?'请检查服务端 Codex 安装和 ENABLE_CODEX_LOCAL 开关。'
+   :'图片模型「'+c.model+'」缺少服务端密钥变量 '+c.secretEnv+'，请配置后重启服务。';
+  return {...c,name:c.name||c.model,isDefault,credentialConfigured,ready:!problem,problem};
+ }
+ function activeConfig(){
+  const c=configuration(),view=describe(c,c.id);
+  if(!view.ready)fail('尚未连接可用生图服务。'+view.problem);
+  return structuredClone(c);
+ }
+ function matchesDefault(d,c){const active=configuration(d);return active.id===c.id&&active.revision===c.revision;}
+ const publicJob=({config,signature,prompt,skillInput,skillGuidance,recall,reference,upload,...j})=>({...j,model:config?.model,knowledgeSources:(recall?.hits||[]).map(h=>({title:h.title,revision:h.revision,ordinal:h.ordinal})),referenceTitle:j.attachmentName||reference?.title||(j.contentEvidence?.offerPhoto?'1688 所选商品原图':null)||(upload?'客户上传的商品图':'')});
+ function view(){
+  const d=getData(),active=configuration(d);
+  const list=models(d).map(c=>describe(c,active.id));
+  return {config:list.find(c=>c.isDefault)||describe(empty),models:list,jobs:(d.imageJobs||[]).slice(0,50).map(publicJob)};
+ }
+ function profile(input){
+  const provider=input.provider||'openai',enabled=input.enabled===true,name=String(input.name||'').trim();
+  if(!['openai','gemini','codex_local'].includes(provider))fail('图片服务类型无效');
+  if(name.length>80)fail('显示名称请控制在 80 字以内');
+  if(provider==='codex_local')return {provider,name,enabled,endpoint:'',secretEnv:'',model:'Codex'};
+  let url;try{url=new URL(input.endpoint);}catch{fail('请输入生图服务的 HTTPS API 根地址');}
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.hostname.includes('.'))fail('生图接口根地址无效');
+  if(typeof input.secretEnv!=='string'||!/^IMAGE_SECRET_[A-Z0-9_]{1,60}$/.test(input.secretEnv))fail('只填写 IMAGE_SECRET_ 开头的环境变量名');
+  if(typeof input.model!=='string'||!input.model.trim()||input.model.length>120)fail('请填写图片模型名称');
+  const endpoint=url.href.replace(/\/$/,''),model=input.model.trim();
+  if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(model)))fail('Gemini 请选择官方 API 地址与有效图片模型名称');
+  return {provider,name,endpoint,model,secretEnv:input.secretEnv,enabled};
+ }
+ // The legacy PUT edits the default. Explicit POST always adds a separate model.
+ const save=input=>saveModel(undefined,input);
+ function saveModel(id,input){
+  return transaction(d=>{
+   const list=editableModels(d),active=configuration(d),legacy=id===undefined;
+   const previous=legacy?active:id===null?null:list.find(m=>m.id===id);
+   if(id&&!previous)fail('找不到图片模型',404);
+   if(previous&&(input.revision!==previous.revision||legacy&&input.id&&input.id!==active.id))fail('生图配置已变化，请刷新',409);
+   // Revisions are unique across profiles, including for legacy clients which send only a revision.
+   const revision=list.reduce((max,m)=>Math.max(max,m.revision),0)+1;
+   const next={...profile(input),id:previous?.id||'image-'+randomUUID(),revision};
+   if(previous?.id)list[list.indexOf(previous)]=next;
+   else list.push(next);
+   d.defaultImageModelId??=next.id;
+   return describe(next,d.defaultImageModelId);
+  });
+ }
+ function setDefault(id,input){
+  return transaction(d=>{
+   const row=editableModels(d).find(m=>m.id===id);
+   if(!row)fail('找不到图片模型',404);
+   if(row.revision!==input.revision||input.defaultId!==d.defaultImageModelId)fail('图片模型配置已变化，请刷新',409);
+   const result=describe(row,id);
+   if(!result.ready)fail(result.problem);
+   d.defaultImageModelId=id;
+   return result;
+  });
+ }
+ async function test(id,revision){
+  const c=structuredClone(id?models(getData()).find(m=>m.id===id):configuration());
+  if(!c)fail('找不到图片模型',404);
+  if(id&&c.revision!==revision)fail('生图配置已变化，请刷新',409);
+  if(!c.enabled)fail('请先保存并启用图片服务');
+  let error;
+  try{await imageTest(c);}catch(e){error=e;}
+  const result=await transaction(d=>{
+   const row=editableModels(d).find(m=>m.id===c.id);
+   if(row?.revision!==c.revision||!row.enabled)fail('检查期间配置已变化',409);
+   row.lastTest={status:error?'failed':'succeeded',revision:c.revision,at:now(),scope:c.provider==='codex_local'?'codex_account':'model_access'};
+   return row.lastTest;
+  });
+  if(error)throw error.imageSafe||error.status?error:new Error('连接检查未完成，请检查环境配置');
+  return result;
+ }
  function prepareChat(g,source){
   if(source.imageRequest||!requestsImage(source.text))return false;
   const conversation=selectConversation(g,source).conversation.filter(m=>m.id!==source.id).slice(-6).map(m=>m.author+'：'+m.text.slice(0,180)).join('\n');
@@ -64,7 +146,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
  }
  const find=id=>{const j=getData().imageJobs?.find(j=>j.id===id);if(!j)fail('图片任务不存在',404);return j;};
  function reference(id){if(!id)return null;const d=getData(),m=d.materials.find(m=>m.id===id);if(!m||m.type!=='image')fail('参考图片不存在');const problem=materialProblem(m,d.sources.find(s=>s.id===m.sourceId));if(problem)fail(problem);return structuredClone(m);}
- function current(j){if(configuration().revision!==j.config.revision||!configuration().enabled)fail('生图配置已变更，请重新提交');if(j.reference){const m=reference(j.reference.id);if(m.revision!==j.reference.revision)fail('参考图已变更，请重新核对');}if(j.recall)knowledge.assertRecall(j.recall);assertContentEvidence(getData(),j.contentEvidence);if(j.goalId){const g=getData().goals.find(g=>g.id===j.goalId);if(!g||g.paused||g.version!==j.goalVersion)fail('目标已暂停或更新，本次结果不交付到旧版本');}}
+ function current(j){const pinned=models(getData()).find(m=>m.id===(j.config.id||legacyId));if(!pinned?.enabled||pinned.revision!==j.config.revision)fail('生图配置已变更，请重新提交');if(j.reference){const m=reference(j.reference.id);if(m.revision!==j.reference.revision)fail('参考图已变更，请重新核对');}if(j.recall)knowledge.assertRecall(j.recall);assertContentEvidence(getData(),j.contentEvidence);if(j.goalId){const g=getData().goals.find(g=>g.id===j.goalId);if(!g||g.paused||g.version!==j.goalVersion)fail('目标已暂停或更新，本次结果不交付到旧版本');}}
  async function create(input,{preparation,visualMethods=[],flowRun}={}){
   if(preparation)assertContentEvidence(getData(),preparation);
   if(input.sourceMessageId){
@@ -75,7 +157,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
   }
   if(!/^[a-zA-Z0-9_-]{8,100}$/.test(input.requestId||''))fail('图片请求编号无效');if(typeof input.description!=='string'||input.description.trim().length<5||input.description.length>2400)fail('请描述要生成的商品与画面（5–2400 字）');if(!['concept','reference'].includes(input.mode)||!['1024x1024','1024x1536','1536x1024'].includes(input.size))fail('图片类型或尺寸无效');if(input.confirmed!==true)fail('请确认生成用途与服务费用');
   const normalized={description:input.description.trim(),mode:input.mode,size:input.size,goalId:input.goalId||null,sourceMessageId:input.sourceMessageId||null,referenceId:input.mode==='reference'?input.referenceId:null};if(preparation?.attachmentId&&input.mode==='reference')normalized.attachmentId=preparation.attachmentId;if(!normalized.sourceMessageId)delete normalized.sourceMessageId;if(input.outputKind){if(!['main','detail'].includes(input.outputKind))fail('图片交付类型无效');normalized.outputKind=input.outputKind;}const signature=JSON.stringify(normalized),old=getData().imageJobs?.find(j=>j.requestId===input.requestId);if(old){if(old.signature!==signature)fail('同一请求编号不能更换内容',409);return publicJob(old);}
-  const config=structuredClone(configuration());if(!config.enabled||!imageReady(config))fail('尚未连接可用生图服务。请在 AI基础能力配置 → 图片生成 启用 Codex 桥接或图片 API。');
+  const config=activeConfig();
   const g=input.goalId?getData().goals.find(g=>g.id===input.goalId):null;
   if(input.goalId&&(!g||g.paused))fail('目标不存在或已暂停');
   const attachment=normalized.attachmentId&&g?.attachments?.find(file=>file.id===normalized.attachmentId&&file.kind==='image');
@@ -104,7 +186,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    }
    const duplicate=d.imageJobs?.find(j=>j.requestId===input.requestId);
    if(duplicate){if(duplicate.signature!==signature)fail('同一请求编号不能更换内容',409);return publicJob(duplicate);}
-   if(configuration().revision!==config.revision)fail('配置已变化');
+   if(!matchesDefault(d,config))fail('配置已变化');
    if((d.imageJobs||[]).filter(j=>['queued','running'].includes(j.status)).length>=10)fail('图片任务队列已满，请等待完成');
    knowledge.assertRecall(recall);
    if(ref&&reference(ref.id).revision!==ref.revision)fail('参考图已变化');
@@ -137,12 +219,12 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    return rows.length?rows.map(publicJob):null;
   }
   const prior=existing(getData());if(prior)return prior;
-  if(!config.enabled||!imageReady(config))fail('图片服务未连接，请先在 AI基础能力配置中启用图片模型');
+  if(!config.enabled||!imageReady(config))fail('图片服务未连接。'+describe(config,config.id).problem);
   await files.save(upload.id,base64);
   return transaction(d=>{
    const prior=existing(d);if(prior)return prior;
    const g=d.goals.find(g=>g.id===goalId);
-   if(!g||g.paused||g.version!==goal.version||config.revision!==configuration().revision)fail('目标或配置已变化，请重新提交');
+   if(!g||g.paused||g.version!==goal.version||!matchesDefault(d,config))fail('目标或配置已变化，请重新提交');
    const jobs=d.imageJobs??=[];
    if(jobs.filter(j=>['queued','running'].includes(j.status)).length+kinds.length>10)fail('图片队列已满，请稍后再试');
    const waiting=(g.flow?.nodes||[]).filter(n=>n.status==='needs_input'&&!n.imageJobId&&!n.imageChangePending&&n.preparation?.candidate&&n.error?.includes('参考图')&&kinds.includes(n.capability.split('.')[1]));
@@ -275,5 +357,5 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
  }
  async function image(id){const base64=await readVerified(assertDelivery(id));const {selectedSkill}=assertDelivery(id);return {mime:'image/png',base64,...(selectedSkill?{selectedSkill}:{})};}
 
- return {view,save,create,storeOfferPhoto,readProductPhoto,fromUpload,pump,image,test,prepareChat,assertDelivery,verifyArtifacts};
+ return {view,save,saveModel,setDefault,create,storeOfferPhoto,readProductPhoto,fromUpload,pump,image,test,prepareChat,assertDelivery,verifyArtifacts};
 }

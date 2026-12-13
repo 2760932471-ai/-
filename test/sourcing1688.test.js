@@ -40,7 +40,7 @@ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCA
 for(const legacy of [false,true])test('selected 1688 product reaches the image provider '+(legacy?'after restoring the blocked goal':'after browser collection'),async t=>{
  const dir=await mkdtemp('/tmp/pick-image-');t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0;const calls=[];
- const options={offerDetail:async()=>null,offerSearch:async()=>{searches++;return [];},photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async(config,input)=>{calls.push(input);return {base64:png,width:1,height:1};}};
+ const options={offerDetail:async()=>null,offerSearch:async()=>{searches++;return [];},photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async(config,input)=>{calls.push({...input,model:config.model});return {base64:png,width:1,height:1};}};
  let p=await createPlatform(dir,options);
  const offers=[{...rows[0],repurchase:null},{...rows[1],repurchase:30}];
  const goalText=legacy?'在1688选品露营灯，选完直接作图':text+'，选一个预计利润最高的产品做淘宝主图和详情图';
@@ -62,6 +62,10 @@ for(const legacy of [false,true])test('selected 1688 product reaches the image p
   assert.match(current().flow.nodes.find(n=>n.capability==='image.main').error,/图片服务未就绪/);
  }
  await p.images.save({revision:0,enabled:true,provider:'gemini',endpoint:'https://generativelanguage.googleapis.com/v1beta',model:'gemini-test',secretEnv:'IMAGE_SECRET_TEST'});
+ if(!legacy){
+  const second=await p.images.saveModel(null,{provider:'openai',enabled:true,model:'gpt-image-2.6-sunburst',endpoint:'https://api.example.com/v1',secretEnv:'IMAGE_SECRET_TEST'});
+  await p.images.setDefault(second.id,{revision:second.revision,defaultId:p.images.view().config.id});
+ }
  if(legacy)await p.action(g.id,{kind:'retry',nodeId:'main',expectedVersion:1});
  for(let i=0;i<4&&current().flow.nodes.some(n=>n.capability.startsWith('image.')&&n.status==='pending');i++)await p.pump();
  const nodes=current().flow.nodes.filter(n=>n.capability.startsWith('image.'));
@@ -71,7 +75,7 @@ for(const legacy of [false,true])test('selected 1688 product reaches the image p
  for(let i=0;i<5;i++){await p.images.pump();await p.pump();}
  assert.equal(current().stage,'review');assert.equal(searches,1);assert.equal(current().flow.nodes.find(n=>n.capability==='sourcing.1688').runId,pickRun);
  assert.equal(calls.length,nodes.length);
- for(const call of calls){assert.equal(call.referenceUrl,legacy?null:'https://assets.example.com/123.png');assert(call.prompt.includes(selected.title));}
+ for(const call of calls){assert.equal(call.model,legacy?'gemini-test':'gpt-image-2.6-sunburst');assert.equal(call.referenceUrl,legacy?null:'https://assets.example.com/123.png');assert(call.prompt.includes(selected.title));}
  for(const step of current().flow.nodes.filter(n=>n.capability.startsWith('image.')))assert.equal(step.preparation.candidate.source,selected.url);
  const artifacts=current().artifacts.filter(a=>a.imageJobId);assert.equal(artifacts.length,nodes.length);
  for(const a of artifacts)assert.equal((await p.images.image(a.imageJobId)).base64,png);

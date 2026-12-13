@@ -536,7 +536,7 @@ function syncRecordDialogs(route){
  queueMicrotask(()=>{if(document.activeElement===document.body&&!document.querySelector('dialog[open]'))$('#main').focus({preventScroll:true});});
 }
 function applyRoute(route){
- const aliases={'flows/skills':'ai-config/skills',applications:'flows',capabilities:'flows',connections:'ai-config/models',agents:'employees/code',sources:'knowledge/sources',runs:'operations/logs','ai-config/legacy':'employees/code','ai-config/sources':'knowledge/sources','ai-config/search':'ai-config/connectors','ai-config/external':'ai-config/connectors'};
+ const aliases={'ai-config/images':'ai-config/models','flows/skills':'ai-config/skills',applications:'flows',capabilities:'flows',connections:'ai-config/models',agents:'employees/code',sources:'knowledge/sources',runs:'operations/logs','ai-config/legacy':'employees/code','ai-config/sources':'knowledge/sources','ai-config/search':'ai-config/connectors','ai-config/external':'ai-config/connectors'};
  route=Object.hasOwn(aliases,route)?aliases[route]:route;
  syncRecordDialogs(route);
  const [view,tab,section,item]=route.split('/');
@@ -547,7 +547,8 @@ function applyRoute(route){
  state.view=Object.hasOwn(viewNames,view)?view:'overview';
  state.modelEdit=state.view==='ai-config'&&tab==='models'&&section==='edit'&&/^[a-zA-Z0-9_-]+$/.test(item||'')?item:null;
  state.modelForm=state.view==='ai-config'&&tab==='models'&&(section==='new'||state.modelEdit);
- workforceUI.routeModelForm(state.modelForm?(state.modelEdit||'new'):'');
+ state.newImageModel=!!state.modelForm&&section==='new'&&item==='image';
+ workforceUI.routeModelForm(state.modelForm?(state.modelEdit||(state.newImageModel?'new/image':'new')):'');
  state.employeeSection=state.view==='employees'&&['new','code','roles','recipes','agent','department'].includes(tab)?tab:'staff';
  state.employeeSourceNew=state.employeeSection==='new'&&section==='code';
  state.employeeDepartment=state.employeeSection==='department'&&workforceUI.directoryDepartments.includes(section)?section:'all';
@@ -565,9 +566,9 @@ function applyRoute(route){
  state.operationsItem=state.operationsEmployee&&state.operationsTab!=='effects'&&/^[a-zA-Z0-9_-]+$/.test(item||'')?item:null;
  workforceUI.operations.route();
  if(state.view==='operations')return ['operations',state.operationsTab,state.operationsEmployee,state.operationsItem].filter(Boolean).join('/');
- state.configTab=['connectors','market','models','images','search','stores','skills','external','sources','catalog','legacy'].includes(tab)?tab:'models';
+ state.configTab=['connectors','market','models','search','stores','skills','external','sources','catalog','legacy'].includes(tab)?tab:'models';
  state.skillDetail=state.view==='ai-config'&&tab==='skills'&&/^[a-zA-Z0-9_.-]+$/.test(section||'')?section:null;
- if(state.modelForm)return 'ai-config/models/'+(state.modelEdit?'edit/'+state.modelEdit:'new');
+ if(state.modelForm)return 'ai-config/models/'+(state.modelEdit?'edit/'+state.modelEdit:state.newImageModel?'new/image':'new');
  if(state.skillDetail)return 'ai-config/skills/'+state.skillDetail;
  state.home=state.view==='overview'&&tab!=='goal';
  if(view==='overview'&&tab==='goal'&&route.split('/')[2]){
@@ -784,13 +785,11 @@ $('#task-form').onsubmit=async e=>{
   return;
  }
  if($('#create-engine').value==='flow'){
-  const browserTab=creationPickIntent(text)?pickBrowser.reserve():null;
   try{
    const g=await submitNewTask({...(assignedEmployee?{assignedEmployeeId:assignedEmployee.id}:{executionMode:'flow'}),text,requestId:createRequestId});
    receive(g);
-   pickBrowser.attach(g,browserTab);
    if(state.creating)openGoal(g.id);
-  }catch(error){browserTab?.close();$('#form-error').textContent=error.message;}
+  }catch(error){$('#form-error').textContent=error.message;}
   return;
  }
  const automatic=$('#create-engine').value==='team'&&$('#team-selection').value==='auto',members=[...document.querySelectorAll('[name=agents]:checked')].map(x=>x.value);if(!automatic&&!members.length){

@@ -1144,6 +1144,11 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
 .model-config-content>.emp-back {color:var(--muted);font-size:13px;line-height:20px;margin-bottom:18px}
 .model-config-sheet {background:#fff;border-radius:var(--radius-card);box-shadow:var(--shadow-card);overflow:visible}
 .model-fields {padding:26px 28px;display:grid;gap:20px}
+.model-types {display:flex;gap:4px;width:fit-content;padding:4px;border-radius:8px;background:var(--canvas)}
+.model-types a {padding:8px 20px;border-radius:6px;color:var(--muted);font-size:14px;text-decoration:none}
+.model-types a[aria-current] {background:white;color:var(--primary);box-shadow:0 1px 4px #142c5414;font-weight:600}
+.model-config-sheet label.confirm-check {display:flex;align-items:center;min-height:22px}
+.model-config-sheet label.confirm-check input {width:16px;height:16px;min-height:0}
 .model-config-sheet .model-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
 .model-config-sheet label {display:grid;gap:8px;align-content:start;margin:0;color:var(--ink);font-size:14px;font-weight:400;line-height:22px;min-width:0}
 .model-config-sheet label input {margin:0;min-height:42px;background:#f7f8fa;border:1px solid transparent;box-shadow:none}
@@ -1153,7 +1158,7 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
 .model-config-sheet .form-error:empty {display:none}
 .model-connection-state:before {content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:currentColor;vertical-align:middle}
 .model-config-sheet footer {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 28px;border-top:1px solid var(--line)}
-.model-config-sheet footer>div {display:flex;gap:8px}
+.model-config-sheet footer>div {display:flex;gap:8px;flex-wrap:wrap}
 .model-config-sheet footer button {min-height:36px}
 @media(max-width:650px){
  .model-heading {padding:18px var(--head-x,16px)}

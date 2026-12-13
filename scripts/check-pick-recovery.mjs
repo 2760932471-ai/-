@@ -17,7 +17,7 @@ try{
  window.goal=${JSON.stringify(goal)};window.writes=[];
  const state={goal:goal.id,goals:[goal]},render=()=>document.querySelector('#panel').innerHTML=ui.panel(goal);
  const ui=createPickBrowser({state,esc:String,render,act:async(...args)=>writes.push(args)});
- document.querySelector('#start').onclick=()=>ui.attach(goal,ui.reserve());
+ document.querySelector('#start').onclick=render;
  window.approve=()=>{goal.flow.nodes[0].status='needs_input';render();};
  </script>`;
  await ctx.route('**/*',async route=>{
@@ -28,10 +28,11 @@ try{
   return route.abort();
  });
  await page.goto(base);await page.waitForFunction(()=>typeof approve==='function');
- const popup=ctx.waitForEvent('page');await page.locator('#start').click();const search=await popup;
- assert.equal(search.url(),'about:blank');
- assert.match(await search.locator('body').textContent(),/总控正在分析目标/);
+ await page.locator('#start').click();
+ assert.equal(ctx.pages().length,1);
+ assert.equal(await page.locator('[data-pick-open]').count(),0);
  await page.evaluate(()=>approve());
+ const popup=ctx.waitForEvent('page');await page.locator('[data-pick-open]').click();const search=await popup;
  await search.waitForURL('https://s.1688.com/**');
  assert.equal(new URL(search.url()).searchParams.get('keywords'),'防漏保温杯');
  assert.equal(ctx.pages().length,2);
@@ -60,5 +61,5 @@ try{
  assert.equal(action,'browserOffers');assert.equal(id,goal.id);assert.equal(payload.expectedVersion,1);
  assert.equal(payload.query,'防漏保温杯');assert.equal(payload.directionId,'pick/commute/防漏保温杯');assert.equal(payload.rows.length,12);
  assert.deepEqual(errors,[]);
- console.log('PASS real Chromium: user-gesture reserved tab, approved search, paired bridge, 12 goal-bound quotations; no live 1688 request.');
+ console.log('PASS real Chromium: no planning popup, approved search, paired bridge, 12 goal-bound quotations; no live 1688 request.');
 }finally{await browser.close();}
