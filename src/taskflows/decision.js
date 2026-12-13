@@ -193,7 +193,9 @@ async function compareResearch(goal,node,study,modelCall,tools){
   ...cited.slice(0,8).map(row=>'['+row.id+'] '+(row.title||'来源记录')+' · '+(row.kind==='web'?'网页线索':row.kind==='tool'?'技能结果':'资料原文')+'\n'+row.text.slice(0,350)+'\n'+(row.url||row.source)),
   ...(unavailable?['仍待核实的条件：'+unavailable]:[])].join('\n\n');
  const title=answer?node.title+' · 有依据的建议':node.title+' · 条件性比较';
- return {status:'succeeded',summary:title,artifacts:[{title,body:body+toolTrail(tools.history),evidence:'本轮比较使用的来源与记录编号见正文'}]};
+ return {status:'succeeded',summary:title,
+  ...(answer?{decisionFinding:{summary:answer.conclusion,citations:cited.map(row=>row.id)}}:{}),
+  artifacts:[{title,body:body+toolTrail(tools.history),evidence:'本轮比较使用的来源与记录编号见正文'}]};
 }
 
 async function synthesizeReadings(goal,node,input,modelCall,urls){
@@ -290,8 +292,8 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  const response=await modelCall(goal.flow.model,[{role:'system',content:system+tools.prompt},{role:'user',content:JSON.stringify(context)}],[],{maxOutputTokens:2500});
  const content=response.message?.content?.trim();
  if(!content||response.message.tool_calls?.length)throw Error('分析未返回有效交付');
- let answer;
- try{answer=JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{answer={conclusion:content};}
+ let answer,structured=true;
+ try{answer=JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g,''));}catch{structured=false;answer={conclusion:content};}
  const selected=tools.select(answer);if(selected)return selected;
  if(typeof answer?.conclusion!=='string'||!answer.conclusion.trim())throw Error('分析缺少决策结论');
  if(canSearch&&typeof answer.query==='string'&&answer.query.trim()&&typeof answer.why==='string'&&answer.why.trim()){
@@ -308,5 +310,6 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  if(!evidence){const summary='尚无可分析的来源。'+(prior?.query?'已补查「'+prior.query+'」，请补充对应资料。':'请补充相关来源。')+toolTrail(tools.history);return {status:'needs_input',methodGap:'missing_evidence',summary,missing:[summary],artifacts:[]};}
  const trail=assessment?'\n\n补查问题：'+prior.query+'\n'+prior.why+'\n'+[...documents.map(d=>'知识库 · '+d.title+' · '+d.source),...leads.map(l=>'网页线索 · '+l.title+' · '+l.url)].join('\n')+(prior.notice?'\n'+prior.notice:''):'';
  const title=node.title+'（决策分析）';
- return {status:'succeeded',summary:title,artifacts:[{title,body:answer.conclusion.trim().slice(0,12000)+trail+toolTrail(tools.history),evidence:'基于本次任务资料与可追溯线索'}]};
+ return {status:'succeeded',summary:title,...(structured?{decisionFinding:{summary:answer.conclusion}}:{}),
+  artifacts:[{title,body:answer.conclusion.trim().slice(0,12000)+trail+toolTrail(tools.history),evidence:'基于本次任务资料与可追溯线索'}]};
 }

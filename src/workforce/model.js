@@ -40,7 +40,14 @@ export function analysisRoute(data,taskModelId){
    return {source,id:m.id,model:m.model||m.name,revision:m.revision,framework};
   }catch{}
  }
- return {source,reason:id?'指定的分析模型未就绪，请检查密钥和连接测试':preferred+' 未配置或尚未通过连接测试'};
+ const label=id?'指定的分析模型':preferred;
+ const enabled=candidates.filter(m=>m.enabled!==false&&!/^gpt-image-/i.test(m.model));
+ const connected=enabled.filter(m=>publicModel(m).credentialConfigured);
+ const reason=!candidates.length?label+' 未配置，请在「AI 基础能力配置 → 模型」添加并测试':
+  !enabled.length?label+' 已停用或不具备对话能力':
+  !connected.length?label+(enabled[0].provider==='codex-local'?' 本机服务未启用':' 的服务端密钥未加载，请检查启动环境'):
+  label+(connected.some(m=>m.lastTest?.status==='failed')?' 上次连接测试失败':' 当前配置尚未通过连接测试');
+ return {source,reason};
 }
 export async function callModel(model,messages,tools=[],options={}){
  if(model.provider==='codex-local')return callLocalCodex(model,messages,tools,options);

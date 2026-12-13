@@ -74,3 +74,52 @@ test('absence, duplicate accounts, price alone and untrusted page fragments do n
  assert(!result.rows.find(r=>r.text.includes('900元')));
  assert.match(result.summary,/不能证明零售热销/);
 });
+
+test('the model must cite the current observations and the proposed subtype, even if a valid row was also cited',async()=>{
+ const local=[{source:'同店排行',text:'近30天 抽拉水龙头 销量 500 件\n近30天 恒温水龙头 销量 70 件'},
+  {source:'竞店报告',text:'近30天 竞品 抽拉水龙头 售价 159 元'}];
+ for(const [ids,expected] of [[['m1','not-current'],/编号/],[['m1','m2'],/该款式/],[[],/编号/]]){
+  const result=await run({local,model:{},call:async()=>({message:{content:JSON.stringify({query:'抽拉水龙头',ids})}})});
+  assert.equal(result.review.status,'invalid');assert.match(result.review.note,expected);
+  assert.equal(result.review.query,undefined);
+  assert.equal(result.query,'抽拉水龙头');
+  assert.equal(result.method,'同来源同期比较');
+ }
+ const accepted=await run({local,model:{},call:async()=>({message:{content:'{"query":"抽拉水龙头","ids":["m1"]}'}})});
+ assert.equal(accepted.review.status,'adopted');
+ assert.deepEqual(accepted.review.ids,['m1']);
+ assert.deepEqual(accepted.ids,['m1','m3']);
+});
+
+test('malformed results or a single unreadable page do not discard the following public evidence',async()=>{
+ const reads=[];
+ const result=await run({web:{
+  search:async query=>query.includes('竞品')?[]:[null,{url:'https://[invalid'},{url:'https://dmp.taobao.com/private'},
+   {url:'https://retail.example.org/1'},{url:'https://retail.example.org/2'}],
+  read:async url=>{
+   reads.push(url);if(url.endsWith('/1'))throw Error('failed source, no raw provider data');
+   return {url,body:'近30天 台盆水龙头 成交量 310 件'};
+  }
+ }});
+ assert.deepEqual(reads,['https://retail.example.org/1','https://retail.example.org/2']);
+ assert.equal(result.query,'台盆水龙头');
+ assert.equal(result.attempts.find(x=>x.pages===1).reads,2);
+ assert.doesNotMatch(JSON.stringify(result),/raw provider data/);
+});
+
+test('open category rejects generic search placeholders, missing purchase data and ambiguous multi-product records',async()=>{
+ for(const text of ['在1688选品，你来定','在1688找一些适合这个季节卖得产品，卖什么我也没想好','在1688选适合冬季卖的东西，卖什么我不知道']){
+  const plan=basicFlow({text});
+  const study=plan.contract.decision.marketStudy;
+  assert.equal(plan.contract.criteria.query,'',text);
+  assert.equal(study?.openCategory,true,text);
+  const result=await run({study,request:text,workspaceOnly:true,local:[{source:'市场排行',text:
+   '近30天 保温杯 销量 30 件 羊毛袜 销量 40 件\n近30天 其他 销量 100 件\n近30天 应季商品 销量 50 件\n竞品 保温杯 售价 69 元'}]});
+  assert.equal(result.query,undefined);
+  assert.match(result.summary,/暂不发起/);
+ }
+ const quoted=basicFlow({text:'在1688只搜「这个季节」'}).contract;
+ assert.equal(quoted.criteria.query,'这个季节');
+ assert.equal(quoted.decision.marketStudy,undefined);
+ assert.equal(basicFlow({text:'在1688选适合这个季节卖的杯子'}).contract.criteria.query,'杯子');
+});

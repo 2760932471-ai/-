@@ -1,3 +1,41 @@
+// This is an explicit, revocable grant to open searches only. Do not
+// persist a general platform pairing or enable access to unrelated tabs.
+const forgetSearch=document.querySelector('#forget-search');
+const popupStatus=document.querySelector('#status');
+if(chrome.storage.local){
+ chrome.storage.local.get('searchGrant').then(({searchGrant})=>{
+  if(!searchGrant)return;
+  forgetSearch.hidden=false;
+  popupStatus.textContent='已授权 '+searchGrant.scope+' 的一个工作空间。';
+ });
+}
+document.querySelector('#allow-search').onclick=async()=>{
+ try{
+  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+  const [probe]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>({
+   workspace:document.querySelector('[data-cloud-workspace]')?.dataset.cloudWorkspace,
+   secure:isSecureContext,scope:location.origin+location.pathname,route:location.hash
+  })});
+  const {scope,workspace,secure,route}=probe.result;
+  const page=new URL(scope);
+  if(!secure||!workspace||!/^#overview\/goal\/[a-zA-Z0-9_-]{1,80}(?:\/|$)/.test(route))throw Error('请在工作台打开一个 1688 选品任务，再点此按钮。');
+  if(!(page.protocol==='https:'&&(page.hostname.endsWith('.app.github.dev')||
+    page.hostname==='2760932471-ai.github.io'&&page.pathname.startsWith('/-/'))||
+    page.protocol==='http:'&&['127.0.0.1','localhost'].includes(page.hostname)))
+   throw Error('此地址支持当前标签页配对，请选择「连接商品工作台」。');
+  if(tab.incognito)throw Error('无痕窗口请使用当前标签页配对。');
+  await chrome.storage.local.set({searchGrant:{scope,workspace}});
+  forgetSearch.hidden=false;
+  await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[probe.documentId]},func:()=>document.dispatchEvent(new Event('commerce-cloud-ready'))});
+  popupStatus.textContent='已允许此工作空间自动打开 1688。搜索方向确定后即可继续。';
+ }catch(e){popupStatus.textContent=e.message;}
+};
+forgetSearch.onclick=async()=>{
+ await chrome.storage.local.remove('searchGrant');
+ forgetSearch.hidden=true;
+ popupStatus.textContent='已撤销自动打开授权。当前标签页的商品工作台连接可在工作台中单独断开。';
+};
+
 document.querySelector('#pair').onclick=async()=>{
  const status=document.querySelector('#status');
  try{

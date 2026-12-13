@@ -17,8 +17,11 @@ try{
   return {value:{sku:'123',facts:[],photo:'https://cbu01.alicdn.com/img/ibank/123.png',...(downloads>1?{base64:png}:{reason:'图片还在加载中'})}};
  });
  await page.addInitScript(id=>{sessionStorage.setItem('selectedGoal',id);window.chrome.runtime={sendMessage:(extension,msg,cb)=>window.extension(msg).then(cb)};},g.id);
- await page.goto(base);
- await page.waitForFunction(()=>document.querySelector('.chat-log')?.textContent.includes('图片交付'),undefined,{timeout:90000});
+ await page.goto(base+'/#overview/goal/'+g.id);
+ await page.getByText('交付物已就绪',{exact:true}).first().waitFor({timeout:90000});
+ await page.locator('.analysis-summary').getByText(/出图成功/).first().waitFor();
+ await page.locator('.goal-tabs [data-tab=artifacts]').click();
+ await page.locator('.delivery-report .report-image').first().waitFor();
  const done=(await (await api.get(base+'/api/goals')).json()).find(v=>v.id===g.id);
  assert.equal(done.stage,'review');assert.equal(done.version,1);assert.equal(done.artifacts.filter(a=>a.imageJobId).length,1);
  assert(downloads>=2);console.log('PASS automatic browser retry -> offer-photo HTTP upload -> saved supplier pixels in provider request -> same goal review');

@@ -118,18 +118,24 @@ export function sourcingIntent(text){
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
   .replace(/^(?:然后|再|接着)(?=(?:在|从|去)?(?:1688|阿里巴巴))/,'')
-  .replace(/(?:适合|合适)(?:在)?(?:春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|当季|这个季节)?(?:销售|售卖|卖)的?/g,'')
+  .replace(/(?:适合|合适)(?:在)?(?:春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|当季|这个季节)?(?:销售|售卖|卖)(?:的|得(?=商品|产品|东西|货|品|款))?/g,'')
   .replace(/(?:至少|不少于)?\s*(?:\d+|[一二两三四五六七八九十]+)家(?:不同的?|独立的?)?(?:供应商|供货商|商家|厂家|店铺|卖家)(?:的)?/g,'')
   .replace(/(?:适合|面向)?(?:新店|老店)?小批量(?:试卖|测款|试单)的?|最(?:赚钱|有利润)的?|性价比最高的?/g,'')
   .replace(/(?:再|并且|并|然后|之后|后|同时)?(?:直接|自动)?(?:作图|做图|出图|生图|(?:生成|制作|做)(?:商品|淘宝)?(?:主图|详情图)|(?:比较|计算|测算)(?:各款|单件|每件)?(?:利润|收益)|(?:给我|给出)(?:选品)?清单).*$/,'')
   .replace(/(?:预计售价|目标售价|零售价|售价|每件其他成本|单件其他成本|其他成本|预算|进价上限|起订量|采购单价)\s*(?:为|约|是|按|不超过)?[：:¥￥ ]*\d+.*$/,'')
   .replace(/想?(?:在|去|从|通过|到)?(?:1688|阿里巴巴)(?:平台|网站)?上?/g,'').replace(/对比|(?:的)?(?:报价|进价|价格)$/g,'')
+  .replace(/(?:优先(?:考虑|看)?)?(?:最低价|(?:价格|进价|成本|单价|报价)最低|最便宜|低价优先)的?/g,'')
   .replace(/请|帮我|给我|帮忙|自动|卖得(?:比较)?好(?:的)?|热销的?|畅销的?|筛选|挑选|选购|找一下|寻找|搜索|搜寻|找出|搜|选品|选货|选款|推荐|比较|比价|找|挑|选|(?:[一二两三四五六七八九十几多]|\d+)款|一个|一些|性价比高|(?:利润|收益|毛利)(?:较|更)?高|高性价比|高利润|高收益|高毛利|低进价|划算|低起订量?|具有|适合|合适|进行|对应|某个|优先|并且|而且|同时|商品|产品|品类|类目/g,'')
   .replace(/^[\s、和且并的在上以]+|[\s、的和且并]+$/g,'').trim();
  const quoted=requested.match(/(?:搜(?:索)?|查找|关键词(?:[为是：:]|\s)*|按(?:照)?原词)\s*[“「『"]([^”」』"\n]{1,60})[”」』"]/u);
  const literalQuery=!!(quoted || /关键词(?:[：:为是 ]+)|(?:只|仅)(?:在(?:1688|阿里巴巴)(?:平台|上)?)?(?:搜|查找)|按(?:照)?原词/.test(requested) || /扩词|改写(?:搜索词|关键词)|换词/.test(excluded));
+ // A shopping window or an explicit delegation is not a product keyword.
+ // Keep literal user queries intact, including quoted search terms.
+ const undecided=/没(?:有)?(?:想好|确定|决定|选好)|没主意|不知道(?:要)?卖什么|你(?:来|帮我)?(?:定|决定)|你看着办|卖什么|选什么/;
+ const occasion=/^(?:这个季节|当季|本季|应季|时令|[春夏秋冬][天季]|现在|最近|当前|这个月)(?:卖|销售|售卖)?(?:得好|的)?(?:东西|品|货)?$/;
+ const unspecified=s=>!explicit&&!literalQuery&&(occasion.test(s)||undecided.test(s)||/^(?:什么|不知道|不确定|还没定|卖什么好|你来|都可以)$/.test(s));
  const category=quoted?.[1]?.trim() || (explicit?[explicit[1]]:clauses.slice(selection)).map(value=>cleanCategory(literalQuery?value.replace(/(?:只|仅)(?=在(?:1688|阿里巴巴)|搜|查找)/g,''):value))
-  .find(s=>s&&!/^(?:要|高|较高|高的|越高越好|品|货|款|东西|最佳|热卖|好卖|销量最高)$|作图|做图|出图|生成|制作|上架|售价|成本|毛利|利润|性价比|测款|起订|预算|补货|运费|判断|卖点|清单/.test(s));
+  .find(s=>s&&!unspecified(s)&&!/^(?:要|高|较高|高的|越高越好|品|货|款|东西|最佳|热卖|好卖|销量最高)$|作图|做图|出图|生成|制作|上架|售价|成本|毛利|利润|性价比|测款|起订|预算|补货|运费|判断|卖点|清单/.test(s));
  // A scenario can supply a missing category, but its examples never request new work.
  text=[requested,requestParts(scenario).requested].join('，');
  const money=label=>{
@@ -140,6 +146,8 @@ export function sourcingIntent(text){
  const expenses=money('单件其他成本|每件其他成本|其他成本');
  const basis={query:(category||'').slice(0,60),retail,expenses};
  if(literalQuery)basis.literalQuery=true;
+ else if(!explicit&&!category&&(undecided.test(requested)||/这个季节|当季|本季|应季|时令|[春夏秋冬][天季]/.test(requested)))basis.openCategory=true;
+ if(/最便宜|最低价|(?:低价|价格|进价|单价|报价|成本)(?:最低|优先|第一|越低越好)|优先(?:考虑|看)?(?:低价|价格|进价|报价|低成本)/.test(text))basis.priceFirst=true;
  const minimums=comparisonMinimums(requested);
  if(Object.keys(minimums).length)basis.minimums=minimums;
  const season=demandPeriod(text);
@@ -219,6 +227,7 @@ export function sourcingDirections(goal,node){
  }
  const {supported,rejected}=sourcingPilot(goal);
  if(supported.length)return supported.map(({query,directionId})=>({query,directionId}));
+ if(criteria.openCategory)return [];
  const fallback=criteria.query&&!rejected.has(criteria.query)?[{query:criteria.query,directionId:''}]:[];
  if(criteria.literalQuery||plan?.deliberation?.mode!=='open'||plan.deliberation.adaptive!==true)return fallback;
  const review=currentDecisionReview(goal);
@@ -318,7 +327,34 @@ export function sourcingPriority(criteria,text){
 // detail refreshes, report generation and final acceptance.
 export function sourcingBasis(goal,criteria=sourcingIntent(businessBrief(goal))){
  const study=goal.flow?.nodes?.find(n=>n.capability==='evidence.collect'&&n.status==='succeeded')?.marketBrief;
- return criteria&&!criteria.literalQuery&&study?.query?{...criteria,marketQuery:study.query}:criteria;
+ if(!criteria||criteria.literalQuery)return criteria;
+ const decision=goal.flow?.nodes?.find(n=>n.capability==='sourcing.1688'&&n.status==='succeeded')?.offerReview?.decision;
+ return {...criteria,...(criteria.openCategory&&study?.query?{query:study.query}:{}),...(study?.query?{marketQuery:study.query}:{}),...(decision?{offerDecision:decision}:{})};
+}
+
+// Recheck the analyst's cited values whenever the order is recomputed, including
+// after a detail refresh or before acceptance. Never promote an ineligible SKU.
+export function verifiedOfferChoice(feasible,criteria,priority,decision){
+ if(!decision||!feasible.length||criteria.literalQuery)return;
+ const {sku,against,metric,values}=decision;
+ const a=feasible.find(r=>r.sku===sku),b=feasible.find(r=>r.sku===against);
+ if(!a||!b||a===b||!Array.isArray(values)||values.length!==2)return;
+ const first=feasible[0];
+ if(sku!==first.sku&&(priority!=='quote'||criteria.priceFirst||a.cost==null||a.quoteNotes?.length))return;
+ const preferred=r=>!criteria.marketQuery||matchesSourcingQuery(r,criteria.marketQuery);
+ if(preferred(first)&&!preferred(a))return;
+ const candidates=feasible.filter(r=>preferred(r)===preferred(a)&&r.cost!=null);
+ if(typeof metric!=='string'||!['price','repurchase','firstBatchCost','dispatchHours','margin'].includes(metric)||
+    ![a,b].every((r,i)=>Number.isFinite(r[metric])&&r[metric]===values[i]))return;
+ if(sku===first.sku)return a;
+ // Only a strict, independently measurable advantage over the original winner
+ // can change a delegated choice. A later same-SKU investigation still wins.
+ if(b!==first||!preferred(a)||!['repurchase','firstBatchCost','dispatchHours'].includes(metric))return;
+ if(criteria.query&&!criteria.marketQuery&&matchesSourcingQuery(first,criteria.query)&&!matchesSourcingQuery(a,criteria.query))return;
+ if(metric==='firstBatchCost'&&a.minimumOrder?.unit!==b.minimumOrder?.unit)return;
+ const direction=metric==='repurchase'?1:-1;
+ if(direction*(a[metric]-b[metric])<=0||candidates.some(r=>Number.isFinite(r[metric])&&direction*(r[metric]-a[metric])>0))return;
+ return a;
 }
 
 export function decisionOrder(rows,criteria,text,investigation){
@@ -327,7 +363,9 @@ export function decisionOrder(rows,criteria,text,investigation){
  // A quote which fails a purchase condition can never become the fallback winner.
  const feasible=ranked.filter(r=>r.eligibility==='eligible');
  const rest=ranked.filter(r=>r.eligibility!=='eligible');
- if(priority==='quote'&&criteria.marketQuery){
+ if(priority==='quote'&&criteria.priceFirst){
+  feasible.sort((a,b)=>(a.cost??Infinity)-(b.cost??Infinity));
+ }else if(priority==='quote'&&criteria.marketQuery){
   const preferred=r=>r.cost!==null&&matchesSourcingQuery(r,criteria.marketQuery);
   feasible.sort((a,b)=>Number(preferred(b))-Number(preferred(a)));
  }else if(priority==='repeat'&&feasible.some(r=>r.repurchase!=null)){
@@ -345,6 +383,8 @@ export function decisionOrder(rows,criteria,text,investigation){
  }else if(priority==='unitMargin'||priority==='marketDemand'&&criteria.compareProfit){
   feasible.sort((a,b)=>(b.margin??-Infinity)-(a.margin??-Infinity));
  }
+ const reviewed=verifiedOfferChoice(feasible,criteria,priority,criteria.offerDecision);
+ if(reviewed&&feasible[0]!==reviewed)feasible.unshift(...feasible.splice(feasible.indexOf(reviewed),1));
  if(investigation&&['marketDemand','unitMargin','quote'].includes(priority))marketComparisons(feasible,criteria,investigation,scenarioExpenses,priority);
  return feasible.concat(rest);
 }

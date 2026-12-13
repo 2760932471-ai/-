@@ -1,3 +1,7 @@
+// Loaded independently in the server process and the browser. A git pull can
+// change the static files while a long-lived Node process still runs old code.
+export const supervisorVersion='0.39.0';
+
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
 export function currentDecisionReview(goal){
@@ -21,4 +25,164 @@ export function selectedPlanAction(goal,node){
   if(match)return match;
  }
  return actions[0] || null;
+}
+
+export const analysisStates={
+ adopted:'已采纳并核对',overruled:'已按原文核对后改选',no_choice:'模型判断证据不足，使用原文核对结果',no_model:'没有可用分析模型',
+ budget:'已为后续步骤保留调用预算',failed:'未取得模型响应',invalid:'返回内容未通过核对',
+ abstained:'模型未推荐可比的候选，采用规则初筛',no_evidence:'没有可核实的原文',required_missing:'指定来源缺失',single:'仅一款符合条件'
+};
+const browserPhases={
+ request:'已请求连接器打开搜索',extension_opened:'扩展已打开或复用搜索页',unpaired:'未连接当前工作空间',
+ browser_auto:'浏览器自动开页',browser_manual:'手动开页',received:'报价已回传',scanning:'扫描中',login:'等待登录',
+ unavailable:'未找到搜索页或连接器',verify:'等待网站验证',timeout:'连接器未响应',popup:'浏览器拦截了新标签页',
+ exhausted:'当前页报价不足',install:'需更新连接器',complete:'搜索页采集完成',connecting:'正在连接浏览器'
+};
+export function analysisStatus(g,serverVersion){
+ const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
+ const legacy=!f.supervisorVersion&&!route&&!calls.length;
+ const planning=calls.findLast(row=>row.phase==='目标分析与规划');
+ const outcome=legacy?'旧任务 · 无逐次调用记录':plan?.planner==='model'?'已采用模型计划':plan?.planner==='template'?'按指定任务流执行':
+  planning?.status==='running'?'正在分析目标':f.status==='planning_failed'?'规划失败':
+  f.status==='awaiting_context'?'等待澄清':planning?'已回退到基础组合':plan?'基础组合 · 未调用规划模型':'等待规划';
+ const analyst=calls.at(-1)?.model||route?.model||f.model?.model||f.model?.name;
+ const fallback={format:'模型响应未提供可解析的计划',missing_steps:'模型返回内容缺少可执行步骤',
+  validation:'模型计划未通过依赖或能力校验',transport:'未取得规划模型响应'};
+ const reason=planning&&plan?.planner==='rules'?(planning.status==='failed'?'规划调用失败'+(planning.failure?'（'+planning.failure+'）':'')+'，按目标要求组合步骤':
+  fallback[plan.planningFallback]||(plan.corrections?.length?'模型返回的计划未通过任务流校验':'模型建议先调查，沿用平台步骤')):
+  route?.reason||(route?.model&&plan?.planner==='rules'&&!planning?'本次使用明确的执行步骤，未向规划模型发起请求':'');
+ const versionNote=serverVersion!==supervisorVersion?
+  '页面与服务版本不一致。请在运行工作台的终端更新并重启服务，再刷新页面。':
+  f.supervisorVersion!==serverVersion?'此任务由旧版规划。仅展示已有记录，新建任务可使用新版调查与复核。':'';
+ const returned=calls.filter(c=>c.status==='returned').length;
+ const failed=calls.filter(c=>c.status==='failed'||c.status==='interrupted').length;
+ const count=calls.length?calls.length+' 次请求，'+returned+' 次返回'+(failed?'，'+failed+' 次未完成':''):
+  legacy?'调用情况未知':f.status==='planning'?'等待规划':'暂无分析模型调用';
+ return {outcome,analyst,legacy,reason,versionNote,count};
+}
+
+export function liveStudy(g){
+ const node=g.flow.nodes.find(n=>n.studyProgress?.runId&&n.studyProgress.runId===n.runId&&
+  !n.decisionBrief&&!n.marketBrief&&['running','failed','needs_input'].includes(n.status));
+ return node?.studyProgress;
+}
+
+export function offerComparison(pick,selected){
+ if(!pick||!selected)return '';
+ const decision=pick.offerReview?.sku===selected.sku?pick.offerReview.decision:null;
+ const other=decision&&pick.offers?.find(row=>row.sku===decision.against);
+ if(other)return other.title+' · ¥'+other.price;
+ // Raw stored listings support a retrospective observation, not a
+ // reconstructed decision or a claim that these were the finalists.
+ const rest=(pick.offers||[]).filter(o=>o.sku!==selected.sku&&Number.isFinite(o.price));
+ if(!rest.length)return '';
+ const prices=rest.map(o=>o.price);
+ const low=Math.min(...prices),high=Math.max(...prices);
+ return '其余 '+rest.length+' 款展示价 ¥'+low+(low===high?'':' 至 ¥'+high)+'，规格和起订量可能不同。';
+}
+
+// Build the local report from an allowlist. Never export the goal object, tool
+// arguments, chat history, arbitrary error bodies, browser tokens or provider payloads.
+function safeLine(value){
+ if(typeof value!=='string'&&typeof value!=='number')return '';
+ const s=String(value);
+ if(/<\s*\/?(?:think|analysis|reasoning)\b|reasoning_content|chain.of.thought|data:[^,\s]+;base64,/i.test(s))return '（已省略）';
+ return s.replace(/(?:https?|wss?):\/\/[^\s，。；「」“”]+/gi,raw=>{
+  try{return new URL(raw).hostname;}catch{return '（链接已省略）';}
+ }).replace(/(?:\b(?:authorization|set-cookie|cookie|[a-z0-9_-]*(?:secret|token|password|api[-_]?key|session[-_]?id|cookie)[a-z0-9_-]*|api key|passwd|x-auth)\b|(?:密钥|密码|令牌|口令|验证码|手机号|客户编号|订单号))[\s"']*[:=：]\s*[^\n，。]+/gi,'（敏感信息已隐藏）')
+ .replace(/(?:密钥|密码|令牌|口令|验证码)(?:为|是|\s)+[^\n，。]+|(?:token|password|cookie|secret|api[-_ ]?key)\s*(?:%3d|%3a)\S+/gi,'（敏感信息已隐藏）')
+ .replace(/\b(?:bearer|basic)\s+\S+|(?:sk-|gh[pousr]_|github_pat_|AKIA)[a-z0-9_-]{4,}|[\w.+-]+@[\w.-]+\.\w+/gi,'（已隐藏）')
+ .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)|(?<!\d)\d{17}[\dXx](?!\d)/g,'（号码已隐藏）')
+ .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g,' ').replace(/[<>\[\]`\\|*!~]/g,' ').trim().slice(0,380);
+}
+const duration=(start,end)=>{
+ const ms=Date.parse(end)-Date.parse(start);
+ return Number.isFinite(ms)&&ms>=0?ms+' ms':'';
+};
+const modelStates={returned:'已返回',running:'调用中',interrupted:'中断',failed:'调用失败'};
+const routeNames={task:'任务指定',workspace:'工作空间指定',auto:'自动选择',rules:'基础组合'};
+
+export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new Date().toISOString()}={}){
+ const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[],session=f.exploration;
+ const {outcome,analyst,reason,versionNote,count}=analysisStatus(g,serverVersion);
+ const brief=f.nodes.find(n=>n.decisionBrief)?.decisionBrief;
+ const market=f.nodes.find(n=>n.marketBrief)?.marketBrief;
+ const progress=liveStudy(g);
+ const study=brief||market||progress,pick=f.nodes.find(n=>n.capability==='sourcing.1688');
+ const lines=['# 总控分析与排错记录','','仅含本轮可核对的判断和执行记录。含业务摘要与报价，分享前请复核。'];
+ const title=t=>lines.push('','## '+t,'');
+ const row=(...fields)=>{
+  const line=fields.map(safeLine).filter(Boolean).join(' · ');
+  if(line)lines.push('- '+line);
+ };
+ title('版本与目标');
+ row('导出时间',exportedAt,'页面 v'+supervisorVersion,'服务 '+(serverVersion||'未报告'),'规划版本 '+(f.supervisorVersion||'旧任务未记录'));
+ if(versionNote)row(versionNote);
+ row('任务',g.id,'第 '+g.version+' 版',g.createdAt,g.stage,f.status);
+ row('目标摘要',g.text);
+ row('执行预算',f.calls,'上限',f.policy?.maxCalls);
+ title('规划与判断标准');
+ row(outcome,routeNames[route?.source],analyst,count,reason);
+ const checks=brief?.checks||market?.design?.checks||progress?.checks||session?.method?.criteria||plan?.decisionFrame?.tests||[];
+ for(const c of checks.slice(0,8))row('核对',c.question,c.test);
+ for(const o of (brief?.options||market?.design?.options||progress?.options||plan?.deliberation?.options||[]).slice(0,5))row('候选',o.label||o.query,o.risk||o.test);
+ if(progress)row('尚未完成调查',analysisStates[progress.status],progress.success,progress.test);
+ if(market?.design)row('调查设计',analysisStates[market.design.status],market.design.test);
+ if(session?.method)row('方法',session.method.name,session.method.origin,session.phase);
+ for(const trial of (session?.trials||[]).slice(-12))row('试验',trial.capability,trial.query,trial.invalidated?'已失效':trial.feedback?.kind,trial.feedback?.reason);
+ for(const revision of (session?.revisions||[]).slice(-4))row('调整',revision.reason);
+ const review=currentDecisionReview(g);
+ if(review)row('观察后决策',review.status,review.reason);
+ title('资料、结论与缺口');
+ for(const a of study?.attempts||[])row('来源',a.source,a.status,a.count+' 条',a.query,a.mode,
+  Number.isInteger(a.hits)?'检索命中 '+a.hits+' 条，尝试读取 '+a.reads+' 页，取得正文 '+a.pages+' 页':'');
+ for(const item of (study?.rows||[]).slice(0,24))row('依据',item.id,item.source,item.text,item.observedAt,item.url);
+ if(market){
+  if(market.review?.query)row('模型建议方向',market.review.query,market.review.ids?.join('、'));
+  row('研判',analysisStates[market.review?.status],market.review?.note,market.method,market.comparison,market.comparisonIds?.join('、'));
+  row('方向',market.required?.length?'仍缺指定来源 '+market.required.join('、'):market.query||(market.openCategory?'尚未核实品类':'缺少细分款证据，保留品类'),market.ids?.join('、'));
+ }
+ if(brief){
+  row('调查设计',brief.origin,brief.success);
+  row('选择',brief.decision?.origin,brief.decision?.choice?.label,brief.decision?.reason,brief.decision?.ids?.join('、'));
+  for(const a of brief.decision?.rejected||[])row('放弃',a.label,a.reason,a.evidenceId);
+  row('改选条件',brief.decision?.counter,brief.decision?.next,brief.missing?.join('、'));
+ }
+ if(!study&&!session)row('本轮没有独立调查回执，不能据此宣称已查到市场数据。');
+ for(const fact of (session?.observations||[]).slice(0,16))row('试验依据',fact.id,fact.title,fact.factType,fact.source,fact.runId);
+ for(const n of f.nodes){
+  if(n.analysisSkill)row('分析方法',n.analysisSkill.name,n.analysisSkill.source,n.analysisSkill.reason);
+  if(n.status!=='succeeded')continue;
+  if(n.decisionFinding)row('分析结论',n.decisionFinding.summary,n.decisionFinding.citations.join('、'));
+  if(n.appliedDecision)row('落地',n.title,n.appliedDecision.label,n.appliedDecision.origin==='model'?'模型交付':'试验稿');
+ }
+ if(pick){
+  title('1688 采集与候选比较');
+  row('原品类',plan?.contract?.criteria?.query,'当前来源',pick.offerSource||'暂无报价',browser?.query);
+  for(const a of browser?.activity||[])if(Object.hasOwn(browserPhases,a.phase))row(a.at,browserPhases[a.phase],a.count,a.extension&&'Chrome 连接器 v'+a.extension);
+  for(const a of pick.sourceAttempts||[])row('取数',a);
+  for(const a of pick.searchHistory||[])row('检索',a.query,'记录 '+(a.skus?.length||0)+' 款');
+  for(const m of pick.sourcingMethods||[])row('选品方法',m.name,m.source);
+  const evaluation=pick.offerReview;
+  if(evaluation){
+   row('复核',analysisStates[evaluation.status],'初筛 SKU',evaluation.baseline,'复核 SKU',evaluation.sku,evaluation.reason);
+   row('比较',evaluation.summary);
+  }
+  const final=f.nodes.find(n=>n.capability==='research.compare'&&n.status==='succeeded')?.selection||pick.selection;
+  row('最终品号',final?.sku||'未确定','有效报价数',pick.offers?.length||0);
+  if(final&&!evaluation)row('存档报价对照',offerComparison(pick,pick.offers?.find(r=>r.sku===final.sku)));
+  for(const o of (pick.offers||[]).slice(0,40))row(o.sku===final?.sku?'首选':'候选',o.sku,o.title,'¥'+o.price,o.terms,o.repurchase!=null?'采购方回购率 '+o.repurchase+'%':'');
+ }
+ title('步骤与图片任务');
+ for(const n of f.nodes){
+  row(n.title,n.capability,n.assignment?.employeeName,n.status,n.failureKind,n.runId,n.startedAt,duration(n.startedAt,n.finishedAt));
+  if(n.capability?.startsWith('image.')){
+   const job=(images?.jobs||[]).find(j=>j.id===n.imageJobId&&j.goalId===g.id);
+   row(n.imageJobId?'已提交':'未提交',job?.model||n.imageModel,job?.status,(job?.imageRoute||n.imageRoute)?.reason,n.preparation?.candidate?.sku,n.preparation?.visualDirection);
+  }
+ }
+ title('分析模型调用');
+ row('仅记录实际任务请求。返回响应和采纳结果分开统计。',count);
+ for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],c.failure,duration(c.startedAt,c.finishedAt),c.runId);
+ return lines.join('\n')+'\n';
 }

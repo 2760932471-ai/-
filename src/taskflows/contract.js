@@ -41,7 +41,7 @@ export function hasTaskMaterial(goal){
 }
 
 function clarification(goal,criteria,request){
- if(criteria&&!criteria.query)return '这次要在 1688 筛选什么商品？请告诉我品类或搜索关键词。';
+ if(criteria&&!criteria.query&&!criteria.openCategory)return '这次要在 1688 筛选什么商品？请告诉我品类或搜索关键词。';
  const subject=request.replace(/(?:一份|一个|份|个)?(?:具体|简单|详细|完整)?(?:方案|计划|建议)(?:出来)?$/,'').replace(/你来定|你决定|按默认|你看着办|随便|都行|想办法|能不能|可以|麻烦|帮我|帮忙|给我|先|再|你|来|把|做|看看|看|搞|处理|跟进|弄|安排|改善|调整|改进|分析|研究|优化|比较|推进|提升|一下|这个|那个|这件事|这块|那块|的事|它|下|吧|吗|呢|了|请|[\s，]/gu,'');
  if(!subject&&!hasTaskMaterial(goal))
   return '你希望我处理什么对象？给我一个名称、一句话描述或一份资料即可。';

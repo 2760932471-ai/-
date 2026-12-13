@@ -378,9 +378,10 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   context:(goal.messages||[]).filter(m=>m.role==='human').slice(-8).map(m=>m.text),
   templates:availableTemplates,availableCapabilities:catalog,executionPolicy:{maxNodes:settings.maxNodes,maxCalls:settings.maxCalls,parallel:settings.parallel,externalWrites:'另行授权；新代码需验证后执行'}
  })}];
- let result,raw,checked;
+ let result,raw,checked,proposed=false;
  try{
   result=await modelCall(model,messages,[],{maxOutputTokens:4000});
+  proposed=true;
   if(result?.message?.tool_calls?.length)throw new Error('规划阶段不能直接执行工具');
   const content=result?.message?.content;
   if(typeof content!=='string'||content.length>64000)throw new Error('总控未返回有效的计划文本');
@@ -416,7 +417,8 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   const novelPlan=Array.isArray(raw?.nodes)&&raw.nodes.some(node=>node?.capability&&!isRegistered(node.capability));
   if(novelPlan&&!concrete&&!contract.unresolvedRequests?.length)throw error;
   const message='模型规划未能形成有效计划，已按目标要求使用平台能力组合步骤。';
-  return {...base,rationale:message,corrections:[message]};
+  const planningFallback=!proposed?'transport':!raw?'format':!Array.isArray(raw.nodes)||!raw.nodes.length?'missing_steps':'validation';
+  return {...base,rationale:message,planningFallback,corrections:[message]};
  }
  const template=availableTemplates.find(t=>t.id===raw.templateId);
  const exact=template&&template.nodes?.length===checked.nodes.length&&JSON.stringify(validateFlow({name:template.name,rationale:'复用模板',nodes:template.nodes},settings).nodes)===JSON.stringify(checked.nodes);

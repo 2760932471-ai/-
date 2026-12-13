@@ -17,7 +17,11 @@ try{
  await page.locator('[data-material-new]').first().click();const form=page.locator('#material-form');await form.locator('[name=url]').fill('1688');await form.getByRole('button',{name:'保存资料'}).click();
  assert.equal(await form.locator('[name=title]').getAttribute('aria-invalid'),'true');assert.equal(await form.locator('[name=url]').getAttribute('aria-invalid'),'true');
  await form.locator('[name=title]').fill('露营灯报价');assert.equal(await form.locator('[name=title]').getAttribute('aria-invalid'),null);
- await form.getByRole('button',{name:'关闭资料登记'}).click();await page.locator('.sidebar-create').click();await page.locator('#goal').fill('在1688上选品');await page.locator('#submit-task').click();assert.match(await page.locator('#form-error').textContent(),/品类/);
+ await form.getByRole('button',{name:'关闭资料登记'}).click();await page.locator('.sidebar-create').click();await page.locator('#goal').fill('在1688上选品');await page.locator('#submit-task').click();
+ // The workbench now accepts the brief and asks in the task conversation.
+ await page.locator('.chat-log').getByText(/品类或搜索关键词/).first().waitFor();
+ assert.equal(ctx.pages().length,1);
+ await page.locator('.sidebar-create').click();
  await page.locator('#goal').fill('在1688上找高性价比的露营灯，预计售价 89 元，单件其他成本 12 元');
  await page.locator('#submit-task').click();
  await page.locator('.goal-tabs [data-tab=tasks]').click();
@@ -27,10 +31,11 @@ try{
  assert.equal(new URL(search.url()).searchParams.get('keywords'),'露营灯');const rows=await search.evaluate(readOfferCards);assert.equal(rows.length,auto?1:2);
  await page.bringToFront();await page.locator('.goal-tabs [data-tab=tasks]').click();const paste=page.locator('[data-pick-paste]');await page.locator('.pick-import').waitFor();
  const step=page.locator('[data-flow-node=pick1688]');await step.locator('summary').click();await step.locator('[data-run]').click();
- await page.getByRole('heading',{name:'筛选 1688 商品报价 · 等待商品报价'}).waitFor();
+ await page.locator('#run-title').filter({hasText:'等待商品报价'}).waitFor();
+ assert.match(await page.locator('#run-meta').innerText(),/1688/);
  assert.match(await page.locator('#run-diagnosis').innerText(),/已保存 0\/2 件/);
  assert(!((await page.locator('#run-meta').innerText()).includes('undefined')));assert.equal(await page.locator('#run-data').evaluate(d=>d.open),false);
- await page.getByRole('button',{name:'查看自动采集进度'}).click();assert(await page.locator('.pick-import').evaluate(f=>f===document.activeElement));
+ await page.getByRole('button',{name:'查看自动采集进度'}).click();assert(await page.locator('.pick-import').evaluate(f=>f===document.activeElement||f.closest('[data-flow-intervention]')===document.activeElement));
  if(auto){
   // Real collector and DOM; only Chrome's extension transport is simulated.
   const delayed=cards.match(/<article>[\s\S]*?<\/article>/g)[1];
@@ -54,13 +59,14 @@ try{
   await page.getByText('手动补充报价（可选）',{exact:true}).click();
   for(const [i,card] of (cards.match(/<article>[\s\S]*?<\/article>/g)||[]).entries()){
    await paste.evaluate((el,html)=>{const data=new DataTransfer();data.setData('text/html',html);el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));},card);
-   if(i===0)await page.getByText('已保存 1/2 件',{exact:true}).waitFor();
+   if(i===0)await page.locator('.pick-import').filter({hasText:'已保存 1/2 件'}).waitFor();
   }
  }
  await page.locator('.pick-results article').first().waitFor({timeout:20000});assert.match(await page.locator('.pick-results').innerText(),/估算单件收益 ¥46.00/);
  assert.equal(await page.locator('.pick-results a').count(),2);
  await page.getByText('按我的售价试算收益',{exact:true}).click();const calculator=page.locator('[data-pick-estimate]');await calculator.locator('[name=retail]').fill('100');await calculator.getByRole('button').click();assert.match(await page.locator('.pick-results').innerText(),/估算单件收益 ¥57.00/);
- await page.locator('.goal-tabs [data-tab=discussion]').click();await page.locator('.chat-message.coordinator').filter({hasText:'我推荐「露营灯 0」'}).waitFor();
+ await page.locator('.goal-tabs [data-tab=discussion]').click();await page.locator('.chat-message.coordinator .chat-outcome').filter({hasText:'露营灯 0'}).waitFor();
+ assert.match(await page.locator('.analysis-summary').innerText(),/实际选款[\s\S]*露营灯 0/);
  await page.locator('.goal-tabs [data-tab=artifacts]').click();await page.locator('.delivery-report').waitFor();
  assert.equal(await page.locator('.delivery-report a').getAttribute('href'),'https://detail.1688.com/offer/1200.html');
  assert.deepEqual(errors,[]);

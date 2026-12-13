@@ -203,3 +203,51 @@ test('method criteria appear before a trial, and later revisions keep the histor
  assert.match(html,/先查报名<p>只有报名数<\/p> <button[^>]*data-run="original-run"/);
  assert.match(html,/逐场核对签到 <button[^>]*data-run="new-run"/);
 });
+
+test('only a fresh submission can use a legacy unpaired reply to try one native tab',t=>{
+ const bg=browser(t,(cmd,reply)=>reply(cmd.action==='openSearch'?{error:'请先在扩展中连接当前工作空间。'}:{phase:'scanning',rows:[]}));
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ ui.arm(goal);
+ goal.flow.nodes[0].status='pending';
+ bg.tick();assert.deepEqual(bg.opened,[]);
+ goal.flow.nodes[0].status='needs_input';bg.tick();bg.tick();bg.ready();
+ assert.equal(bg.opened.length,1);
+ assert.equal(new URL(bg.opened[0]).searchParams.get('keywords'),'防漏保温杯');
+ assert.equal(bg.tabs[0].opener,null);
+ assert(ui.browserStatus(goal).activity.some(r=>r.phase==='browser_auto'));
+ goal.version++;bg.tick();
+ assert.equal(bg.opened.length,1);
+ assert.equal(ui.browserStatus(goal).phase,'unpaired');
+});
+
+test('a delayed reply never opens an extra tab after timeout or explicit grant requirement',t=>{
+ const pending=[];
+ const bg=browser(t,(cmd,reply)=>pending.push(reply));
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ ui.arm(goal);bg.tick();bg.ready();
+ assert.equal(pending.length,1);
+ pending.shift()({error:'浏览器连接器未响应，请在当前任务页重新连接扩展。'});
+ assert.deepEqual(bg.opened,[]);
+ assert.equal(pending.length,1);
+ pending.shift()({error:'请先在扩展中连接当前工作空间。',requiresGrant:true});
+ assert.equal(ui.browserStatus(goal).phase,'unpaired');
+ assert.match(ui.panel(goal),/允许自动打开 1688/);
+ bg.ready();pending.shift()({value:true});
+ assert.equal(ui.browserStatus(goal).phase,'scanning');
+ assert.deepEqual(bg.opened,[]);
+ assert.deepEqual(ui.browserStatus(goal).activity.map(a=>a.phase),['request','timeout','request','unpaired','request','extension_opened']);
+});
+
+test('rejecting legacy popup does not loop or create speculative search sessions',t=>{
+ const bg=browser(t,(cmd,reply)=>reply({error:'请先在扩展中连接当前工作空间。'}));
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ let attempts=0;
+ window.open=()=>{attempts++;return null;};
+ ui.arm(goal);bg.tick();bg.ready();bg.ready();
+ assert.equal(attempts,1);
+ assert.equal(ui.browserStatus(goal).phase,'popup');
+ assert.match(ui.panel(goal),/手动打开/);
+});

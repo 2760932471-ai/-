@@ -91,9 +91,16 @@ try{
  page.setDefaultTimeout(8000);
  await target.route(entry.split('#')[0],route=>route.fulfill({contentType:'text/html; charset=utf-8',body:fixture}));
  await target.goto(entry);
+ // New browser connectors are general websites. Verify that updating an
+ // existing, disabled audience connector still allows preview and nothing else.
+ const seed=await page.request.post(base+'/api/connectors',{data:{name:'待配置 CDP',provider:'browser',scope:'audience.preview',endpoint:entry,enabled:false}});
+ assert(seed.ok(),await seed.text());
+ const saved=await seed.json();
  await page.goto(base+'/#ai-config/connectors');
- await page.locator('[data-connector-action="add"]').click();await page.locator('[data-connector-kind="browser"]').click();
+ await page.locator('[data-connector-action="edit"]').filter({hasText:'待配置 CDP'}).click();
  const editor=page.locator('#connector-editor');
+ await editor.locator('#browser-page-mapping summary').click();
+ await editor.locator('[data-connector-action="toggle-enabled"]').click();
  await editor.locator('[name="name"]').fill('运营 CDP');await editor.locator('[name="endpoint"]').fill(entry);
  for(const [key,value] of Object.entries(mapping)){
   if(key!=='fields')await editor.locator('[data-mapping-key="'+key+'"]').fill(value);
@@ -104,7 +111,7 @@ try{
  await editor.locator('[data-mapping-key="operator"]').selectOption(rule.operator);
  await editor.locator('[data-mapping-key="input"]').fill(rule.input);
  await editor.locator('[data-mapping-key="appliedText"]').fill(rule.appliedText);
- const configured=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/connectors'));
+ const configured=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/api/connectors/'+saved.id));
  await editor.locator('[data-connector-action="save"]').click();
  const config=await configured;assert(config.ok(),await config.text());
  await page.goto(base+'/#overview');

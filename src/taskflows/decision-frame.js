@@ -19,7 +19,7 @@ export function decisionFrame(contract, now=new Date()){
    .replace(/^(?:请|帮我|给我|我想|分析|看看|研究|调查|一下|如何|怎样|为什么|为何|怎么|才能|提高|改善|提升|优化|降低|减少|缩短|找一些|找一找)+/,'')
    .replace(/(?:的原因|是什么原因|怎么回事|怎么办|该怎么改|的问题)$/,'').trim())
   .filter(s=>s.length>=2&&!/未决定|你来定|没(?:有)?想好|别联网|不要联网/.test(s));
- const subject=(criteria?.query||topic[0]||decision.subject||requested).slice(0,72);
+ const subject=(criteria?.query||decision.marketStudy?.subject||topic[0]||decision.subject||requested).slice(0,72);
  const genericMarket=market&&/^(?:适合)?(?:这个季节|当季|本季|现在)?(?:适合)?(?:卖|卖得好|热销|试销)(?:什么|的|得)?(?:产品|商品)?$/.test(subject);
  const searchTopic=genericMarket?'电商 消费趋势':subject;
  const tests=[];

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {browserTools} from '../src/browser/protocol.js';
-import {sourcingSearch} from '../public/sourcing.js';
+import {referencePng} from './helpers/image-reference.js';
+import {decisionMarkdown,supervisorVersion,liveStudy} from '../public/deliberation.js';
+import {sourcingSearch,goalSelection,sourcingReport} from '../public/sourcing.js';
 import {basicFlow} from '../src/taskflows/planner.js';
 
 async function setup(t,{afterSnapshot,maxCalls=24,snapshotOverride={},market,options={}}={}){
@@ -19,6 +21,8 @@ async function setup(t,{afterSnapshot,maxCalls=24,snapshotOverride={},market,opt
    if(ctx.templates)return reply(basicFlow({text:ctx.goal}));
    if(ctx.phase==='browser_decision')return reply(ctx.page.text==='待查询'?{action:'click',ref:'r0',reason:'按类目查询'}:
     {action:'finish',evidence:[{snapshotId:ctx.page.snapshotId,quote:ctx.page.text}]});
+   if(ctx.phase==='sourcing_study_design')return reply(market.design?.(ctx)||{});
+   if(ctx.phase==='sourcing_offer_review')return reply(market.offers?.(ctx)||{});
    if(ctx.phase==='sourcing_market_review')return reply(market.review(ctx));
    return reply({});
   }
@@ -52,7 +56,7 @@ async function setup(t,{afterSnapshot,maxCalls=24,snapshotOverride={},market,opt
  connector=await p.connectors.updateTools(connector.id,{revision:connector.revision,tools:browserTools.map(tool=>({name:tool.name,enabled:true}))});
  await p.connectors.test(connector.id,{revision:connector.revision});
  if(market?.snapshot)return {p,calls,requests,dir,connector:p.connectors.get(connector.id)};
- const model=await p.workforce.saveModel(null,{name:'总控',provider:'api',model:'test',endpoint:'https://model.example.com/chat',secretEnv:key,timeoutMs:1000});
+ const model=await p.workforce.saveModel(null,{name:'总控',provider:'api',model:market?.design?'gpt-6.3-astra':'test',endpoint:'https://model.example.com/chat',secretEnv:key,timeoutMs:1000});
  await p.workforce.testModel(model.id);await p.pump();
  await p.flows.saveSettings({...p.flows.view().settings,modelId:model.id,maxCalls});
  return {p,calls,requests,dir,connector:p.connectors.get(connector.id)};
@@ -146,8 +150,8 @@ test('login walls and external redirects fail website detection without enabling
  }
 });
 
-async function marketWorkspace(t,{observe,review,snapshot,options}){
- const setupData=await setup(t,{market:{observe,review,snapshot},options:{
+async function marketWorkspace(t,{observe,review,design,offers,snapshot,options}){
+ const setupData=await setup(t,{market:{observe,review,design,offers,snapshot},options:{
   webPageRead:async()=>null,skillIndexRead:async()=>null,offerDetail:async()=>null,...options}});
  const {p,connector}=setupData;
  for(const [name,endpoint] of [['达摩盘','https://dmp.taobao.com/index_new.html#!/compete/market-rank'],
@@ -209,6 +213,10 @@ test('a required login blocks supplier probes and images, then retry rechecks bo
  assert.equal(sourcingSearch(goal),null);
  assert.deepEqual(queries,[]);
  assert(!goal.flow.nodes.some(n=>n.imageJobId));
+ assert.equal(step.marketBrief.review.status,'required_missing');
+ assert.equal(step.marketBrief.attempts.length,2);
+ const md=decisionMarkdown(goal,{serverVersion:supervisorVersion});
+ assert.match(md,/指定来源缺失/);assert.doesNotMatch(md,/假数据/);
  blocked=false;
  await p.action(id,{kind:'retry',nodeId:step.id,expectedVersion:goal.version});
  for(let i=0;i<10&&!queries.length;i++)await p.pump();
@@ -250,4 +258,145 @@ test('without a model an authorized visible report supplies evidence without cli
  const evidence=goal.flow.nodes.find(n=>n.capability==='evidence.collect');
  assert.equal(evidence.marketBrief.corroborated,true);
  assert.doesNotMatch(JSON.stringify([goal,p.run(evidence.runId)]),/不应保留/);
+});
+
+test('a market counterexample changes the query and verified browser offers change both image inputs and the report',async t=>{
+ const requests=[],images=[];
+ const {p,dir}=await marketWorkspace(t,{
+  design:input=>{
+   requests.push('design');
+   assert.equal(input.category,'水龙头');
+   return {options:[{query:'抽拉水龙头',risk:'柜体下方回收空间可能不足'},{query:'恒温水龙头',risk:'需要检查冷热水接口'}],
+    test:'对比本月真实成交量，如果价格没有可比性则先核实规格。'};
+  },
+  observe:url=>{
+   requests.push(url.includes('dmp.')?'market':'rival');
+   return {text:url.includes('dmp.')?'近30天 抽拉水龙头 销量 960 件\n近30天 恒温水龙头 销量 320 件':'近30天 竞店 抽拉水龙头 售价 89 元'};
+  },
+  review:input=>{
+   requests.push('review');
+   assert.equal(input.options[0].query,'抽拉水龙头');
+   return {query:'恒温水龙头',ids:['m2']};
+  },
+  offers:input=>{
+   requests.push('offers');
+   assert.equal(input.baseline,'302');
+   assert.equal(input.marketQuery,'抽拉水龙头');
+   assert(input.observations.some(r=>r.text.includes('960')));
+   assert(input.observations.some(r=>r.text.includes('89')));
+   assert.deepEqual(input.candidates.map(c=>c.sku),['302','303']);
+   return {sku:'303',against:'302',metric:'repurchase',values:[65,12],focus:'detail',
+    irrelevant:'do-not-export-this',reasoning_content:'not-a-public-decision'};
+  },
+  options:{
+   offerSearch:async query=>{requests.push(query);return [];},
+   offerDetail:async sku=>({sku,photo:'https://cbu01.alicdn.com/img/ibank/'+sku+'.jpg',facts:['材质：不锈钢']}),
+   selectImageSkill:async()=>({name:'结构细节',guidance:'使用自然光'}),
+   photoDownload:async()=>referencePng,
+   imageCall:async(config,input)=>{
+    images.push([config.model,input]);
+    return {base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S1sAAAAASUVORK5CYII=',width:1,height:1};
+   }
+  }
+ });
+ const key='IMAGE_SECRET_REVIEW',old=process.env[key];process.env[key]='image-test-only';
+ t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
+ for(const model of ['gpt-image-2.6-flare','gpt-image-2.6-sunburst']){
+  await p.images.saveModel(null,{provider:'openai',model,enabled:true,endpoint:'https://api.openai.com/v1',secretEnv:key});
+ }
+ const {id}=await p.create({executionMode:'flow',requestId:'demo-check',text:faucetGoal});
+ const current=()=>p.goals().find(g=>g.id===id);
+ const pick=()=>current().flow.nodes.find(n=>n.capability==='sourcing.1688');
+ for(let i=0;i<12&&pick()?.status!=='needs_input';i++)await p.pump();
+ assert.deepEqual(requests,['design','market','rival','review','抽拉水龙头','水龙头']);
+ assert.equal(sourcingSearch(current()).query,'抽拉水龙头');
+ assert.equal(images.length,0);
+ const m=current().flow.nodes.find(n=>n.marketBrief).marketBrief;
+ assert.equal(m.review.status,'overruled');
+ assert.equal(m.design.status,'adopted');
+ assert.equal(m.query,'抽拉水龙头');
+ assert(current().messages.some(row=>row.text.includes('柜体下方回收空间')&&row.card!=='flow-activity'));
+ await p.action(id,{kind:'browserOffers',expectedVersion:1,...sourcingSearch(current()),
+  rows:faucetOffers.map((o,i)=>({...o,repurchase:[99,12,65][i]}))});
+ for(let i=0;i<25&&current().stage!=='review';i++){await p.pump();await p.images.pump();}
+ const g=current(),f=g.flow;
+ const debug=JSON.stringify([requests,f.status,f.nodes.map(n=>[n.capability,n.status,n.error]),pick().offerReview]);
+ assert.equal(pick().offerReview?.status,'adopted',debug);
+ assert.equal(pick().selection.sku,'303',debug);
+ assert.equal(goalSelection(g).rows[0].sku,'303');
+ assert.equal(sourcingReport(g).selection.sku,'303');
+ assert.deepEqual(images.map(([name])=>name),['gpt-image-2.6-sunburst','gpt-image-2.6-sunburst'],debug);
+ for(const n of f.nodes.filter(n=>n.capability.startsWith('image.'))){
+  assert.equal(n.preparation.candidate.sku,'303');
+  assert.match(n.preparation.visualDirection,/结构细节/);
+ }
+ assert.match(JSON.stringify(images),/结构细节/);
+ assert(f.modelCalls.every(c=>c.model==='gpt-6.3-astra'));
+ assert(f.modelCalls.some(c=>c.phase==='复核 1688 实际报价'&&c.status==='returned'));
+ assert(g.messages.some(row=>row.card!=='flow-activity'&&row.text.includes('53 个百分点')&&row.text.includes('多 ¥10.00')));
+ assert.equal(g.stage,'review',debug);
+ const md=decisionMarkdown(g,{serverVersion:supervisorVersion});
+ assert.match(md,/模型建议方向 · 恒温水龙头 · m2/);
+ assert.match(md,/模型建议「恒温水龙头」，经同来源同期比较后改查「抽拉水龙头」/);
+ assert(g.messages.some(row=>row.card!=='flow-activity'&&row.text.includes('改查「抽拉水龙头」')));
+ assert.match(md,/初筛 SKU · 302 · 复核 SKU · 303/);
+ assert.match(md,/复核 1688 实际报价/);
+ assert.doesNotMatch(JSON.stringify(g)+md,/do-not-export-this|not-a-public-decision/);
+ const restored=await createPlatform(dir);
+ const saved=restored.goals().find(g=>g.id===id);
+ assert.equal(goalSelection(saved).winner.sku,'303');
+ assert.equal(saved.flow.nodes.find(n=>n.offerReview).offerReview.status,'adopted');
+});
+
+test('in-progress exports show the question and attempted sources, without prematurely authorizing supplier search',async t=>{
+ const audit=[];
+ const {p}=await marketWorkspace(t,{
+  design:()=>({options:[{query:'抽拉水龙头',risk:'柜体高度受限'},{query:'恒温水龙头',risk:'接口可能不兼容'}],test:'按相同渠道同期销量复核'}),
+  observe:url=>{
+   const live=p.goals().find(g=>g.id===id);
+   audit.push({progress:liveStudy(live),md:decisionMarkdown(live,{serverVersion:supervisorVersion}),search:sourcingSearch(live)});
+   return {text:url.includes('dmp.')?'近30天 抽拉水龙头 销量 120 件':'竞店 抽拉水龙头 售价 89 元'};
+  },
+  review:()=>({}),options:{offerSearch:async()=>faucetOffers}
+ });
+ const {id}=await p.create({executionMode:'flow',requestId:'study-progress',text:faucetGoal});
+ for(let i=0;i<5&&!audit.length;i++)await p.pump();
+ assert.equal(audit.length,2);
+ assert(audit.every(entry=>entry.search===null&&entry.md.includes('柜体高度受限')&&entry.md.includes('尚未完成调查')));
+ assert.equal(audit[0].progress.attempts.length,0);
+ assert.equal(audit[1].progress.attempts.length,1);
+ assert.match(audit[1].md,/达摩盘 · 取得相关记录/);
+ const done=p.goals().find(g=>g.id===id);
+ assert.equal(liveStudy(done),undefined);
+ assert.doesNotMatch(decisionMarkdown(done,{serverVersion:supervisorVersion}),/尚未完成调查/);
+});
+
+test('open seasonal requests choose an evidenced category before the supplier search instead of using the season as a keyword',async t=>{
+ const queries=[];
+ let mugVolume=40;
+ const {p}=await marketWorkspace(t,{
+  snapshot:url=>url.includes('dmp.')?'近30天 保温杯 销量 '+mugVolume+' 件\n近30天 羊毛袜 销量 100 件\n近7天 其他 销量 12345 件':
+   '竞店 保温杯 售价 79 元\n竞店 羊毛袜 售价 29 元',
+  options:{offerSearch:async term=>{
+   queries.push(term);
+   return [411,412].map((sku,i)=>({title:term+' '+i,sku:String(sku),price:14+i,url:'https://detail.1688.com/offer/'+sku+'.html'}));
+  }}
+ });
+ for(const [i,expected] of ['羊毛袜','保温杯'].entries()){
+  mugVolume=i?200:40;
+  const text='在1688帮我选一些这个季节适合卖的产品，卖什么我也没想好';
+  const {id}=await p.create({executionMode:'flow',requestId:'season-'+i,text});
+  const goal=()=>p.goals().find(g=>g.id===id);
+  assert.equal(sourcingSearch(goal()),null);
+  for(let j=0;j<18&&goal().stage!=='review';j++)await p.pump();
+  const g=goal();
+  assert.equal(g.flow.plan?.contract?.criteria?.openCategory,true,g.flow.question);
+  assert.equal(g.flow.nodes.find(n=>n.marketBrief)?.marketBrief.query,expected);
+  assert.equal(sourcingSearch(g)?.query,expected);
+  assert.equal(queries[i],expected);
+  assert.equal(g.stage,'review',JSON.stringify(g.flow.nodes.map(n=>n.error)));
+  assert(sourcingReport(g).selection.title.startsWith(expected));
+  assert(g.messages.some(m=>m.text.includes('优先查「'+expected+'」')));
+ }
+ assert.deepEqual(queries,['羊毛袜','保温杯']);
 });

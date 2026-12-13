@@ -1,3 +1,4 @@
+import {supervisorVersion} from './deliberation.js';
 import {requestAPI} from './api-response.js';
 import {createTaskAttachmentUI} from './task-attachment-ui.js';
 import {createOfficeExport} from './office-export.js';
@@ -714,11 +715,20 @@ function creationPickIntent(text){
 function pickHint(){
  const flow=$('#create-engine').value==='flow',hint=$('#pick-intent');
  const intent=flow&&creationPickIntent($('#goal').value);
- hint.hidden=!intent||!!intent.query;
- hint.textContent=hint.hidden?'':'可以补充目标客群、使用场景或采购条件，帮助总控确定选品方向。';
+ const route=state.flows?.analysisRoute;
+ const notes=[];
+ if(intent?.openCategory)notes.push('总控会先查找能核对的销量或成交排行，再决定去 1688 搜什么。');
+ else if(intent&&!intent.query)notes.push('可以补充目标客群、使用场景或采购条件，帮助总控确定选品方向。');
+ if(flow&&state.flows&&state.flows.supervisorVersion!==supervisorVersion)
+  notes.push('页面与总控服务版本不一致，请更新并重启工作台后再刷新。');
+ else if(flow&&$('#goal').value.trim()&&!$('#create-model').value&&route?.reason)
+  notes.push('本轮将使用基础组合。'+route.reason+'。可在本次任务选择已连接的对话模型。');
+ hint.hidden=!notes.length;
+ hint.textContent=notes.join(' ');
  if(flow)$('#submit-task').textContent='开始任务';
 }
 $('#goal').addEventListener('input',pickHint);
+$('#create-model').addEventListener('change',pickHint);
 function syncTeamChoice(){pickHint();const flow=$('#create-engine').value==='flow';$('label[for=team-selection]').hidden=flow;$('label[for=goal-kind]').hidden=flow;$('#goal-kind').hidden=flow;$('#team-selection').hidden=flow;const manual=$('#create-engine').value==='legacy'||$('#team-selection').value==='manual';$('#manual-team-options').hidden=flow||!manual;$('#auto-team-hint').hidden=flow||manual;$('#team-selection').disabled=$('#create-engine').value==='legacy';}
 $('#team-selection').onchange=syncTeamChoice;
 $('#create-engine').addEventListener('change',syncTeamChoice);
@@ -787,6 +797,7 @@ $('#task-form').onsubmit=async e=>{
  if($('#create-engine').value==='flow'){
   try{
    const g=await submitNewTask({...(assignedEmployee?{assignedEmployeeId:assignedEmployee.id}:{executionMode:'flow'}),text,requestId:createRequestId});
+   pickBrowser.arm(g);
    receive(g);
    if(state.creating)openGoal(g.id);
   }catch(error){$('#form-error').textContent=error.message;}

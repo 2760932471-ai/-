@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {basicFlow,proposeFlow,reconcileFlow} from '../src/taskflows/planner.js';
+import {decisionMarkdown,supervisorVersion} from '../public/deliberation.js';
 import {investigateDecision} from '../src/taskflows/decision-study.js';
 
 const request='做一个关于水龙头的抖音视频脚本，时长15秒';
@@ -78,6 +79,11 @@ test('the same request leads to a different shooting script when channel observa
   assert(g.messages.some(m=>m.text?.includes(chosen)&&m.text.includes('改选条件')&&m.kind!=='flow-activity'));
   const script=g.artifacts.find(a=>a.title.startsWith('拍摄分镜脚本'));
   assert.ok(script.body.includes('画面 · '+chosen+'开场'));
+  const md=decisionMarkdown(g,{serverVersion:supervisorVersion});
+  assert(md.includes('落地 · ')&&md.includes(chosen+' · 模型交付'));
+  assert(md.includes('改选条件')&&md.includes(study.decision.reason));
+  assert(!md.includes('999万'));
+  assert(!g.flow.nodes[0].studyProgress);
   assert.match(script.body,/10–15 秒/);
   assert.doesNotMatch(script.body,/999万/);
   await p.action(id,{kind:'artifact_review',artifactId:script.id,expectedVersion:g.version,artifactRevision:script.artifactRevision,decision:'accept'});

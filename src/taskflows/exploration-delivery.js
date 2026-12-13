@@ -88,6 +88,9 @@ export async function explorationAnalysis({goal, session = goal.flow?.exploratio
   if (limitations.length) body.push('仍待核实', ...limitations);
   return {
     status:'succeeded', summary:title, missing:[], explorationSynthesis:true,
+    ...(recommendations.length ? {decisionFinding:{
+      summary:recommendations[0].text, citations:unique(recommendations[0].citations)
+    }} : {}),
     artifacts:[{title, body:body.join('\n\n'), evidence:references.length
       ? unique(references.map(row => row.source || row.runId)).join('\n') : '本轮方法与取证缺口',
       partial: !recommendations.length, observationIds:references.map(row => row.id)}]

@@ -109,8 +109,13 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
    if(reserveCall && !await reserveCall('search_registry'))throw new Error('本轮方法检索已达到调用预算');
    return skillIndexRead(url,{signal});
   }}),
-  async search(query,{signal,reserveCall}={}){
+  async search(query,{signal,reserveCall,onResult}={}){
    const result=await runWebSkill('web.search',{query},{...skillReadOptions(signal),reserveCall});
+   if(onResult){
+    const issue=result.failureKind==='budget'?'调查预算已用完':/超时/.test(result.summary)?'搜索请求超时':
+     /代理|网络/.test(result.summary)?'网络或代理连接失败':/HTTP (?:401|403)|授权/.test(result.summary)?'来源拒绝访问':'未获取搜索结果';
+    onResult({provider:result.metrics?.provider,issue:result.status==='succeeded'?'':issue});
+   }
    return result.metrics?.sources||[];
   },
   async read(url,{signal,reserveCall}={}){
