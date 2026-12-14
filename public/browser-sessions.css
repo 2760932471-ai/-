@@ -42,7 +42,7 @@
  display:flex;align-items:center;gap:12px;margin:0;padding:14px 22px;
 }
 #browser-session-dialog header {justify-content:space-between;border-bottom:1px solid var(--line)}
-#browser-session-dialog h2 {margin:0 0 4px;font-size:18px;font-weight:600}
+#browser-session-dialog h2 {overflow-wrap:anywhere;margin:0 0 4px;font-size:18px;font-weight:600}
 #browser-session-dialog p {margin:0;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
 #browser-session-dialog [data-browser-time] {
  white-space:nowrap;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;
@@ -50,12 +50,15 @@
 #browser-session-dialog button {flex:none;margin:0;min-height:36px;font-size:14px;white-space:nowrap}
 #browser-session-dialog .session-tools {flex-wrap:wrap;row-gap:0;padding-block:4px}
 #browser-session-dialog .session-tools button {font-size:13px;padding-inline:2px}
-#browser-session-dialog [data-browser-host] {
- margin-right:auto;font-weight:600;font-size:14px;overflow-wrap:anywhere;
+#browser-session-dialog .session-tools>div {
+ margin-right:auto;display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap;overflow-wrap:anywhere;
 }
+#browser-session-dialog [data-browser-host] {font-weight:600;font-size:14px}
+#browser-session-dialog [data-browser-progress] {font-size:13px;color:var(--muted)}
+#browser-session-dialog .session-tools :is([data-browser-progress],[data-browser-host]):empty {display:none}
 #browser-session-dialog .session-screen {
  position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr);background:#ebeff5;
- min-height:168px;max-height:max(205px,calc(100dvh - 311px));overflow:auto;overscroll-behavior:contain;
+ width:100%;aspect-ratio:16/9;min-height:168px;max-height:max(205px,calc(100dvh - 311px));overflow:auto;overscroll-behavior:contain;
 }
 #browser-session-dialog .session-screen p {padding:24px;text-align:center}
 #browser-session-dialog [data-browser-frame] {
@@ -92,7 +95,8 @@
  #browser-session-dialog h2 {font-size:16px}
  #browser-session-dialog p {font-size:12px}
  #browser-session-dialog .session-tools {row-gap:0;padding-block:6px}
- #browser-session-dialog [data-browser-host]:not(:empty) {flex-basis:100%;font-size:13px}
+ #browser-session-dialog .session-tools>div {flex-basis:100%;gap:2px 8px}
+ #browser-session-dialog [data-browser-host] {font-size:13px}
  #browser-session-dialog .session-keyboard input {font-size:16px;min-height:42px}
  #browser-session-dialog button {min-height:42px;padding-inline:10px}
  #browser-session-dialog .session-error {padding:6px 12px}

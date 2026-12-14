@@ -17,8 +17,11 @@ const landing={
  '1688':'https://www.1688.com/',tmall:'https://www.tmall.com/',
  ...reportEntries
 };
+// Manual sign-in should not wait for a heavy app shell to discover an
+// expired account. Keep the original report address for the return trip.
+const taobaoLogin=site=>'https://login.taobao.com/member/login.jhtml?redirectURL='+encodeURIComponent(landing[site]);
 const login={...landing,'1688':'https://login.1688.com/member/signin.htm',
- tmall:'https://login.taobao.com/member/login.jhtml?redirectURL='+encodeURIComponent(landing.tmall)};
+ tmall:taobaoLogin('tmall'),dmp:taobaoLogin('dmp'),sycm:taobaoLogin('sycm')};
 const authHosts=suffix=>['login','passport','sec','aq','captcha','nocaptcha','punish'].map(name=>name+'.'+suffix);
 const taobao=[...authHosts('taobao.com'),'login.m.taobao.com','qrlogin.taobao.com','www.taobao.com','security.taobao.com'];
 // Distinguish permitted top-level documents from network resources (scripts, images, etc.).
@@ -44,10 +47,10 @@ export function browserEnv(){
   .filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
 }
 
-function documentUrl(site,value){
+function documentUrl(site,value,allowed=pages[site]){
  let u;
  try{u=new URL(value);}catch{}
- if(!u||u.protocol!=='https:'||u.port||u.username||u.password||!pages[site].includes(u.hostname))
+ if(!u||u.protocol!=='https:'||u.port||u.username||u.password||!allowed.includes(u.hostname))
   throw Error('浏览器已离开允许的网站，请重新打开登录页。');
  return u;
 }
@@ -63,7 +66,7 @@ async function temporary(name,action){
 // agent-browser rejects --profile, --restore and state load with --allowed-domains.
 // Keep the network boundary and restore only first-party cookies and HTTPS
 // localStorage. Never revisit arbitrary origins from a browser state export.
-function stateStore(directory,site){
+function stateStore(directory,site,allowed){
  const keyPath=join(directory,site+'.key'),path=join(directory,site+'.bin');
  const aad=Buffer.from('workspace-browser-v1:'+site);
  let key,storage=[];
@@ -89,13 +92,13 @@ function stateStore(directory,site){
   }catch{throw Error('浏览器登录资料无法读取，请检查目录权限或清除该站点会话后重新登录。');}
  }
  function validOrigin(row){
-  try{return documentUrl(site,row.origin).origin===row.origin;}catch{return false;}
+  try{return documentUrl(site,row.origin,allowed).origin===row.origin;}catch{return false;}
  }
  function cookieCommand(c){
   if(c.partitionKey||!c.name||c.name.startsWith('-')||c.value.startsWith('--')||!c.path.startsWith('/')||
     c.expires>0&&c.expires<=Date.now()/1000)return null;
   const parent=c.domain.startsWith('.');
-  if(!pages[site].some(host=>parent?host.endsWith(c.domain):host===c.domain))return null;
+  if(!allowed.some(host=>parent?host.endsWith(c.domain):host===c.domain))return null;
   return ['cookies','set',c.name,c.value,...(parent?['--domain',c.domain]:['--url','https://'+c.domain+'/']),
    '--path',c.path,...(c.secure?['--secure']:[]),...(c.httpOnly?['--http-only']:[]),
    ...(c.sameSite?['--same-site',c.sameSite]:[]),...(c.expires>0?['--expires',String(Math.floor(c.expires))]:[])];
@@ -154,6 +157,17 @@ function pageBlocker(){
   [...document.querySelectorAll('input[type=password],iframe[src*="login."],iframe[src*="captcha"],iframe[src*="_tmd_"],#nocaptcha')].some(visible);
 }
 
+// Return only a coarse state. Login text, cookies and redirects stay in
+// the private browser. Images and interactive pages can be used before load.
+function paintStatus(){
+ const text=(document.body?.innerText||'').trim().slice(0,600);
+ if(/^(?:403 Forbidden|Access Denied|拒绝访问)|ERR_(?:CONNECTION|PROXY|TUNNEL|NAME|TIMED)/i.test(text))return 'network';
+ if(text&&!/^(?:加载中|正在加载|请稍候|loading|please wait)[.…\s]*$/i.test(text))return 'ready';
+ return [...document.querySelectorAll('input:not([type=hidden]),iframe,canvas,button,img,video,textarea,select')]
+  .some(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden'&&
+   (el.tagName!=='IMG'||el.complete&&el.naturalWidth>60))?'ready':'loading';
+}
+
 function gesture(op,size){
  const {x,y,toX,toY,dy,key,text,kind}=op||{};
  const point=(x,y)=>Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<size.width&&y<size.height;
@@ -188,9 +202,20 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
  executable=process.env.AGENT_BROWSER_EXECUTABLE_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(path=>existsSync(path)),run=exec}={}){
  let active=0;
  const queue=[],privateDirs=new Set();
- return async function openSession(site,{directory}={}){
-  if(!Object.hasOwn(domains,site))throw Error('浏览器未配置该网站');
-  const report=Object.hasOwn(reportEntries,site);
+ return async function openSession(site,{directory,bookmark,resolverRules}={}){
+  if(bookmark?!directory||!resolverRules||site!==bookmark.site||!/^custom-[a-f0-9-]{36}$/.test(site):!Object.hasOwn(domains,site))
+   throw Error('浏览器未配置该网站');
+  const allowed=bookmark?.domains||pages[site];
+  const allowedDomains=bookmark?.domains||domains[site];
+  const home=bookmark?.endpoint||landing[site],loginPage=bookmark?.loginUrl||login[site];
+  const checkUrl=value=>documentUrl(site,value,allowed);
+  const report=!!bookmark||Object.hasOwn(reportEntries,site);
+  // provision.js already checks the installed version. Avoid a separate
+  // update request on the first command of each private browser process.
+  const env={...browserEnv(),AGENT_BROWSER_NO_VERSION_CHECK:'1'};
+  // Only the service creates these rules, after resolving and checking all
+  // permitted addresses. A proxy doing its own DNS lookup would bypass them.
+  if(bookmark)for(const key of Object.keys(env))if(/proxy/i.test(key))delete env[key];
   const persistent=directory!==undefined;
   const scope=persistent&&isAbsolute(directory)&&join(directory,site);
   if(persistent){
@@ -200,18 +225,19 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    if(queue.length>=12)throw Error('浏览器忙，请稍后重试');
    await new Promise(resolve=>queue.push(resolve));
   }else active++;
-  const store=persistent?stateStore(directory,site):null;
+  const store=persistent?stateStore(directory,site,allowed):null;
   // Never reuse a daemon by client token. A logical login survives daemon
   // replacement through its workspace/site store, not a guessable session ID.
   const flags=['--config',config,'--session','muyaju-'+randomUUID(),'--json','--idle-timeout',persistent?'10m':'180s',
-   '--allowed-domains',domains[site].join(','),'--screenshot-format','jpeg','--screenshot-quality','85',
+   '--allowed-domains',allowedDomains.join(','),'--screenshot-format','jpeg','--screenshot-quality','76',
+   ...(bookmark?['--args','--no-proxy-server,--disable-quic,--host-resolver-rules='+resolverRules]:[]),
    ...(executable?['--executable-path',executable]:[])];
-  let closed=false,started=false,visited=false,prepared=false,screen;
+  let closed=false,started=false,visited=false,prepared=false,screen,navigating;
   async function request(args,commands,timeout=30000){
    if(closed)throw Error('浏览器会话已结束');
    started=true;
    try{
-    const proc=run(bin,[...flags,...args],{env:browserEnv(),timeout:args[0]==='close'?6000:timeout,maxBuffer:512*1024,windowsHide:true});
+    const proc=run(bin,[...flags,...args],{env,timeout:args[0]==='close'?6000:timeout,maxBuffer:512*1024,windowsHide:true});
     if(commands){
      // In particular, no login text or cookie values in argv or event logs.
      proc.child.stdin.on('error',()=>{});
@@ -228,19 +254,27 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   }
   const command=(...args)=>request(args);
   const batch=(commands,timeout)=>request(['batch','--bail','--omit-command'],commands,timeout);
-  const current=async()=>documentUrl(site,(await command('get','url')).url);
-  async function navigate(url){
+  async function navigate(url,fast=false){
    if(!prepared&&store)await store.restore(command,batch);
    // A slow login redirect can interrupt open() while leaving a usable
    // challenge on screen. The final URL is checked again before saving.
    prepared=true;screen=null;visited=true;
-   await command('open',url);
+   navigating=null;
+   if(!fast)return command('open',url);
+   // "open" waits for the load event, including every slow tracker and
+   // image. Only permit the two configured URLs. Do not show the previous
+   // document or let it receive input while a new navigation is pending.
+   checkUrl(url);
+   const source='(()=>{const t=performance.timeOrigin,target='+JSON.stringify(url)+';'+
+    'if(location.href===target)location.reload();else location.replace(target);return t})()';
+   const prior=await request(['eval',source],null,12000);
+   navigating={documentId:prior.result,url};
   }
   async function blocked(){
    const value=await command('eval','('+pageBlocker+')()');
-   const u=documentUrl(site,value.origin);
+   const u=checkUrl(value.origin);
    if(typeof value.result!=='boolean')throw Error('网站访问受限，请检查浏览器网络。');
-   return value.result||report&&u.origin!==new URL(landing[site]).origin;
+   return !!navigating||value.result||report&&u.origin!==new URL(home).origin;
   }
   async function save(required=true){
    if(!store||!visited){
@@ -257,19 +291,30 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   }
   async function capture(entry){
    return temporary('screen.jpg',async file=>{
-    const size='[innerWidth,innerHeight]';
     const inspect='('+pageBlocker+')()';
     const [before,,after]=await batch([
-     entry?['eval',inspect]:['get','url'],['screenshot',file],
-     ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':size]
-    ],entry?3500:30000);
-    const url=entry?before.origin:before.url;
-    const current=documentUrl(site,url);
+     ['eval',entry?inspect:'performance.timeOrigin'],['screenshot',file],
+     ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':
+      '[innerWidth,innerHeight,performance.timeOrigin,('+paintStatus+')()]']
+    ],entry?3500:4500);
+    const url=before.origin;
+    const [width,height,identity,status]=after.result;
+    if(!entry){
+     screen=null;
+     if(after.origin!==url||before.result!==identity||navigating&&navigating.documentId===identity&&url!==navigating.url)
+      return {loading:true};
+     navigating=null;
+     if(status==='network'||!url||/^(?:about|chrome-error):/.test(url))
+      return {loading:true,problem:'执行浏览器无法访问该页面，请检查服务器网络或重新打开登录页。'};
+     try{checkUrl(url);}catch{
+      return {loading:true,problem:'网页跳转到了未授权的域名。请核对登录地址与允许访问的域名。'};
+     }
+    }
+    const current=checkUrl(url);
     if(after.origin!==url)throw Error('页面正在切换，请刷新画面。');
-    const [width,height,blockedAfter]=after.result;
     if(entry){
-     const target=documentUrl(site,entry);
-     if(before.result!==false||blockedAfter!==false||target.origin!==current.origin||
+     const target=checkUrl(entry);
+     if(before.result!==false||identity!==false||target.origin!==current.origin||
         (report?!reportRoute(site,entry)||!reportUrl(entry,current.href):target.pathname!==current.pathname))return null;
      // A redirected login, another item, or a different query is never a
      // preview of the task. Tracking parameters added by the site are OK.
@@ -281,27 +326,33 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096))throw Error(failed);
     const data=await readFile(file);
     if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
-    if(!entry)screen={width,height,url};
-    return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname};
+    if(!entry)screen={width,height,url,documentId:identity};
+    return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname,
+     ...(entry?{}:{documentId:identity,loading:status==='loading'})};
    });
   }
   return {
    async open(url){
-    const u=documentUrl(site,url);
-    if(report?!reportRoute(site,url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
+    const u=checkUrl(url);
+    if(bookmark?url!==home:report?!reportRoute(site,url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
     await navigate(url);
    },
-   login:()=>navigate(login[site]),landing:()=>navigate(landing[site]),save,
+   login:()=>navigate(loginPage),landing:()=>navigate(home),save,
+   interactive(action){
+    if(!['login','landing'].includes(action))throw Error('浏览器入口无效');
+    return navigate(action==='login'?loginPage:home,true);
+   },
    blocked,
    // The read-only viewer cannot acquire keyboard or mouse focus. The CLI
    // checks both sides of the capture, including login overlays in the same
    // document. No viewer request can navigate or trigger a capture itself.
-   preview:entry=>capture(entry),
+   preview:entry=>bookmark?null:capture(entry),
    frame:()=>capture(),
    async input(op){
     if(!screen)throw Error('请先刷新浏览器画面。');
     const commands=gesture(op,screen);
-    if((await current()).href!==screen.url)throw Error('页面已切换，请刷新画面。');
+    const current=await command('eval','performance.timeOrigin');
+    if(checkUrl(current.origin).href!==screen.url||current.result!==screen.documentId)throw Error('页面已切换，请刷新画面。');
     if(op.kind==='text'){
      // Third-party frames can load CDN assets but may not receive typed secrets.
      // Only inspect focus and origin. Never read form fields back into Node.
@@ -312,7 +363,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
       return null;
      })()`);
      if(field.origin!==screen.url||!field.result)throw Error('请在当前画面选择输入框。');
-     documentUrl(site,field.result);
+     checkUrl(field.result);
     }
     await batch(commands);
    },

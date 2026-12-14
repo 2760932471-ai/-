@@ -154,9 +154,10 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  function reviewSites(browser,reports=getBrowser()?.reports?.()){
   const sites=connectors.browserSites();
   for(const site of reports?.sites()||[]){
-   if(!sites.some(s=>s.ready&&new URL(s.endpoint).origin===new URL(site.endpoint).origin))sites.push(site);
+   // Separate bookmarks can share a host without sharing an account.
+   if(site.custom||!sites.some(s=>s.ready&&!s.custom&&new URL(s.endpoint).origin===new URL(site.endpoint).origin))sites.push(site);
   }
-  return browser?[...sites.filter(s=>!['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(s.endpoint).origin)),...browser.sites()]:sites;
+  return browser?[...sites.filter(s=>s.custom||!['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(s.endpoint).origin)),...browser.sites()]:sites;
  }
  function workspaceSkill(id,input,options={}){
   if(id==='browser.investigate'||id.startsWith('analysis.')||id.startsWith('planning.')){
@@ -548,7 +549,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
     // An explicit handback can renew this run's report authorization.
     // Previously collected evidence in other tasks stays bound to its version.
     const dispatch=g.flow.plan?.dispatch;
-    if(dispatch&&['bi','dmp','sycm'].includes(site)){
+    if(dispatch&&(['bi','dmp','sycm'].includes(site)||site.startsWith('custom-'))){
      const current=reviewSites(null).find(s=>s.id==='agent-browser-'+site);
      if(!current)throw Error('报表授权已变更。');
      if(dispatch.siteId===current.id)dispatch.siteRevision=current.revision;

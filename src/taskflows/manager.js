@@ -1504,7 +1504,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const card=delivered.find(row=>row.opportunity);
     const reports=delivered.filter(row=>row.skillId);
     const planning=delivered.filter(row=>row.planning);
-    const primary=card||reports[0]||planning[0];
+    const primary=card||reports[0]||planning[0]||delivered.find(row=>row.browserObservation);
     const text=[primary?.body,planning.length?'已按我方确认资料交付　'+planning.map(row=>row.title).join('、')+'。未执行出图或发布。':'',
      reports.length>1?'分析依据　'+reports.map(row=>row.title).join('、'):'',notes].filter(Boolean).join('\n\n');
     const ordered=[...new Set([primary,...delivered])].filter(Boolean);

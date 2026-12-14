@@ -176,7 +176,7 @@ test('real CLI resumes the same DMP page after expiry, persists across restart a
  let resumed=0;
  const request=(action,data)=>ws.exchange({action,site:'dmp',...data},{owner:'test',getGoal:()=>goal,resume:()=>{resumed++;}});
  async function manual(redirect=false){
-  const {sessionId}=await request('start',redirect?target:{});
+  const {sessionId}=await request('start',redirect?target:{entry:'landing'});
   const frame=await request('frame',{sessionId});
   assert.equal(frame.host,'dmp.taobao.com');
   await assert.rejects(request('finish',{sessionId}),/登录|验证/);

@@ -1,6 +1,6 @@
 import {scopedSelectionEvidence} from '../workforce/selection-analysis.js';
-import {privateWebSubject} from '../../public/goal-language.js';
-import {builtinReport,eligibleReport,reportRole} from '../workforce/report-routing.js';
+import {privateWebSubject,requestParts,requestedWebUrls} from '../../public/goal-language.js';
+import {fixedReport,eligibleReport,reportRole,matchCustomReport} from '../workforce/report-routing.js';
 export function studySourcesCurrent(brief,sites){
  return brief.bindings.every(binding=>sites.some(site=>site.ready&&site.id===binding.id&&
   site.revision===binding.revision&&site.executorId===binding.executorId&&site.executorRevision===binding.executorRevision));
@@ -74,7 +74,7 @@ export async function collectStudySources({study,local,sites,request,muyajuProce
   if(result?.status!=='succeeded'){
    const reason=failure(result?.summary);
    await attempt(site.name,0,reason,{siteId:site.id});
-   if(builtinReport(site.id)&&reason==='需要登录或验证')return {rows,attempts,bindings,login:site.name};
+   if(fixedReport(site)&&reason==='需要登录或验证')return {rows,attempts,bindings,login:site.name};
    continue;
   }
   const before=rows.length;
@@ -82,7 +82,7 @@ export async function collectStudySources({study,local,sites,request,muyajuProce
    const observation=file.browserObservation;
    if(!observation?.snapshotId||typeof file.body!=='string')continue;
    if(file.partial)continue;
-   if(builtinReport(site.id)&&observation.snapshotOnly&&observation.siteId===site.id&&observation.tables){
+   if(fixedReport(site)&&observation.snapshotOnly&&observation.siteId===site.id&&observation.tables){
     for(const {table,row,text} of reportRows(file,muyajuProcess)){
      collect(rows,study,{role:role.id,source:site.name,siteId:site.id,url:file.evidence,
       table,row,snapshotId:observation.snapshotId,observedAt:observation.observedAt},text);
@@ -99,8 +99,8 @@ export async function collectStudySources({study,local,sites,request,muyajuProce
    const {id,revision,executorId,executorRevision}=site;
    bindings.push({id,revision,executorId,executorRevision});
   }
-  const snapshot=!model||!!builtinReport(site.id);
-  await attempt(site.name,rows.length-before,builtinReport(site.id)?'可见报表缺少相关记录':model?'页面缺少相关记录':'入口无相关内容，点击筛选需连接分析模型',
+  const snapshot=!model||fixedReport(site);
+  await attempt(site.name,rows.length-before,fixedReport(site)?'可见报表缺少相关记录':model?'页面缺少相关记录':'入口无相关内容，点击筛选需连接分析模型',
    {mode:snapshot?'snapshot':'investigate',siteId:site.id});
  }
  const localStart=rows.length;
@@ -215,8 +215,11 @@ export function sourceLimit(request,sites=[]){
 export function studyCatalog(ctx){
  const {study}=ctx;
  if(ctx.workspaceOnly||study.localOnly)return [];
+ const bookmark=matchCustomReport(ctx.sites,definiteRequests(requestParts(ctx.request).requested),requestedWebUrls(ctx.request));
+ const distinct=site=>!site.custom||!bookmark.issue&&(bookmark.site?bookmark.site.id===site.id:
+  !ctx.sites.some(s=>s.ready&&s.id!==site.id&&s.endpoint&&new URL(s.endpoint).origin===new URL(site.endpoint).origin));
  return ctx.sites.filter(site=>site.scope==='website.read'&&site.ready&&site.name&&
-  eligibleReport(site,study.excluded||'')&&(!study.only||study.only.includes(site.name)||reportRole(site)?.named.test(study.only))&&
+  distinct(site)&&eligibleReport(site,study.excluded||'')&&(!study.only||study.only.includes(site.name)||reportRole(site)?.named.test(study.only))&&
   (!site.loginRequired||study.sites?.includes(reportRole(site)?.id))&&
   !(study.avoidCompetition&&comparisonTopic.test(site.name+' '+site.description)))
   .slice(0,24).map(({id,name,description})=>({id,name:studyText(name,80),description:studyText(description,240)}))

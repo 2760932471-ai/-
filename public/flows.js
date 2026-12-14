@@ -180,7 +180,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(!state.agentBrowser||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
    !n.runId||f.refreshNodes?.length||f.calls>=f.policy?.maxCalls||n.failureKind==='budget'||n.imageJobId||
    f.plan?.contract?.decision?.sources==='workspace')return '';
-  if(n.browserHandoff)return Object.hasOwn(handoffNames,n.browserHandoff)?n.browserHandoff:'';
+  if(n.browserHandoff)return Object.hasOwn(handoffNames,n.browserHandoff)||/^custom-[a-f0-9-]{36}$/.test(n.browserHandoff)?n.browserHandoff:'';
   if(n.capability==='browser.investigate'&&!f.model)return '';
   // Older blocked tasks have no retained page. The server can still open
   // the site's login screen and retry the original step on confirmation.
@@ -208,9 +208,9 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    const browser=n.capability==='browser.investigate';
    const settings=browser?'<a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>':'';
    if(browser&&(g.flow.plan.dispatch.reportIssue||g.flow.plan.dispatch.reportSites?.length)&&!n.browserHandoff){
-    if(n.error?.includes('重新规划'))return '<button class="primary" data-flow-replan="'+goal+'">重新规划</button>'+settings;
+    if(n.error?.includes('重新规划')||dispatch.fitTarget==='常用网站'&&dispatch.reportIssue)return '<button class="primary" data-flow-replan="'+goal+'">重新规划</button>'+settings;
     if(dispatch.muyajuProcess&&!state.agentBrowser&&dispatch.reportIssue?.includes('启动'))return settings;
-    if(dispatch.reportIssue)return retry+settings;
+    if(dispatch.reportIssue||dispatch.fitTarget==='常用网站')return retry+settings;
    }
    if(browser&&g.flow.plan.dispatch.requiresTmall){
     const action=!g.flow.model&&state.flows?.modelReady?'<button class="primary" data-flow-replan="'+goal+'">使用已连接模型重新规划</button>':
@@ -811,11 +811,12 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const waiting=!canReplan&&g.flow.nodes.find(n=>handoffSite(g,n));
   const handoff=waiting&&handoffSite(g,waiting);
   const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':
-   handoff?handoffNames[handoff]+(waiting.browserHandoff?' 需要登录或验证，请接管浏览器。':' 采集未完成，可登录后继续。'):versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
+   handoff?(handoffNames[handoff]||'常用网站')+(waiting.browserHandoff?' 需要登录或验证，请接管浏览器。':' 采集未完成，可登录后继续。'):versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
   const mode=study?.design?.strategy||study?.strategy;
   const sourceStatus=!study?'':mode==='direct'?'按已有条件执行':study.review?.status==='rejected'?'未选定方向':
    study.tentative?'试样方向待验证':sources.size?'已核对 '+sources.size+' 个来源':evidence.marketBrief?'市场资料待核实':'资料待核实';
-  const status=[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
+  const direct=g.flow.plan?.dispatch?.fitTarget==='常用网站'&&!g.flow.modelCalls?.length;
+  const status=direct?'浏览器直接读取 · 无需分析模型':[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>${g.flow.plan?.dispatch?.muyajuProcess?'选品计划':'深度分析'}</button>
    ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}

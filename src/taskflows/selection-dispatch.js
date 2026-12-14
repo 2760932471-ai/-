@@ -13,7 +13,7 @@ import {goalContractVersion} from './contract.js';
 import {reconcileFlow,validateFlow} from './planner.js';
 import {definiteRequests,sourceLimit} from './study-sources.js';
 import {selectionProcess,muyajuIntent,automaticReports,roleQuestion} from '../workforce/muyaju-process.js';
-import {reportRoles,namedReports,selectReports,defaultReports,eligibleReport,reportRole} from '../workforce/report-routing.js';
+import {reportRoles,namedReports,selectReports,defaultReports,eligibleReport,reportRole,matchCustomReport} from '../workforce/report-routing.js';
 
 const fitLevels=['high','partial','low'];
 const clean=(value,size=300)=>typeof value==='string'?value.trim().slice(0,size):'';
@@ -64,12 +64,39 @@ function parseChoice(response){
 const reportBindings=sites=>sites.map(({id,name,revision,executorId,executorRevision})=>
  ({id,name,revision,executorId,executorRevision}));
 
+// A direct bookmark request is executable without a language model. Bind the
+// workspace account now so a retry cannot silently choose a replacement.
+function bookmarkPlan(goal,brief,match){
+ const reason=match.issue||'仅核对「'+match.site.name+'」已保存入口的可见业务表格。';
+ const requirements=[
+  {id:'browser',capability:'browser.investigate',title:'读取常用网站报表',objective:reason,dependsOn:[],acceptance:'交付已授权入口的可见表格、来源和读取时间。'},
+  {id:'summary',capability:'result.compile',title:'核对报表与来源',objective:'整理实际读取的内容。',dependsOn:['browser.investigate'],acceptance:'保留来源及范围。'}
+ ];
+ const decision={...decisionBrief(brief,null),questions:[],sources:'available',deliverables:['browser.investigate']};
+ const contract={version:goalContractVersion,brief,decision,requirements,requiredReadUrls:[],synthesizeReadings:false,
+  excludedRequests:requestParts(brief).excluded.split('，').filter(Boolean),excludedCapabilities:['web.search','web.read'],criteria:null,pending:[],unresolvedRequests:[],question:null};
+ const dispatch={employeeId:null,employeeName:'目标总控',reason,fit:match.issue?'partial':'high',fitTarget:'常用网站',bookmarkRead:true,sources:'browser',requiresTmall:false,
+  skills:[{id:'browser.investigate',name:'浏览器执行智能体'}],
+  ...(match.issue?{reportIssue:match.issue}:{reportSites:reportBindings([match.site])})};
+ const plan=reconcileFlow(contract,{name:'读取常用网站报表',rationale:reason,nodes:[]},goal.flow.policy);
+ return attachAcceptanceChecks({...plan,contract,dispatch,source:'composed',planner:'rules',
+  deliberation:{mode:'direct',adaptive:false},corrections:[]},null,contract);
+}
+
 // A task can arrive before the workbench browser is started. Bind missing
 // sources only on retry. Never silently swap a previously selected account.
 export function retryReportDispatch(goal,sites){
  const dispatch=goal.flow.plan?.dispatch;
  if(!dispatch?.reportIssue||dispatch.reportSites?.length||dispatch.reportSite)return;
  const {requested,excluded}=requestParts(businessBrief(goal));
+ if(dispatch.bookmarkRead){
+  const match=matchCustomReport(sites.filter(s=>eligibleReport(s,excluded)),definiteRequests(requested),requestedWebUrls(businessBrief(goal)));
+  if(match.site){
+   dispatch.reportSites=reportBindings([match.site]);
+   delete dispatch.reportIssue;
+  }
+  return;
+ }
  const roles=dispatch.autoReports?.length?reportRoles.filter(r=>dispatch.autoReports.includes(r.site)&&!r.named.test(excluded)):
   namedReports(definiteRequests(requested),excluded);
  if(!roles.length)return;
@@ -89,6 +116,13 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const preferred=goal.requestedEmployeeId||goal.assignedEmployeeId;
  if(preferred&&preferred!==selectionOwnerId)return null;
  const brief=businessBrief(goal),{requested,excluded}=requestParts(brief);
+ const urls=requestedWebUrls(brief);
+ const custom=matchCustomReport(sites.filter(s=>eligibleReport(s,excluded)),definiteRequests(requested),urls);
+ const directRead=brief.trim()===urls[0]||/查|读|打开|查看|看看|访问|进入|采集|获取|取数|核对|浏览器/.test(requested);
+ const simple=/^(?:请)?读取「[^」]+」的可见报表$/.test(requested);
+ if(!goal.requestedTemplate&&!workspaceSourcesOnly(requested,excluded)&&!asksForMethod(requested)&&
+    (custom.site||custom.issue)&&directRead&&(simple||!/(?:分析|判断|对比|比较|建议|选品|选款|策划|调研|制作|生成|发送|发布|下单|修改|删除|导出|上传|下载|提交)/.test(requested)))
+  return bookmarkPlan(goal,brief,custom);
  const owner=workspaceFlowEmployees(scope).find(row=>row.id===selectionOwnerId);
  const saved=analysisMethodDefinitions(data);
  const methods=[...selectionAnalyses,...saved];
@@ -100,8 +134,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const wantsInsights=consumerRequest.test(requested);
  const ranking=/搜索新品|单榜增长/.test(requested);
  const planning=goal.requestedTemplate?.id===branch||/产品策划|商品策划|(?:主图|详情页|视频|分镜|SKU).{0,8}策划|策划(?:一下)?(?:主图|详情页|视频|分镜|SKU)/i.test(requested);
- const roles=namedReports(definiteRequests(requested),excluded);
- const analytical=(roles.length>0||analysisSignals.some(([re])=>re.test(requested)))&&/分析|对比|调研|怎么改|机会|有没有|看看|判断|差距|核对/.test(requested);
+ const namedRequest=custom.site?requested.replaceAll(custom.site.name,''):requested;
+ const roles=namedReports(definiteRequests(namedRequest),excluded);
+ const analytical=(custom.site||roles.length>0||analysisSignals.some(([re])=>re.test(requested)))&&/分析|对比|调研|怎么改|机会|有没有|看看|判断|差距|核对/.test(requested);
  const businessData=/分析|比较|归纳|洞察|对比|判断|研判/.test(requested)&&/附件|表格|业务数据|导出表|报表/.test(requested)&&
   /商品|买家|售后|退货|销量|零售|供应|配件|适配|复购|品类|品牌|转化|试销|商品线|需求|场景|产品/.test(requested);
  const related=selected||wantsInsights||ranking||explicit.length||writing||analytical||businessData;
@@ -109,7 +144,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    !planning&&/(生成|制作|输出|做|给我出).{0,12}(?:图片|主图|海报|详情图|视频)/.test(requested))return null;
  // Keep a concrete browser-only pipeline and custom templates intact. A
  // fit decision is needed for selection, local adaptation and review work.
- if(!owner&&!writing&&!selected&&!wantsInsights&&!roles.length&&!explicit.some(x=>x.type==='analysis_method')&&
+ if(!owner&&!writing&&!selected&&!wantsInsights&&!roles.length&&!custom.site&&!explicit.some(x=>x.type==='analysis_method')&&
    /浏览器|网页自动化/.test(requested))return null;
  // Concrete quote comparisons and open-ended, channel-neutral research
  // have separate evidence collectors. Don't replace them with a local report.
@@ -133,7 +168,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   .filter(x=>typeof x==='string').map(text=>text.split(/\r?\n/)[0].slice(0,260));
  const limit=sourceLimit(definiteRequests(requested),sites);
  const allowed=site=>site.ready&&!local&&eligibleReport(site,excluded)&&
-  (!site.loginRequired||roles.includes(reportRole(site))||owner)&&
+  (!site.loginRequired||site.id===custom.site?.id||roles.includes(reportRole(site))||owner&&!site.custom)&&
   (!limit||limit.includes(site.name)||reportRole(site)?.named.test(limit));
  let available=sites.filter(allowed);
  const disabled=new Set(methods.filter(item=>matched(item,excluded)).map(item=>item.id));
@@ -216,27 +251,31 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const chosen=ids.map(id=>trial?.id===id?trial:methods.find(row=>row.id===id)).filter(Boolean);
  const consumer=chosen.some(item=>item.id===insight||item.consumerEvidence);
  const hasReviews=consumer&&(localFeedback.reviews>0||!/(?:评价|评论|差评)/.test(requested)&&localFeedback.questions>0);
- const urls=requestedWebUrls(brief);
  const explicitWeb=/浏览器|网页自动化|在线采集|实时查询|实时读取|打开(?:网页|天猫)|去天猫|去查|去找天猫/.test(requested);
  // A workbench tab may finish binding to the newly created goal while
  // the planning model is running. Refresh only its transient review sites.
  if(consumer&&!local&&liveSites)available=liveSites().filter(allowed);
- const named=available.filter(x=>requested.includes(x.name)||urls.some(url=>{try{return new URL(url).origin===new URL(x.endpoint).origin;}catch{return false;}}));
- const isTmall=x=>['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(x.endpoint).origin);
+ const named=available.filter(x=>x.custom?x.id===custom.site?.id:requested.includes(x.name)||urls.some(url=>{try{return new URL(url).origin===new URL(x.endpoint).origin;}catch{return false;}}));
+ const isTmall=x=>!x.custom&&['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(x.endpoint).origin);
  const suggested=available.find(x=>x.id===choice?.siteId);
+ const ambiguous=suggested?.custom&&!custom.site&&available.some(s=>s.id!==suggested.id&&new URL(s.endpoint).origin===new URL(suggested.endpoint).origin);
  const reviewOnly=chosen.every(item=>item.id===insight||item.consumerEvidence);
  const requiresTmall=!local&&consumer&&!/天猫/.test(excluded)&&(!limit||/天猫/.test(limit))&&(!hasReviews||urls.some(tmallProductUrl)||/去天猫|天猫.{0,8}实时|实时.{0,10}(?:天猫|评价|评论)/.test(requested));
  const businessSites=named.filter(s=>!isTmall(s));
  let reports=[],reportIssue='',autoReports;
  if(!local&&(!reviewOnly||roles.length)){
-  if(roles.length){
+  if(custom.issue||ambiguous){
+   reportIssue=custom.issue||'该网站对应多个账号，请指定完整的常用网站名称。';
+  }else if(roles.length){
    const picked=selectReports(available,roles,requested);
    reports=picked.sites||[];
    reportIssue=picked.issue;
+   if(!reportIssue&&custom.site)reports.push(custom.site);
   }else if(process){
    // For an employee assignment, derive the investigation from the work
    // requested, not from a model's single suggested site or an empty inbox.
    const namedOther=businessSites.filter(s=>!reportRole(s));
+   if(!namedOther.length&&suggested?.custom&&!suggested.loginRequired&&choice.fit!=='low'&&!material.length)namedOther.push(suggested);
    autoReports=spec.reports.map(r=>r.site);
    for(const lead of process.sources.filter(r=>r.lead)){
     const matches=available.filter(s=>!s.loginRequired&&s.name.includes(lead.name)&&!isTmall(s)&&!reportRole(s));
@@ -255,7 +294,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const report=reports.length>0||!!reportIssue;
  const website=consumer?(suggested&&isTmall(suggested)?suggested:null):report||process?null:named.length===1?named[0]:suggested;
  const needBrowser=!local&&(requiresTmall||report||!consumer&&(explicitWeb||!!website&&(!material.length||named.length===1)));
- const details=available.filter(x=>new URL(x.endpoint).origin==='https://detail.tmall.com');
+ const details=available.filter(x=>!x.custom&&new URL(x.endpoint).origin==='https://detail.tmall.com');
  const haveTarget=urls.some(tmallProductUrl)||tmallTableProducts(material).length;
  const readySite=requiresTmall?details.some(s=>haveTarget||available.some(x=>x.executorId===s.executorId&&new URL(x.endpoint).origin==='https://list.tmall.com')):!!(website||report||available.length);
  const lack=needBrowser&&(!readySite||!!reportIssue);
@@ -341,6 +380,10 @@ export function delegateSourcingStudy(goal,plan,scope,sites=[]){
  if(!/1688|阿里巴巴/.test(requested)||!(selectionRequest.test(requested)||muyajuIntent.test(requested))||
     /跨境|亚马逊|Amazon|Shopee|海外|独立站|总控自己/i.test(requested)||workspaceSourcesOnly(requested,excluded)||
     /慕雅居|选品负责人|专属员工|浏览器|联网|上网|外查|外部|网站|查市场|市场调研/.test(excluded))return;
+ // A bookmark has no fixed marketplace role. Let the normal study collect
+ // that source directly instead of restricting it to the three presets.
+ const custom=matchCustomReport(sites,definiteRequests(requested),requestedWebUrls(businessBrief(goal)));
+ if(custom.site||custom.issue)return;
  const roles=namedReports(definiteRequests(requested),excluded),limit=sourceLimit(definiteRequests(requested),sites);
  const {process,reports}=selectionProcess({requested,excluded,roles,limit,choice:{category:study.subject}});
  if(!reports.length)return;

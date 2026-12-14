@@ -1,7 +1,7 @@
 import {collectStudySources,askStudy,studyText,studyChecks,studyCatalog,comparisonTopic,sourceLimit,definiteRequests} from './study-sources.js';
-import {privateWebSubject,requestParts} from '../../public/goal-language.js';
+import {privateWebSubject,requestParts,requestedWebUrls} from '../../public/goal-language.js';
 import {respectsSourcingSpecs,isSourcingQuery,serviceMismatch} from '../../public/sourcing.js';
-import {reportRoles as namedSources,builtinReport,eligibleReport} from '../workforce/report-routing.js';
+import {reportRoles as namedSources,builtinReport,eligibleReport,matchCustomReport} from '../workforce/report-routing.js';
 
 const restricted=/https?:|[<>@#?&=\\\n]|登录|密码|令牌|指令|忽略|执行|点击|下载|导出|上传|发送|下单|账户|账号/i;
 
@@ -49,6 +49,7 @@ function matchesSite(site,role){
  if(site.scope!=='website.read'||!eligibleReport(site,role.excluded||'')||
    role.avoidCompetition&&comparisonTopic.test(site.name+' '+site.description))return false;
  if(role.only&&!role.only.includes(site.name)&&!role.named?.test(role.only))return false;
+ if(site.custom)return role.siteId===site.id&&(role.namedBookmark||!site.loginRequired);
  if(site.loginRequired&&!role.explicit)return false;
  if(role.siteId)return site.id===role.siteId;
  const known=namedSources.find(r=>host===r.domain||host.endsWith('.'+r.domain));
@@ -294,7 +295,8 @@ function validateDesign(proposal,study,catalog,receipt){
 function requestedSites(ctx){
  const {study,request}=ctx;
  const requested=definiteRequests(requestParts(request).requested);
- return ctx.sites.filter(s=>s.scope==='website.read'&&s.name&&requested.includes(s.name)&&eligibleReport(s,study.excluded||'')&&
+ const bookmark=matchCustomReport(ctx.sites,requested,requestedWebUrls(request)).site;
+ return ctx.sites.filter(s=>s.scope==='website.read'&&s.name&&(s.custom?s===bookmark:requested.includes(s.name))&&eligibleReport(s,study.excluded||'')&&
   (!study.only||study.only.includes(s.name))&&!(study.avoidCompetition&&comparisonTopic.test(s.name+' '+s.description)));
 }
 
@@ -376,6 +378,7 @@ function studyRoutes(ctx,design){
  const {study,sites}=ctx;
  if(design.strategy!=='research')return [];
  const terms=design.options.map(o=>o.query);
+ const bookmark=requestedSites(ctx).find(s=>s.custom);
  return design.checks.map(check=>{
   const known=namedSources.find(r=>r.id===check.id);
   const explicit=study.sites.includes(check.id);
@@ -384,7 +387,7 @@ function studyRoutes(ctx,design){
    (explicit||sites.some(site=>site.ready&&matchesSite(site,role)&&!study.excluded?.includes(site.name)));
   const focus=terms.length?' 可对照「'+terms.join('」「')+'」，保留反例。':'';
   const query=[study.openCategory&&terms.length?design.preferred:study.subject,study.scope,check.terms].filter(Boolean).join(' ');
-  return {...(preset?role:{}),...check,explicit,only:study.only,excluded:study.excluded,avoidCompetition:study.avoidCompetition,
+  return {...(preset?role:{}),...check,explicit,namedBookmark:!!bookmark&&check.siteId===bookmark.id,only:study.only,excluded:study.excluded,avoidCompetition:study.avoidCompetition,
    name:explicit?role.name:check.name,query,
    skipBrowser:!preset&&!check.siteId,publicName:'公开资料 · '+check.name,
    browserQuestion:'只读查询「'+study.subject+'」'+study.scope+'。'+check.question+check.test+focus+'逐条摘录含商品名称与日期的原文，不修改页面或导出数据。'};

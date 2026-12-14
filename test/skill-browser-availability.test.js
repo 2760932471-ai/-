@@ -88,7 +88,8 @@ test('the live server browser is usable without a website connector and seeds bo
   assert.match(html,/data-browser-start="tmall"/);
  }
  assert.match(detail,/data-browser-start="1688"/);
- assert.match(detail,/边界 BI 和达摩盘.*登录并保存会话/);
+ assert.match(detail,/data-browser-bookmarks.*常用网站.*data-bookmark-add.*保存会话/);
+ assert.match(detail,/预设报表.*达摩盘.*生意参谋.*边界 BI/);
  const [text,quotes]=seeds(detail);
  assert.equal(seeds(list.split('<tbody>')[1])[0],text);
  assert.equal(seeds(consumer)[0],text);

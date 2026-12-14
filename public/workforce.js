@@ -298,7 +298,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   // Planning branches are inputs to one flow. Keep standalone skills here.
   const local=data().skills.filter(item=>!item.id.startsWith('planning.')).map(item=>{
    if(item.id==='browser.investigate')return {...item,categories:['选品分析'],
-    description:'查询天猫评价、1688 货源和报价，读取达摩盘、生意参谋和边界 BI 的可见报表。',
+    description:'添加常用网站并保存登录会话，读取已授权的报表，查询天猫评价和 1688 货源报价。',
     requires:browser.server?['商品关键词、商品链接或已授权的报表名称']:['查询目标和可用的执行浏览器'],
     outputs:['网页记录','数据来源与采集范围'],
     inputPolicy:'仅查看任务涉及的网页。遇到登录或安全验证时，由你完成操作。',
@@ -377,8 +377,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    '<p>开始浏览网站时，「讨论」页会自动显示「任务浏览器」。需要验证时点「接管浏览器」。</p>':
    browserSessions?.bootPanel?.()||(state.connectors?.previewOnly?'<p>静态预览无法启动浏览器。请打开服务端工作台。</p>':
     '<p>请在服务端运行 <code>npm run start:muyaju</code> 后刷新工作台。</p>');
-  const reports=server&&browser?'<h3>报表授权与单独查询</h3><p>生意参谋、边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>'+
-   (browserSessions?.reportTools?.()||''):'';
+  const reports=server&&browser?(browserSessions?.reportTools?.()||''):'';
   const login=server?(!dedicated?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
    (browser?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
   return guide+(server||dedicated||!browser?'<p>'+review+'</p>':'')+model+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>'+reports;

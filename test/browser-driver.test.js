@@ -33,7 +33,11 @@ test('site accounts are bounded independently of guest slots and fixed report en
  await bi.login();
  await dmp.login();
  await sycm.login();
- assert.deepEqual(calls.map(args=>args.at(-1)),['https://muyajuweiyu.ecbis.cn/workTable/workTableHome','https://dmp.taobao.com/index_new.html#!/compete/market-rank','https://sycm.taobao.com/']);
+ const dmpHome='https://dmp.taobao.com/index_new.html#!/compete/market-rank',sycmHome='https://sycm.taobao.com/';
+ const signIn=home=>'https://login.taobao.com/member/login.jhtml?redirectURL='+encodeURIComponent(home);
+ await dmp.landing();
+ await sycm.landing();
+ assert.deepEqual(calls.map(args=>args.at(-1)),['https://muyajuweiyu.ecbis.cn/workTable/workTableHome',signIn(dmpHome),signIn(sycmHome),dmpHome,sycmHome]);
  assert(calls.every(args=>args.includes('--allowed-domains')));
  await Promise.all([guest1.close(),guest2.close(),bi.close({discard:true}),dmp.close({discard:true}),sycm.close({discard:true})]);
 });

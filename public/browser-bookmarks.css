@@ -1,0 +1,33 @@
+.browser-bookmarks {min-width:0;margin:6px 0 10px}
+.ability-detail .browser-bookmarks {margin-top:22px}
+.browser-bookmarks .bookmark-head {display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.browser-bookmarks .bookmark-head h3 {margin:0}
+.browser-bookmarks .bookmark-head button {color:var(--primary)}
+.browser-bookmarks p,.browser-bookmark-dialog p {color:var(--muted);font-size:13px;line-height:1.6;margin:6px 0 0}
+.bookmark-row {display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px 16px;padding:14px 0;border-top:1px solid var(--line);margin-top:12px}
+.bookmark-info {flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.bookmark-info>div,.bookmark-actions {display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.bookmark-info strong {font-size:14px;font-weight:600}
+.bookmark-row small {display:block;font-size:12px;line-height:1.6;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.bookmark-actions {font-size:13px;max-width:100%}
+.bookmark-actions button {font-size:13px}
+.bookmark-actions details {max-width:100%}
+.bookmark-actions summary {color:var(--muted);cursor:pointer}
+.bookmark-actions details[open] {flex-basis:100%}
+.bookmark-actions details>div {padding:8px 12px;background:var(--surface-subtle);border-radius:8px;margin-top:6px}
+.bookmark-actions [data-bookmark-remove] {color:var(--danger);margin-left:8px}
+dialog.browser-bookmark-dialog {width:min(540px,calc(100vw - 24px));overscroll-behavior:contain}
+.browser-bookmark-dialog h2 {font-size:18px}
+.browser-bookmark-dialog label {display:block;margin-top:14px;font-size:13px;color:var(--ink)}
+.browser-bookmark-dialog input {min-width:0;display:block;margin-top:6px;font-size:14px}
+.browser-bookmark-dialog input:disabled {background:var(--surface-subtle);color:var(--muted)}
+.browser-bookmark-dialog [role=alert] {color:var(--danger)}
+.browser-bookmark-dialog .dialog-footer {justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:18px;padding-top:14px}
+.browser-bookmark-dialog .text-button {margin-right:auto}
+@media(max-width:560px){
+ dialog.browser-bookmark-dialog {padding:16px}
+ .browser-bookmark-dialog input {font-size:16px}
+ .browser-bookmark-dialog .dialog-footer button {padding-inline:9px;font-size:13px}
+ .bookmark-actions summary,.bookmark-actions button,.browser-bookmarks .bookmark-head button {min-height:40px;line-height:1.5}
+ .bookmark-actions summary {padding-block:10px}
+}

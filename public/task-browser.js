@@ -5,14 +5,22 @@ const reportSites=['dmp','sycm','bi'];
 const globe='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
 const expand='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>';
 const hostAction={'s.1688.com':'搜索货源与报价','detail.1688.com':'核对商品详情','list.tmall.com':'查找相关商品','detail.tmall.com':'查看商品与评价'};
-const valid=site=>Object.hasOwn(names,site);
+const custom=site=>/^custom-[a-f0-9-]{36}$/.test(site);
+const valid=site=>Object.hasOwn(names,site)||custom(site);
+function siteName(g,site){
+ if(!custom(site))return names[site]||'网站';
+ const dispatch=g.flow.plan?.dispatch;
+ const match=[...(dispatch?.reportSites||[]),dispatch?.reportSite].find(row=>row?.id==='agent-browser-'+site);
+ return match?.name||'常用网站';
+}
 function expectedSite(g){
  const {nodes,plan}=g.flow;
  if(plan?.contract?.decision?.sources==='workspace'||['files','workspace'].includes(plan?.dispatch?.sources))return '';
  const dispatch=plan?.dispatch;
  if(dispatch?.mixedSourcing&&nodes.some(n=>n.capability==='sourcing.1688'&&n.status!=='pending'))return '1688';
  for(const row of [...(dispatch?.reportSites||[]),dispatch?.reportSite,dispatch]){
-  const report=reportSites.find(site=>(row?.siteId||row?.id)==='agent-browser-'+site);
+  const id=row?.siteId||row?.id;
+  const report=reportSites.find(site=>id==='agent-browser-'+site)||/^agent-browser-(custom-[a-f0-9-]{36})$/.exec(id)?.[1];
   if(report)return report;
  }
  // Automatic selection may require a report even though no website name
@@ -60,7 +68,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const ready=!!state.agentBrowser;
   const retry=ready&&!waiting&&!g.paused&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')&&
    !(g.flow.calls>=g.flow.policy?.maxCalls)&&g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget');
-  const launch=site=>'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+site+'">打开 '+names[site]+'</button>';
+  const launch=site=>'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
   const quick=!ready?startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
    '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+
@@ -78,8 +86,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
  function paint(v){
   const {el,g,record}=v;
   const site=record?.site||el.dataset.site;
-  const name=names[site]||'网站',list=visits(g);
-  const counted=list.map(([key,n])=>names[key]+' '+n+' 次').join('、');
+  const name=siteName(g,site),list=visits(g);
+  const counted=list.map(([key,n])=>siteName(g,key)+' '+n+' 次').join('、');
   const blocked=g.flow.nodes.find(n=>['failed','needs_input','needs_capability'].includes(n.status));
   const handoff=el.dataset.handoff;
   const ended=['ended','unavailable'].includes(record?.status);
@@ -102,7 +110,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   }else if(running){
    badge=name+' · 浏览中';tone='live';
    title=record.status==='opening'?'正在打开'+name:record.status==='scrolling'?'正在滚动网页':hostAction[record.host]||'正在读取可见报表';
-   hint=record.image?'画面随网页操作更新。需要验证时可以接管。':'等待网页画面，登录和验证页面会单独提示。';
+   hint=custom(site)?'正在读取授权入口的可见表格。只在接管时显示网页。':record.image?'画面随网页操作更新。需要验证时可以接管。':'等待网页画面，登录和验证页面会单独提示。';
   }else if(record?.status==='unavailable'){
    badge='打开失败';tone='attention';title='未能打开'+name;hint='请查看执行步骤，核对网站访问和网络状态。';
   }else if(ended||counted){
@@ -115,7 +123,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    badge='未打开网页';title=final?'本轮没有可显示的浏览记录':'任务尚未进入网页操作';hint=final?'只有工作台浏览器实际访问网站时才会显示画面。':'请先在讨论或执行步骤中处理当前提示。';
   }else{
    badge=name+' · 待执行';title=g.flow.nodes.length?'等待浏览器步骤':'总控正在规划任务';
-   hint='访问'+name+'时会自动显示画面。'+(reportSites.includes(site)?'如需登录或验证，请按提示接管浏览器。':'公开页面可直接浏览，无需提前登录。');
+   hint=custom(site)?'如需登录，请接管浏览器。常用网站的页面仅在接管时可见。':'访问'+name+'时会自动显示画面。'+(reportSites.includes(site)?'如需登录或验证，请按提示接管浏览器。':'公开页面可直接浏览，无需提前登录。');
   }
   const open=v.open??(!!record||!!handoff||!final&&!counted&&!g.paused);
   el.dataset.open=String(open);
