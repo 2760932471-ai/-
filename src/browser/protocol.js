@@ -7,7 +7,7 @@ const snapshotSchema=object({sessionId:string,snapshotId:string,url:{type:'strin
 },['sessionId','snapshotId','url','title','text','observedAt','blocked','controls','tables']);
 export const browserTools=[
  {name:'workbench_browser_snapshot',description:'读取专用浏览器当前页面。使用节点配置的入口，仅收集可见资料。',
-  inputSchema:object({sessionId:string,entryUrl:{type:'string',maxLength:2048}},['sessionId'])},
+  inputSchema:object({sessionId:string,entryUrl:{type:'string',maxLength:2048},reviewMode:{type:'string',enum:['tmall','tmall_search']}},['sessionId'])},
  {name:'workbench_browser_action',description:'在已授权的查询控件中操作并回读页面。只支持节点管理员确认的无业务写入动作。',
   inputSchema:object({sessionId:string,snapshotId:string,commandId:string,
    action:{type:'string',enum:['click','fill','select','scroll']},ref:string,value:{type:'string',maxLength:500}},['sessionId','snapshotId','commandId','action'])}

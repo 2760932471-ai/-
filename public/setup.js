@@ -1,3 +1,4 @@
+import {selectionOwnerId,selectionOwnerName} from './employee-categories.js';
 import {createStockNotices} from './stock-notices.js';
 import {createVoucherUI} from './vouchers.js';
 import {createCloudBrowser} from './cloud-browser.js';
@@ -14,13 +15,15 @@ export function createSetupUI({state,api,esc,badge,toast,refresh,render,switchWo
  function mount(){if($('#workspace-dialog'))return;document.body.insertAdjacentHTML('beforeend',`<dialog id="workspace-dialog" aria-labelledby="workspace-title">
  <div class="dialog-head"><h2 id="workspace-title">工作空间</h2><button type="button" class="icon-btn" data-setup-close="workspace-dialog" aria-label="关闭">×</button></div>
  <div id="workspace-picker"><div id="workspace-list" aria-label="可用工作空间"></div><button type="button" class="primary" data-workspace-new>＋ 创建空间</button></div>
- <form id="workspace-form" hidden><label for="workspace-name-input">空间名称</label><input id="workspace-name-input" name="name" required maxlength="60" placeholder="例如，售后运营组"><p class="form-error" role="alert"></p><button class="primary" id="workspace-save">创建空间</button></form>
+ <form id="workspace-form" hidden><label for="workspace-name-input">空间名称</label><input id="workspace-name-input" name="name" required maxlength="60" placeholder="例如，售后运营组">
+ <label class="workspace-role"><input type="checkbox" name="bindSelection"><span>绑定${esc(selectionOwnerName)}<small id="workspace-binding-info"></small></span></label>
+ <p class="form-error" role="alert"></p><button class="primary" id="workspace-save">创建空间</button></form>
  </dialog><dialog id="store-dialog" aria-labelledby="store-title"><form id="store-form"><div class="dialog-head"><h2 id="store-title">店铺连接</h2><button type="button" class="icon-btn" data-setup-close="store-dialog" aria-label="关闭">×</button></div><fieldset class="store-platforms"><legend>选择店铺平台</legend>${['taobao','douyin','1688','shopify','xianyu','meituan','other'].map(id=>[id,platforms[id]]).map(([id,n])=>`<label class="platform-card"><input type="radio" name="platform" value="${id}" ${id==='taobao'?'checked':''}><span><strong>${n}</strong><small>${['taobao','douyin'].includes(id)?'官方直连 · 商品上下架':'登记与网关身份检查'}</small></span></label>`).join('')}</fieldset><div class="data-fields"><label>店铺名称<input name="name" required maxlength="80" placeholder="例如：品牌旗舰店"></label><label>店铺 ID<input name="shopId" maxlength="120" required placeholder="开放平台返回的店铺 ID"></label></div><label>店铺公开地址<input name="url" type="url" required placeholder="https://你的店铺地址"></label><div class="note" id="shop-platform-hint"></div><fieldset class="store-drivers"><legend>连接方式</legend><label class="confirm-check"><input type="radio" name="driver" value="official" checked>官方接口直连</label><label class="confirm-check"><input type="radio" name="driver" value="gateway">已有服务商网关（仅读身份）</label></fieldset><div id="store-official-fields"><div class="note">将应用凭证与已授权的 access token 配置在服务器环境变量中。这里只填写变量名称，不填写密钥本身。</div><label>App Key / 应用 ID 变量<input name="appKeyEnv" placeholder="STORE_APP_KEY_PRIMARY"></label><label>App Secret 变量<input name="appSecretEnv" placeholder="STORE_APP_SECRET_PRIMARY"></label><label>店铺 Access Token 变量<input name="accessTokenEnv" placeholder="STORE_ACCESS_TOKEN_PRIMARY"></label><label class="confirm-check"><input type="checkbox" name="writesEnabled">允许人工确认后提交商品上下架</label><p class="field-hint" id="store-domain-hint"></p></div><div id="store-gateway-fields" hidden><label>授权网关地址<input name="endpoint" type="url" placeholder="https://gateway.example.com/shop"></label><label>服务器密钥变量<input name="secretEnv" placeholder="STORE_SECRET_PRIMARY"></label><p class="field-hint">网关需支持 connection_status 核对身份；发布新商品另需 listing.create 权限。</p><label class="confirm-check"><input type="checkbox" name="listingEnabled">允许确认后发布新商品</label></div><label class="confirm-check"><input type="checkbox" name="enabled" checked>启用此店铺</label><p class="form-error" role="alert"></p><div class="dialog-footer"><span>保存后检查授权，再进入商品管理</span><button class="primary">保存店铺</button></div></form></dialog>`);}
  function workspaceRows(){
   const id=currentWorkspace();
   $('#workspace-list').innerHTML=(state.workspaces||[]).map(w=>{
    const here=w.id===id;
-   return `<div class="workspace-row"><button type="button" class="workspace-choice" data-workspace-switch="${esc(w.id)}" ${here?'aria-current="true"':''}><span>${esc(w.name)}</span>${here?'<small>当前空间</small>':''}</button><button type="button" class="text-button" data-workspace-rename="${esc(w.id)}" aria-label="重命名 ${esc(w.name)}">改名</button></div>`;
+   return `<div class="workspace-row"><button type="button" class="workspace-choice" data-workspace-switch="${esc(w.id)}" ${here?'aria-current="true"':''}><span>${esc(w.name)}</span>${w.employeeBindings?.includes(selectionOwnerId)?'<small>选品专属</small>':''}${here?'<small>当前空间</small>':''}</button><button type="button" class="text-button" data-workspace-rename="${esc(w.id)}" aria-label="设置 ${esc(w.name)}">设置</button></div>`;
   }).join('');
  }
  function showWorkspacePicker(){
@@ -38,9 +41,18 @@ export function createSetupUI({state,api,esc,badge,toast,refresh,render,switchWo
   const form=$('#workspace-form');
   form.reset();
   form.elements.name.value=workspace?.name||'';
+  const box=form.elements.bindSelection;
+  const bound=state.workspaces?.find(w=>w.employeeBindings?.includes(selectionOwnerId));
+  box.disabled=!!bound&&workspace?.id!==bound.id;
+  box.checked=!!bound&&workspace?.id===bound.id;
+  $('#workspace-binding-info').textContent=box.disabled?'已绑定「'+bound.name+'」。如需调整，请先在原空间解除绑定。':
+   '仅本空间可用。总控会按任务判断是否交办。分析技能和产品策划可在其他空间独立使用。';
+  let touched=false;
+  box.onchange=()=>{touched=true;};
+  form.elements.name.oninput=()=>{if(!workspace&&!box.disabled&&!touched)box.checked=/^慕雅居(?:工作空间|工作台)?$/.test(form.elements.name.value.trim());};
   form.querySelector('.form-error').textContent='';
-  $('#workspace-title').textContent=workspace?'重命名空间':'创建空间';
-  $('#workspace-save').textContent=workspace?'保存名称':'创建空间';
+  $('#workspace-title').textContent=workspace?'空间设置':'创建空间';
+  $('#workspace-save').textContent=workspace?'保存设置':'创建空间';
   $('#workspace-picker').hidden=true;
   form.hidden=false;
   form.elements.name.focus();
@@ -59,7 +71,7 @@ export function createSetupUI({state,api,esc,badge,toast,refresh,render,switchWo
   if(b.dataset.storeTest){b.disabled=true;b.textContent='检查中…';try{await post('integrations/stores/'+b.dataset.storeTest+'/test');toast('店铺身份检查通过。商品写权限会在平台提交时校验');}finally{await refresh();render(true);}}
  }catch(err){toast(err.message);b.disabled=false;}});
  document.addEventListener('submit',async e=>{const f=e.target;if(!['workspace-form','store-form','search-config-form','search-query-form'].includes(f.id))return;e.preventDefault();const b=e.submitter,error=f.querySelector('.form-error'),v=Object.fromEntries(new FormData(f));b.disabled=true;error.textContent='';try{
-  if(f.id==='workspace-form'){const w=await post('workspaces'+(editingWorkspace?'/'+editingWorkspace.id:''),{name:v.name,revision:editingWorkspace?.revision},editingWorkspace?'PUT':'POST');if(!editingWorkspace){await switchWorkspace(w.id);return;}await refresh();update();showWorkspacePicker();toast('工作空间名称已保存');}
+  if(f.id==='workspace-form'){const w=await post('workspaces'+(editingWorkspace?'/'+editingWorkspace.id:''),{name:v.name,revision:editingWorkspace?.revision,employeeBindings:v.bindSelection?[selectionOwnerId]:[]},editingWorkspace?'PUT':'POST');if(!editingWorkspace){await switchWorkspace(w.id);return;}await refresh();update();showWorkspacePicker();toast('工作空间设置已保存');}
   if(f.id==='store-form'){await post('integrations/stores'+(editingStore?'/'+editingStore.id:''),{...v,revision:editingStore?.revision,enabled:v.enabled==='on',listingEnabled:v.listingEnabled==='on',writesEnabled:v.writesEnabled==='on'},editingStore?'PUT':'POST');$('#store-dialog').close();await refresh();render(true);toast('连接配置已保存，请检查授权后管理商品');}
   if(f.id==='search-config-form'){await post('integrations/search',{...v,revision:Number(v.revision),enabled:v.enabled==='on',readOnlyConfirmed:v.readOnlyConfirmed==='on'},'PUT');await refresh();render(true);toast('已保存，请用下方测试验证连接');}
   if(f.id==='search-query-form'){b.textContent='搜索中…';await post('integrations/search/'+(data().search.ready?'query':'test'),v);await refresh();render(true);}

@@ -1,4 +1,4 @@
-import {flowEmployees} from '../taskflows/catalog.js';
+import {workspaceFlowEmployees} from '../taskflows/catalog.js';
 import {requireChatModel} from './model.js';
 import {recordEmployeeExperience} from './experience.js';
 import {employeeProfileForTask} from '../../public/goal-language.js';
@@ -62,7 +62,7 @@ function sourceCases(data,employeeId){
 }
 
 function employee(data,id){
- const e=data.employees.find(item=>item.id===id)||flowEmployees.find(item=>item.id===id);
+ const e=data.employees.find(item=>item.id===id)||workspaceFlowEmployees(data.workspaceScope).find(item=>item.id===id);
  if(!e)throw Object.assign(new Error('员工不存在'),{status:404});
  return e;
 }

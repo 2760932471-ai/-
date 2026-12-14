@@ -35,6 +35,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
 
  function employeeMode(e){
   if(e.mode==='code')return '代码实现 · 源码草稿';
+  if(e.exclusive)return '本空间专属';
   if(e.mode==='flow')return '任务流岗位';
   if(e.mode==='model')return '模型驱动';
   return (e.skillIds||[]).some(id=>id.startsWith('external_'))?'外部能力编排':'本地代码';
@@ -63,10 +64,11 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  }
  function employeeStatus(e){
   if(e.mode==='code')return '源码草稿';
+  if(e.exclusive&&!state.flows?.modelReady)return '待连接模型';
   return !e.enabled?'已停用':e.readiness?.ready===false?'待配置':'已启用';
  }
  function staffStatusTag(label){
-  return `<span class="staff-status ${label==='已启用'?'success':['待配置','源码草稿'].includes(label)?'warning':''}">${esc(label)}</span>`;
+  return `<span class="staff-status ${label==='已启用'?'success':['待配置','源码草稿','待连接模型'].includes(label)?'warning':''}">${esc(label)}</span>`;
  }
  function assignedWorkflows(){
   const byEmployee=new Map();
@@ -86,7 +88,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   const department=employeeCategory(employee);
   const label=departmentNames.get(department)||'其他岗位';
   const description=code?employee.role:employee.profile?.responsibilities||employee.instructions;
-  const names=[...(workflows.get(employee.id)?.keys()||[])];
+  const names=[...new Set([...(employee.templateIds||[]).map(id=>state.flows?.templates?.find(t=>t.id===id)?.name).filter(Boolean),...(workflows.get(employee.id)?.keys()||[])])];
   const status=employeeStatus(employee);
   const search=[employee.name,description,label,...names,code?'代码实现':employeeMode(employee),roleName(employee.roleId),employee.profile?.position,employee.profile?.persona,employee.profile?.strategy,
    ...(code?employee.capabilities||[]:employeeSkills(employee).map(skill=>skill.name))].join(' ').toLowerCase();
@@ -96,7 +98,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   const {employee:e,description,names,label,status,code}=row;
   const href=code?'#employees/agent/'+encodeURIComponent(e.id):employeeLink(e);
   return `<tr data-staff-card data-staff-search="${esc(row.search)}" ${row.search.includes(query)?'':'hidden'}>
-   <td><a class="staff-identity" href="${href}">${employeeMark(e)}<span class="staff-copy"><strong>${esc(e.name)}</strong><small title="${esc(description||'')}">${esc(description||'')}</small></span></a></td>
+   <td><a class="staff-identity" href="${href}">${employeeMark(e)}<span class="staff-copy"><strong>${esc(e.name)}${e.exclusive?'<span class="staff-scope">本空间专属</span>':''}</strong><small title="${esc(description||'')}">${esc(description||'')}</small></span></a></td>
    <td>${esc(label)}</td><td title="${esc(names.join('、'))}">${names.length?esc(names.join('、')):'—'}</td>
    <td>${staffStatusTag(status)}</td></tr>`;
  }
@@ -114,7 +116,14 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    const baseIds=new Set(work.flatMap(goal=>goal.knowledge?.baseIds||[]));
    const knowledgeBases=(state.knowledge?.bases||[]).filter(base=>baseIds.has(base.id));
    const flowLinks=flows&&[...flows].map(([name,goalId])=>goalId?`<a class="staff-link" href="#overview/goal/${encodeURIComponent(goalId)}/tasks">${esc(name)} ↗</a>`:esc(name)).join('、');
-   const resources=[['任务流',flowLinks||'尚无已分配的任务流'],['技能',esc(skills.map(skill=>skill.name).join('、')||'尚未装配')],
+   const linked=(e.templateIds||[]).map(id=>state.flows?.templates?.find(item=>item.id===id)).filter(Boolean);
+   const methods=skills.filter(s=>s.id.startsWith('analysis.')&&s.id!=='analysis.opportunity');
+   const resources=e.exclusive?[
+    ['专属空间',esc(e.workspaceName)],['资料采集','<a class="staff-link" href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>'],
+    ['按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
+    ['任务流',linked.map(t=>'<button type="button" class="text-button" data-flow-template="'+esc(t.id)+'">'+esc(t.name)+' →</button>').join('、')],
+    ['执行模型',state.flows?.modelReady?'跟随总控选模':'<a class="staff-link" href="#ai-config/models">连接分析模型 →</a>']
+   ]:[['任务流',flowLinks||'尚无已分配的任务流'],['技能',esc(skills.map(skill=>skill.name).join('、')||'尚未装配')],
     ['任务关联知识库',esc(knowledgeBases.map(base=>base.name).join('、')||'暂无关联资料')],['执行方式',esc(model?.name||employeeMode(e))]];
    content=`<div class="staff-overview-grid"><section class="staff-overview-card">
     <header class="staff-overview-profile">${employeeMark()}<div><h2>${esc(e.name)}</h2><p>${esc(departmentNames.get(employeeCategory(e)))}</p></div>${staffStatusTag(employeeStatus(e))}</header>
@@ -205,8 +214,8 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  function knowledgePage(){return knowledgeUI.page({tab:state.knowledgeTab,sourcesContent:sourcesUI.page()});}
  const capabilityQueries={skills:'',models:''};
  let skillFilter='';
- function skillSource(s){return s.type==='method'?'总控收录':s.type==='external'||s.type==='connector'?'连接器':'内置';}
- function skillStatus(s){return s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
+ function skillSource(s){return s.type==='analysis_method'?'本空间创建':s.type==='method'?'总控收录':s.type==='external'||s.type==='connector'?'连接器':'内置';}
+ function skillStatus(s){return s.requiresModel&&!state.flows?.modelReady?'待连接模型':s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
  const directoryModels=()=>modelDirectory(state);
  function generationHistory(item){
   if(!item)return '';
@@ -248,7 +257,15 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    return {...method,type:'method',categories,methods:guidance,
     description:[categories.join('、'),guidance[0]].filter(Boolean).join(' · ')};
   });
-  const directory=[...methods,...data().skills];
+  const connectionsList=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
+  const readyBrowser=connectionsList.some(row=>row.ready&&row.scope==='website.read');
+  // Planning branches are inputs to one flow. Keep standalone skills here.
+  const local=data().skills.filter(item=>!item.id.startsWith('planning.')).map(item=>{
+   if(item.id==='browser.investigate')return {...item,categories:['选品分析'],blockers:readyBrowser?[]:['请在连接器中登记网站并绑定已测试的执行浏览器。']};
+   if(item.id.startsWith('analysis.'))return {...item,categories:[item.type==='analysis_method'?'本空间创建':'选品分析']};
+   return item;
+  });
+  const directory=[...local.filter(s=>s.categories?.length),...methods,...local.filter(s=>!s.categories?.length)];
   const preview=state.flows?.capabilities?.find(item=>item.id==='cdp.preview');
   if(!preview)return directory;
   const connections=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
@@ -275,7 +292,8 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    const glyph=image?'M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5 M15 8h1':isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
    const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.roleLabel||(!imageRolesConfigured()&&item.isDefault?'默认出图':'')].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
    const analyst=!image&&!isSkill&&state.flows?.analysisRoute?.id!==item.id&&modelStatus(item)==='可调用';
-   const action=analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const launch=isSkill&&(item.id==='browser.investigate'||item.id.startsWith('analysis.'));
+   const action=launch?'<button type="button" class="text-button" data-seed="'+esc(skillPrompt(item))+'">使用技能</button>':analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
     <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
@@ -283,7 +301,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   return `<section class="ability-directory"><div class="ability-toolbar"><h2>能力目录 <small id="ability-count">${visible.length} 项</small></h2>
    ${isSkill?`<label class="ability-filter"><select id="ability-filter" data-catalog="skills" aria-label="按来源或收录分类筛选">${options.map(([key,label])=>`<option value="${esc(key)}" ${key===skillFilter?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`:''}
    <label class="ability-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="ability-search" data-catalog="${tab}" value="${esc(query)}" placeholder="搜索名称或内容" aria-label="搜索名称或内容"></label>
-   ${isSkill?'':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
+   ${isSkill?'<button type="button" class="primary" data-seed="新建一个可复用的分析技能。我希望它解决的问题是">＋ 创建分析技能</button>':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
    ${isSkill?'':modelMap()}<div class="table-scroll"><table class="ability-table"><thead><tr><th>能力名称</th><th>类型</th><th>来源</th><th>状态</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="4" class="ability-empty">${blank}</td></tr>`}</tbody></table></div></section>`;
  }
@@ -304,6 +322,20 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   skillFilter=event.target.value;
   updateAbilityRows(event.target);
  });
+ function tmallReadiness(){
+  const registered=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
+  const enabled=origin=>registered.filter(row=>row.scope==='website.read'&&row.ready&&row.endpoint?.startsWith(origin+'/'));
+  const details=enabled('https://detail.tmall.com'),search=enabled('https://list.tmall.com');
+  const discovery=details.some(d=>search.some(s=>s.executorId===d.executorId));
+  const label=discovery?'天猫商品评价与搜索已连接':details.length?'已接商品评价，可以指定商品链接':'可用评论导出表，在线查询还需连接天猫商品评价';
+  return '<p>'+label+'　<a class="staff-link" href="#ai-config/connectors">管理连接 →</a></p>'+
+    (details.length?'<p class="note">实际可读范围以本次页面和登录状态为准。'+(!discovery?'按关键词找商品需为同一执行浏览器添加天猫搜索。':'')+'</p>':'');
+ }
+ function skillPrompt(skill){
+  if(skill.id==='analysis.customer_feedback')return '做消费者洞察。请从天猫商品评论或我提供的评论表中，找出真实使用问题和具体改进建议。';
+  if(skill.id==='browser.investigate')return '请用浏览器执行智能体读取已授权的网站，核实';
+  return '仅使用「'+skill.name+'」分析本次资料，重点判断';
+ }
  function skillDetailPage(id){
   const skill=directorySkills().find(item=>item.id===id);
   const back='<a class="capability-back" href="#ai-config/skills">← 返回能力目录</a>';
@@ -318,17 +350,25 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
     <dt>来源</dt><dd>${source?`<a href="${esc(source.href)}" target="_blank" rel="noopener noreferrer">${esc(source.hostname)} · 查看技能原文 ↗</a>`:'公开技能文档'}</dd>
     <dt>文档版本</dt><dd><code>${esc(skill.revision)}</code></dd></dl></section></div>`;
   }
-  const employees=data().employees.filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
+  const employees=[...(state.flows?.employees||[]),...data().employees].filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
   const source=skillSource(skill);
-  const actions=id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;
+  const analysis=id.startsWith('analysis.'),browser=id==='browser.investigate';
+  const access=id==='analysis.customer_feedback'||browser?tmallReadiness():'';
+
+  const edit=skill.type==='analysis_method'?'修订':'改编';
+  const methodDetails=skill.type==='analysis_method'?'<dt>试跑来源</dt><dd><a href="#overview/goal/'+encodeURIComponent(skill.goalId)+'/tasks">查看验证任务 ↗</a></dd><dt>核查问题</dt><dd>'+esc(skill.questions.join('　'))+'</dd>'+
+   (skill.history?.length?'<dt>历史版本</dt><dd>'+skill.history.map(row=>'<details><summary>v'+esc(row.version)+'</summary><p>'+esc(row.method)+'</p></details>').join('')+'</dd>':''):'';
+  const start='<button class="primary" data-seed="'+esc(skillPrompt(skill))+'">使用技能</button>';
+  const actions=analysis||browser?start+(analysis?'<button class="secondary" data-seed="'+esc(edit+'技能「'+skill.name+'」，新的分析要求是')+'">'+edit+'技能</button>':'<a class="secondary" href="#ai-config/connectors">管理连接器</a>')+
+   (skill.sample&&!browser?'<button class="text-button" data-skill-test="'+esc(id)+'">用样例测试</button>':''):id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;
   return head(esc(skill.name),esc(skill.description))+back+`<div class="ability-detail"><section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
    <dl><dt>技能标识</dt><dd>${esc(skill.id)}</dd><dt>来源</dt><dd>${source} · v${esc(skill.version||1)}</dd>
    <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
    ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
-   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}</dl></section>
-   <section class="panel"><h2>使用技能</h2>${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
+   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>
+   <section class="panel"><h2>使用技能</h2>${access}${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
    <div class="action-buttons">${actions}</div>
-   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||'尚无岗位装配'}</p></section></div>`;
+   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section></div>`;
  }
  function capabilityPage(){const d=data(),tab=state.configTab||'models';let body='';
  if(tab==='models'&&state.modelForm)return modelPage();
@@ -535,7 +575,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  $('#employee-custom-profile').open=!!(profile.persona||profile.strategy);
  $('#employee-execution').open=false;
  $('#employee-model').innerHTML='<option value="">尚未选择模型</option>'+data().models.map(m=>`<option value="${m.id}">${esc(m.name)} · ${m.lastTest?.status==='succeeded'?'已测试':'待测试'}</option>`).join('');$('#employee-model').value=item?.modelId||'';
- $('#employee-dialog .skill-options').innerHTML=data().skills.map(s=>`<label><input type="checkbox" name="employee-skills" value="${s.id}"><span><strong>${esc(s.name)}${s.type==='external'?' · 外部':''}</strong><small>${esc(s.description)}${s.blockers?.length?' · '+s.blockers.map(esc).join('；'):''}</small></span></label>`).join('');
+ $('#employee-dialog .skill-options').innerHTML=data().skills.filter(s=>s.type!=='analysis_method'&&!s.id.startsWith('planning.')).map(s=>`<label><input type="checkbox" name="employee-skills" value="${s.id}"><span><strong>${esc(s.name)}${s.type==='external'?' · 外部':''}</strong><small>${esc(s.description)}${s.blockers?.length?' · '+s.blockers.map(esc).join('；'):''}</small></span></label>`).join('');
  const ids=item?.skillIds||role.defaultSkillIds||[];document.querySelectorAll('[name=employee-skills]').forEach(c=>c.checked=ids.includes(c.value));$('#employee-error').textContent='';modeHint();updateSkillSummary();if(proposed)render(true);else $('#employee-dialog').showModal();
  }
  let modelRouteKey='',modelDraft=null;

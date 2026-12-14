@@ -1,3 +1,4 @@
+import {analysisMethodDefinitions} from './analysis-methods.js';
 import {draftRole} from './role-design.js';
 import {employeeCategories,employeeCategory} from '../../public/employee-categories.js';
 import {contentPacks} from './content.js';
@@ -80,4 +81,4 @@ export function employeeReadiness(employee,models,externals=[],definitions=[]){
  }
  return {ready:blockers.length===0,blockers,label:blockers.length?'待配置':employee.mode==='model'?'模型驱动':employee.skillIds.some(id=>id.startsWith('external_'))?'外部能力编排':'规则试运行'};
 }
-export function workforceView(data,models,externals=[],definitions=[]){return {contentPacks,profileOptions,roles:roleCatalog.map(r=>({...r,defaultSkillIds:roleSkills[r.id]||[]})),capabilities,externals,skills:[...skillDefinitions.map(s=>({...s,sample:skillSample(s.id)})),...externalDefinitions(externals),...connectorSkills(definitions)],models,employees:data.employees.map(e=>({...e,department:employeeCategory(e),profile:{...standardProfile,...e.profile},readiness:employeeReadiness(e,models,externals,definitions)}))};}
+export function workforceView(data,models,externals=[],definitions=[]){return {contentPacks,profileOptions,roles:roleCatalog.map(r=>({...r,defaultSkillIds:roleSkills[r.id]||[]})),capabilities,externals,skills:[...skillDefinitions.map(s=>({...s,sample:skillSample(s.id)})),...analysisMethodDefinitions(data),...externalDefinitions(externals),...connectorSkills(definitions)],models,employees:data.employees.map(e=>({...e,department:employeeCategory(e),profile:{...standardProfile,...e.profile},readiness:employeeReadiness(e,models,externals,definitions)}))};}

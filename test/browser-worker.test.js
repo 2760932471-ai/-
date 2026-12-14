@@ -33,3 +33,50 @@ test('real Chromium query loop enforces selectors, stale refs, retry identity an
  await assert.rejects(worker.call('workbench_browser_snapshot',{sessionId:'b',entryUrl:'https://outside.example/'}),/授权站点/);
  assert((await worker.call('workbench_browser_snapshot',{sessionId:'b'})).sessionId==='b');
 });
+
+test('real Chromium reads only visible review fields on the same authorized Tmall item',async t=>{
+ let chromium;
+ try{({chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT||'playwright'));}
+ catch{t.skip('Run npm run setup:browser to enable the real-browser test');return;}
+ const browser=await chromium.launch({headless:true,...(process.env.BROWSER_TEST_EXECUTABLE?{executablePath:process.env.BROWSER_TEST_EXECUTABLE}:{})});
+ t.after(()=>browser.close());
+ const context=await browser.newContext({serviceWorkers:'block'});
+ const origin='https://detail.tmall.com',url=origin+'/item.htm?id=131';
+ const worker=createBrowserWorker({context,policy:{entryUrl:origin,allowedOrigins:[origin],controls:[{selector:'button',actions:['click','fill']}]}});
+ t.after(()=>worker.close());
+ // A local page at the expected origin exercises DOM extraction; no network request leaves the browser.
+ await context.route('**/*',route=>route.fulfill({contentType:'text/html;charset=utf-8',body:'<!doctype html><meta charset=utf-8><title>private</title>'+
+  '<button>写评价</button><button onclick="document.querySelectorAll('+"'article'"+')[0].hidden=false">全部评价</button><button>下单</button>'+
+  '宣传页'.repeat(3000)+'<article data-review-item hidden><span>用户名：不应发送</span><p data-review-content>安装后两天开始漏水，联系电话 13800138000</p><span data-review-sku>银色</span><time>2026-08-08</time></article>'+
+  '<article data-review-item hidden><p data-review-content>隐藏商品内容</p></article>'}));
+ const first=await worker.call('workbench_browser_snapshot',{sessionId:'read',entryUrl:url+'&spm=tracking',reviewMode:'tmall'});
+ assert.equal(first.url,url);assert.equal(first.controls.length,1);assert.deepEqual(first.controls[0].actions,['click']);
+ assert.deepEqual(first.tables,[]);
+ const page=await worker.call('workbench_browser_action',{sessionId:'read',snapshotId:first.snapshotId,commandId:'show',action:'click',ref:'r0'});
+ assert.equal(page.url,url);assert.match(page.tables[0][1][0],/两天开始漏水/);assert.equal(page.tables[0][1][1],'银色');
+ assert(!/不应发送|电话 138|13800138000|隐藏商品|private|宣传页|tracking/.test(JSON.stringify(page)));
+ await context.pages()[0].evaluate(()=>history.pushState({},'', '/item.htm?id=777'));
+ await assert.rejects(worker.call('workbench_browser_snapshot',{sessionId:'read',entryUrl:url,reviewMode:'tmall'}),/指定商品/);
+});
+
+test('Tmall search extracts visible candidate titles and canonical ids only, no off-site targets or account data',async t=>{
+ let chromium;
+ try{({chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT||'playwright'));}
+ catch{t.skip('Run npm run setup:browser to enable the real-browser test');return;}
+ const browser=await chromium.launch({headless:true,...(process.env.BROWSER_TEST_EXECUTABLE?{executablePath:process.env.BROWSER_TEST_EXECUTABLE}:{})});t.after(()=>browser.close());
+ const context=await browser.newContext({serviceWorkers:'block'});
+ const origin='https://list.tmall.com',entry=origin+'/search_product.htm?q='+encodeURIComponent('花洒');
+ const worker=createBrowserWorker({context,policy:{entryUrl:origin,allowedOrigins:[origin,'https://detail.tmall.com'],resourceOrigins:['https://assets.alicdn.com'],controls:[{selector:'button',actions:['click']}]}});
+ t.after(()=>worker.close());
+ await context.route('**/*',route=>route.fulfill({contentType:'text/html;charset=utf-8',body:'<!doctype html><title>登录账号</title><button>购物车</button>'+
+  '<a href="//detail.tmall.com/item.htm?sku=foo&id=131&spm=bar">单头花洒</a><a href="https://detail.tmall.com/item.htm?id=131">已重复</a>'+
+  '<a hidden href="//detail.tmall.com/item.htm?id=777">隐藏链接</a><a href="https://fake.detail.tmall.com/item.htm?id=111">别的站点</a>'}));
+ const args={sessionId:'search',entryUrl:entry,reviewMode:'tmall_search'};
+ await assert.rejects(worker.call('workbench_browser_snapshot',{...args,entryUrl:entry+'&other=unsafe'}),/仅允许/);
+ await assert.rejects(worker.call('workbench_browser_snapshot',{...args,entryUrl:'https://assets.alicdn.com/'}),/授权站点/);
+ const page=await worker.call('workbench_browser_snapshot',args);
+ assert.deepEqual(page.tables,[[['商品标题','天猫链接'],['单头花洒','https://detail.tmall.com/item.htm?id=131']]]);
+ assert(!/登录账号|隐藏链接|购物车|spm|已重复/.test(JSON.stringify(page)));
+ assert.deepEqual(page.controls,[]);
+ await assert.rejects(worker.call('workbench_browser_snapshot',{sessionId:'search',entryUrl:entry}),/切换/);
+});

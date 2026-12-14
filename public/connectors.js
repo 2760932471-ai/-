@@ -130,7 +130,7 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
   }
   draft.auth=!row||draft.secretEnv||draft.transport==='http'?'bearer':'none';
   initialConfig=row?null:JSON.stringify(configuration(draft));
-  tab=view;feedback=null;error='';conflict=false;busy=false;testInput='';testQuery='连接测试';testInputError='';
+  tab=view;feedback=null;error='';conflict=false;busy=false;testInput='';testQuery=website(draft)?'':'连接测试';testInputError='';
   renderEditor();if(!$('#connector-editor').open)$('#connector-editor').showModal();
  }
  function closeEditor(force=false) {
@@ -141,16 +141,23 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
  const field=(label,control,hint='')=>`<label class="connector-field"><span>${label}</span>${control}${hint?`<small>${hint}</small>`:''}</label>`;
  const input=(key,placeholder='',extra='')=>`<input name="${key}" data-connector-field="${key}" value="${esc(draft[key]??'')}" placeholder="${esc(placeholder)}" ${extra}>`;
  const select=(key,options)=>`<select name="${key}" aria-label="${key==='provider'?'接入模板':key==='auth'?'认证方式':key==='executorId'?'执行浏览器':esc(key)}" data-connector-field="${key}">${options.map(([v,label])=>`<option value="${esc(v)}"${draft[key]===v?' selected':''}>${esc(label)}</option>`).join('')}</select>`;
+ function tmallSite(){
+  if(!website(draft))return '';
+  try{return ({'https://detail.tmall.com':'detail','https://list.tmall.com':'list'})[new URL(draft.endpoint).origin]||'';}catch{return '';}
+ }
  function browserForm(){
   if(website(draft)){
    const nodes=rows().filter(row=>row.transport==='mcp'&&['workbench_browser_snapshot','workbench_browser_action','workbench_browser_release'].every(name=>row.tools?.some(t=>t.name===name)));
    const options=[['','暂不关联，先保存网站'],...nodes.map(row=>[row.id,row.name+(row.ready?'':'（待启用或测试）')])];
    if(draft.executorId&&!nodes.some(row=>row.id===draft.executorId))options.push([draft.executorId,'原执行浏览器暂不可用，请重新选择']);
+   const tmall=tmallSite();
    return `<div class="connector-form">
+    ${!original?'<div class="connector-help">快速填写　'+button('tmall-detail','天猫商品评价','connector-link')+'　'+button('tmall-list','天猫搜索','connector-link')+'</div>':''}
     ${field('网站名称',input('name','例如：达摩盘、边界 BI','required maxlength="80"'))}
     ${field('网站入口',input('endpoint','https://网站地址/','type="url" required maxlength="2048" autocomplete="off"'),'填写实际打开的网页地址，保留 #/ 或 #!/ 后的页面路径。')}
     ${field('网站用途（选填）',`<textarea name="description" data-connector-field="description" rows="3" maxlength="1000" placeholder="例如：查看市场排行榜、类目趋势、商品表现。总控会结合用途选择网站。">${esc(draft.description||'')}</textarea>`)}
     ${field('执行浏览器',select('executorId',options),'选择能访问这个网站的浏览器，网站登录状态保留在它所在的电脑上。')}
+    ${tmall?field(tmall==='detail'?'检测用商品链接（选填）':'检测用商品关键词（选填）','<input data-connector-test-query autocomplete="off" maxlength="2048" value="'+esc(testQuery)+'" placeholder="'+(tmall==='detail'?'https://detail.tmall.com/item.htm?id=…':'例如 花洒')+'">','仅在本次检测中使用。仅查指定链接可只接商品评价，按关键词找商品还需在同一个执行浏览器上接天猫搜索。'):''}
     <p class="connector-help">${nodes.length?'点击「打开并检测」后，所选执行浏览器会打开网站并读取页面。需要登录时，请在该浏览器完成登录，再重新检测。':'尚未接入执行浏览器。可以先保存网站；接入后回来关联。仅保存网址不会自动操作你当前的浏览器。'}</p>
     <p class="connector-help">总控根据任务安排调查，浏览器执行智能体观察页面并选择查询、筛选或翻页动作。可操作范围由执行浏览器已配置的控件决定。</p>
    </div>`;
@@ -324,7 +331,7 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
    busy=true;error='';feedback=null;renderEditor();
    if(!await persist(stillCurrent)||!stillCurrent())return;
    if(test) {
-    const response=await api(`connectors/${encodeURIComponent(draft.id)}/test`,json('POST',{revision:original.revision,...(parsed?{input:parsed}:{}),...(draft.origin==='search'?{query:testQuery.trim()||'连接测试'}:{})}));
+    const response=await api(`connectors/${encodeURIComponent(draft.id)}/test`,json('POST',{revision:original.revision,...(parsed?{input:parsed}:{}),...(draft.origin==='search'?{query:testQuery.trim()||'连接测试'}:tmallSite()&&testQuery.trim()?{query:testQuery.trim()}:{})}));
     if(!stillCurrent())return;
     acceptRow(response.connector||response);
     const passed=original.lastTest?.status==='succeeded'&&original.lastTest.revision===original.revision;
@@ -352,6 +359,12 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
   if(action==='new'){const trigger=originFocus;start(null,'config',target.dataset.connectorKind);originFocus=trigger;$('#connector-add-dialog').close();return;}
   if(action==='edit'||action==='tools'){const row=rows().find(item=>item.id===target.dataset.connectorId);if(row)start(row,action==='tools'?'tools':'config');return;}
   if(!draft)return;
+  if(website(draft)&&!original&&['tmall-detail','tmall-list'].includes(action)){
+   const detail=action==='tmall-detail';
+   Object.assign(draft,{name:detail?'天猫商品评价':'天猫搜索',endpoint:detail?'https://detail.tmall.com/':'https://list.tmall.com/',
+    description:detail?'按任务指定的天猫商品链接读取可见使用评价、规格和日期。':'用本次任务指定的公开商品关键词寻找天猫商品链接。'});
+   testQuery='';markDirty();renderEditor();return;
+  }
   if(draft.transport==='browser'&&action==='add-mapping'){
    const used=new Set(draft.mapping.fields.map(field=>field.field));
    const next=Object.keys(cdpFieldLabels).find(key=>!used.has(key))||'tag';

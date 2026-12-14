@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,rm} from 'node:fs/promises';
+import net from 'node:net';
+
+test('workspace role binding, skill launch and submitting real task materials through the UI',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to test the Chromium UI');
+ const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
+ const dir=await mkdtemp('/tmp/workspace-role-ui-');let child,browser;
+ t.after(async()=>{await browser?.close();if(child&&child.exitCode===null){child.kill();await once(child,'exit');}await rm(dir,{recursive:true,force:true});});
+ const socket=net.createServer();socket.listen(0,'127.0.0.1');await once(socket,'listening');
+ const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));
+ child=spawn(process.execPath,['src/server.js'],{cwd:new URL('../',import.meta.url),env:{...process.env,DATA_DIR:dir,PORT:String(port),CODESPACES:'false',WORKSPACE_ACCESS:'account',WORKSPACE_TRUST_HTTPS_PROXY:'1',WORKSPACE_ADMIN_USER:'fixture',WORKSPACE_ADMIN_PASSWORD:'browser-test-password-001'},stdio:['ignore','pipe','pipe']});
+ await Promise.race([once(child.stdout,'data'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Server did not start')),8000).unref())]);
+ const base='http://127.0.0.1:'+port,headers={'X-Forwarded-Proto':'https','Content-Type':'application/json'};
+ const login=await fetch(base+'/api/auth/login',{method:'POST',headers,body:JSON.stringify({username:'fixture',password:'browser-test-password-001'})});
+ assert.equal(login.status,200);
+ browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
+ const context=await browser.newContext({viewport:{width:1440,height:1000},extraHTTPHeaders:{'X-Forwarded-Proto':'https',Cookie:login.headers.get('set-cookie').split(';')[0]}});
+ const page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(7000);page.on('pageerror',error=>errors.push(error.message));
+ const shot=async name=>{if(process.env.MUYAJU_UI_PROOF)await page.screenshot({path:'/tmp/muyaju-'+name+'.png'});};
+ try{
+  await page.goto(base+'/#employees');
+  await page.locator('[data-staff-card]').first().waitFor();
+  const job=page.locator('a[href="#employees/flow-muyaju-selection"]');
+  assert.equal(await job.count(),0);
+  await page.locator('[data-workspaces]:visible').first().click();
+  await page.locator('[data-workspace-new]').click();
+  await page.fill('#workspace-name-input','慕雅居');
+  assert(await page.locator('[name=bindSelection]').isChecked());
+  await shot('workspace');
+  await page.locator('#workspace-save').click();
+  await page.waitForFunction(()=>sessionStorage.getItem('workspaceId')&&sessionStorage.getItem('workspaceId')!=='default');
+  await page.waitForLoadState('domcontentloaded');
+  await page.goto(base+'/#employees');
+  await job.first().click();
+  await page.locator('[data-employee-goal="flow-muyaju-selection"]').waitFor();
+  await shot('owner');
+  await page.locator('a[href="#ai-config/skills/analysis.customer_feedback"]').first().click();
+  await page.getByRole('button',{name:'使用技能',exact:true}).click();
+  await page.locator('#goal').waitFor();
+  assert.match(await page.locator('#goal').inputValue(),/消费者洞察/);
+  await page.fill('#goal','只用附件做消费者洞察');
+  await page.click('#submit-task');
+  await page.locator('[data-tab="facts"]').first().click();
+  const form=page.locator('[data-biz-input="table"]');
+  await form.waitFor({state:'attached',timeout:15000});
+  await form.evaluate(el=>el.closest('details').open=true);
+  await form.locator('[name=source]').fill('天猫评价导出');
+  await form.locator('[name=csv]').fill('评价内容,SKU\n使用后接口有点漏水,白色');
+  await shot('feedback');
+  const saved=page.waitForResponse(r=>r.url().endsWith('/actions')&&r.request().method()==='POST');
+  await form.locator('button[type=submit]').click();
+  const response=await saved;
+  assert.equal(response.status(),200);
+  assert.match((await response.json()).skillData.table.csv,/漏水/);
+  await page.goto(base+'/#ai-config/skills');
+  await page.locator('#ability-filter').selectOption('category/选品分析');
+  await shot('skills');
+  await page.goto(base+'/#employees/flow-muyaju-selection');
+  await page.locator('[data-flow-template="product-planning"]').first().click();
+  await page.locator('#goal').waitFor();
+  await page.fill('#goal','只需要主图的产品策划');
+  await page.click('#submit-task');
+  await page.locator('[data-tab="facts"]').first().click();
+  const product=page.locator('[data-biz-input="product"]');
+  await product.waitFor({timeout:14000});
+  await product.locator('[name=productName]').fill('黄铜接口花洒');
+  await product.locator('[name=source]').fill('样品记录 123');
+  await product.locator('[name=channel]').fill('天猫');
+  await product.locator('[name=facts]').fill('接口为黄铜\n含密封圈');
+  await product.locator('[name=confirmed]').check();
+  await shot('supply');
+  const submitted=page.waitForResponse(r=>r.url().endsWith('/actions')&&r.request().method()==='POST');
+  await product.locator('button[type=submit]').click();
+  const reply=await submitted;
+  assert.equal(reply.status(),200);
+  const planned=await reply.json();
+  assert.deepEqual(planned.skillData.copyBrief.facts,['接口为黄铜','含密封圈']);
+  assert(planned.flow.nodes.some(n=>n.capability==='planning.main'));
+  assert(!planned.flow.nodes.some(n=>n.capability==='planning.video'));
+  await page.goto(base+'/#ai-config/connectors');
+  await page.click('[data-connector-action=add]');
+  await page.click('[data-connector-kind=browser]');
+  await page.click('[data-connector-action=tmall-detail]');
+  assert.equal(await page.inputValue('[data-connector-field=endpoint]'),'https://detail.tmall.com/');
+  await page.fill('[data-connector-test-query]','https://detail.tmall.com/item.htm?id=123');
+  await page.click('[data-connector-action=tmall-list]');
+  assert.equal(await page.inputValue('[data-connector-field=endpoint]'),'https://list.tmall.com/');
+  assert.equal(await page.inputValue('[data-connector-test-query]'),'');
+  await shot('tmall');
+  await page.reload();
+  await page.setViewportSize({width:390,height:820});
+  await page.goto(base+'/#employees/flow-muyaju-selection');
+  await page.locator('[data-employee-goal="flow-muyaju-selection"]').waitFor();
+  await shot('owner-mobile');
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  assert.deepEqual(errors,[]);
+ }catch(error){
+  await shot('failed');
+  t.diagnostic(JSON.stringify({errors,where:page.url(),text:(await page.locator('body').innerText()).slice(-440)}));
+  throw error;
+ }
+});
+
+test('downloadable offline preview keeps the workspace and clearly waits for a live model',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to test the Chromium UI');
+ const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
+ const {access,readFile}=await import('node:fs/promises');
+ const preview=new URL('../deliverables/ai-platform-preview.html',import.meta.url);
+ try{await access(preview);}catch{preview.href=new URL('../先打开预览.html',import.meta.url).href;}
+ const browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
+ t.after(()=>browser.close());
+ const context=await browser.newContext();
+ // Supply only the built HTML in memory. The managed browser blocks
+ // file:// navigation, and no server or external network should be needed.
+ const document=await readFile(preview,'utf8'),url='http://127.0.0.1:46123/';
+ await context.route('**/*',route=>route.request().url().split('#')[0]===url?route.fulfill({contentType:'text/html; charset=utf-8',body:document}):route.abort());
+ await context.setOffline(true);
+ const page=await context.newPage(),errors=[];
+ page.setDefaultTimeout(5500);
+ page.on('pageerror',e=>errors.push(String(e.stack||e)));
+ try{
+  await page.goto(url+'#employees');
+  await page.locator('[data-workspaces]:visible').first().click();
+  await page.locator('[data-workspace-new]').click();
+  await page.fill('#workspace-name-input','慕雅居');
+  await page.click('#workspace-save');
+  await page.waitForFunction(()=>sessionStorage.getItem('workspaceId')&&sessionStorage.getItem('workspaceId')!=='default');
+  await page.goto(url+'#employees/flow-muyaju-selection');
+  await page.locator('[data-employee-goal="flow-muyaju-selection"]').waitFor();
+  await page.reload();
+  await page.locator('a[href="#ai-config/skills/analysis.customer_feedback"]').first().click();
+  await page.getByRole('button',{name:'使用技能',exact:true}).click();
+  await page.fill('#goal','只用附件做消费者洞察');
+  await page.click('#submit-task');
+  await page.locator('[data-tab="tasks"]').first().click();
+  await page.locator('.selection-dispatch').waitFor();
+  assert.match(await page.locator('.selection-dispatch').first().innerText(),/模型/);
+  assert.deepEqual(errors,[]);
+ }catch(error){
+  t.diagnostic(JSON.stringify({errors,where:page.url(),text:(await page.locator('body').innerText()).slice(-450)}));
+  throw error;
+ }
+});

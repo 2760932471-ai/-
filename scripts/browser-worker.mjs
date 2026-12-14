@@ -29,7 +29,7 @@ const server=http.createServer(async(req,res)=>{
   payload=JSON.parse(body);
   if(payload.method==='notifications/initialized'){res.writeHead(204).end();return;}
   let result;
-  if(payload.method==='initialize')result={protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'workbench-browser',version:'1.0.0'}};
+  if(payload.method==='initialize')result={protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'workbench-browser',version:'1.1.0'}};
   else if(payload.method==='tools/list')result={tools:browserTools};
   else if(payload.method==='tools/call')result={content:[],structuredContent:await worker.call(payload.params.name,payload.params.arguments)};
   else throw Error('不支持的方法');

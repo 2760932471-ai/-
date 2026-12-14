@@ -3,7 +3,8 @@ import {starterDefinitions,starterSample,executeStarter} from './starter-skills.
 import {commerceDefinitions,commerceSample,executeCommerce} from './commerce.js';
 import {generalDefinitions,generalSample,executeGeneral} from './general-skills.js';
 import {productAgent,insightAgent} from '../agents/builtins.js';
-import {selectionAnalysisDefinitions,runSelectionAnalysis} from './selection-analysis.js';
+import {opportunityDefinition,runOpportunity} from './selection-opportunity.js';
+import {selectionAnalysisDefinitions,runSelectionAnalysis,analysisSample} from './selection-analysis.js';
 import {productPlanningDefinitions,runProductPlanning} from './product-planning.js';
 import {browserAgentDefinition,runBrowserAgent} from './browser-agent.js';
 export const skillDefinitions=[
@@ -29,6 +30,10 @@ const citations=input=>(input.references||[]).map(r=>`- ${r.title}（${r.sourceN
 const knowledgeCitations=input=>input.knowledgeRecall?(input.knowledgeRecall.hits.map(r=>`[${r.title} v${r.revision} · 切片 ${r.ordinal}] ${r.text}\n来源：${r.source}`).join('\n\n')||'未召回相关知识，不能据此补全未知事实'):'未启用知识库检索';
 const money=n=>Math.round((n+Number.EPSILON)*100)/100;
 export function skillSample(id){
+ const analysis=analysisSample(id);
+ if(analysis)return analysis;
+ if(id==='browser.investigate')return {goal:'读取已授权入口上的榜单，记录可见的统计窗口与商品。'};
+ if(id?.startsWith('planning.'))return {goal:'产品策划',copyBrief:{productName:'花洒',sku:'样例 A',source:'虚构试跑资料',facts:['采用 G1/2 接口'],confirmed:true}};
  if(id==='web.search')return {query:'GitHub Pages 官方文档'};
  if(id==='web.read')return {url:'https://example.com/'};
  if(generalDefinitions.some(skill=>skill.id===id))return generalSample(id);
@@ -44,7 +49,8 @@ export function skillSample(id){
 }
 export async function executeSkill(id,input,context={}){
  if(id==='browser.investigate')return runBrowserAgent(input,context);
- if(selectionAnalysisDefinitions.some(skill=>skill.id===id))return runSelectionAnalysis(id,input,context);
+ if(id===opportunityDefinition.id)return runOpportunity(input,context);
+ if(context.analysisMethod?.id===id||selectionAnalysisDefinitions.some(skill=>skill.id===id))return runSelectionAnalysis(id,input,context);
  if(productPlanningDefinitions.some(skill=>skill.id===id))return runProductPlanning(id,input,context);
  if(id==='web.search'||id==='web.read'){
   const reason='联网技能需通过工作空间的网页读取服务运行。';

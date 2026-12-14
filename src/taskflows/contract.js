@@ -67,13 +67,13 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
  // Scenario answers constrain an existing decision; they are not additional requested deliverables.
  const request=brief.split('；使用场景：')[0];
  const {requested,excluded}=requestParts(request);
- if(goal.requestedTemplate?.id==='product-planning'||/产品策划|商品策划/.test(requested)&&!asksForMethod(requested)){
+ if(goal.requestedTemplate?.id==='product-planning'||/产品策划|商品策划|(?:主图|详情页|视频|分镜|SKU).{0,8}策划|策划(?:一下)?(?:主图|详情页|视频|分镜|SKU)/i.test(requested)&&!asksForMethod(requested)){
   const decision=decisionBrief(request,null);
   decision.sources='workspace';
-  const requirements=planningRequirements(excluded);
+  const requirements=planningRequirements(excluded,requested);
   decision.deliverables=requirements.filter(row=>row.capability!=='result.compile').map(row=>row.capability);
   return {version:goalContractVersion,brief,decision,requirements,requiredReadUrls:[],synthesizeReadings:false,
-   excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:['web.search','web.read','sourcing.1688'],
+   excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:['web.search','web.read','sourcing.1688',...planningRequirements().filter(r=>!requirements.some(w=>w.capability===r.capability)).map(r=>r.capability)],
    criteria:null,pending:[],unresolvedRequests:[],question:null};
  }
  const positive=requested.replaceAll('咸鱼','闲鱼');

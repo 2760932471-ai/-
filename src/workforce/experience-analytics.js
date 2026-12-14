@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {flowEmployees} from '../taskflows/catalog.js';
+import {workspaceFlowEmployees} from '../taskflows/catalog.js';
 import {requireExperienceOperator} from './experience-management.js';
 
 const day=86400000;
@@ -103,7 +103,7 @@ function projectTrial(d,item,trial){
  const changed=trial.textChangedDuringTrial||trial.status==='running'&&trial.employeeRevision!==(person?.revision??null);
  return {...trial,metricSource,assignments,groups,effect:comparison(trial,groups,changed)};
 }
-function staff(d,id){return d.employees.find(x=>x.id===id)||flowEmployees.find(x=>x.id===id);}
+function staff(d,id){return d.employees.find(x=>x.id===id)||workspaceFlowEmployees(d.workspaceScope).find(x=>x.id===id);}
 function scopesOverlap(trial,item){
  return trial.employeeId===item.employeeId&&(!trial.capability||!item.capability||trial.capability===item.capability)&&
   (!trial.channel||!item.channel||trial.channel==='general'||item.channel==='general'||trial.channel===item.channel);

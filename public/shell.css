@@ -346,6 +346,9 @@ main :is(.emp-tabs,.history-filters,.config-section-nav,.kb-page-tabs) > :is([ar
 #workspace-form label {display:block;margin:0 0 8px;font-size:13px;color:var(--ink)}
 #workspace-form input {width:100%;min-height:42px;padding:9px 12px;border:1px solid transparent;border-radius:6px;background:var(--canvas)}
 #workspace-form input:focus-visible {outline:2px solid var(--primary);outline-offset:1px}
+#workspace-form .workspace-role {display:flex;align-items:flex-start;gap:10px;margin:16px 0 0;line-height:22px;font-weight:500;cursor:pointer}
+#workspace-form .workspace-role input {width:16px;height:16px;min-height:0;flex:none;appearance:auto;margin:3px 0 0;padding:0;accent-color:var(--primary)}
+#workspace-form .workspace-role small {display:block;margin-top:4px;color:var(--muted);font-weight:400;font-size:12px;line-height:20px;overflow-wrap:anywhere}
 #workspace-form .form-error:empty {display:none}
 #workspace-form #workspace-save {margin-top:14px}
 #workspace-dialog .primary {min-height:36px;padding:7px 14px}

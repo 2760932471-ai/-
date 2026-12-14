@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {selectionAnalyses,runSelectionAnalysis} from '../src/workforce/selection-analysis.js';
+import {selectionSignals} from '../src/workforce/selection-signals.js';
 import {runProductPlanning} from '../src/workforce/product-planning.js';
 import {buildGoalContract} from '../src/taskflows/contract.js';
 import {basicFlow} from '../src/taskflows/planner.js';
@@ -12,10 +13,17 @@ const product={productName:'黄铜角阀',facts:['材质为黄铜','接口 G1/2'
 test('five analyses have distinct methods and each conclusion requires a literal source quote',async()=>{
  const methods=new Set();
  for(const spec of selectionAnalyses){
-  const result=await runSelectionAnalysis(spec.id,{goal:spec.name,table:{csv:'日期,成交量\n2026-12-01,120',source:'BI 导出'}},
+  const consumer=spec.id==='analysis.customer_feedback';
+  const csv=consumer?'日期,评价内容\n2026-12-01,接口漏水':'日期,成交量\n2026-12-01,120';
+  const result=await runSelectionAnalysis(spec.id,{goal:spec.name,table:{csv,source:'BI 导出'}},
    {model:{},modelCall:async(_model,messages)=>{
     methods.add(messages[0].content);const context=JSON.parse(messages[1].content);
-    assert.equal(context.phase,spec.id);assert.equal(context.tableChecks[0].rowCount,1);
+    assert.equal(context.phase,spec.id);
+    if(consumer){
+     assert.equal(context.sampleScope.reviews,1);
+     return response({findings:[{conclusion:'样本反映接口漏水，需核对安装情况。',evidence:[{id:context.evidence[0].id,quote:'接口漏水'}]}]});
+    }
+    assert.equal(context.tableChecks[0].rowCount,1);
     return response({findings:[{conclusion:'本次样本仅含一天，尚不能判断趋势。',evidence:[{id:context.evidence[0].id,quote:'2026-12-01,120'}],limitations:['没有可比基期']}],nextQuestions:['补取上期同口径数据']});
    }});
   assert.equal(result.status,'succeeded');assert.equal(result.artifacts[0].skillId,spec.id);assert.match(result.artifacts[0].body,/BI 导出/);
@@ -80,4 +88,54 @@ test('a normal product-planning task runs all branches, persists metadata and ac
  await assert.rejects(p.action(g.id,{kind:'complete',expectedVersion:g.version}),/验收|通过/);
  for(const file of g.artifacts.filter(a=>a.requiredForAcceptance))await p.action(g.id,{kind:'artifact_review',expectedVersion:g.version,artifactId:file.id,artifactRevision:file.artifactRevision,decision:'accept'});
  assert.equal(p.goals().find(row=>row.id===g.id).stage,'completed');
+});
+
+test('selection center keeps search-new and history separate, optional data must match day and category',()=>{
+ const data=[{kind:'table',id:'export',title:'快照',
+ text:'快照日期,类目,商品ID,榜单,排名,上架天数,近7天成交件数\n'+[
+  '2026-10-19,花洒,A,搜索榜,12,118,70',
+  '2026-10-21,花洒,A,搜索榜,16,120,84',
+  '2026-10-21,花洒,A,销量榜,50,120,84',
+  '2026-10-19,花洒,A,营销榜,22,118,70',
+  '2026-10-21,其他,A,营销榜,2,120,84',
+  '2026-10-21,花洒,B,搜索榜,2,21,1',
+  '2026-10-21,花洒,C,搜索榜,34,8,180',
+  '2026-10-21,花洒,D,搜索榜,30,121,180',
+  '2026-10-21,花洒,E,搜索榜,20,,44',
+  '2026-10-21,花洒,F,搜索榜,3,10,90',
+  '2026-10-21,花洒,F,搜索榜,4,10,88',
+  '2026-02-31,花洒,Z,搜索榜,5,19,200'
+ ].join('\n')}];
+ assert.equal(selectionSignals('正常市场趋势分析',data),null);
+ const first=selectionSignals('选品中心，只看搜索新品',data);
+ assert.equal(first.history,undefined);
+ assert.deepEqual(first.newProducts.examples.map(r=>r.search.item),['B','A']);
+ assert.equal(first.newProducts.examples[0].sameDay.length,0);
+ assert.deepEqual(first.newProducts.examples[1].sameDay.map(r=>r.board),['销量']);
+ assert.equal(first.newProducts.unknownAge,1);assert.equal(first.newProducts.ambiguous,1);
+ const second=selectionSignals('达摩盘，只看单榜增长',data);
+ assert.equal(second.newProducts,undefined);
+ assert.equal(second.history.count,1);assert.equal(second.history.examples[0].rankImprovement,-4);
+ assert.equal(second.history.examples[0].sold7dChange,14);
+ assert.equal(second.history.ambiguous,1);
+ assert(!JSON.stringify(second).includes('dailySales'));
+ assert.match(selectionSignals('搜索新品，按搜索排名前50',data).newProducts.basis,/另核/);
+});
+
+test('review sample counts remain separate across products and remove sensitive customer fields',async()=>{
+ const csv='天猫商品ID,评价内容,消费者昵称,类型,SKU\n123,接口渗漏,隐私信息,评价,单头\n456,接口渗漏,隐私信息,评价,单头\n456,接口渗漏,隐私信息,评价,单头\n456,适配多大的软管,隐私信息,问大家,单头';
+ const result=await runSelectionAnalysis('analysis.customer_feedback',{goal:'分析评价与问大家',table:{csv,source:'天猫'}},{model:{},modelCall:async(_,messages)=>{
+  const {sampleScope,evidence}=JSON.parse(messages[1].content);
+  assert.equal(sampleScope.reviews,2);assert.equal(sampleScope.questions,1);
+  assert.equal(sampleScope.duplicates,1);assert.equal(sampleScope.bySku.length,2);
+  assert(!JSON.stringify(messages).includes('隐私信息'));
+  return response({findings:[{conclusion:'需要复核密封性',evidence:[{id:evidence[1].id,quote:'接口渗漏'}]}]});
+ }});
+ assert.equal(result.status,'succeeded');
+ assert.match(result.artifacts[0].body,/id=456/);
+ const blocked=await runSelectionAnalysis('analysis.market_trend',{goal:'判断趋势',table:{csv:'日期,买家数\n2026-12-02,1',source:'本店'}},{model:{},modelCall:async(_,messages)=>{
+  const {evidence}=JSON.parse(messages[1].content);
+  return response({findings:[{conclusion:'增长',evidence:[{id:evidence[0].id,quote:'买家数'}]}]});
+ }});
+ assert.equal(blocked.status,'needs_input');
 });

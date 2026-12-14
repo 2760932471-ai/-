@@ -637,3 +637,6 @@
 .model-route:first-child {background:var(--canvas);color:var(--secondary-text)}
 .model-route strong {font-weight:500}
 .model-route .ability-status {justify-self:start}
+.staff-scope{display:inline-flex;vertical-align:middle;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 7px;margin-inline-start:8px;color:var(--primary);background:#eef4ff;border-radius:5px}
+.staff-resources dd .staff-link{display:inline-block;line-height:1.8}
+.ability-toolbar{flex-wrap:wrap}

@@ -1,5 +1,5 @@
 import {imagePlan} from './image-routing.js';
-import {readAudienceRecords} from './business-csv.js';
+import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview} from './deliberation.js';
 
@@ -179,6 +179,15 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   if(g.flow.calls>=g.flow.policy?.maxCalls)return '<small>本轮调用次数已用完。</small><button class="secondary" data-flow-replan="'+esc(g.id)+'">重新规划</button>';
   const id=esc(n.id),goal=esc(g.id);
   const retry='<button class="secondary" data-flow-retry="'+id+'" data-goal="'+goal+'">从此步继续</button>';
+  if(n.error?.includes('绑定')&&g.flow?.plan?.dispatch?.employeeId)return '<button class="primary" data-flow-replan="'+goal+'">重新评估分工</button>';
+  if(n.capability.startsWith('planning.')&&n.status==='needs_input')
+   return '<button class="primary" data-tab="facts">核对我方产品资料</button>'+retry;
+  if(g.flow?.plan?.dispatch&&n.status==='needs_input'){
+   const browser=n.capability==='browser.investigate';
+   const settings=browser?'<a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>':'';
+   const model=!g.flow.model?'<a class="text-button" href="#ai-config/models">连接分析模型</a><button class="secondary" data-flow-replan="'+goal+'">重新规划</button>':retry;
+   return '<button class="primary" data-tab="facts">'+(g.flow.plan.dispatch.consumer?'补充评论表':'补充分析资料')+'</button>'+settings+model;
+  }
   if(n.capability==='audience.select'||n.capability==='audience.contact'){
    const select=n.capability==='audience.select';
    const firstImport=select&&!n.question;
@@ -303,11 +312,12 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   ].filter(([,value])=>value).map(([label,value])=>`<p><strong>${label}</strong> · ${esc(value)}</p>`).join(''):
    openDecision&&!investigation?`<p>${f.model?'本轮采用基础任务流，规划结果未提供可执行的备选方向。':'本轮采用基础任务流。可在总控设置中选择规划模型以启用动态判断。'}</p>`:'';
   const trials=investigationDetails(g);
+  const dispatch=f.plan?.dispatch;
   const steps=nodes.map((n,i)=>{
    const waiting=n.dependsOn.map(id=>nodes.find(x=>x.id===id)).filter(x=>x&&x.status!=='succeeded');
    const research=researchProgress(n);
    const assignment=n.assignment;
-   const owner=assignment?'<p>'+esc(assignment.employeeName)+' · '+esc(assignment.reason)+'</p>':'';
+   const owner=assignment?'<p>'+esc(assignment.employeeName)+(dispatch?'':' · '+esc(assignment.reason))+'</p>':'';
    const sourcePlan=n.capability==='cdp.preview'?cdp.evidence(g,n):n.readFallbacks?.length?`<p>首选来源 · ${esc(n.readUrl)}</p><p>不可用时依次读取 · ${n.readFallbacks.map(url=>esc(url)).join('、')}</p>`:'';
    const actions=adaptive?(deliberation.actions||[]).filter(action=>action.nodeId===n.id&&action.capability===n.capability):[];
    const purposes=actions.map(action=>`<p><strong>${esc(action.purpose)}</strong>${action.query?' · '+esc(action.query):''}</p>`).join('');
@@ -316,6 +326,7 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
   }).join('');
   return `<section class="flow-panel" aria-label="任务流执行"><header class="flow-overview"><h2>${esc(f.plan?.name||'任务执行')}</h2>${badge(status,true)}</header>
    ${current}
+   ${dispatch?dispatchSummary(g):''}
    ${latestDecision}
    ${trials}
    ${nodes.length?`<div class="task-steps-heading"><h3 class="flow-step-heading">执行步骤</h3><small>${done} / ${nodes.length} 步完成</small><progress value="${done}" max="${nodes.length}" aria-label="已完成步骤"></progress></div><ol class="execution-steps">${steps}</ol>`:''}
@@ -780,8 +791,104 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    ${/上架|铺货/.test(g.text)?`<section class="context-section"><h3>店铺上架</h3><p>此流程尚未向店铺提交上架。已有商品可在授权店铺中核对并提交。</p><button class="text-button" data-view="ai-config/stores">打开店铺商品管理 →</button></section>`:''}
    ${g.stage!=='completed'?`<section class="context-section task-control-section"><h3>运行控制</h3><button class="secondary" data-action="pause">${g.paused?'恢复执行':'暂停后续执行'}</button></section>`:''}`;
  }
+ function dispatchSummary(g){
+  const route=g.flow.plan.dispatch;
+  const fit=({high:'高',partial:'部分适配',low:'低'})[route.fit]||'待评估';
+  const skills=route.skills.map(s=>{
+   const label=esc(s.name)+' v'+esc(s.version);
+   return s.id===route.trial?.id&&route.trialStatus!=='saved'?label:'<a href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+label+'</a>';
+  }).join('、');
+  const result=route.trialStatus==='saved'?'已验证并保存为本空间技能':route.trialStatus==='not_saved'?'仅保留本次结果，未保存技能':route.trial?'试跑中，尚未保存技能':'';
+  return '<section class="selection-dispatch"><h3>总控分工 · '+esc(route.employeeName)+'</h3><p>'+esc(route.fitTarget||'任务')+'适配度 · '+esc(fit)+'　'+esc(route.reason)+'</p>'+
+   '<small>'+(route.sources==='browser'?'<a href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>　→　':'')+skills+(route.planning?'　→　产品策划':'')+(result?'　·　'+result:'')+'</small>'+
+   (!route.planning&&g.stage==='review'&&opportunityCard(g)?'<button type="button" class="text-button" data-tab="facts">回填采购资料，继续产品策划 →</button>':'')+'</section>';
+ }
+ function opportunityCard(g){
+  return g.artifacts.find(row=>row.version===g.version&&row.opportunity&&!['superseded','revision_requested'].includes(row.status));
+ }
+ function businessForms(g){
+  const dispatch=g.flow.plan?.dispatch;
+  const planning=g.flow.nodes.some(n=>n.capability==='planning.position');
+  const card=opportunityCard(g);
+  const follow=card&&!planning&&g.stage==='review';
+  const fields=' data-goal="'+esc(g.id)+'" data-version="'+g.version+'"';
+  if(g.stage==='completed'||g.paused)return '';
+  let html='';
+  if(planning||follow){
+   const brief=g.skillData?.copyBrief||{};
+   const input=(key,title,placeholder,required=true)=>'<label>'+title+'<input name="'+key+'" value="'+esc(brief[key]||'')+'" maxlength="150" placeholder="'+placeholder+'" '+(required?'required':'')+'></label>';
+   const choices=follow?'<fieldset><legend>继续做哪些策划</legend>'+[['main','主图'],['detail','详情页'],['sku','SKU'],['video','视频分镜']].map(([key,name])=>'<label class="supply-check"><input type="checkbox" name="outputs" value="'+key+'" '+(['main','detail'].includes(key)?'checked':'')+'>'+name+'</label>').join('')+'</fieldset>':'';
+   const valid=brief.confirmed===true&&(!card||brief.opportunityId===card.id);
+   const waiting=dispatch&&g.flow.nodes.some(n=>n.capability==='analysis.opportunity')&&!card;
+   html+='<section class="selection-data"><h3>我方产品资料</h3>'+
+    (card?'<p>选品方向　'+esc(card.opportunity.direction)+'　<button class="text-button" data-preview="'+esc(card.id)+'" data-parent="'+esc(g.id)+'">查看交接单 ↗</button></p>':'')+
+    '<p class="field-hint">'+(waiting?'等待本轮选品交接单。收到采购反馈后，在这里填写我方能兑现的产品事实。':'仅填写采购、样品或我方产品资料已经确认的内容。竞品描述和采购目标不作为我方承诺。')+'</p>';
+   if(!waiting)html+='<form data-biz-input="product" '+fields+' data-opportunity="'+esc(card?.id||'')+'">'+
+    '<div class="supply-grid">'+input('productName','产品名称','已确认的商品名称')+input('sku','SKU 或规格（可选）','款号、规格或颜色',false)+
+    input('source','事实来源','样品记录、采购回执或产品手册')+input('channel','销售渠道（可选）','例如天猫店铺',false)+'</div>'+
+    '<label>已确认的产品事实，每行一项<textarea rows="4" name="facts" maxlength="6000" required placeholder="逐条填写材质、接口、配件、规格等已核实的事实">'+esc(Array.isArray(brief.facts)?brief.facts.join('\n'):'')+'</textarea></label>'+choices+
+    '<label class="supply-check"><input name="confirmed" type="checkbox" required>我已核对'+(card?'本轮交接单和':'')+'我方产品资料，同意按这些事实策划</label>'+
+    '<p class="form-error" role="alert"></p><button class="primary" type="submit">'+(valid?'更新资料并重新策划':'确认资料并继续策划')+'</button></form>';
+   html+='</section>';
+  }
+  if(dispatch){
+   const slow=g.flow.nodes.some(n=>n.status==='needs_input'&&!n.capability.startsWith('planning.'));
+   const table=g.skillData?.table||{};
+   html+='<details class="selection-data" '+(slow?'open':'')+'><summary>'+(dispatch.consumer?'补充天猫评论或问答':'补充分析资料')+'</summary>'+
+    '<p class="field-hint">'+(dispatch.consumer?'请保留评价内容、SKU 和日期。问大家单列，移除昵称、电话和订单号。':'支持带表头的 CSV，或从表格中直接复制粘贴。请注明统计窗口与来源。')+' 保存后只重做受影响的步骤。</p>'+
+    '<form data-biz-input="table" '+fields+'><label>来源<input name="source" maxlength="150" value="'+esc(table.source||'')+'" required placeholder="例如店铺导出 · 近 30 天"></label>'+
+    '<label>导入 CSV 文件<input type="file" accept=".csv,text/csv" name="csvFile"></label>'+
+    '<label>数据内容<textarea name="csv" rows="6" maxlength="90000" required placeholder="'+(dispatch.consumer?'评价内容,SKU,日期,问大家':'日期,商品,成交量')+'">'+esc(table.csv||'')+'</textarea></label>'+
+    '<p class="form-error" role="alert"></p><button class="primary" type="submit">保存资料并继续</button></form></details>';
+  }
+  return html;
+ }
+ document.addEventListener('change',async e=>{
+  const field=e.target;
+  if(field?.name!=='csvFile')return;
+  const form=field.closest('form[data-biz-input]'),file=field.files[0];
+  if(!form||!file)return;
+  const error=form.querySelector('.form-error');error.textContent='';
+  try{
+   if(file.size>360000)throw Error('请选择更小的 CSV 文件，或在新建任务时上传完整附件。');
+   const text=await file.text();
+   if(text.length>90000||text.includes('\uFFFD'))throw Error('请使用 UTF-8 编码、9 万字以内的 CSV 文件。');
+   form.elements.csv.value=text;
+   if(!form.elements.source.value)form.elements.source.value=file.name.slice(0,150);
+  }catch(err){error.textContent=err.message;}
+ });
+ document.addEventListener('submit',async e=>{
+  const f=e.target;
+  if(!f.dataset?.bizInput)return;
+  e.preventDefault();
+  const values=new FormData(f),button=e.submitter,info=f.querySelector('.form-error');
+  const get=key=>String(values.get(key)||'').trim();
+  info.textContent='';button.disabled=true;
+  try{
+   const payload={expectedVersion:Number(f.dataset.version),data:{}};
+   if(!get('source'))throw Error('请注明资料来源');
+   if(f.dataset.bizInput==='table'){
+    let csv=get('csv');
+    if(csv.split(/\r?\n/)[0].includes('\t'))csv=csv.split(/\r?\n/).map(line=>line.split('\t').map(cell=>'"'+cell.replaceAll('"','""')+'"').join(',')).join('\n');
+    const checked=readBusinessTable(csv,{maxRows:3000,maxChars:90000});
+    if(!checked.rows.length)throw Error('需要表头和至少一条记录。');
+    payload.data.table={csv,source:get('source')};
+   }else{
+    if(!get('productName')||!get('facts')||!values.has('confirmed'))throw Error('请填写并确认我方商品资料');
+    payload.data.copyBrief={productName:get('productName'),sku:get('sku'),source:get('source'),channel:get('channel'),facts:get('facts').split(/\r?\n/).map(s=>s.trim()).filter(Boolean),confirmed:true,opportunityId:f.dataset.opportunity||null};
+    if(f.elements.outputs){
+     payload.planningOutputs=values.getAll('outputs');
+     if(!payload.planningOutputs.length)throw Error('请至少勾选一项策划内容。');
+    }
+   }
+   await act('inputs',payload,f.dataset.goal);
+   toast('资料已保存，可在执行步骤查看进度。');
+   render(true);
+  }catch(err){info.textContent=err.message;}
+  finally{button.disabled=false;}
+ });
  function extraFacts(g){
-  return `<details class="task-extra-facts"><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。保存后会新建计划版本。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存并重新规划</button></form></details>`;
+  return businessForms(g)+`<details class="task-extra-facts"><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。仅更新受影响的步骤。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存数据并继续</button></form></details>`;
  }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls)})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});

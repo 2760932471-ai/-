@@ -1,4 +1,4 @@
-import {flowEmployees} from '../taskflows/catalog.js';
+import {workspaceFlowEmployees} from '../taskflows/catalog.js';
 import {requireChatModel} from './model.js';
 
 // Queue learning in the acceptance transaction. A later idle tick performs the model call.
@@ -15,7 +15,7 @@ export function queueAcceptedEmployeeLearning(data,goal){
  }
  for(const id of owners){
   if(!id)continue;
-  const person=data.employees.find(p=>p.id===id)||flowEmployees.find(p=>p.id===id);
+  const person=data.employees.find(p=>p.id===id)||workspaceFlowEmployees(data.workspaceScope).find(p=>p.id===id);
   const model=person?.modelId||data.flowSettings?.modelId;
   if(!person?.enabled||!model)continue;
   try{requireChatModel(data,model);}catch{continue;}

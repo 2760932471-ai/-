@@ -26,3 +26,6 @@ export function employeeCategory(employee) {
   if (role === 'supply') return 'supply';
   return commerceRoles.has(role) ? 'commerce' : 'other';
 }
+
+export const selectionOwnerId='flow-muyaju-selection';
+export const selectionOwnerName='慕雅居选品负责人';

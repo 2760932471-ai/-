@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {employeeProfileForTask} from '../../public/goal-language.js';
-import {flowEmployees} from '../taskflows/catalog.js';
+import {workspaceFlowEmployees} from '../taskflows/catalog.js';
 import {queueAcceptedEmployeeLearning} from './experience-queue.js';
 
 const normalise=text=>text.trim().replace(/[。.!！]+$/u,'').replace(/\s+/gu,' ');
@@ -83,7 +83,7 @@ function feedbackRecipient(data,goal,message){
   if(people.length!==1)return null;
   employeeId=people[0];
  }
- const employee=[...data.employees,...flowEmployees].find(e=>e.id===employeeId);
+ const employee=[...data.employees,...workspaceFlowEmployees(data.workspaceScope)].find(e=>e.id===employeeId);
  if(!employee?.enabled)return null;
  const executedSkills=[...new Set((run?.result?.trace||run?.trace||[]).filter(step=>step.phase==='verify'&&step.status==='succeeded').map(step=>step.skillId).filter(Boolean))];
  const capability=node?.capability||(executedSkills.length===1?executedSkills[0]:null);

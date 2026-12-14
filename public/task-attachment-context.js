@@ -14,6 +14,7 @@ export function attachmentEvidence(files=[]){
  });
 }
 export function withAttachmentMaterial(id,input,files=[]){
+ if(id==='browser.investigate')return {...input,analysisFiles:(files.length?files:input.analysisFiles||[]).filter(f=>f.kind==='table')};
  if(id.startsWith('analysis.')||id.startsWith('planning.'))return {...input,analysisFiles:files.length?files:input.analysisFiles||[]};
  // Explicitly supplied replacement material in a follow-up takes precedence.
  const table=id==='table.profile';

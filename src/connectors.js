@@ -4,6 +4,7 @@ import {validateExternal,externalInputFields,externalDefinitions,publicExternal}
 import {invokeExternal} from './workforce/external-transport.js';
 import {validateOutput} from './agents/registry.js';
 import {connectMcp,normalizeMcpTool,validateToolArguments,validateToolOutput} from './connectors-mcp.js';
+import {tmallProductUrl,tmallSearchUrl} from './workforce/consumer-evidence.js';
 import {saveBrowserConnection} from './browser-connection.js';
 
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
@@ -112,7 +113,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
  function noCredentials(config,value){const key=config.secretEnv&&process.env[config.secretEnv];if(key&&JSON.stringify(value).includes(key))fail('返回内容包含敏感凭证，已拒绝使用');}
  async function test(id,{revision,input,query}={}){
   const start=checked(getData(),id,revision),config=structuredClone(start.config),origin=start.origin;
-  if(config.provider==='browser'&&config.scope==='website.read')return testWebsite(config);
+  if(config.provider==='browser'&&config.scope==='website.read')return testWebsite(config,query);
   if(config.provider==='browser')fail('请在圈选任务中使用已配对的浏览器验证实际页面');
   const attempt=randomUUID();
   await transaction(data=>{const {config:c}=checked(data,id,revision);c.connectorTestAttempt=attempt;c.lastTest={status:'running',revision,at:now(),attempt};});
@@ -149,7 +150,7 @@ export function createConnectorManager({getData,transaction,integrations,externa
    fail(message,error.status||400);
   }
  }
- async function testWebsite(config){
+ async function testWebsite(config,probe){
   const {id,revision}=config,node=view().connectors.find(c=>c.id===config.executorId&&c.transport==='mcp');
   if(!config.enabled)fail('请先启用网站连接');
   if(!node?.ready||!browserToolNames.every(name=>node.tools.some(t=>t.name===name&&t.enabled&&t.readOnly&&!t.blockedReason)))fail('请关联已启用并通过测试的执行浏览器');
@@ -157,17 +158,32 @@ export function createConnectorManager({getData,transaction,integrations,externa
   const attempt=randomUUID(),sessionId='website-test-'+attempt;
   await transaction(data=>{const {config:c}=checked(data,id,revision);c.connectorTestAttempt=attempt;c.lastTest={status:'running',revision,at:now(),attempt};});
   try{
-   const result=await invoke(snapshot.id,{sessionId,entryUrl:config.endpoint},{revision:node.revision}),page=result?.structuredContent;
+   const origin=new URL(config.endpoint).origin;
+   const mode=origin==='https://detail.tmall.com'?'tmall':origin==='https://list.tmall.com'?'tmall_search':null;
+   if(mode&&!snapshot.inputSchema?.properties?.reviewMode?.enum?.includes(mode))fail('当前节点未提供天猫专项读取。请更新浏览器节点并重新测试 MCP 连接。');
+   const term=typeof probe==='string'?probe.trim():'';
+   const entryUrl=!mode||!term?config.endpoint:mode==='tmall'?tmallProductUrl(term):tmallSearchUrl(term);
+   if(!entryUrl)fail(mode==='tmall'?'请输入含商品编号的天猫商品详情链接。':'请输入可公开搜索的商品关键词。');
+   const reviewMode=mode&&term?mode:null;
+   const result=await invoke(snapshot.id,{sessionId,entryUrl,...(reviewMode?{reviewMode}:{})},{revision:node.revision}),page=result?.structuredContent;
    if(result.status!=='succeeded'||page?.sessionId!==sessionId||typeof page.text!=='string'||typeof page.snapshotId!=='string')fail('执行浏览器未返回有效页面');
    if(page.blocked)fail('网站暂不可读取：'+String(page.blocked).slice(0,300));
    let observed;try{observed=new URL(page.url);}catch{fail('执行浏览器未返回有效页面地址');}
-   if(observed.origin!==new URL(config.endpoint).origin)fail('页面已跳转到其他网站，请先在执行浏览器中完成登录');
+   if(observed.origin!==origin)fail('页面已跳转到其他网站，请先在执行浏览器中完成登录');
+   if(reviewMode&&observed.href!==entryUrl)fail('检测页与本次指定的商品或关键词不一致。');
+   let message='网站已打开并返回页面。查询范围以实际页面和已授权控件为准。';
+   if(mode){
+    const count=reviewMode?(page.tables||[]).filter(t=>t[0]?.[0]===(mode==='tmall'?'评价内容':'商品标题')).reduce((n,t)=>n+t.length-1,0):0;
+    message=!reviewMode?'已连接天猫入口。尚未验证具体商品或搜索结果。':
+     count?'已连接，检测页读到 '+count+(mode==='tmall'?' 条可见评价。':' 条商品链接。'):
+      mode==='tmall'?'已打开指定商品，首屏尚未读到评论。执行时会尝试打开评价区。':'已打开天猫搜索页，尚未读到商品链接，请检查登录状态和页面。';
+   }
    return await transaction(data=>{
     const {config:c}=checked(data,id,revision);
     const latest=checked(data,node.id,node.revision);
     if(c.connectorTestAttempt!==attempt||!row(latest.config,latest.origin).ready)fail('检测期间配置已变化，请重新检测',409);
     delete c.connectorTestAttempt;
-    c.lastTest={status:'succeeded',revision,executorRevision:node.revision,at:now(),message:'网站已打开并返回页面。总控可调用浏览器执行智能体；可查询范围以实际页面和已授权控件为准。'};
+    c.lastTest={status:'succeeded',revision,executorRevision:node.revision,at:now(),message};
     return row(c,'browser');
    });
   }catch(error){

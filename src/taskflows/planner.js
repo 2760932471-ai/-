@@ -30,6 +30,10 @@ function normalizeNodes(entries,maxNodes,capabilityDefinitions=[]){
    if(!text(n.productSku,240))throw Error('绑定的商品 SKU 无效');
    params.productSku=n.productSku;
   }
+  if(definition?.type==='analysis_method'){
+   if(n.methodVersion!==undefined&&n.methodVersion!==definition.version)throw Error('分析技能已修订，请按新版本重新规划');
+   params.methodVersion=definition.version;
+  }
   if(connector){
    if(n.connectorRevision!==undefined&&n.connectorRevision!==definition.revision)throw new Error('连接器工具版本已变化，请重新规划');
    if(n.capability.startsWith('connector_tool_'))params={toolInput:validateToolArguments(n.toolInput??{},definition.inputSchema)};
@@ -115,7 +119,7 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
  // Image jobs use a billable service. Only an explicitly requested image
  // deliverable can authorize adding one to a plan.
  for(const node of original){
-  const validatedOnly=contract.decision.cdpPreview||catalogById.get(node.capability)?.executor==='image'||node.capability.startsWith('audience.')||['research.compare','delivery.review','sourcing.product_profit','cdp.preview','method.guide'].includes(node.capability);
+  const validatedOnly=contract.decision.cdpPreview||node.capability.startsWith('planning.')||catalogById.get(node.capability)?.executor==='image'||node.capability.startsWith('audience.')||['research.compare','delivery.review','sourcing.product_profit','cdp.preview','method.guide'].includes(node.capability);
   if((validatedOnly&&!contract.requirements.some(req=>req.capability===node.capability))||excludedProposal(node,contract,isRegistered))excluded.add(node.capability);
  }
  const unrequestedInstances=bindDeliverables(original,contract.requirements);

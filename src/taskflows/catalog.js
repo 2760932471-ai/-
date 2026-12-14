@@ -1,8 +1,12 @@
+import {selectionOwnerId,selectionOwnerName} from '../../public/employee-categories.js';
+import {opportunityDefinition} from '../workforce/selection-opportunity.js';
+import {selectionAnalyses} from '../workforce/selection-analysis.js';
 import {skillDefinitions} from '../workforce/skills.js';
 import {productPlanningTemplate} from '../workforce/product-planning.js';
 import {employeeProfileFit,skillRequestPatterns} from '../../public/goal-language.js';
 
 export const flowCapabilities=[
+ {...opportunityDefinition,executor:'skill',outputs:['artifacts','metrics'],acceptance:'交付逐项带来源的选品判断与采购待核项。'},
  {id:'method.guide',name:'查找技能与整理操作指南',description:'核对技能库和公开技能原文，按主题交付方法与来源。',executor:'method',roleIds:['research'],inputs:['goal'],outputs:['method.guide']},
  {id:'cdp.preview',name:'CDP 人群预览',description:'在已授权的 CDP 页面预览人群，核对实际生效的条件、人数及数据更新时间。',executor:'browser',roleIds:['analysis'],inputs:['goal'],outputs:['CDP 人群预览报告']},
  {id:'audience.prepare',name:'准备客群筛选与营销材料',description:'按任务目标编写客户标签筛选口径，按需求拟定邀约草稿。',executor:'audience',roleIds:['analysis'],inputs:['goal'],outputs:['audience.criteria']},
@@ -38,9 +42,27 @@ export const flowEmployees=[
  {id:'flow-visual',roleId:'creative',name:'商品视觉设计师',instructions:'使用已连接的图片服务制作商品主图与详情图，保留商品依据和图片版本。',profile:{tone:'standard',channel:'general',persona:'以商品实物和使用场景清楚表达卖点。',strategy:'先核对所选商品和素材，再决定画面重点和可以使用的文案。'},skillIds:['image.main','image.detail']}
 ].map(role=>({...role,enabled:true,mode:'flow',readiness:{ready:true,label:'任务流岗位',blockers:[]}}));
 
+// Explicit workspace directory grants only. A copied task, a display name or
+// a model suggestion can never add this role to the global registry.
+export function workspaceFlowEmployees(scope){
+ if(!scope?.id||!scope.employeeBindings?.includes(selectionOwnerId))return flowEmployees;
+ const profile={tone:'standard',channel:'taobao',
+  responsibilities:'负责天猫选品和在售款升级，核对需求、已有款和可做价格，形成可交给产品部或采购的方向。',
+  boundaries:'只读取本空间授权的资料。先验证实际供给，再做策划。不会替采购下单或发布商品。',
+  deliverable:'按需提交分析依据、选品机会与采购交接单、产品策划方案。',
+  persona:'负责慕雅居天猫选品，说明机会、限制和判断依据，跟进采购回传。',
+  strategy:'先核对经营类目、可做价格带及自有款，再按具体决策选择证据。区分已有爆品升级、基础款衍生和全新方向。站外线索需要在天猫验证。只把已确认的我方事实交给策划。'};
+ return [{id:selectionOwnerId,name:selectionOwnerName,roleId:'selection',department:'commerce',mode:'flow',
+  workspaceId:scope.id,workspaceName:scope.name,revision:scope.bindingRevision,exclusive:true,enabled:true,profile,
+  instructions:'接到委托后按需调用分析技能和浏览器。依据不足时列出缺口，给出补查办法。产品部或采购回传后，在原任务继续。',readiness:{ready:true,label:'本空间专属 · 总控按任务评估',blockers:[]},
+  skillIds:['browser.investigate',...selectionAnalyses.map(s=>s.id),'analysis.opportunity',...productPlanningTemplate().nodes.filter(n=>n.capability.startsWith('planning.')).map(n=>n.capability)],
+  templateIds:['product-planning']},...flowEmployees];
+}
+
 export function availableFlowCapabilities(definitions=[]){
  const ids=new Set(flowCapabilities.map(c=>c.id));
- return [...flowCapabilities,...definitions.filter(c=>c?.type==='connector'&&c.readOnly===true&&!c.blockers?.length&&!ids.has(c.id)&&ids.add(c.id)).map(c=>({...c,executor:'skill',roleIds:c.roleIds||[],inputs:c.requires||[],outputs:[],acceptance:'返回可审阅的真实工具结果，保留来源与限制'}))];
+ const methods=definitions.filter(c=>c?.type==='analysis_method'&&c.readOnly===true&&!ids.has(c.id)&&ids.add(c.id));
+ return [...flowCapabilities,...methods,...definitions.filter(c=>c?.type==='connector'&&c.readOnly===true&&!c.blockers?.length&&!ids.has(c.id)&&ids.add(c.id)).map(c=>({...c,executor:'skill',roleIds:c.roleIds||[],inputs:c.requires||[],outputs:[],acceptance:'返回可审阅的真实工具结果，保留来源与限制'}))];
 }
 export function assignFlowCapability(capability, employees=[], preferredEmployeeId=null,request='',definitions=[]){
  const definition=availableFlowCapabilities(definitions).find(item=>item.id===capability);
@@ -68,4 +90,4 @@ export const flowTemplates=[
  {id:'content',name:'商品文案制作',description:'统一读取事实，标题和卖点并行产出，再汇总。',nodes:[node('evidence','整理商品来源','evidence.collect'),node('title','制作商品标题','copy.titles',['evidence']),node('selling','提炼商品卖点','copy.selling_points',['evidence']),node('summary','核验与汇总','result.compile',['title','selling'])]},
  {id:'images',name:'商品图片制作',description:'从可用来源整理商品资料，生成主图并交付。',nodes:[node('evidence','整理商品和参考素材','evidence.collect'),node('main','生成商品主图','image.main',['evidence']),node('summary','核验图片交付','result.compile',['main'])]},
 ];
-export function flowDefaults(){return {revision:1,modelId:null,parallel:3,maxNodes:12,maxCalls:24};}
+export function flowDefaults(){return {revision:1,modelId:null,parallel:3,maxNodes:14,maxCalls:24};}

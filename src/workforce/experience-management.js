@@ -1,4 +1,4 @@
-import {flowCapabilities,flowEmployees} from '../taskflows/catalog.js';
+import {flowCapabilities,workspaceFlowEmployees} from '../taskflows/catalog.js';
 import {addKnowledgeTextDocument} from '../knowledge.js';
 import {disableExperienceKnowledge} from './experience-knowledge.js';
 import {supersededExperiences} from './experience.js';
@@ -6,7 +6,7 @@ import {supersededExperiences} from './experience.js';
 const channels={general:'通用',taobao:'淘宝',douyin:'抖音'};
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
 function employee(d,id){
- return d.employees.find(e=>e.id===id)||flowEmployees.find(e=>e.id===id)||fail('当前工作空间没有这位数字员工',404);
+ return d.employees.find(e=>e.id===id)||workspaceFlowEmployees(d.workspaceScope).find(e=>e.id===id)||fail('当前工作空间没有这位数字员工',404);
 }
 function experience(d,id){
  return (d.employeeExperiences||[]).find(x=>x.id===id)||fail('当前工作空间没有这条经验',404);
@@ -39,7 +39,7 @@ function linkedDocument(d,item){
 }
 function present(d,item){
  const {retiredDocumentRevision,...fields}=item;
- const staff=d.employees.find(e=>e.id===item.employeeId)||flowEmployees.find(e=>e.id===item.employeeId);
+ const staff=d.employees.find(e=>e.id===item.employeeId)||workspaceFlowEmployees(d.workspaceScope).find(e=>e.id===item.employeeId);
  const old=item.supersedesIds?.length?(d.employeeExperiences||[]).filter(e=>e.employeeId===item.employeeId&&item.supersedesIds.includes(e.id)):[];
  return {...fields,employeeName:staff?.name||item.employeeId,currentStrategy:staff?.profile?.strategy||'',
   previousStrategies:old.map(({id,text,status})=>({id,text,status})),revision:item.revision||1,knowledgeDocumentId:item.knowledgeNeedsReview?null:linkedDocument(d,item)?.id||null};

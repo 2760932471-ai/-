@@ -11,6 +11,7 @@ import {randomUUID} from 'node:crypto';
 import {createGoal} from '../goals.js';
 import {designRole,validateEmployee,validateCodeSource,employeeReadiness,workforceView} from './employees.js';
 import {validateModel,publicModel,requireChatModel} from './model.js';
+import {analysisMethodDefinitions} from './analysis-methods.js';
 import {skillSample,skillDefinitions,skillInputHint} from './skills.js';
 import {financeFields,isSelectionGoal} from '../agents/builtins.js';
 import {ensureArtifactReviews,registerArtifact,reviewArtifact,supersedeArtifact,artifactAcceptanceSummary,assertArtifactsAccepted,checkArtifactCompletion} from '../artifact-reviews.js';
@@ -335,8 +336,8 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
  }
  function queueSkill(id,input,purpose){
   return transaction(d=>{
-   const skill=skillDefinitions.find(s=>s.id===id);
-   if(!skill)fail('内置技能不存在',404);
+   const skill=skillDefinitions.find(s=>s.id===id)||analysisMethodDefinitions(d).find(s=>s.id===id);
+   if(!skill)fail('当前工作空间内此技能不存在',404);
    const payload=purpose==='skill_test'?(input??skillSample(id)):input;
    if(!payload||typeof payload!=='object'||Array.isArray(payload))fail('请提供本次技能运行所用的资料');
    const run=enqueue(d,id,payload,{purpose},{id,name:skill.name,revision:skill.version||1,skillId:id,enabled:true,adapter:'skill'});

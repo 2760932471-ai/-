@@ -1,0 +1,15 @@
+{
+  "entryUrl": "https://detail.tmall.com/",
+  "allowedOrigins": ["https://detail.tmall.com", "https://list.tmall.com"],
+  "resourceOrigins": ["https://g.alicdn.com", "https://gw.alicdn.com", "https://img.alicdn.com", "https://assets.alicdn.com", "https://h5api.m.tmall.com"],
+  "controls": [
+    {"selector": "[role='tab']:has-text('评价'), button:has-text('全部评价'), button:has-text('查看全部评价')", "actions": ["click"]},
+    {"selector": "button:has-text('下一页')", "actions": ["click"]}
+  ],
+  "reviewSelectors": {
+    "row": "[data-review-item], .rate-grid tr, .rate-list .rate-item, [class*='Comment--'], [class*='commentItem--'], [class*='reviewItem--']",
+    "content": "[data-review-content], .tm-rate-fulltxt, .rate-content, [class*='content--'], [class*='commentContent--'], [class*='reviewContent--']",
+    "sku": "[data-review-sku], .rate-sku, [class*='sku--'], [class*='skuInfo--']",
+    "date": "[data-review-date], .tm-rate-date, time, [class*='date--']"
+  }
+}
