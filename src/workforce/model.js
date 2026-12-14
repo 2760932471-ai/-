@@ -10,8 +10,15 @@ export function validateModel(input,previous){
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw new Error('模型接口必须使用无凭证和参数的 HTTPS 地址');
  if(!/^MODEL_SECRET_[A-Z0-9_]{1,60}$/.test(secretEnv))throw new Error('密钥引用须为 MODEL_SECRET_ 开头的服务器环境变量名');
  if(previous&&input.revision!==previous.revision)throw new Error('模型配置已更新，请重新打开');
- const timeoutMs=Number(input.timeoutMs||30000);if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>60000)throw new Error('超时需在1000–60000毫秒之间');
- return {id:previous?.id,provider,name,model,endpoint,secretEnv,timeoutMs,revision:(previous?.revision||0)+1,lastTest:null};
+ const timeoutMs=Number(input.timeoutMs??120000);if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>300000)throw new Error('超时需在1000–300000毫秒之间');
+ return {id:previous?.id,provider,name,model,endpoint,secretEnv,timeoutMs,timeoutPolicy:2,revision:(previous?.revision||0)+1,lastTest:null};
+}
+// The old editor silently reset the first API configuration from 120s to 30s.
+// Keep edited configurations, other hosts and newly selected 30s limits intact.
+export function modelTimeout(model){
+ if(!model.timeoutPolicy&&model.revision===1&&model.provider==='api'&&model.model==='gpt-6.3-astra'&&
+    model.endpoint==='https://api.openai.com/v1/chat/completions'&&model.timeoutMs===30000)return 120000;
+ return model.timeoutMs??120000;
 }
 export function publicModel(model){return {...model,...(model.provider==='codex-local'?{bridge:codexEnvironment()}:{}),credentialConfigured:model.provider==='codex-local'?process.env.ENABLE_CODEX_LOCAL==='1':!!process.env[model.secretEnv]};}
 export function requireChatModel(data,id,expectedRevision){
@@ -67,8 +74,8 @@ async function readResponse(response,limit,abort,{truncate=false}={}){
   if(done)break;
   const part=Buffer.from(value);
   if(size+part.length>limit){
-   await reader.cancel();
-   if(!truncate)throw new Error('模型响应超过256KB');
+   reader.cancel().catch(()=>{});
+   if(!truncate)throw responseError('oversize');
    return '';
   }
   parts.push(part);size+=part.length;
@@ -129,45 +136,120 @@ function requestError(status,body,key){
  error.modelFailure=info;
  return error;
 }
+const finishReasons=new Set(['stop','length','content_filter','tool_calls','function_call']);
+const failureLabels={
+ timeout:'请求超时',network:'网络请求失败',resolution:'域名解析失败',destination:'模型地址未获授权或解析到非公网地址',
+ invalid_response:'响应正文不是有效 JSON',empty_body:'响应正文为空',empty_message:'模型返回空消息',
+ invalid_message:'消息格式无效',invalid_tools:'工具调用格式无效',length:'输出额度耗尽，回复被截断',
+ content_filter:'回复被过滤',refusal:'模型拒绝回答',secret_echo:'回复包含密钥，已拦截',oversize:'响应超过 256 KB',
+ invalid_probe:'连接测试未返回指定 JSON',missing_key:'模型密钥未加载',api_error:'接口返回错误对象'
+};
+const stages=['config','resolve','headers','body','decode'];
+const requestPattern=/^req_[a-zA-Z0-9_-]{8,80}$/;
+const clientPattern=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+// Never attach arbitrary headers, usage objects, provider text or thrown messages to a run.
+export function modelTransportInfo(t){
+ if(t?.protocol!=='chat_completions')return;
+ const out={protocol:t.protocol};
+ if(['max_tokens','max_completion_tokens'].includes(t.tokenParameter))out.tokenParameter=t.tokenParameter;
+ if(['system','developer'].includes(t.instructionRole))out.instructionRole=t.instructionRole;
+ if(stages.includes(t.stage))out.stage=t.stage;
+ if(finishReasons.has(t.finishReason))out.finishReason=t.finishReason;
+ if(typeof t.failureCode==='string'&&Object.hasOwn(failureLabels,t.failureCode))out.failureCode=t.failureCode;
+ if(typeof t.requestId==='string'&&requestPattern.test(t.requestId))out.requestId=t.requestId;
+ if(typeof t.clientRequestId==='string'&&clientPattern.test(t.clientRequestId))out.clientRequestId=t.clientRequestId;
+ for(const k of ['httpStatus','elapsedMs','headersMs','timeoutMs','maxOutputTokens','promptTokens','completionTokens','reasoningTokens','retries'])
+  if(Number.isSafeInteger(t[k])&&t[k]>=0&&t[k]<=1e9)out[k]=t[k];
+ return out;
+}
+export function modelFailureLabel(error){
+ const info=modelFailureInfo(error);
+ if(info)return ['HTTP '+info.httpStatus,info.code,info.param].filter(Boolean).join(' · ');
+ const t=modelTransportInfo(error?.transport);
+ if(t?.failureCode)return failureLabels[t.failureCode];
+ return ['TimeoutError','AbortError'].includes(error?.name)?'请求超时':'未获得可用响应';
+}
+function responseError(code,message=failureLabels[code]){
+ return Object.assign(new Error(message),{failureCode:code});
+}
+
 export async function callModel(model,messages,tools=[],options={}){
  if(model.provider==='codex-local')return callLocalCodex(model,messages,tools,options);
- const key=process.env[model.secretEnv];if(!key)throw new Error('模型密钥尚未配置：'+model.secretEnv);
- const signal=AbortSignal.timeout(model.timeoutMs),abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
- await Promise.race([validateDestination(model.endpoint,options.resolve),abort]);signal.throwIfAborted();
- const cacheId=JSON.stringify([model.id,model.endpoint,model.model,model.revision,model.secretEnv]);
- const cached=profiles.get(cacheId);
- let developer=cached?.developer||false;
- let field=cached?.field||(modernModel(model.model)?'max_completion_tokens':'max_tokens');
- const maxOutput=Number.isInteger(options.maxOutputTokens)?Math.max(256,Math.min(4000,options.maxOutputTokens)):1600;
- const testing=options.purpose==='model_test';
- const input=testing?probeMessages:messages;
- let response,tokenRetry=false,roleRetry=false;
- // One retry per explicitly rejected field, all within the original deadline.
- for(let attempt=0;attempt<3;attempt++){
-  const payload=developer?input.map(m=>m.role==='system'?{...m,role:'developer'}:m):input;
-  response=await (options.fetch||fetch)(model.endpoint,{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model:model.model,messages:payload,[field]:maxOutput,...(tools.length?{tools,tool_choice:'auto'}:{})})});
-  if(response.ok)break;
-  const body=await readResponse(response,32768,abort,{truncate:true});
-  const detail=response.status===400?jsonError(body):null;
-  if(!tokenRetry&&unsupportedToken(detail,field)){
-   field=field==='max_tokens'?'max_completion_tokens':'max_tokens';tokenRetry=true;continue;
+ const key=process.env[model.secretEnv];
+ const meta={protocol:'chat_completions',timeoutMs:modelTimeout(model),stage:'config',retries:0};
+ const start=Date.now();
+ const signal=AbortSignal.timeout(meta.timeoutMs);
+ try{
+  if(!key)throw responseError('missing_key','模型密钥尚未配置：'+model.secretEnv);
+  meta.stage='resolve';
+  const abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  await Promise.race([validateDestination(model.endpoint,options.resolve),abort]);
+  signal.throwIfAborted();
+  const cacheId=JSON.stringify([model.id,model.endpoint,model.model,model.revision,model.secretEnv]);
+  const cached=profiles.get(cacheId);
+  let developer=cached?.developer||false;
+  let field=cached?.field||(modernModel(model.model)?'max_completion_tokens':'max_tokens');
+  const maxOutput=Number.isInteger(options.maxOutputTokens)?Math.max(256,Math.min(4000,options.maxOutputTokens)):1600;
+  const testing=options.purpose==='model_test';
+  const input=testing?probeMessages:messages;
+  let response,tokenRetry=false;
+  // Only explicit parameter refusals are retried. All attempts share the same deadline.
+  for(let attempt=0;attempt<3;attempt++){
+   const payload=developer?input.map(m=>m.role==='system'?{...m,role:'developer'}:m):input;
+   // This limit includes reasoning tokens. Reserve room for a structured answer
+   // on supervisor calls without changing ordinary chat, probes or legacy APIs.
+   const reserve=options.purpose==='supervisor'&&model.model==='gpt-6.3-astra'&&field==='max_completion_tokens'?4096:0;
+   Object.assign(meta,{stage:'headers',retries:attempt,tokenParameter:field,instructionRole:developer?'developer':'system',
+    maxOutputTokens:maxOutput+reserve,clientRequestId:crypto.randomUUID(),httpStatus:undefined,headersMs:undefined,requestId:undefined});
+   const headers={'Content-Type':'application/json',Authorization:'Bearer '+key,'X-Client-Request-Id':meta.clientRequestId};
+   const body=JSON.stringify({model:model.model,messages:payload,[field]:meta.maxOutputTokens,...(tools.length?{tools,tool_choice:'auto'}:{})});
+   response=await Promise.race([(options.fetch||fetch)(model.endpoint,{method:'POST',redirect:'error',signal,headers,body}),abort]);
+   const id=response.headers?.get?.('x-request-id');
+   Object.assign(meta,{stage:'body',headersMs:Date.now()-start,httpStatus:response.status,requestId:id&&!id.includes(key)?id:undefined});
+   if(response.ok)break;
+   const text=await readResponse(response,32768,abort,{truncate:true});
+   const detail=response.status===400?jsonError(text):null;
+   if(!tokenRetry&&unsupportedToken(detail,field)){
+    field=field==='max_tokens'?'max_completion_tokens':'max_tokens';tokenRetry=true;continue;
+   }
+   if(!developer&&input[0]?.role==='system'&&unsupportedSystemRole(detail)){
+    developer=true;continue;
+   }
+   throw requestError(response.status,text,key);
   }
-  if(!developer&&input[0]?.role==='system'&&unsupportedSystemRole(detail)){
-   developer=true;roleRetry=true;continue;
+  const content=await readResponse(response,256000,abort);
+  meta.stage='decode';
+  if(!content.trim())throw responseError('empty_body');
+  let data;try{data=JSON.parse(content);}catch{throw responseError('invalid_response','模型返回的不是有效JSON');}
+  if(JSON.stringify(data).includes(key))throw responseError('secret_echo','模型响应包含密钥，已拒绝保存');
+  if(data?.error)throw responseError('api_error');
+  const choice=data?.choices?.[0],message=choice?.message,usage=data?.usage;
+  Object.assign(meta,{finishReason:choice?.finish_reason,promptTokens:usage?.prompt_tokens,
+   completionTokens:usage?.completion_tokens,reasoningTokens:usage?.completion_tokens_details?.reasoning_tokens});
+  if(['length','content_filter'].includes(meta.finishReason))throw responseError(meta.finishReason);
+  if(message?.refusal)throw responseError('refusal');
+  if(!message||message.content!=null&&typeof message.content!=='string')throw responseError('invalid_message','模型未返回有效消息或工具调用');
+  if(message.tool_calls&&(!Array.isArray(message.tool_calls)||message.tool_calls.length>4))throw responseError('invalid_tools','单轮工具调用超过4个或格式无效');
+  if(!message.content?.trim()&&!message.tool_calls?.length)throw responseError('empty_message');
+  if(testing){
+   let probe;try{probe=JSON.parse(message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,''));}catch{}
+   if(probe?.ok!==true||message.tool_calls?.length)throw responseError('invalid_probe','模型接口已响应，但未通过系统指令与 JSON 回复测试，请检查接口兼容性');
   }
-  throw requestError(response.status,body,key);
+  profiles.set(cacheId,{field,developer});
+  if(profiles.size>128)profiles.delete(profiles.keys().next().value);
+  meta.elapsedMs=Date.now()-start;
+  return {message:{role:'assistant',content:message.content||null,...(message.tool_calls?{tool_calls:message.tool_calls}:{})},usage:usage||null,
+   transport:{...modelTransportInfo(meta),compatibilityRetry:meta.retries>0,...(testing?{systemInstruction:true,jsonReply:true}:{})}};
+ }catch(error){
+  const timedOut=signal.aborted||['TimeoutError','AbortError'].includes(error?.name);
+  const http=modelFailureInfo(error);
+  const destination=meta.stage==='resolve'&&/AGENT_ALLOWED_HOSTS|内网/.test(error?.message);
+  const code=timedOut?'timeout':error?.failureCode||(destination?'destination':meta.stage==='resolve'?'resolution':'network');
+  const safe=timedOut?new DOMException('请求超时','TimeoutError'):
+   http||destination||Object.hasOwn(failureLabels,error?.failureCode)?error:responseError(code);
+  if(!http)meta.failureCode=code;
+  meta.elapsedMs=Date.now()-start;
+  safe.transport=modelTransportInfo(meta);
+  throw safe;
  }
- const content=await readResponse(response,256000,abort);
- let data;try{data=JSON.parse(content);}catch{throw new Error('模型返回的不是有效JSON');}
- if(JSON.stringify(data).includes(key))throw new Error('模型响应包含密钥，已拒绝保存');
- const message=data.choices?.[0]?.message;if(!message||(!message.content&&!message.tool_calls?.length)||message.content&&typeof message.content!=='string')throw new Error('模型未返回有效消息或工具调用');
- if(message.tool_calls&&(!Array.isArray(message.tool_calls)||message.tool_calls.length>4))throw new Error('单轮工具调用超过4个或格式无效');
- if(testing){
-  let probe;try{probe=JSON.parse(message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,''));}catch{}
-  if(probe?.ok!==true||message.tool_calls?.length)throw new Error('模型接口已响应，但未通过系统指令与 JSON 回复测试，请检查接口兼容性');
- }
- profiles.set(cacheId,{field,developer});
- if(profiles.size>128)profiles.delete(profiles.keys().next().value);
- return {message:{role:'assistant',content:message.content||null,...(message.tool_calls?{tool_calls:message.tool_calls}:{})},usage:data.usage||null,
-  transport:{protocol:'chat_completions',tokenParameter:field,instructionRole:developer?'developer':'system',compatibilityRetry:tokenRetry||roleRetry,retries:Number(tokenRetry)+Number(roleRetry),...(testing?{systemInstruction:true,jsonReply:true}:{})}};
 }

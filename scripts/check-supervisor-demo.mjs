@@ -97,6 +97,18 @@ try{
  }
  await page.goto(base+'/');
  await page.bringToFront();
+ // Run the same post-save probe from the model form, before any task exists.
+ await page.goto(base+'/#ai-config/models/edit/'+analyst.id);
+ const timeout=page.locator('#model-timeout');
+ assert.equal(await timeout.inputValue(),'120000');
+ assert.equal(await timeout.getAttribute('max'),'300000');
+ await page.locator('[data-model-diagnose]:enabled').click();
+ await page.locator('#run-diagnosis').filter({hasText:'总控联调通过'}).waitFor();
+ const diagnostic=await page.locator('#run-output').textContent();
+ assert.match(diagnostic,/设计调查与备选方案/);
+ assert.doesNotMatch(diagnostic,/fixture-never-export|MODEL_SECRET|请核对证据/);
+ assert.deepEqual(queries,[]);
+ await page.locator('#close-run').click();
  const submit=async()=>{
   await page.locator('.sidebar-create').click();
   await page.locator('#goal').fill('在1688搜寻合适的水龙头产品，并生成商品主图和商品详情页图片');
@@ -150,7 +162,7 @@ try{
   const download=await downloaded;
   assert.match(download.suggestedFilename(),/^总控排错记录-.+\.md$/);
   const md=await readFile(await download.path(),'utf8');
-  for(const expected of [supervisorVersion,'gpt-6.3-astra','扩展已打开或复用搜索页','报价已回传','复核 1688 实际报价','首选','已采纳并核对','厨房水龙头','12'])
+  for(const expected of [supervisorVersion,'gpt-6.3-astra','HTTP 200','X-Client-Request-Id','时限 120 秒','扩展已打开或复用搜索页','报价已回传','复核 1688 实际报价','首选','已采纳并核对','厨房水龙头','12'])
    assert(md.includes(expected),expected+' not found in export\n'+md);
   assert.doesNotMatch(md,/fixture-never-export|MODEL_SECRET|#pick-|chrome-extension:/);
  };

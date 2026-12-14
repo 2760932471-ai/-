@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.40.0';
+export const supervisorVersion='0.40.1';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -38,9 +38,17 @@ const browserPhases={
  unavailable:'未找到搜索页或连接器',verify:'等待网站验证',timeout:'连接器未响应',popup:'浏览器拦截了新标签页',
  exhausted:'当前页报价不足',install:'需更新连接器',complete:'搜索页采集完成',connecting:'正在连接浏览器'
 };
-export function modelCallDetail(call){
- const t=call.transport;
- return [call.failure,call.diagnostic?.hint,t?.tokenParameter,t?.instructionRole,t?.retries?'兼容重试 '+t.retries+' 次':''].filter(Boolean).join(' · ');
+export function modelCallDetail(call,{verbose=false}={}){
+ const t=call.transport||{};
+ const phase={config:'检查配置',resolve:'校验域名',headers:'等待响应头',body:'读取响应正文',decode:'解析回复'}[t.stage];
+ const labels=[call.failure,call.diagnostic?.hint,call.failure&&phase?'阶段 '+phase:'',
+  t.httpStatus&&!call.diagnostic?'HTTP '+t.httpStatus:'',t.finishReason,t.elapsedMs!=null?(t.elapsedMs/1000).toFixed(2)+' 秒':'',
+  t.timeoutMs?'时限 '+t.timeoutMs/1000+' 秒':'',t.tokenParameter,t.instructionRole,t.retries?'兼容重试 '+t.retries+' 次':''];
+ if(verbose)labels.push(t.headersMs!=null?'收到响应头 '+t.headersMs+' ms':'',
+  t.promptTokens!=null?'输入 '+t.promptTokens:'',t.completionTokens!=null?'输出 '+t.completionTokens:'',
+  t.reasoningTokens!=null?'其中推理 '+t.reasoningTokens:'',t.maxOutputTokens?'输出上限 '+t.maxOutputTokens:'',
+  t.requestId?'x-request-id '+t.requestId:'',t.clientRequestId?'X-Client-Request-Id '+t.clientRequestId:'');
+ return labels.filter(Boolean).join(' · ');
 }
 export function analysisStatus(g,serverVersion){
  const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
@@ -191,6 +199,6 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  }
  title('分析模型调用');
  row('仅记录实际任务请求。返回响应和采纳结果分开统计。',count);
- for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],modelCallDetail(c),duration(c.startedAt,c.finishedAt),c.runId);
+ for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],modelCallDetail(c,{verbose:true}),duration(c.startedAt,c.finishedAt),c.runId);
  return lines.join('\n')+'\n';
 }

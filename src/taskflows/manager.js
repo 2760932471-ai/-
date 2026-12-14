@@ -38,7 +38,7 @@ import {resolveMissingCapability} from '../workforce/capability-method.js';
 import {reviewDeliverables} from './review.js';
 import {attachAcceptanceChecks,evaluatePlanChecks} from './acceptance.js';
 import {selectionCheckpoint,profitComparison,productProfitDetail,deliveryFiles,invalidateBranches,resolveImageProduct} from './deliveries.js';
-import {analysisRoute,publicModel,requireChatModel,modelFailureInfo} from '../workforce/model.js';
+import {analysisRoute,publicModel,requireChatModel,modelFailureInfo,modelTransportInfo,modelFailureLabel} from '../workforce/model.js';
 import {executeSkill} from '../workforce/skills.js';
 import {prepareContent,assertContentEvidence,imageOutputs,mainImageDescription} from '../workforce/content-preparation.js';
 import {collectResearch,assertResearch} from '../workforce/research.js';
@@ -86,19 +86,16 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    });
    let status='failed',failure,diagnostic,transport;
    try{
-    const response=await modelCall(model,...args);
-    const meta=response?.transport;
-    if(meta?.protocol==='chat_completions'&&['max_tokens','max_completion_tokens'].includes(meta.tokenParameter)){
-     transport={tokenParameter:meta.tokenParameter,instructionRole:meta.instructionRole==='developer'?'developer':'system',
-      retries:[1,2].includes(meta.retries)?meta.retries:0};
-    }
+    const [messages,tools,options]=args;
+    const response=await modelCall(model,messages,tools,{...options,purpose:'supervisor'});
+    transport=modelTransportInfo(response?.transport);
     status='returned';
     return response;
    }catch(error){
     // Only record known transport categories, never a provider's error body.
     diagnostic=modelFailureInfo(error);
-    failure=diagnostic?['HTTP '+diagnostic.httpStatus,diagnostic.code,diagnostic.param].filter(Boolean).join(' · '):
-     error?.name==='TimeoutError'?'请求超时':'未获得可用响应';
+    transport=modelTransportInfo(error?.transport);
+    failure=modelFailureLabel(error);
     throw error;
    }finally{
     await transaction(d=>{
@@ -1115,6 +1112,11 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     }
     const marketBrief=receipt;
     if(marketBrief.required.length)return {...blocked('缺少指定来源的可核实数据：'+marketBrief.required.join('、')+'。请核对网站授权和登录后重试。\n'+marketBrief.summary),marketBrief};
+    if(marketBrief.openCategory&&!marketBrief.query&&!marketBrief.rows.length&&marketBrief.design.status==='failed'){
+     const call=find(getData(),g.id).flow.modelCalls?.findLast(c=>c.runId===n.runId&&c.phase==='设计调查与备选方案');
+     const note='设计调查与备选方案未完成'+(call?.failure?'（'+call.failure+'）':'')+'。未确定实物品类，已暂停查价和出图。请在模型配置中运行「总控联调」后重试本步，或补充具体品类。';
+     return {...blocked(note),marketBrief,recall,discovery};
+    }
     if(marketBrief.review.status==='rejected'||marketBrief.openCategory&&!marketBrief.query&&
       (!find(getData(),g.id).flow.model||marketBrief.design.strategy!=='research')){
      const hint=find(getData(),g.id).flow.modelIssue?'请先在模型配置重新测试分析模型，再重试本步。':'可补充一个具体品类或有来源的商品记录，再重试。';

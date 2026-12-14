@@ -402,6 +402,30 @@ test('open seasonal requests choose an evidenced category before the supplier se
 });
 
 const delegatedRequest='帮我看看最近有什么适合卖的，卖什么我还没想好，在1688上选品，选完帮我出主图和商品详情页的图片';
+test('a failed design with no direction stays at analysis, records the cause and never opens a generic sourcing search',async t=>{
+ const seen=[];
+ const {p}=await setup(t,{market:{design:()=>({})},options:{
+  skillIndexRead:async()=>null,webPageRead:async()=>null,modelCall:async(model,messages,tools,options)=>{
+   if(messages.length===1)return {message:{content:'connected'}};
+   seen.push(options.purpose);
+   throw Object.assign(new Error('not-for-the-workbench'),{name:'TimeoutError',transport:{
+    protocol:'chat_completions',stage:'headers',timeoutMs:30000,elapsedMs:30062,failureCode:'timeout',unsafe:'not-for-the-workbench'
+   }});
+  },offerSearch:async term=>{seen.push(term);return [];},imageCall:async()=>seen.push('image')
+ }});
+ const {id}=await p.create({executionMode:'flow',requestId:'supervisor-timeout-30',text:delegatedRequest});
+ for(let i=0;i<12;i++)await p.pump();
+ const goal=p.goals().find(g=>g.id===id);
+ assert.deepEqual(seen,['supervisor','supervisor']);
+ assert.equal(goal.flow.status,'blocked');
+ const node=goal.flow.nodes.find(n=>n.marketBrief);
+ assert.equal(node.status,'needs_input');
+ assert.match(node.missing.join(' '),/请求超时.*总控联调/);
+ assert.equal(sourcingSearch(goal),null);
+ const md=decisionMarkdown(goal,{serverVersion:supervisorVersion});
+ assert.match(md,/等待响应头.*时限 30 秒/);
+ assert.doesNotMatch(md+JSON.stringify(goal),/not-for-the-workbench/);
+});
 test('41f1c1c4 replay: a permanent analysis rejection stops repeated calls and forbids a made-up product, search and images',async t=>{
  const seen=[];
  let recovered=false;

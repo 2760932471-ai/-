@@ -556,22 +556,24 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    :image?item.problem||((item.roleLabel?item.roleLabel+' · ':!imageRolesConfigured()&&item.isDefault?'默认出图 · ':'')+modelStatus(item)):modelStatus(item);
   const types=item?'':`<nav class="model-types" aria-label="模型用途"><a href="#ai-config/models/new" ${image?'':'aria-current="page"'}>对话模型</a><a href="#ai-config/models/new/image" ${image?'aria-current="page"':''}>图片模型</a></nav>`;
   const canTest=item&&!draft.dirty&&!draft.busy&&(!image||item.ready&&!state.images?.previewOnly);
+  const diagnose=item&&!image&&!local&&!state.images?.previewOnly;
   return title+`<div class="model-config-content">${back}<form id="${image?'image':'model'}-config-form" class="model-config-sheet">
    <div class="model-fields">${types}${image?imagesUI.modelFields(v):`<div class="model-pair"><label>显示名称${input('name','name',v.name,'required maxlength="80" placeholder="例如：运营分析模型"')}</label>
    <label>接口类型<select name="provider" id="model-provider"><option value="api" ${local?'':'selected'}>兼容 OpenAI API</option><option value="codex-local" ${local?'selected':''}>本机 Codex</option></select></label></div>
    ${local?'':`<label>接口地址${input('endpoint','endpoint',v.endpoint,'required type="url" placeholder="https://api.example.com/v1/chat/completions"')}<small>填写模型服务提供的完整 HTTPS Chat Completions 地址。</small></label>
    <label>密钥环境变量名${input('secret','secretEnv',v.secretEnv,'required maxlength="73" pattern="MODEL_SECRET_[A-Z0-9_]{1,60}" placeholder="MODEL_SECRET_PRIMARY"')}<small>填写服务器保存密钥的变量名。接口域名须加入 AGENT_ALLOWED_HOSTS。</small></label>`}
    <label>模型标识${input('id','model',v.model,(local?'':'required ')+'maxlength="120" placeholder="'+(local?'留空使用本机 Codex 默认模型':'填写服务商提供的模型 ID')+'"')}</label>
-   <label>调用超时（毫秒）${input('timeout','timeoutMs',v.timeoutMs,'required type="number" min="1000" step="1" max="'+(local?'300000':'60000')+'"')}</label>
+   <label>调用超时（毫秒）${input('timeout','timeoutMs',v.timeoutMs,'required type="number" min="1000" step="1" max="300000"')}<small>单次调用允许 1 至 300 秒。总控规划建议填 120000（120 秒）。</small></label>
    ${local&&item?.bridge?bridgeCard(item):local?'<p class="model-help">本机 Codex 使用服务端已登录的账号。保存后可查看桥接环境并测试。</p>':''}
    `}
    <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':draft.busy?'处理中…':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
    ${image&&!draft.dirty?generationHistory(item):''}
    ${image&&item?`<div><button type="button" class="text-button" data-image-create ${draft.dirty||draft.busy?'disabled':''}>按用途生成图片 →</button></div>`:''}
    <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
-   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':'先保存当前配置，再测试连接。'}</span><div>
+   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':diagnose?'总控联调用固定示例测试连接、规划和调查设计，可能产生模型费用。':'先保存当前配置，再测试连接。'}</span><div>
    ${image&&item&&!imageRolesConfigured()&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
    ${image&&item?`<button type="button" class="secondary" data-image-trial="${esc(item.id)}" ${canTest&&!['queued','running'].includes(item.recent?.concept?.status)?'':'disabled'}>试生成 1 张</button>`:''}
+   ${diagnose?`<button type="button" class="secondary" data-model-diagnose="${esc(item.id)}" ${canTest?'':'disabled'}>总控联调</button>`:''}
    <button type="button" class="secondary" ${image?'data-image-test':'data-model-test'}="${esc(item?.id||'')}" ${canTest?'':'disabled'}>测试连接</button>
    <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form>
    ${image&&item?imagesUI.gallery((state.images.jobs||[]).filter(job=>job.modelId===item.id)):''}</div>`;
@@ -593,7 +595,6 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    modelDraft.values={...imagesUI.modelValues(event.target.value),name,enabled};
   }else modelDraft.values.provider=event.target.value;
   modelDraft.dirty=true;modelDraft.error='';
-  if(modelDraft.values.provider==='api'&&Number(modelDraft.values.timeoutMs)>60000)modelDraft.values.timeoutMs='30000';
   render(true);
  });
  document.addEventListener('submit',async event=>{
@@ -704,6 +705,13 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  if(b.dataset.capTab)navigate('ai-config/'+b.dataset.capTab);
  if(b.hasAttribute('data-model-new')||b.dataset.modelEdit)navigate('ai-config/models/'+(b.dataset.modelEdit?'edit/'+encodeURIComponent(b.dataset.modelEdit):'new'));
  if(b.dataset.skillTest){await initialize();skillId=b.dataset.skillTest;const s=data().skills.find(s=>s.id===skillId);$('#skill-title').textContent=s.name+' · 测试';$('#skill-input').value=JSON.stringify(s.sample,null,2);$('#skill-error').textContent='';$('#skill-dialog').showModal();}
+ if(b.dataset.modelDiagnose){
+  b.disabled=true;
+  try{
+   const r=await post('models/'+encodeURIComponent(b.dataset.modelDiagnose)+'/diagnose',{revision:modelDraft.revision});
+   await refresh();await openRun(r.id);
+  }finally{b.disabled=false;}
+ }
  if(b.dataset.employeeTest||b.dataset.modelTest){b.disabled=true;try{const route=b.dataset.employeeTest?'employees/'+b.dataset.employeeTest:'models/'+b.dataset.modelTest;const r=await post(route+'/test');await refresh();await openRun(r.id);}finally{b.disabled=false;}}
  }catch(err){toast(err.message);}});
  document.addEventListener('change',e=>{if(e.target.id==='cap-role'){roleFilter=e.target.value;render(true);}if(e.target.id==='cap-status'){statusFilter=e.target.value;render(true);}});

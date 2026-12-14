@@ -929,7 +929,7 @@ window.addEventListener('hashchange',event=>{
 });
 const runNames={queued:'排队中',running:'执行中',succeeded:'成功',needs_input:'等待资料',needs_capability:'等待能力',waiting_external:'等待外部结果',failed:'失败',interrupted:'已中断',discarded:'旧版本已丢弃',waiting_resume:'等待恢复'};
 let configEditing=null,testRunId=null,runPreviewId=null,createRequestId=null,createKindManual=false,createMembersTouched=false;
-function runRows(runs){return runs.length?runs.slice(0,100).map(r=>`<button class="task-row" data-run="${r.id}"><span class="avatar">${r.purpose==='test'?'测':'执'}</span><div class="task-text"><strong>${esc(r.agentName)} · ${['test','skill_test','model_test','employee_test','external_test'].includes(r.purpose)?'配置测试':r.purpose==='skill_run'?'技能运行':r.purpose==='chat'?'任务讨论':'目标执行'}</strong><small>${date(r.createdAt)}${r.configVersion!=null?' · 配置 v'+esc(r.configVersion):r.goalVersion!=null?' · 计划 v'+esc(r.goalVersion):''}${r.durationMs!=null?' · '+esc(r.durationMs)+' ms':['queued','running'].includes(r.status)?' · 等待完成':''}${r.error?' · '+esc(r.error):''}</small></div>${badge(runNames[r.status]||r.status,['queued','running'].includes(r.status))}</button>`).join(''):'<div class="note">暂无运行记录。可以在 Agent 配置中执行测试，或确认目标计划。</div>';}
+function runRows(runs){return runs.length?runs.slice(0,100).map(r=>`<button class="task-row" data-run="${r.id}"><span class="avatar">${r.purpose==='test'?'测':'执'}</span><div class="task-text"><strong>${esc(r.agentName)} · ${['test','skill_test','model_test','model_diagnostic','employee_test','external_test'].includes(r.purpose)?'配置测试':r.purpose==='skill_run'?'技能运行':r.purpose==='chat'?'任务讨论':'目标执行'}</strong><small>${date(r.createdAt)}${r.configVersion!=null?' · 配置 v'+esc(r.configVersion):r.goalVersion!=null?' · 计划 v'+esc(r.goalVersion):''}${r.durationMs!=null?' · '+esc(r.durationMs)+' ms':['queued','running'].includes(r.status)?' · 等待完成':''}${r.error?' · '+esc(r.error):''}</small></div>${badge(runNames[r.status]||r.status,['queued','running'].includes(r.status))}</button>`).join(''):'<div class="note">暂无运行记录。可以在 Agent 配置中执行测试，或确认目标计划。</div>';}
 function platformEmployees(selected){
  const agents=selected?[selected]:state.agents;
  const runs=state.runs.filter(run=>agents.some(agent=>agent.id===run.agentId)).slice(0,5);
@@ -952,7 +952,7 @@ function platformEmployees(selected){
   <div class="action-buttons">${configButton(a)}${assignButton(a)}</div></article>`).join('')}</div>${history}`;
 }
 const logFilter={status:'all',period:'week',query:''};
-const runPurposes={test:'Agent 配置测试',skill_test:'技能测试',model_test:'模型测试',employee_test:'岗位测试',external_test:'外部能力测试',skill_run:'技能运行',chat:'任务讨论',draft:'准备交付物',taskflow:'执行任务流步骤'};
+const runPurposes={test:'Agent 配置测试',skill_test:'技能测试',model_test:'模型测试',model_diagnostic:'总控联调',employee_test:'岗位测试',external_test:'外部能力测试',skill_run:'技能运行',chat:'任务讨论',draft:'准备交付物',taskflow:'执行任务流步骤'};
 function runDisplay(run){
  const goal=state.goals.find(g=>g.id===run.goalId);
  const match=n=>n.runId===run.id||(run.flowNodeId&&n.id===run.flowNodeId);
@@ -1041,7 +1041,8 @@ async function updateRunPreview(){
  const progress=count==null?'当时收集到的报价不足两件。':('已保存 '+count+'/2 件报价。');
  const diagnosis=pick?progress+(active?'还需 '+(2-count)+' 件不同商品，每件需要商品名称、页面报价和 1688 商品详情链接。工作台会通过浏览器连接器读取搜索结果，收齐后自动比较。':'本条记录保留当时的等待状态，最新进展见目标任务。'):[...new Set([r.error,...(r.result?.missing||[])].filter(Boolean))].join(' · ');
  const info=runDisplay(r),summary=[r.result?.summary,r.result?.message,r.result?.text].find(v=>typeof v==='string'&&v.trim());
- $('#run-diagnosis').textContent=diagnosis||summary||(['running','queued'].includes(r.status)?'等待本次运行完成。':r.result?'详细结果见下方运行数据。':'本次运行暂无结果摘要。');
+ const probing=r.purpose==='model_diagnostic'&&r.status==='running'&&r.trace?.map(step=>step.phase+' · '+(step.status==='running'?'请求中，时限 '+step.timeoutMs/1000+' 秒':step.failure||'通过')).join('\n');
+ $('#run-diagnosis').textContent=probing||diagnosis||summary||(['running','queued'].includes(r.status)?'等待本次运行完成。':r.result?'详细结果见下方运行数据。':'本次运行暂无结果摘要。');
  $('#run-title').textContent=pick?r.agentName+' · 等待商品报价':info.title;
  $('#run-result-heading').textContent=r.status==='failed'?'失败原因':r.status==='needs_input'?'待补资料':'执行结果';
  $('#run-status').innerHTML=runStatus(r.status);

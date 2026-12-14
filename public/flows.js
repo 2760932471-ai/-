@@ -631,7 +631,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const results=(session?.observations||[]).filter(row=>row.factType!=='web.lead').map(row=>row.title).filter(Boolean);
   const callState={running:'调用中',returned:'已返回',failed:'调用失败',interrupted:'服务中断'};
   const records=calls.map(c=>`<li>${esc(c.phase)} · ${esc(c.model)} · ${esc(callState[c.status]||c.status)}${modelCallDetail(c)?' · '+esc(modelCallDetail(c)):''}
-   <time datetime="${esc(c.startedAt)}">${esc(new Date(c.startedAt).toLocaleTimeString('zh-CN',{hour12:false}))}</time>
+   <time datetime="${esc(c.startedAt)}" title="${esc(c.startedAt)}">本地时间 ${esc(new Date(c.startedAt).toLocaleTimeString('zh-CN',{hour12:false}))}</time>
    ${c.runId?`<button class="text-button" type="button" data-run="${esc(c.runId)}">查看记录</button>`:''}</li>`);
   const jobs=state.images?.jobs||[];
   const pictures=f.nodes.filter(n=>n.capability?.startsWith('image.')).map(n=>{

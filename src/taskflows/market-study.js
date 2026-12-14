@@ -239,7 +239,7 @@ function requestedSites(ctx){
 
 // Ask for an actionable decision and the minimum evidence that could change
 // it. An option is a falsifiable product idea, never an observed market fact.
-async function designMarket(ctx){
+export async function designMarket(ctx){
  const {study}=ctx,receipt={};
  const catalog=studyCatalog(ctx);
  const named=requestedSites(ctx);

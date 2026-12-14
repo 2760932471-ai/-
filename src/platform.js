@@ -41,7 +41,8 @@ import {createExperienceAnalytics} from './workforce/experience-analytics.js';
 import {interruptEmployeeLearning} from './workforce/experience-queue.js';
 import {createTeamManager} from './workforce/team.js';
 import {runEmployee} from './workforce/runtime.js';
-import {callModel,requireChatModel,analysisRoute} from './workforce/model.js';
+import {diagnoseModel} from './workforce/model-diagnostic.js';
+import {callModel,requireChatModel,analysisRoute,modelTimeout} from './workforce/model.js';
 import {executeSkill} from './workforce/skills.js';
 import {randomUUID} from 'node:crypto';
 import {readFile,mkdir,writeFile,rename} from 'node:fs/promises';
@@ -82,6 +83,10 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
+ for(const model of data.models)if(model.provider==='api'&&!model.timeoutPolicy){
+  model.timeoutMs=modelTimeout(model);
+  model.timeoutPolicy=2;
+ }
  for(const e of defaultEmployees())if(!data.employees.some(x=>x.id===e.id||(!e.specialty&&x.mode!=='code'&&x.roleId===e.roleId&&!x.specialty)))data.employees.push(e);
  for(const doc of data.knowledge.documents)if(doc.index.status==='indexing')doc.index={status:'failed',error:'服务重启中断索引，请重试'};
  for(const s of data.sources)if(s.syncing){s.syncing=false;s.lastSync={status:"failed",at:now(),error:"服务重启中断同步，请重试"};}
@@ -475,6 +480,16 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
      };
      result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments),{...options,model:run.config.model,check:checkSkillRun});const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
     }else if(run.config.externalTest){const current=data.externalSkills.find(s=>s.id===run.agentId);if(!current?.enabled||current.revision!==run.configVersion)throw new Error('外部配置已变化，请重新测试');result=await externalCall(run.config.external,run.input);}
+    else if(run.config.modelDiagnostic){
+     const selected=()=>data.models.find(m=>m.id===run.agentId&&m.revision===run.configVersion&&m.enabled!==false&&m.provider==='api');
+     if(!selected())throw new Error('模型配置已变更，请重新联调');
+     result=await diagnoseModel(selected(),{invoke:modelCall,current:selected,progress:step=>transaction(d=>{
+      const row=d.runs.find(r=>r.id===run.id);
+      const trace=row.trace??=[];
+      const index=trace.findIndex(t=>t.phase===step.phase);
+      trace[index===-1?trace.length:index]=structuredClone(step);
+     })});
+    }
     else if(run.config.modelTest){const answer=await modelCall(run.config.model,[{role:'user',content:'请回复：模型连接正常。'}],[],{purpose:'model_test',maxOutputTokens:4000});result={status:'succeeded',summary:'模型连接测试通过',missing:[],artifacts:[{title:'连接测试',body:answer.transport?.jsonReply?'系统指令与 JSON 回复测试通过。实际任务仍需核对返回内容与执行结果。':answer.message.content||'收到有效响应',evidence:'所配置模型接口实际响应'}],metrics:answer.transport?{modelTransport:answer.transport}:{}};}
     else if(run.config.skillId){
      if(run.purpose==='flow_skill'&&run.config.skillId==='service.evidence'&&run.input.question){

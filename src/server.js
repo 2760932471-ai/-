@@ -192,10 +192,11 @@ const server = http.createServer(async (req, res) => {
       if(req.method==='POST'&&op)return json(res,403,{error:'请在运营工作台审核或发布这条策略'});
       return json(res,405,{error:'请求方法无效'});
     }
-    const workforceMatch=url.pathname.match(/^\/api\/(employees|models|skills)(?:\/([^/]+))?(?:\/(test|run|code))?$/);
+    const workforceMatch=url.pathname.match(/^\/api\/(employees|models|skills)(?:\/([^/]+))?(?:\/(test|diagnose|run|code))?$/);
     if(workforceMatch){const [,type,id,op]=workforceMatch;
       if(type==='employees'&&op==='code'&&req.method==='GET')return json(res,200,platform.workforce.employeeCode(id));
       if(type==='employees'&&op==='test'&&req.method==='POST')return json(res,202,await platform.workforce.testEmployee(id));
+      if(type==='models'&&op==='diagnose'&&req.method==='POST')return json(res,202,await platform.workforce.diagnoseModel(id,(await body(req)).revision));
       if(type==='models'&&op==='test'&&req.method==='POST')return json(res,202,await platform.workforce.testModel(id));
       if(type==='skills'&&op==='run'&&req.method==='POST')return json(res,202,await platform.workforce.runSkill(id,(await body(req)).input));
       if(type==='skills'&&op==='test'&&req.method==='POST')return json(res,202,await platform.workforce[id.startsWith('external_')?'testExternal':'testSkill'](id,(await body(req)).input));

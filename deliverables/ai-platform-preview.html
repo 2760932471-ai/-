@@ -2453,7 +2453,7 @@ function knowledgeMediaFiles(root){
  return {put:(id,v)=>access(id,'put',v),get:id=>access(id,'get'),remove:id=>access(id,'delete'),removeMany:ids=>access(ids,'deleteMany')};
 }
 const previewBar=document.querySelector('#preview-status');
-previewBar.textContent=previewPersistent?'V0.40.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.40.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
+previewBar.textContent=previewPersistent?'V0.40.1 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.40.1 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
 document.querySelector('#preview-reset').onclick=async event=>{
  if(!confirm('清空当前工作空间的目标、附件、消息和配置？其他工作空间和完整后端不受影响。'))return;
  const button=event.currentTarget;
@@ -8018,8 +8018,15 @@ function validateModel(input,previous){
  if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw new Error('模型接口必须使用无凭证和参数的 HTTPS 地址');
  if(!/^MODEL_SECRET_[A-Z0-9_]{1,60}$/.test(secretEnv))throw new Error('密钥引用须为 MODEL_SECRET_ 开头的服务器环境变量名');
  if(previous&&input.revision!==previous.revision)throw new Error('模型配置已更新，请重新打开');
- const timeoutMs=Number(input.timeoutMs||30000);if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>60000)throw new Error('超时需在1000–60000毫秒之间');
- return {id:previous?.id,provider,name,model,endpoint,secretEnv,timeoutMs,revision:(previous?.revision||0)+1,lastTest:null};
+ const timeoutMs=Number(input.timeoutMs??120000);if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>300000)throw new Error('超时需在1000–300000毫秒之间');
+ return {id:previous?.id,provider,name,model,endpoint,secretEnv,timeoutMs,timeoutPolicy:2,revision:(previous?.revision||0)+1,lastTest:null};
+}
+// The old editor silently reset the first API configuration from 120s to 30s.
+// Keep edited configurations, other hosts and newly selected 30s limits intact.
+function modelTimeout(model){
+ if(!model.timeoutPolicy&&model.revision===1&&model.provider==='api'&&model.model==='gpt-6.3-astra'&&
+    model.endpoint==='https://api.openai.com/v1/chat/completions'&&model.timeoutMs===30000)return 120000;
+ return model.timeoutMs??120000;
 }
 function publicModel(model){return {...model,...(model.provider==='codex-local'?{bridge:codexEnvironment()}:{}),credentialConfigured:model.provider==='codex-local'?process.env.ENABLE_CODEX_LOCAL==='1':!!process.env[model.secretEnv]};}
 function requireChatModel(data,id,expectedRevision){
@@ -8075,8 +8082,8 @@ async function readResponse(response,limit,abort,{truncate=false}={}){
   if(done)break;
   const part=Buffer.from(value);
   if(size+part.length>limit){
-   await reader.cancel();
-   if(!truncate)throw new Error('模型响应超过256KB');
+   reader.cancel().catch(()=>{});
+   if(!truncate)throw responseError('oversize');
    return '';
   }
   parts.push(part);size+=part.length;
@@ -8137,8 +8144,45 @@ function requestError(status,body,key){
  error.modelFailure=info;
  return error;
 }
+const finishReasons=new Set(['stop','length','content_filter','tool_calls','function_call']);
+const failureLabels={
+ timeout:'请求超时',network:'网络请求失败',resolution:'域名解析失败',destination:'模型地址未获授权或解析到非公网地址',
+ invalid_response:'响应正文不是有效 JSON',empty_body:'响应正文为空',empty_message:'模型返回空消息',
+ invalid_message:'消息格式无效',invalid_tools:'工具调用格式无效',length:'输出额度耗尽，回复被截断',
+ content_filter:'回复被过滤',refusal:'模型拒绝回答',secret_echo:'回复包含密钥，已拦截',oversize:'响应超过 256 KB',
+ invalid_probe:'连接测试未返回指定 JSON',missing_key:'模型密钥未加载',api_error:'接口返回错误对象'
+};
+const stages=['config','resolve','headers','body','decode'];
+const requestPattern=/^req_[a-zA-Z0-9_-]{8,80}$/;
+const clientPattern=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+// Never attach arbitrary headers, usage objects, provider text or thrown messages to a run.
+function modelTransportInfo(t){
+ if(t?.protocol!=='chat_completions')return;
+ const out={protocol:t.protocol};
+ if(['max_tokens','max_completion_tokens'].includes(t.tokenParameter))out.tokenParameter=t.tokenParameter;
+ if(['system','developer'].includes(t.instructionRole))out.instructionRole=t.instructionRole;
+ if(stages.includes(t.stage))out.stage=t.stage;
+ if(finishReasons.has(t.finishReason))out.finishReason=t.finishReason;
+ if(typeof t.failureCode==='string'&&Object.hasOwn(failureLabels,t.failureCode))out.failureCode=t.failureCode;
+ if(typeof t.requestId==='string'&&requestPattern.test(t.requestId))out.requestId=t.requestId;
+ if(typeof t.clientRequestId==='string'&&clientPattern.test(t.clientRequestId))out.clientRequestId=t.clientRequestId;
+ for(const k of ['httpStatus','elapsedMs','headersMs','timeoutMs','maxOutputTokens','promptTokens','completionTokens','reasoningTokens','retries'])
+  if(Number.isSafeInteger(t[k])&&t[k]>=0&&t[k]<=1e9)out[k]=t[k];
+ return out;
+}
+function modelFailureLabel(error){
+ const info=modelFailureInfo(error);
+ if(info)return ['HTTP '+info.httpStatus,info.code,info.param].filter(Boolean).join(' · ');
+ const t=modelTransportInfo(error?.transport);
+ if(t?.failureCode)return failureLabels[t.failureCode];
+ return ['TimeoutError','AbortError'].includes(error?.name)?'请求超时':'未获得可用响应';
+}
+function responseError(code,message=failureLabels[code]){
+ return Object.assign(new Error(message),{failureCode:code});
+}
+
 async function callModel(){throw new Error('静态预览不能调用模型，请运行完整后端并配置连接');}
-return {validateModel,publicModel,requireChatModel,analysisRoute,modelFailureInfo,callModel};
+return {validateModel,modelTimeout,publicModel,requireChatModel,analysisRoute,modelFailureInfo,modelTransportInfo,modelFailureLabel,callModel};
 })();
 const previewExperienceQueue=(()=>{
 
@@ -8564,7 +8608,7 @@ async function connectMcp(config,{request=requestIntegration}={}) {
   if(result.value?.jsonrpc!=='2.0'||result.value?.id!==id||result.value.error||!result.value.result)throw new Error('MCP '+method+' 未返回匹配的有效结果');
   return result;
  };
- const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.40.0'}});
+ const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.40.1'}});
  const version=initialized.value.result.protocolVersion;
  if(!protocols.has(version))throw new Error('MCP 服务返回不支持的协议版本');
  if(!initialized.value.result.capabilities?.tools)throw new Error('MCP 服务未声明工具能力');
@@ -9416,6 +9460,14 @@ function createTeamManager({getData,transaction,enqueue,inputs,event,sources,kno
    return next;
   }),
   saveModel:(id,input)=>transaction(d=>{const previous=id?d.models.find(m=>m.id===id):null;if(id&&!previous)fail('模型不存在',404);const next=validateModel(input,previous);next.id=previous?.id||randomUUID();if(previous)d.models[d.models.indexOf(previous)]=next;else d.models.push(next);return publicModel(next);}),
+  diagnoseModel:(id,revision)=>transaction(d=>{
+   const model=d.models.find(m=>m.id===id)||fail('模型不存在',404);
+   if(model.provider!=='api'||model.enabled===false||model.revision!==revision)fail('请选择已保存的当前 API 模型配置',409);
+   const active=d.runs.find(r=>r.purpose==='model_diagnostic'&&r.agentId===id&&r.configVersion===revision&&['queued','running'].includes(r.status));
+   const run=active||enqueue(d,id,{goal:'使用固定选品示例验证连接、总控规划与调查设计'},{purpose:'model_diagnostic'},
+    {id,name:model.name,revision,modelDiagnostic:true,enabled:true,adapter:'model'});
+   return {id:run.id,status:run.status};
+  }),
   testModel:id=>transaction(d=>{const model=d.models.find(m=>m.id===id)||fail('模型不存在',404);return enqueue(d,id,{goal:'连接测试'},{purpose:'model_test'},{id,name:model.name,revision:model.revision,model,modelTest:true,enabled:true,adapter:'model'});}).then(r=>({id:r.id,status:r.status})),
   testEmployee:id=>transaction(d=>{const e=employee(d,id);const sample=skillSample(e.skillIds[0]);const r=enqueueEmployee(d,id,sample,{purpose:'employee_test'});return {id:r.id,status:r.status};}),
   testSkill:(id,input)=>queueSkill(id,input,'skill_test'),
@@ -11578,22 +11630,24 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
    :image?item.problem||((item.roleLabel?item.roleLabel+' · ':!imageRolesConfigured()&&item.isDefault?'默认出图 · ':'')+modelStatus(item)):modelStatus(item);
   const types=item?'':`<nav class="model-types" aria-label="模型用途"><a href="#ai-config/models/new" ${image?'':'aria-current="page"'}>对话模型</a><a href="#ai-config/models/new/image" ${image?'aria-current="page"':''}>图片模型</a></nav>`;
   const canTest=item&&!draft.dirty&&!draft.busy&&(!image||item.ready&&!state.images?.previewOnly);
+  const diagnose=item&&!image&&!local&&!state.images?.previewOnly;
   return title+`<div class="model-config-content">${back}<form id="${image?'image':'model'}-config-form" class="model-config-sheet">
    <div class="model-fields">${types}${image?imagesUI.modelFields(v):`<div class="model-pair"><label>显示名称${input('name','name',v.name,'required maxlength="80" placeholder="例如：运营分析模型"')}</label>
    <label>接口类型<select name="provider" id="model-provider"><option value="api" ${local?'':'selected'}>兼容 OpenAI API</option><option value="codex-local" ${local?'selected':''}>本机 Codex</option></select></label></div>
    ${local?'':`<label>接口地址${input('endpoint','endpoint',v.endpoint,'required type="url" placeholder="https://api.example.com/v1/chat/completions"')}<small>填写模型服务提供的完整 HTTPS Chat Completions 地址。</small></label>
    <label>密钥环境变量名${input('secret','secretEnv',v.secretEnv,'required maxlength="73" pattern="MODEL_SECRET_[A-Z0-9_]{1,60}" placeholder="MODEL_SECRET_PRIMARY"')}<small>填写服务器保存密钥的变量名。接口域名须加入 AGENT_ALLOWED_HOSTS。</small></label>`}
    <label>模型标识${input('id','model',v.model,(local?'':'required ')+'maxlength="120" placeholder="'+(local?'留空使用本机 Codex 默认模型':'填写服务商提供的模型 ID')+'"')}</label>
-   <label>调用超时（毫秒）${input('timeout','timeoutMs',v.timeoutMs,'required type="number" min="1000" step="1" max="'+(local?'300000':'60000')+'"')}</label>
+   <label>调用超时（毫秒）${input('timeout','timeoutMs',v.timeoutMs,'required type="number" min="1000" step="1" max="300000"')}<small>单次调用允许 1 至 300 秒。总控规划建议填 120000（120 秒）。</small></label>
    ${local&&item?.bridge?bridgeCard(item):local?'<p class="model-help">本机 Codex 使用服务端已登录的账号。保存后可查看桥接环境并测试。</p>':''}
    `}
    <p class="model-connection-state" role="status">${esc(draft.dirty?'有未保存的修改':draft.busy?'处理中…':status)}${item&&!draft.dirty?' · 配置 v'+esc(item.revision):''}</p>
    ${image&&!draft.dirty?generationHistory(item):''}
    ${image&&item?`<div><button type="button" class="text-button" data-image-create ${draft.dirty||draft.busy?'disabled':''}>按用途生成图片 →</button></div>`:''}
    <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
-   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':'先保存当前配置，再测试连接。'}</span><div>
+   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':diagnose?'总控联调用固定示例测试连接、规划和调查设计，可能产生模型费用。':'先保存当前配置，再测试连接。'}</span><div>
    ${image&&item&&!imageRolesConfigured()&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
    ${image&&item?`<button type="button" class="secondary" data-image-trial="${esc(item.id)}" ${canTest&&!['queued','running'].includes(item.recent?.concept?.status)?'':'disabled'}>试生成 1 张</button>`:''}
+   ${diagnose?`<button type="button" class="secondary" data-model-diagnose="${esc(item.id)}" ${canTest?'':'disabled'}>总控联调</button>`:''}
    <button type="button" class="secondary" ${image?'data-image-test':'data-model-test'}="${esc(item?.id||'')}" ${canTest?'':'disabled'}>测试连接</button>
    <button class="primary" type="submit" ${draft.busy||(item&&!draft.dirty)?'disabled':''}>${draft.busy?'正在保存…':'保存模型'}</button></div></footer></form>
    ${image&&item?imagesUI.gallery((state.images.jobs||[]).filter(job=>job.modelId===item.id)):''}</div>`;
@@ -11615,7 +11669,6 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
    modelDraft.values={...imagesUI.modelValues(event.target.value),name,enabled};
   }else modelDraft.values.provider=event.target.value;
   modelDraft.dirty=true;modelDraft.error='';
-  if(modelDraft.values.provider==='api'&&Number(modelDraft.values.timeoutMs)>60000)modelDraft.values.timeoutMs='30000';
   render(true);
  });
  document.addEventListener('submit',async event=>{
@@ -11726,6 +11779,13 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
  if(b.dataset.capTab)navigate('ai-config/'+b.dataset.capTab);
  if(b.hasAttribute('data-model-new')||b.dataset.modelEdit)navigate('ai-config/models/'+(b.dataset.modelEdit?'edit/'+encodeURIComponent(b.dataset.modelEdit):'new'));
  if(b.dataset.skillTest){await initialize();skillId=b.dataset.skillTest;const s=data().skills.find(s=>s.id===skillId);$('#skill-title').textContent=s.name+' · 测试';$('#skill-input').value=JSON.stringify(s.sample,null,2);$('#skill-error').textContent='';$('#skill-dialog').showModal();}
+ if(b.dataset.modelDiagnose){
+  b.disabled=true;
+  try{
+   const r=await post('models/'+encodeURIComponent(b.dataset.modelDiagnose)+'/diagnose',{revision:modelDraft.revision});
+   await refresh();await openRun(r.id);
+  }finally{b.disabled=false;}
+ }
  if(b.dataset.employeeTest||b.dataset.modelTest){b.disabled=true;try{const route=b.dataset.employeeTest?'employees/'+b.dataset.employeeTest:'models/'+b.dataset.modelTest;const r=await post(route+'/test');await refresh();await openRun(r.id);}finally{b.disabled=false;}}
  }catch(err){toast(err.message);}});
  document.addEventListener('change',e=>{if(e.target.id==='cap-role'){roleFilter=e.target.value;render(true);}if(e.target.id==='cap-status'){statusFilter=e.target.value;render(true);}});
@@ -14934,7 +14994,7 @@ const previewDeliberationSelection=(()=>{
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-const supervisorVersion='0.40.0';
+const supervisorVersion='0.40.1';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -14972,9 +15032,17 @@ const browserPhases={
  unavailable:'未找到搜索页或连接器',verify:'等待网站验证',timeout:'连接器未响应',popup:'浏览器拦截了新标签页',
  exhausted:'当前页报价不足',install:'需更新连接器',complete:'搜索页采集完成',connecting:'正在连接浏览器'
 };
-function modelCallDetail(call){
- const t=call.transport;
- return [call.failure,call.diagnostic?.hint,t?.tokenParameter,t?.instructionRole,t?.retries?'兼容重试 '+t.retries+' 次':''].filter(Boolean).join(' · ');
+function modelCallDetail(call,{verbose=false}={}){
+ const t=call.transport||{};
+ const phase={config:'检查配置',resolve:'校验域名',headers:'等待响应头',body:'读取响应正文',decode:'解析回复'}[t.stage];
+ const labels=[call.failure,call.diagnostic?.hint,call.failure&&phase?'阶段 '+phase:'',
+  t.httpStatus&&!call.diagnostic?'HTTP '+t.httpStatus:'',t.finishReason,t.elapsedMs!=null?(t.elapsedMs/1000).toFixed(2)+' 秒':'',
+  t.timeoutMs?'时限 '+t.timeoutMs/1000+' 秒':'',t.tokenParameter,t.instructionRole,t.retries?'兼容重试 '+t.retries+' 次':''];
+ if(verbose)labels.push(t.headersMs!=null?'收到响应头 '+t.headersMs+' ms':'',
+  t.promptTokens!=null?'输入 '+t.promptTokens:'',t.completionTokens!=null?'输出 '+t.completionTokens:'',
+  t.reasoningTokens!=null?'其中推理 '+t.reasoningTokens:'',t.maxOutputTokens?'输出上限 '+t.maxOutputTokens:'',
+  t.requestId?'x-request-id '+t.requestId:'',t.clientRequestId?'X-Client-Request-Id '+t.clientRequestId:'');
+ return labels.filter(Boolean).join(' · ');
 }
 function analysisStatus(g,serverVersion){
  const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
@@ -15125,7 +15193,7 @@ function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new Date().
  }
  title('分析模型调用');
  row('仅记录实际任务请求。返回响应和采纳结果分开统计。',count);
- for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],modelCallDetail(c),duration(c.startedAt,c.finishedAt),c.runId);
+ for(const c of calls)row(c.startedAt,c.phase,c.model,modelStates[c.status],modelCallDetail(c,{verbose:true}),duration(c.startedAt,c.finishedAt),c.runId);
  return lines.join('\n')+'\n';
 }
 
@@ -17704,7 +17772,7 @@ async function investigateMarket(context){
  return {summary,attempts,bindings,rows,required,design,review,...(study.only?{only:study.only}:{}),...(study.openCategory?{openCategory:true}:{}),...choice};
 }
 
-return {procurementOnly,marketStudyRequest,investigateMarket};
+return {procurementOnly,marketStudyRequest,designMarket,investigateMarket};
 })();
 const previewOfferReview=(()=>{
 
@@ -22452,7 +22520,7 @@ const {resolveMissingCapability}=previewCapabilityMethod;
 const {reviewDeliverables}=previewDeliveryReview;
 const {attachAcceptanceChecks,evaluatePlanChecks}=previewFlowAcceptance;
 const {selectionCheckpoint,profitComparison,productProfitDetail,deliveryFiles,invalidateBranches,resolveImageProduct}=previewFlowDeliveries;
-const {analysisRoute,publicModel,requireChatModel,modelFailureInfo}=previewModel;
+const {analysisRoute,publicModel,requireChatModel,modelFailureInfo,modelTransportInfo,modelFailureLabel}=previewModel;
 const {executeSkill}=previewSkills;
 const {prepareContent,assertContentEvidence,imageOutputs,mainImageDescription}=previewContentPreparation;
 const {collectResearch,assertResearch}=previewResearch;
@@ -22500,19 +22568,16 @@ function createTaskflowManager({getData,transaction,inputs,enqueue,event,initiat
    });
    let status='failed',failure,diagnostic,transport;
    try{
-    const response=await modelCall(model,...args);
-    const meta=response?.transport;
-    if(meta?.protocol==='chat_completions'&&['max_tokens','max_completion_tokens'].includes(meta.tokenParameter)){
-     transport={tokenParameter:meta.tokenParameter,instructionRole:meta.instructionRole==='developer'?'developer':'system',
-      retries:[1,2].includes(meta.retries)?meta.retries:0};
-    }
+    const [messages,tools,options]=args;
+    const response=await modelCall(model,messages,tools,{...options,purpose:'supervisor'});
+    transport=modelTransportInfo(response?.transport);
     status='returned';
     return response;
    }catch(error){
     // Only record known transport categories, never a provider's error body.
     diagnostic=modelFailureInfo(error);
-    failure=diagnostic?['HTTP '+diagnostic.httpStatus,diagnostic.code,diagnostic.param].filter(Boolean).join(' · '):
-     error?.name==='TimeoutError'?'请求超时':'未获得可用响应';
+    transport=modelTransportInfo(error?.transport);
+    failure=modelFailureLabel(error);
     throw error;
    }finally{
     await transaction(d=>{
@@ -23529,6 +23594,11 @@ function createTaskflowManager({getData,transaction,inputs,enqueue,event,initiat
     }
     const marketBrief=receipt;
     if(marketBrief.required.length)return {...blocked('缺少指定来源的可核实数据：'+marketBrief.required.join('、')+'。请核对网站授权和登录后重试。\n'+marketBrief.summary),marketBrief};
+    if(marketBrief.openCategory&&!marketBrief.query&&!marketBrief.rows.length&&marketBrief.design.status==='failed'){
+     const call=find(getData(),g.id).flow.modelCalls?.findLast(c=>c.runId===n.runId&&c.phase==='设计调查与备选方案');
+     const note='设计调查与备选方案未完成'+(call?.failure?'（'+call.failure+'）':'')+'。未确定实物品类，已暂停查价和出图。请在模型配置中运行「总控联调」后重试本步，或补充具体品类。';
+     return {...blocked(note),marketBrief,recall,discovery};
+    }
     if(marketBrief.review.status==='rejected'||marketBrief.openCategory&&!marketBrief.query&&
       (!find(getData(),g.id).flow.model||marketBrief.design.strategy!=='research')){
      const hint=find(getData(),g.id).flow.modelIssue?'请先在模型配置重新测试分析模型，再重试本步。':'可补充一个具体品类或有来源的商品记录，再重试。';
@@ -24760,7 +24830,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const results=(session?.observations||[]).filter(row=>row.factType!=='web.lead').map(row=>row.title).filter(Boolean);
   const callState={running:'调用中',returned:'已返回',failed:'调用失败',interrupted:'服务中断'};
   const records=calls.map(c=>`<li>${esc(c.phase)} · ${esc(c.model)} · ${esc(callState[c.status]||c.status)}${modelCallDetail(c)?' · '+esc(modelCallDetail(c)):''}
-   <time datetime="${esc(c.startedAt)}">${esc(new Date(c.startedAt).toLocaleTimeString('zh-CN',{hour12:false}))}</time>
+   <time datetime="${esc(c.startedAt)}" title="${esc(c.startedAt)}">本地时间 ${esc(new Date(c.startedAt).toLocaleTimeString('zh-CN',{hour12:false}))}</time>
    ${c.runId?`<button class="text-button" type="button" data-run="${esc(c.runId)}">查看记录</button>`:''}</li>`);
   const jobs=state.images?.jobs||[];
   const pictures=f.nodes.filter(n=>n.capability?.startsWith('image.')).map(n=>{
@@ -26324,7 +26394,7 @@ function createInitiativeManager({getData,transaction,modelReady,propose,assess,
 return {createInitiativeManager};
 })();
 const previewPlatform=(()=>{
-const readGithubSkillIndex=async()=>null;const searchGithubSkillManifests=async()=>[];const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createMethodSearch}=preview_method_search;const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees,codeDraftBlocker}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel,analysisRoute}=previewModel;const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;
+const readGithubSkillIndex=async()=>null;const searchGithubSkillManifests=async()=>[];const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createMethodSearch}=preview_method_search;const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees,codeDraftBlocker}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel,analysisRoute,modelTimeout}=previewModel;const diagnoseModel=async()=>{throw new Error('静态预览不调用模型，请在完整服务版中联调')};const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;
 const {createConnectorManager}=previewConnectors;
 const {createInitiativeManager}=previewInitiativeManager;
 const {createInitiativeConnectorReader}=previewInitiativeConnectorEvidence;
@@ -26375,6 +26445,10 @@ async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callModel,so
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
+ for(const model of data.models)if(model.provider==='api'&&!model.timeoutPolicy){
+  model.timeoutMs=modelTimeout(model);
+  model.timeoutPolicy=2;
+ }
  for(const e of defaultEmployees())if(!data.employees.some(x=>x.id===e.id||(!e.specialty&&x.mode!=='code'&&x.roleId===e.roleId&&!x.specialty)))data.employees.push(e);
  for(const doc of data.knowledge.documents)if(doc.index.status==='indexing')doc.index={status:'failed',error:'服务重启中断索引，请重试'};
  for(const s of data.sources)if(s.syncing){s.syncing=false;s.lastSync={status:"failed",at:now(),error:"服务重启中断同步，请重试"};}
@@ -26768,6 +26842,16 @@ async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callModel,so
      };
      result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments),{...options,model:run.config.model,check:checkSkillRun});const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
     }else if(run.config.externalTest){const current=data.externalSkills.find(s=>s.id===run.agentId);if(!current?.enabled||current.revision!==run.configVersion)throw new Error('外部配置已变化，请重新测试');result=await externalCall(run.config.external,run.input);}
+    else if(run.config.modelDiagnostic){
+     const selected=()=>data.models.find(m=>m.id===run.agentId&&m.revision===run.configVersion&&m.enabled!==false&&m.provider==='api');
+     if(!selected())throw new Error('模型配置已变更，请重新联调');
+     result=await diagnoseModel(selected(),{invoke:modelCall,current:selected,progress:step=>transaction(d=>{
+      const row=d.runs.find(r=>r.id===run.id);
+      const trace=row.trace??=[];
+      const index=trace.findIndex(t=>t.phase===step.phase);
+      trace[index===-1?trace.length:index]=structuredClone(step);
+     })});
+    }
     else if(run.config.modelTest){const answer=await modelCall(run.config.model,[{role:'user',content:'请回复：模型连接正常。'}],[],{purpose:'model_test',maxOutputTokens:4000});result={status:'succeeded',summary:'模型连接测试通过',missing:[],artifacts:[{title:'连接测试',body:answer.transport?.jsonReply?'系统指令与 JSON 回复测试通过。实际任务仍需核对返回内容与执行结果。':answer.message.content||'收到有效响应',evidence:'所配置模型接口实际响应'}],metrics:answer.transport?{modelTransport:answer.transport}:{}};}
     else if(run.config.skillId){
      if(run.purpose==='flow_skill'&&run.config.skillId==='service.evidence'&&run.input.question){
@@ -27869,7 +27953,7 @@ window.addEventListener('hashchange',event=>{
 });
 const runNames={queued:'排队中',running:'执行中',succeeded:'成功',needs_input:'等待资料',needs_capability:'等待能力',waiting_external:'等待外部结果',failed:'失败',interrupted:'已中断',discarded:'旧版本已丢弃',waiting_resume:'等待恢复'};
 let configEditing=null,testRunId=null,runPreviewId=null,createRequestId=null,createKindManual=false,createMembersTouched=false;
-function runRows(runs){return runs.length?runs.slice(0,100).map(r=>`<button class="task-row" data-run="${r.id}"><span class="avatar">${r.purpose==='test'?'测':'执'}</span><div class="task-text"><strong>${esc(r.agentName)} · ${['test','skill_test','model_test','employee_test','external_test'].includes(r.purpose)?'配置测试':r.purpose==='skill_run'?'技能运行':r.purpose==='chat'?'任务讨论':'目标执行'}</strong><small>${date(r.createdAt)}${r.configVersion!=null?' · 配置 v'+esc(r.configVersion):r.goalVersion!=null?' · 计划 v'+esc(r.goalVersion):''}${r.durationMs!=null?' · '+esc(r.durationMs)+' ms':['queued','running'].includes(r.status)?' · 等待完成':''}${r.error?' · '+esc(r.error):''}</small></div>${badge(runNames[r.status]||r.status,['queued','running'].includes(r.status))}</button>`).join(''):'<div class="note">暂无运行记录。可以在 Agent 配置中执行测试，或确认目标计划。</div>';}
+function runRows(runs){return runs.length?runs.slice(0,100).map(r=>`<button class="task-row" data-run="${r.id}"><span class="avatar">${r.purpose==='test'?'测':'执'}</span><div class="task-text"><strong>${esc(r.agentName)} · ${['test','skill_test','model_test','model_diagnostic','employee_test','external_test'].includes(r.purpose)?'配置测试':r.purpose==='skill_run'?'技能运行':r.purpose==='chat'?'任务讨论':'目标执行'}</strong><small>${date(r.createdAt)}${r.configVersion!=null?' · 配置 v'+esc(r.configVersion):r.goalVersion!=null?' · 计划 v'+esc(r.goalVersion):''}${r.durationMs!=null?' · '+esc(r.durationMs)+' ms':['queued','running'].includes(r.status)?' · 等待完成':''}${r.error?' · '+esc(r.error):''}</small></div>${badge(runNames[r.status]||r.status,['queued','running'].includes(r.status))}</button>`).join(''):'<div class="note">暂无运行记录。可以在 Agent 配置中执行测试，或确认目标计划。</div>';}
 function platformEmployees(selected){
  const agents=selected?[selected]:state.agents;
  const runs=state.runs.filter(run=>agents.some(agent=>agent.id===run.agentId)).slice(0,5);
@@ -27892,7 +27976,7 @@ function platformEmployees(selected){
   <div class="action-buttons">${configButton(a)}${assignButton(a)}</div></article>`).join('')}</div>${history}`;
 }
 const logFilter={status:'all',period:'week',query:''};
-const runPurposes={test:'Agent 配置测试',skill_test:'技能测试',model_test:'模型测试',employee_test:'岗位测试',external_test:'外部能力测试',skill_run:'技能运行',chat:'任务讨论',draft:'准备交付物',taskflow:'执行任务流步骤'};
+const runPurposes={test:'Agent 配置测试',skill_test:'技能测试',model_test:'模型测试',model_diagnostic:'总控联调',employee_test:'岗位测试',external_test:'外部能力测试',skill_run:'技能运行',chat:'任务讨论',draft:'准备交付物',taskflow:'执行任务流步骤'};
 function runDisplay(run){
  const goal=state.goals.find(g=>g.id===run.goalId);
  const match=n=>n.runId===run.id||(run.flowNodeId&&n.id===run.flowNodeId);
@@ -27981,7 +28065,8 @@ async function updateRunPreview(){
  const progress=count==null?'当时收集到的报价不足两件。':('已保存 '+count+'/2 件报价。');
  const diagnosis=pick?progress+(active?'还需 '+(2-count)+' 件不同商品，每件需要商品名称、页面报价和 1688 商品详情链接。工作台会通过浏览器连接器读取搜索结果，收齐后自动比较。':'本条记录保留当时的等待状态，最新进展见目标任务。'):[...new Set([r.error,...(r.result?.missing||[])].filter(Boolean))].join(' · ');
  const info=runDisplay(r),summary=[r.result?.summary,r.result?.message,r.result?.text].find(v=>typeof v==='string'&&v.trim());
- $('#run-diagnosis').textContent=diagnosis||summary||(['running','queued'].includes(r.status)?'等待本次运行完成。':r.result?'详细结果见下方运行数据。':'本次运行暂无结果摘要。');
+ const probing=r.purpose==='model_diagnostic'&&r.status==='running'&&r.trace?.map(step=>step.phase+' · '+(step.status==='running'?'请求中，时限 '+step.timeoutMs/1000+' 秒':step.failure||'通过')).join('\n');
+ $('#run-diagnosis').textContent=probing||diagnosis||summary||(['running','queued'].includes(r.status)?'等待本次运行完成。':r.result?'详细结果见下方运行数据。':'本次运行暂无结果摘要。');
  $('#run-title').textContent=pick?r.agentName+' · 等待商品报价':info.title;
  $('#run-result-heading').textContent=r.status==='failed'?'失败原因':r.status==='needs_input'?'待补资料':'执行结果';
  $('#run-status').innerHTML=runStatus(r.status);

@@ -372,6 +372,14 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
    return next;
   }),
   saveModel:(id,input)=>transaction(d=>{const previous=id?d.models.find(m=>m.id===id):null;if(id&&!previous)fail('模型不存在',404);const next=validateModel(input,previous);next.id=previous?.id||randomUUID();if(previous)d.models[d.models.indexOf(previous)]=next;else d.models.push(next);return publicModel(next);}),
+  diagnoseModel:(id,revision)=>transaction(d=>{
+   const model=d.models.find(m=>m.id===id)||fail('模型不存在',404);
+   if(model.provider!=='api'||model.enabled===false||model.revision!==revision)fail('请选择已保存的当前 API 模型配置',409);
+   const active=d.runs.find(r=>r.purpose==='model_diagnostic'&&r.agentId===id&&r.configVersion===revision&&['queued','running'].includes(r.status));
+   const run=active||enqueue(d,id,{goal:'使用固定选品示例验证连接、总控规划与调查设计'},{purpose:'model_diagnostic'},
+    {id,name:model.name,revision,modelDiagnostic:true,enabled:true,adapter:'model'});
+   return {id:run.id,status:run.status};
+  }),
   testModel:id=>transaction(d=>{const model=d.models.find(m=>m.id===id)||fail('模型不存在',404);return enqueue(d,id,{goal:'连接测试'},{purpose:'model_test'},{id,name:model.name,revision:model.revision,model,modelTest:true,enabled:true,adapter:'model'});}).then(r=>({id:r.id,status:r.status})),
   testEmployee:id=>transaction(d=>{const e=employee(d,id);const sample=skillSample(e.skillIds[0]);const r=enqueueEmployee(d,id,sample,{purpose:'employee_test'});return {id:r.id,status:r.status};}),
   testSkill:(id,input)=>queueSkill(id,input,'skill_test'),
