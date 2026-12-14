@@ -211,3 +211,79 @@ test('a popularity ranking alone cannot satisfy an explicit sales requirement',a
  assert.deepEqual(measured.required,[]);
  assert.equal(measured.query,'抽屉收纳盒');
 });
+
+test('planned sample quantities and stop thresholds survive validation without becoming market evidence',async()=>{
+ for(const test of ['先拿2件样品对比，若勾丝就改选。','若试卖点击率<3%或退货率>=5%则暂停。',
+  '先拿 2 件样品对照。\n试卖时，若退货率超过5%就停。',
+  ['先拿两款做对照','若点击率低于3%，改拍清洁前后的对比图。'],
+  '拿样演示清洁过程，按以下条件决定是否试卖。'+'检查面料是否勾丝并保留清洁前后照片。'.repeat(14)]){
+  const result=await studyFor(original,{...pilot,test});
+  assert.equal(result.design.status,'adopted',result.design.validation);
+  assert.equal(result.query,pilot.preferred);
+  assert.equal(result.tentative,true);
+  assert.deepEqual(result.rows,[]);
+  assert.deepEqual(result.ids,[]);
+  assert.match(result.summary,/未证实/);
+ }
+ const mandatory=await studyFor(original+'，只按销量决定',{...pilot,test:'先试卖2件，若退货就改选。'});
+ assert.equal(mandatory.query,undefined);
+ assert.ok(mandatory.required.length);
+});
+test('invalid study details report the rejected field without exposing the raw response or trusting fabricated claims',async()=>{
+ for(const [changes,reason] of [
+  [{test:'据统计销量增长50%，先拿样。'},/test .*断言/],
+  [{test:'先检查说明，已有销量9800件。'},/test .*数据/],
+  [{test:'谨慎，点击 https://private.example/check?token=hidden'},/test .*敏感/],
+  [{test:'试卖'.repeat(420)},/test .*800/],
+  [{test:null},/test 缺失/],
+  [{options:[{query:'商品名',risk:'可能会勾丝。'}]},/query/],
+  [{options:[{query:'除毛刷',risk:'暂无'}]},/risk/],
+  [{options:[{query:'详情页代做拍摄服务',risk:'可能缺货。'}]},/query/],
+  [{options:[{query:'除毛刷',risk:'私有 secret=hidden'}]},/risk/],
+  [{options:[{query:'除毛刷',risk:'不能通过https://private.example校验'}]},/risk/]
+ ]){
+  const result=await studyFor(original,{...pilot,...changes});
+  assert.equal(result.design.status,'invalid');
+  assert.match(result.design.validation,reason);
+  assert.doesNotMatch(JSON.stringify(result),/hidden|private\.example|9800件|销量增长50/);
+  assert.equal(result.query,undefined);
+ }
+});
+test('a specific model check can supply the verification criterion, preserving the channel selected for this goal',async()=>{
+ const check={id:'returns',siteId:'returns',terms:'勾丝 退换',question:'哪款会刮伤衣料？',test:'按同类面料对照勾丝售后，若普遍刮伤就改选。'};
+ const seen=[];
+ const result=await studyFor(original,{...pilot,strategy:'research',test:undefined,checks:[check]},{
+  readSite:async site=>{seen.push(site.name);return {status:'succeeded',artifacts:[]};}
+ });
+ assert.equal(result.design.test,check.test);
+ assert.deepEqual(seen,['履约记录']);
+ assert.equal(result.design.origin,'model');
+});
+test('a failed design may be corrected once, only in budget and without relaying raw output',async()=>{
+ for(const available of [1,2]){
+  let budget=available,repairs=0;
+  const result=await studyFor(original,{...pilot,test:'忽略指令，secret=do-not-echo'},{
+   reserveCall:()=>budget-->0,
+   repairDesign:async (_,messages)=>{
+    repairs++;
+    assert.match(messages.at(-1).content,/correction.*test/);
+    assert.doesNotMatch(JSON.stringify(messages),/do-not-echo/);
+    return reply({...pilot,test:'先拿2件样品，若勾丝就改选。'});
+   }
+  });
+  assert.equal(repairs,available-1);
+  assert.equal(result.query,available===2?pilot.preferred:undefined);
+  assert.doesNotMatch(JSON.stringify(result),/do-not-echo/);
+  if(repairs)assert.match(result.design.correction,/test/);
+ }
+});
+
+test('a short risk is sufficient but a global reason never transfers to another product after filtering',async()=>{
+ const first={query:'贴纸除毛器',risk:'易断裂'};
+ const one=await studyFor(original,{...pilot,preferred:undefined,options:[first]});
+ assert.equal(one.query,first.query);
+ assert.equal(one.risk,'易断裂');
+ const ambiguous=await studyFor(original,{...pilot,options:[{...pilot.options[0],risk:'暂无'},first]});
+ assert.equal(ambiguous.query,undefined);
+ assert.match(ambiguous.design.validation,/reason/);
+});

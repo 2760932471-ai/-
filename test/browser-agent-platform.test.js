@@ -521,3 +521,28 @@ test('41f1c1c4 replay: a model trial drives the actual SKU and both images witho
  assert.match(md,/原品类 · 由总控提出方向/);
  assert.match(md,/复核 SKU · 902/);
 });
+
+test('undecided product uses a corrected proposal and exposes the field in discussion and export without the rejected text',async t=>{
+ const requests=[],queries=[];
+ const {p}=await setup(t,{market:{design:ctx=>{
+  requests.push(ctx);
+  return {strategy:'sample',reason:'适合小批量试卖。',test:ctx.correction?'先拿2件试样，若退货率超过5%就停。':'下载 private-design-data',
+   options:[{query:'静电除毛刷',reason:'演示清理效果。',risk:'面料可能损伤。'}]};
+ }},options:{
+  webPageRead:async()=>null,skillIndexRead:async()=>null,offerSearch:async term=>{queries.push(term);return [];}
+ }});
+ const {id}=await p.create({executionMode:'flow',requestId:'study-corrected',text:delegatedRequest});
+ for(let i=0;i<10&&!queries.length;i++)await p.pump();
+ const goal=p.goals().find(g=>g.id===id);
+ const md=decisionMarkdown(goal,{serverVersion:supervisorVersion});
+ assert.equal(requests.length,2);
+ assert.match(requests[1].correction,/test .*操作指令/);
+ assert.deepEqual(queries,['静电除毛刷']);
+ assert.equal(sourcingSearch(goal)?.query,'静电除毛刷');
+ assert.deepEqual(goal.flow.modelCalls.filter(c=>c.phase.includes('调查与备选方案')).map(c=>c.phase),
+  ['设计调查与备选方案','修正调查与备选方案']);
+ assert.match(goal.messages.map(m=>m.text).join('\n'),/已修正首轮方案.*test/);
+ assert.match(md,/首轮未采纳原因.*test/);
+ assert.match(md,/先拿2件/);
+ assert.doesNotMatch(md+JSON.stringify(goal)+JSON.stringify(requests),/private-design-data/);
+});

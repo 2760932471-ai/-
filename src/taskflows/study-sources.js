@@ -131,8 +131,13 @@ export async function askStudy(ctx,call,phase,instruction,data,receipt={}){
   ctx.check();
   receipt.status='invalid';
   const content=result?.message?.content;
-  if(result?.message?.tool_calls?.length||typeof content!=='string'||content.length>32000)return;
-  const value=JSON.parse(content.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));
+  if(result?.message?.tool_calls?.length){receipt.problem='回复包含未请求的工具调用';return;}
+  if(typeof content!=='string'||!content.trim()){receipt.problem='未返回方案正文';return;}
+  if(content.length>32000){receipt.problem='方案正文超过 32000 字符';return;}
+  const source=content.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1');
+  let value;
+  try{value=JSON.parse(source);}catch{receipt.problem='方案正文不是完整的 JSON';return;}
+  if(!value||typeof value!=='object'||Array.isArray(value)){receipt.problem='方案应为一个 JSON 对象';return;}
   return value;
  }catch{ctx.check();}
 }
@@ -144,7 +149,7 @@ export const comparisonTopic=/(?:竞品|竞店|竞对|竞争对手|对标|同类
 const cleanText=(s,limit)=>typeof s==='string'&&s.trim().length<=limit?s.trim():'';
 export function studyText(value,limit=180){
  const text=cleanText(value,limit);
- return /https?:|[<>@#&=\\\r\n]|\b(?:Bearer|cookie|token)\b|登录|密码|令牌|指令|忽略|执行代码|点击|下载|导出|上传|下单|账户|密钥|保密|私有|(?:\d[ -]?){7}/i.test(text)||privateWebSubject(text)?'':text;
+ return /https?:|[<>@#&=\\\r\n]|\b(?:Bearer|cookie|token)\b|登录|密码|令牌|指令|忽略|执行代码|点击(?!率)|下载|导出|上传|下单|账户|密钥|保密|私有|(?:\d[ -]?){7}/i.test(text)||privateWebSubject(text)?'':text;
 }
 // Distinguish an exclusive source from an ordinary preference such as
 // “只看发货速度”. Registered sites can have arbitrary user-defined names.

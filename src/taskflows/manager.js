@@ -733,12 +733,13 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
    // snapshots, action inputs, model replies and the raw run trace stay out.
    if(entry.phase==='market_design'||entry.phase==='investigation_design'){
     const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
-    const {origin,status,success,options,checks,test,strategy,reason,feature}=entry;
-    current.studyProgress={runId:n.runId,origin,status,success,options,checks,test,strategy,reason,feature,attempts:[]};
+    const {origin,status,success,options,checks,test,strategy,reason,feature,validation,correction}=entry;
+    current.studyProgress={runId:n.runId,origin,status,success,options,checks,test,strategy,reason,feature,validation,correction,attempts:[]};
     const label={direct:'按现有条件执行',sample:'先验证试卖假设',research:'先核实影响选择的问题'}[strategy]||'拟定方案';
     const choices=options.map(o=>'「'+(o.query||o.label)+'」'+(o.reason?' '+o.reason:'')+' 风险 · '+o.risk);
     const questions=checks.map(c=>(c.siteName?'用「'+c.siteName+'」核对 · ':'')+c.question+' '+c.test);
-    event(goal,[label,reason||success,...choices,...questions,test&&!questions.some(line=>line.includes(test))?'改选条件 · '+test:''].filter(Boolean).join('\n'));
+    const update=correction&&status==='adopted'?'已修正首轮方案 · '+correction:validation?'调查方案未通过核验 · '+validation:'';
+    event(goal,[update,label,reason||success,...choices,...questions,test&&!questions.some(line=>line.includes(test))?'改选条件 · '+test:''].filter(Boolean).join('\n'));
    }
    if(entry.phase==='market_source'||entry.phase==='investigation_source'){
     const progress=find(d,g.id).flow.nodes.find(step=>step.runId===n.runId).studyProgress;
@@ -1093,7 +1094,7 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
      .map(({checks,outcomes})=>({checks,outcomes}));
     const receipt=await investigate({
      priorMethods,frame:g.flow.plan.decisionFrame,modelAvailable:()=>!!find(getData(),g.id).flow.model,
-     design:trackedCall(g,'设计调查与备选方案',n.runId),review:trackedCall(g,'比较方案与反证',n.runId),
+     design:trackedCall(g,'设计调查与备选方案',n.runId),repairDesign:trackedCall(g,'修正调查与备选方案',n.runId),review:trackedCall(g,'比较方案与反证',n.runId),
      study,request:brief,sites:browserSites(),workspaceOnly,model:g.flow.model,check,reserveCall,record,
      call:trackedCall(g,'研判选品依据',n.runId),web:skillWeb,publicAllowed:!g.initiative&&!privateWebSubject(g.text),
      local:[...attachmentEvidence(g.attachments),...cited.map(r=>({source:r.title,text:r.body})),...recall.hits.map(r=>({source:r.title,id:r.id,text:r.text}))],
@@ -1112,9 +1113,10 @@ export function createTaskflowManager({getData,transaction,inputs,enqueue,event,
     }
     const marketBrief=receipt;
     if(marketBrief.required.length)return {...blocked('缺少指定来源的可核实数据：'+marketBrief.required.join('、')+'。请核对网站授权和登录后重试。\n'+marketBrief.summary),marketBrief};
-    if(marketBrief.openCategory&&!marketBrief.query&&!marketBrief.rows.length&&marketBrief.design.status==='failed'){
-     const call=find(getData(),g.id).flow.modelCalls?.findLast(c=>c.runId===n.runId&&c.phase==='设计调查与备选方案');
-     const note='设计调查与备选方案未完成'+(call?.failure?'（'+call.failure+'）':'')+'。未确定实物品类，已暂停查价和出图。请在模型配置中运行「总控联调」后重试本步，或补充具体品类。';
+    if(marketBrief.openCategory&&!marketBrief.query&&!marketBrief.rows.length&&['failed','invalid'].includes(marketBrief.design.status)){
+     const call=find(getData(),g.id).flow.modelCalls?.findLast(c=>c.runId===n.runId&&['设计调查与备选方案','修正调查与备选方案'].includes(c.phase));
+     const problem=marketBrief.design.validation||call?.failure;
+     const note='设计调查与备选方案未完成'+(problem?'（'+problem+'）':'')+'。未确定实物品类，已暂停查价和出图。请在模型配置中运行「总控联调」后重试本步，或补充具体品类。';
      return {...blocked(note),marketBrief,recall,discovery};
     }
     if(marketBrief.review.status==='rejected'||marketBrief.openCategory&&!marketBrief.query&&

@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.40.1';
+export const supervisorVersion='0.40.2';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -40,7 +40,7 @@ const browserPhases={
 };
 export function modelCallDetail(call,{verbose=false}={}){
  const t=call.transport||{};
- const phase={config:'检查配置',resolve:'校验域名',headers:'等待响应头',body:'读取响应正文',decode:'解析回复'}[t.stage];
+ const phase=call.validation?'工作台核验方案':{config:'检查配置',resolve:'校验域名',headers:'等待响应头',body:'读取响应正文',decode:'解析回复'}[t.stage];
  const labels=[call.failure,call.diagnostic?.hint,call.failure&&phase?'阶段 '+phase:'',
   t.httpStatus&&!call.diagnostic?'HTTP '+t.httpStatus:'',t.finishReason,t.elapsedMs!=null?(t.elapsedMs/1000).toFixed(2)+' 秒':'',
   t.timeoutMs?'时限 '+t.timeoutMs/1000+' 秒':'',t.tokenParameter,t.instructionRole,t.retries?'兼容重试 '+t.retries+' 次':''];
@@ -142,6 +142,8 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  for(const o of (brief?.options||market?.design?.options||progress?.options||plan?.deliberation?.options||[]).slice(0,5))row('候选',o.label||o.query,o.reason,o.risk||o.test);
  if(progress)row('尚未完成调查',analysisStates[progress.status],progress.success,progress.test);
  if(design?.feature)row('优先核对的特征',design.feature);
+ if(design?.correction)row('首轮未采纳原因',design.correction);
+ if(design?.validation)row('调查方案核验',design.validation);
  if(market?.design)row('调查设计',analysisStates[market.design.status],market.design.test);
  if(session?.method)row('方法',session.method.name,session.method.origin,session.phase);
  for(const trial of (session?.trials||[]).slice(-12))row('试验',trial.capability,trial.query,trial.invalidated?'已失效':trial.feedback?.kind,trial.feedback?.reason);

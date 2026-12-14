@@ -12,7 +12,7 @@ const simulated=process.argv.includes("--simulate-extension-api");
 const temp=await mkdtemp('/tmp/supervisor-demo-'),ext=temp+'/extension';
 const server=spawn(process.execPath,['--import','./scripts/fixtures/supervisor.mjs','src/server.js'],{
  stdio:['ignore','pipe','inherit'],env:{PATH:process.env.PATH,HOST:'127.0.0.1',PORT:'0',DATA_DIR:temp+'/data',
-  CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:'',AGENT_ALLOWED_HOSTS:'api.openai.com',MODEL_SECRET_DEMO:'fixture-never-export'}
+  CODESPACES:'false',NODE_ENV:'test',FIXTURE_REVISE_STUDY:'1',WORKSPACE_ACCESS:'',AGENT_ALLOWED_HOSTS:'api.openai.com',MODEL_SECRET_DEMO:'fixture-never-export'}
 });
 let ctx,page;
 try{
@@ -106,6 +106,8 @@ try{
  await page.locator('#run-diagnosis').filter({hasText:'总控联调通过'}).waitFor();
  const diagnostic=await page.locator('#run-output').textContent();
  assert.match(diagnostic,/设计调查与备选方案/);
+ assert.match(diagnostic,/修正调查与备选方案/);
+ assert.match(await page.locator('#run-diagnosis').textContent(),/已修正一次[\s\S]*test 缺失/);
  assert.doesNotMatch(diagnostic,/fixture-never-export|MODEL_SECRET|请核对证据/);
  assert.deepEqual(queries,[]);
  await page.locator('#close-run').click();

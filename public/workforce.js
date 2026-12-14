@@ -570,7 +570,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    ${image&&!draft.dirty?generationHistory(item):''}
    ${image&&item?`<div><button type="button" class="text-button" data-image-create ${draft.dirty||draft.busy?'disabled':''}>按用途生成图片 →</button></div>`:''}
    <p class="form-error" role="alert" id="model-error">${esc(draft.error)}</p></div>
-   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':diagnose?'总控联调用固定示例测试连接、规划和调查设计，可能产生模型费用。':'先保存当前配置，再测试连接。'}</span><div>
+   <footer><span>${image?'连接测试只核对模型或账户。试生成会调用文生图服务，可能产生费用。':diagnose?'联调测试连接、规划和调查设计。方案格式有误时最多修正一次，可能产生模型费用。':'先保存当前配置，再测试连接。'}</span><div>
    ${image&&item&&!imageRolesConfigured()&&!item.isDefault?`<button type="button" class="secondary" data-image-default="${esc(item.id)}" ${canTest?'':'disabled'}>设为默认</button>`:''}
    ${image&&item?`<button type="button" class="secondary" data-image-trial="${esc(item.id)}" ${canTest&&!['queued','running'].includes(item.recent?.concept?.status)?'':'disabled'}>试生成 1 张</button>`:''}
    ${diagnose?`<button type="button" class="secondary" data-model-diagnose="${esc(item.id)}" ${canTest?'':'disabled'}>总控联调</button>`:''}

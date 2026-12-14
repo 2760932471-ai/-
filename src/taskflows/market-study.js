@@ -230,6 +230,71 @@ const plainClaim=(value,limit=180)=>{
 const demandCheck={id:'demand',name:'购买线索',question:'哪些商品有同渠道、近期的购买线索？',test:'核对商品名称、日期和成交口径，区分零售成交与批发价。',terms:'电商 零售销量 热销榜'};
 const rivalCheck={id:'competition',name:'竞品对照',question:'可比商品的实际售价和规格如何？',test:'只在渠道、日期和规格相近时对照价格。',terms:'竞品 主销款 零售价 成交'};
 
+// A test is a proposal, never a measured sale. Keep numeric trial conditions
+// out of the evidence parser and out of claims about previous performance.
+function proposalField(input,limit,{trial=false,min=4}={}){
+ const value=Array.isArray(input)&&input.length<=8&&input.every(v=>typeof v==='string')?input.join('。'):input;
+ if(typeof value!=='string')return {problem:value==null?'缺失':'应为文本'};
+ const line=value.replace(/\s+/gu,' ').trim();
+ // Normalize only numeric comparators in the trial description. Actual
+ // markup, browser commands and URLs still go through the usual checks.
+ const text=trial?line.replace(/(?:>=|≥)\s*(?=\d)/g,'不低于').replace(/(?:<=|≤)\s*(?=\d)/g,'不超过')
+  .replace(/>\s*(?=\d)/g,'高于').replace(/<\s*(?=\d)/g,'低于'):line;
+ if(text.length<min||/^(?:无|暂无|不明|未知|待定|不详|无风险|风险|试验或改选条件|依据与取舍)[。.]?$/.test(text))return {problem:'过短或仅有占位文本'};
+ if(text.length>limit)return {problem:'超过 '+limit+' 字'};
+ if(!studyText(text,limit)||/[\x00-\x1f\x7f]|(?:sk-|ghp_)[A-Za-z0-9_-]{6,}/.test(text))return {problem:'含链接、敏感信息或操作指令'};
+ if(/已查|实测表明|据统计|(?<!未)(?<!无法)证实|事实证明|销量(?:暴|大)?涨|必爆|稳赚/.test(text))return {problem:'含未经核实的断言'};
+ for(const part of text.split(/[。；;\n]/)){
+  if(!/[¥￥%％]|\d\s*(?:万|件|单|元|名)/.test(part))continue;
+  if(!trial||!/(?:若|如果|假设|计划|拟|建议|先|试卖|试销|拿样|取样|打样|测试|对比|控制在|不超过|预算|上限|阈值|目标|一旦|低于|高于|超过|不足|则|就改选)/.test(part)||
+     /(?:已售|售出|月销|热销|销量|成交|卖出|已达|已超|实际|增长|同比|环比|据统计|排名).{0,10}\d/.test(part))
+   return {problem:'含未经核实的数据，请仅写试验条件'};
+ }
+ return {value:text};
+}
+function proposalQuery(raw){
+ // Keep a qualifier and all supplied specs. Do not extract fragments of URLs,
+ // multiple products, or instructions and turn them into a search term.
+ return typeof raw==='string'?raw.trim().replace(/[（(]([\p{L}\d -]+)[）)]$/u,' $1').replace(/[ \t]+/g,' ').trim():'';
+}
+function validateDesign(proposal,study,catalog,receipt){
+ const rawOptions=Array.isArray(proposal?.options)?proposal.options:[];
+ const options=[],notes=[];
+ for(const o of rawOptions.slice(0,4)){
+  const query=proposalQuery(o?.query);
+  if(!safeTerm(query,study)||/^(?:商品名|具体商品名|商品名称|实物商品名)$/.test(query)||/(?:内部|私有|密钥|保密|账号|指令|(?:[0-9][ -]?){7})/.test(query)){
+   notes.push('query 缺失或不符合实物商品和规格要求');continue;
+  }
+  const risk=proposalField(o?.risk,260,{min:2}),why=proposalField(o?.reason,360);
+  if(!risk.value){notes.push('risk '+risk.problem);continue;}
+  if(!options.some(item=>item.query===query))options.push({query,risk:risk.value,...(why.value?{reason:why.value}:{})});
+ }
+ const testField=proposalField(proposal?.test,800,{trial:true});
+ const explanation=proposalField(proposal?.reason,600);
+ const custom=studyChecks(proposal?.checks,{catalog,avoidCompetition:study.avoidCompetition});
+ const requested=proposal?.strategy;
+ const direct=requested==='direct'&&!study.openCategory;
+ const research=requested==='research'&&!study.noResearch;
+ const test=testField.value||(!proposal?.test&&research&&custom?.length?proposalField(custom[0].test,180,{trial:true}).value:'');
+ const named=options.find(o=>o.query===proposalQuery(proposal?.preferred));
+ const preferred=named||options[0];
+ const reason=explanation.value||preferred?.reason;
+ // A general comparison does not justify picking the first of several products.
+ const unambiguous=named||study.openCategory&&options.length===1&&!proposal?.preferred;
+ if(preferred&&!preferred.reason&&reason&&unambiguous)preferred.reason=reason;
+ const issues=[];
+ if(!test&&!direct)issues.push('test '+testField.problem);
+ if(!reason&&options.length<2)issues.push('reason '+explanation.problem);
+ if(study.openCategory&&!options.length&&!(research&&custom?.length)){
+  issues.push('options 没有可用商品'+(notes.length?'（'+[...new Set(notes)].join('、')+'）':''));
+  if(research)issues.push('checks 没有可执行的核验问题');
+ }
+ if(study.openCategory&&preferred&&!preferred.reason&&!research)issues.push('首选商品缺少试样理由，请补充 options 中的 reason');
+ const accepted=!!proposal&&issues.length===0;
+ const validation=receipt.status==='invalid'&&!accepted?(receipt.problem||issues.join('，')):undefined;
+ return {accepted,options,preferred,test,reason:reason||'',custom,requested,validation};
+}
+
 function requestedSites(ctx){
  const {study,request}=ctx;
  const requested=definiteRequests(requestParts(request).requested);
@@ -239,7 +304,7 @@ function requestedSites(ctx){
 
 // Ask for an actionable decision and the minimum evidence that could change
 // it. An option is a falsifiable product idea, never an observed market fact.
-export async function designMarket(ctx){
+export async function designMarket(ctx,correction){
  const {study}=ctx,receipt={};
  const catalog=studyCatalog(ctx);
  const named=requestedSites(ctx);
@@ -256,24 +321,16 @@ export async function designMarket(ctx){
   (study.openCategory?'query 只填短的实物商品名，不能填任务描述、做图或摄影服务。':'query 必须原样包含用户的品类和硬性规格。')+
   '若某项可核对的商品特征会改变试样选择，在 feature 填一个简短的正向特征词，并在 reason 中解释为何优先考虑它。它只是试样偏好，不能替代用户指定的优先条件。没有则省略。'+
   '可提零至四个必要问题，id 用简短英文，terms 为本次相关的公开关键词。siteId 只从可用目录选，未提供则按允许范围查公开正文，不允许公开搜索时 publicSearch 为 false。'+
+  'reason、test 各不超过 140 字。只在 test 写计划试样的数量和假设门槛，说明什么结果会改选。每个字段只写一行纯文本。options 最多四项，每项必须写 query、reason、risk。'+
+  '不要写示例占位值、网址或声称已有销量。未定品类先提出可试样的具体商品，query 用 2 至 24 字，不加括号。检查项的 terms 只用空格分隔。'+
+  (correction?'上次设计未通过，请按用户消息中的 correction 重新给出完整简短方案，保留用户约束。':'')+
   '输出 JSON {"strategy":"direct|sample|research","reason":"依据与取舍","feature":"可选特征词","preferred":"商品名","options":[{"query":"商品名","reason":"具体使用场景与选择理由","risk":"风险"}],"test":"试验或改选条件","checks":[{"id":"英文标识","name":"问题简称","question":"要查什么？","test":"怎么判断","terms":"关键词","siteId":"可选","publicSearch":true}]}。',
-  {category:study.subject,openCategory:!!study.openCategory,scope:study.scope,sites:catalog,constraints,
+  {correction,category:study.subject,openCategory:!!study.openCategory,scope:study.scope,sites:catalog,constraints,
    materials:(study.only?[]:ctx.local).slice(0,6).map(r=>studyText(r.source,100)).filter(Boolean),priorMethods:ctx.priorMethods},receipt);
- const options=[];
- for(const o of Array.isArray(proposal?.options)?proposal.options.slice(0,4):[]){
-  const risk=plainClaim(o?.risk,140),why=plainClaim(o?.reason);
-  if(safeTerm(o?.query,study)&&!/(?:内部|私有|密钥|保密|账号|指令|(?:[0-9][ -]?){7})/.test(o.query)&&
-    risk&&!options.some(row=>row.query===o.query))options.push({query:o.query,risk,...(why?{reason:why}:{})});
- }
- const test=plainClaim(proposal?.test,240);
- const reason=plainClaim(proposal?.reason,300);
+ const {accepted,options,preferred,test,reason,custom,requested,validation}=validateDesign(proposal,study,catalog,receipt);
  const term=studyText(proposal?.feature,18);
  const feature=term&&/^[\p{L}\d.-]{2,18}$/u.test(term)&&reason.includes(term)&&
   !study.excluded?.includes(term)&&!/(?:不要|不选|避免|排除|不建议|不需要|舍弃|放弃|不能|不适合)/.test(reason.split(term)[0].slice(-6))?term:null;
- const requested=proposal?.strategy;
- const custom=studyChecks(proposal?.checks,{catalog,avoidCompetition:study.avoidCompetition});
- const accepted=!!((test||proposal?.strategy==='direct'&&!study.openCategory)&&(reason||options.length>=2)&&
-  (!study.openCategory||options.length||custom?.length));
  const autonomous=accepted&&['research','direct','sample'].includes(requested);
  const mustLook=study.research||study.only||named.length;
  const strategy=study.noResearch?'sample':mustLook?'research':autonomous?(study.openCategory&&requested==='direct'?'sample':requested):
@@ -301,13 +358,11 @@ export async function designMarket(ctx){
    checks.push({...demandCheck,id:'site'+checks.length,name:site.name,siteId:site.id,siteName:site.name,publicSearch:false});
   }
  }
- const preferred=accepted&&(options.find(o=>o.query===proposal.preferred)||options[0]);
- if(preferred&&!preferred.reason&&reason&&preferred.query===proposal.preferred)preferred.reason=reason;
  const fallback=strategy==='direct'?'先核对用户指定的商品与采购条件，现有目标可以直接查报价。':
   strategy==='sample'?'先用少量样品核实需求和使用风险。':'先找与本次目标相关的可核对资料，批发报价只能用于判断供货。';
- const criteria=checks.length?checks:[{id:'supply',name:'采购条件',question:'哪款更符合本次采购要求？',test:test||'按同规格核实报价、起订和交付条件。'}];
+ const criteria=checks.length?checks:[{id:'supply',name:'采购条件',question:'哪款更符合本次采购要求？',test:accepted&&test||'按同规格核实报价、起订和交付条件。'}];
  return {origin:accepted?'model':'rules',status:accepted?'adopted':receipt.status,strategy,
-  reason:accepted&&reason||fallback,...(accepted&&feature?{feature}:{}),checks:criteria,options:accepted?options:[],preferred:preferred?.query,
+  ...(validation?{validation}:{}),...(correction?{correction}:{}),reason:accepted&&reason||fallback,...(accepted&&feature?{feature}:{}),checks:criteria,options:accepted?options:[],preferred:accepted?preferred?.query:undefined,
   test:accepted&&test||criteria[0].test};
 }
 
@@ -332,6 +387,7 @@ function studyRoutes(ctx,design){
 
 function summarize(study,design,rows,choice,attempts,required,review){
  const notes=[design.reason];
+ if(design.validation)notes.push('模型方案未通过核验 · '+design.validation);
  for(const row of rows.filter(r=>choice?.ids?.includes(r.id)).slice(0,3)){
   notes.push('['+row.id+'] '+row.source+'「'+row.text+'」');
  }
@@ -382,7 +438,13 @@ export async function investigateMarket(context){
  const only=sourceLimit(definiteRequests(requestParts(context.request).requested),context.sites);
  if(only&&!context.study.only)context={...context,study:{...context.study,only,publicSearch:false}};
  const {study,call,record}=context;
- const design=await designMarket(context);
+ let design=await designMarket(context);
+ // A named product already has a usable lookup. Preserve the remaining
+ // budget for required sites and login recovery in that case.
+ if(study.openCategory&&design.validation&&context.repairDesign){
+  const fixed=await designMarket({...context,design:context.repairDesign},design.validation);
+  if(!['budget','no_model'].includes(fixed.status))design=fixed;
+ }
  await record({phase:'market_design',...design});
  const terms=design.options.map(o=>o.query);
  const channels=studyRoutes(context,design),seen=new Set();

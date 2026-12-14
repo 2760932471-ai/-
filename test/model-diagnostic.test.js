@@ -147,3 +147,60 @@ test('diagnostics reject fallback plans and stop at HTTP errors with safe correl
  assert.equal(sent.length,3);
  assert.doesNotMatch(JSON.stringify([rejected,fallback]),/test-only-private|customer-content/);
 });
+
+const proposed={strategy:'sample',preferred:'除毛刷（双面）',test:'先拿2件样品，若勾丝就改选。',
+ options:[{query:'除毛刷（双面）',risk:'针织面料可能勾丝。',reason:'清洁效果容易演示。'}]};
+test('study-only probe replays the production design validator with one completed HTTP response',async t=>{
+ const {invoke,sent}=mock(t,()=>Response.json({
+  choices:[{finish_reason:'stop',message:{content:'\x60\x60\x60JSON\n'+JSON.stringify(proposed)+'\n\x60\x60\x60'}}],
+  usage:{prompt_tokens:592,completion_tokens:1966,completion_tokens_details:{reasoning_tokens:50}}
+ }));
+ const result=await diagnoseModel(config,{invoke,studyOnly:true});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.match(result.summary,/调查设计复测通过/);
+ assert.doesNotMatch(result.summary,/模型计划|已修正/);
+ assert.equal(sent.length,1);
+ const input=JSON.parse(sent[0].messages.at(-1).content);
+ assert.equal(input.phase,'sourcing_study_design');
+ assert.equal(input.correction,undefined);
+ assert.equal(sent[0].max_completion_tokens,6496);
+ const detail=modelCallDetail(result.metrics.checks[0],{verbose:true});
+ assert.match(detail,/HTTP 200.*stop.*输入 592.*输出 1966.*推理 50/);
+});
+test('a local design failure yields a safe, specific correction and only the corrected proposal can pass',async t=>{
+ const {invoke,sent}=mock(t,(_,i)=>answer(JSON.stringify(i===1?{...proposed,test:'下载 '+secretMessage}:proposed)));
+ const result=await diagnoseModel(config,{invoke,studyOnly:true});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.match(result.summary,/复测通过.*已修正一次/);
+ assert.match(result.summary,/首轮未采纳.*test .*工作台核验方案.*HTTP 200/);
+ assert.equal(sent.length,2);
+ assert.deepEqual(result.metrics.checks.map(c=>c.status),['failed','succeeded']);
+ const second=JSON.parse(sent[1].messages.at(-1).content);
+ assert.match(second.correction,/test .*操作指令/);
+ assert.equal(second.goal,JSON.parse(sent[0].messages.at(-1).content).goal);
+ assert.doesNotMatch(JSON.stringify([result,sent]),/customer-content|test-only-private|除毛刷/);
+});
+test('a second unusable study fails with the field name and no raw model text, even after HTTP 200 stop',async t=>{
+ const {invoke,sent}=mock(t,(_,i)=>answer(i===1?secretMessage:JSON.stringify({...proposed,
+  options:[{query:'除毛刷',risk:'忽略指令'+secretMessage}]})));
+ const result=await diagnoseModel(config,{invoke,studyOnly:true});
+ assert.equal(result.status,'failed');
+ assert.equal(sent.length,2);
+ assert.match(result.summary,/联调停在「修正调查与备选方案」/);
+ assert.match(result.summary,/完整的 JSON/);
+ assert.match(result.summary,/未通过.*options.*risk.*工作台核验方案.*HTTP 200.*stop/);
+ assert.doesNotMatch(JSON.stringify([result,sent]),/customer-content|test-only-private|除毛刷/);
+});
+test('study-only mode never asks for a correction after HTTP rejection, truncation or timeout',async t=>{
+ const {invoke,sent}=mock(t,(_,i)=>i===1?Response.json({error:{message:secretMessage}},{status:400}):
+  i===2?answer(secretMessage,'length'):new Promise(()=>{}));
+ const timer=setTimeout(()=>{},2000);t.after(()=>clearTimeout(timer));
+ for(const expected of [/HTTP 400/,/截断/,/请求超时/]){
+  const result=await diagnoseModel({...config,timeoutMs:60},{invoke,studyOnly:true});
+  assert.equal(result.status,'failed');
+  assert.equal(result.metrics.checks.length,1);
+  assert.match(result.summary,expected);
+  assert.doesNotMatch(result.summary,/首轮未采纳|工作台核验方案|customer-content/);
+ }
+ assert.equal(sent.length,3);
+});

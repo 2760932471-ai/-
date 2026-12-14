@@ -662,6 +662,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    <header><strong>总控分析</strong><span>${esc(analyst||(legacy?'模型未记录':plan?'基础组合':'准备中'))}</span><small>${esc(studyMethod||outcome)}</small></header>
    ${versionNote?`<p class="decision-warning">${esc(versionNote)}</p>`:''}
    ${detail('模型请求',count)}
+   ${detail('首轮未采纳原因',design?.correction)}${detail('方案未通过核验',design?.validation)}
    ${design?.strategy?detail({direct:'按现有条件执行',research:'调查目的',sample:'试样依据'}[design.strategy],design.reason):''}
    ${detail('当前进度',stage)}${detail(rules.length?'判断标准':options.length?'待验证方向':'规划依据',basis?.slice(0,240))}
    ${progress?detail('调查方案',progress.options.map(o=>(o.query||o.label)+'（'+o.risk+'）').join('、'))+

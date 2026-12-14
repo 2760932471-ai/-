@@ -21,6 +21,14 @@ globalThis.fetch=async(url,options)=>{
   options:[{query:'抽拉水龙头',risk:'抽拉管回收空间受限'},{query:'恒温水龙头',risk:'冷热水接口可能不匹配'}],
   test:'核对两个款式在同一渠道和期间的成交表现，若安装条件受限则改选。'
  };
+ if(input.phase==='sourcing_study_design'&&input.openCategory){
+  answer.options[0].reason='方便冲洗水槽角落。';
+  if(process.env.FIXTURE_REVISE_STUDY==='1'){
+   if(!input.correction)delete answer.test;
+   else if(input.correction.includes('test 缺失'))answer.test='先拿2件样品，若抽拉管无法正常回收则换款。';
+   else throw Error('Expected a specific test field correction');
+  }
+ }
  if(input.phase==='sourcing_offer_review'){
   const [a,b]=input.candidates;
   answer={sku:a.sku,against:b.sku,metric:'price',values:[a.price,b.price],focus:'detail'};
