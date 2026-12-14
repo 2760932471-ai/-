@@ -1,5 +1,12 @@
 # 项目交接：AI数字员工协作工作台
 
+## V0.50.0 网站、记录与选品验收
+
+- 网站目录在浏览器未就绪时也可维护。`src/browser/site-presets.js` 定义五个渠道的身份和域名，浏览器会话、权限修订及网站数据按空间隔离。Linux 运行时随包提供 `config/fonts`，使用真实 Chromium 检测中文。
+- `src/record-management.js` 和 `public/record-management.js` 负责本空间记录的移除、检索与恢复，空间回收站由 `src/workspaces.js` 管理。受引用或仍在执行的配置需先处理关联。网站和知识库沿用自己的删除规则。
+- `src/workforce/selection-measures.js` 对照原表指标，`selection-opportunity.js` 供总控核对口径和冲突。`public/selection-report.js` 仅导出本轮结果，单独复查主图权限。员工逐条取证，采购核实后进入策划。
+- `npm run demo:muyaju` 在临时工作台运行七组模拟输入，产物为独立离线 HTML。模拟适配器仅在演练脚本和测试中使用。正式服务仅提供生成好的静态文件，禁止将回放结果冒充实站取证。
+
 ## V0.43.0 选品交办
 
 工作空间授权由 `src/workspaces.js` 管理。总控在 `src/taskflows/selection-dispatch.js` 判断岗位与方法的适配度，使用同一任务执行器、模型路由、版本和验收记录。角色按空间 ID 绑定，分析方法按空间单独存储。消费者洞察使用天猫可见评论或脱敏导出表。浏览器节点、样本范围、采购回填及接入验收见 [选品接入说明](docs/浏览器执行智能体与选品分析接入.md)。

@@ -1,7 +1,7 @@
 import {analysisBlocked} from './selection-analysis.js';
 import {tmallProductUrl} from './consumer-evidence.js';
 import {reportRoles,reportRole} from './report-routing.js';
-import {readBusinessTable} from '../../public/business-csv.js';
+import {measured,transactionMetric,cleanCell,tableRow,measure,misquotedMetric} from './selection-measures.js';
 
 export const opportunityDefinition={
  id:'analysis.opportunity',name:'选品机会与采购交接',aliases:[],requiresModel:true,
@@ -44,37 +44,33 @@ function channel(ref){
 const channels=refs=>[...new Set(refs.map(channel).filter(Boolean))];
 const productLink=ref=>tmallProductUrl(ref.productUrl)||tmallProductUrl(ref.source);
 
-// Reject explicit mismatches even if the proposed comparison says "same".
-// A metric's window can be in its header. Never use retrieval dates as
-// a substitute for the reporting window.
-function measure(ref,selected){
- const header=ref.location?.split('字段 ').at(1);
- if(!header)return;
- try{
-  const {header:fields,rows}=readBusinessTable(header+'\n'+ref.quote);
-  const indicators=fields.filter(f=>/搜索人数|搜索量|搜索指数|销量|成交量|成交金额|支付人数|支付金额|访客数|转化率|销售额|买家数|客单价/.test(f));
-  const metrics=selected?fields.filter(f=>f===selected&&(/售价|价格/.test(f)||indicators.includes(f))):indicators;
-  if(rows.length!==1||metrics.length!==1)return;
-  const name=metrics[0].replace(/\s/g,''),value=rows[0][fields.indexOf(metrics[0])];
-  const numeric=value?.match(/^([¥￥]?)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(件|人|次|元|%|单|笔)?$/);
-  return {name,value:numeric?Number(numeric[2].replaceAll(',','')):null,unit:numeric?.[3]||(numeric?.[1]?'元':'')};
- }catch{return;}
-}
 function comparisonFields(row,citations){
  const field=(key,values)=>{
-  const known=values.filter(Boolean);
+  const known=values.map(cleanCell).filter(Boolean);
   if(new Set(known).size>1)return 'different';
-  if(row[key]==='same'&&known.length!==citations.length)return 'unknown';
+  if(known.length!==citations.length&&row[key]==='same')return 'unknown';
   return Object.hasOwn(comparable,row[key])?row[key]:'unknown';
  };
- const sku=field('sku',citations.map(ref=>ref.variant||ref.ownSku));
- const metrics=citations.map(ref=>measure(ref,line(row.metricName)));
- const windows=citations.map((ref,i)=>ref.period||metrics[i]?.name.match(/近\d+[天日月]|本月|上月|本周|上周/)?.[0]);
- const dates=new Set(citations.map(ref=>ref.observedAt?.slice(0,10)).filter(Boolean));
- const period=dates.size>1&&windows.some(w=>/^(近|本|上)/.test(w))?'unknown':field('period',windows);
- const metric=field('metric',metrics.map(m=>Number.isFinite(m?.value)?m.name+m.unit:null));
- const disagreement=metric==='same'&&new Set(metrics.map(m=>m?.value).filter(Number.isFinite)).size>1;
- return {sku,period,metric,disagreement};
+ const records=citations.map(tableRow);
+ const variants=citations.map(ref=>cleanCell(ref.variant||ref.ownSku));
+ let sku=field('sku',variants);
+ const products=new Set(citations.map(productLink).filter(Boolean));
+ const names=new Set(records.map(r=>r?.field(/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名)?$/)).filter(Boolean));
+ const shops=new Set(records.map(r=>r?.field(/^(店铺|店铺名称|店铺ID)$/i)).filter(Boolean));
+ if(products.size>1||shops.size>1)sku='different';
+ else if(sku==='same'&&!citations.every(productLink)&&(names.size>1||/^(?:默认(?:规格)?|均码|标准款|单件|[红绿白黑蓝灰]色)$/.test(variants[0])))sku='unknown';
+ const metrics=records.map(r=>measure(r,line(row.metricName)));
+ const windows=citations.map((ref,i)=>cleanCell(ref.period)||metrics[i]?.name.match(/近\d+[天日月]|本月|上月|本周|上周/)?.[0]);
+ const dates=citations.map(ref=>ref.observedAt?.slice(0,10)).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d));
+ const relative=windows.some(w=>/^(近|本|上|最近|昨日|今日|昨天|今天|过去)/.test(w));
+ const period=relative&&(new Set(dates).size!==1||dates.length!==citations.length)?'unknown':field('period',windows);
+ const metric=field('metric',metrics.map(m=>m&&[m.name,m.unit,m.qualifiers].join('/')));
+ const disagreement=metric==='same'&&new Set(metrics.map(m=>m?.value)).size>1;
+ const figures=metrics.every(Boolean)?metrics.map((m,i)=>[
+  channel(citations[i]),sku!=='same'&&variants[i],period!=='same'&&windows[i],
+  metric!=='same'&&m.name,String(m.value),m.unit
+ ].filter(Boolean).join(' ')).join('，'):'';
+ return {sku,period,metric,disagreement,figures,indicator:metrics[0]?.name,positive:metrics.every(m=>m?.value>0),relative};
 }
 
 function crossReview(rows,references){
@@ -86,18 +82,52 @@ function crossReview(rows,references){
   const citations=[...new Set(ids)].map(id=>references.get(id));
   const sources=channels(citations);
   if(sources.length<2)continue;
-  const {sku,period,metric,disagreement}=comparisonFields(row,citations);
+  const {sku,period,metric,disagreement,figures,indicator,positive,relative}=comparisonFields(row,citations);
   const aligned=sku==='same'&&period==='same'&&metric==='same';
   const overclaim=row.verdict==='support'&&!aligned;
-  const conflict=aligned&&disagreement&&row.verdict!=='conflict';
+  const conflict=aligned&&disagreement;
   const verdict=conflict?'conflict':overclaim?'insufficient':row.verdict;
   const reason=conflict?'同一指标的数值不一致，需要核实统计范围、更新时间和计量单位。':
-   overclaim?'商品、期间和口径尚未对齐，不能据此相互印证。':claimText(row.reason);
+   overclaim?'商品、期间或口径尚未对齐，不能据此相互印证。':
+   verdict==='support'?'记录数值一致。'+(relative?'相对周期仍需确认两表的截止日相同。':''):claimText(row.reason);
   const followUp=claimText(row.followUp)||'按相同 SKU、统计窗口和指标定义补查原始记录。';
-  const text=sources.join(' × ')+' · '+verdicts[verdict]+'。商品规格'+comparable[sku]+'，统计期'+comparable[period]+'，指标口径'+comparable[metric]+'。'+reason;
-  checks.push({text,sku,period,metric,verdict,followUp,citations});
+  const fact=figures?(metric==='same'?indicator+'为':'原始记录为')+figures+'。':'';
+  const context=[sku==='same'&&citations[0].variant,period==='same'&&citations[0].period].filter(Boolean).join(' · ');
+  const text=sources.join(' × ')+' · '+verdicts[verdict]+'。'+(context?context+'。':'')+'商品规格'+comparable[sku]+'，统计期'+comparable[period]+'，指标口径'+comparable[metric]+'。'+fact+reason;
+  checks.push({text,sku,period,metric,indicator,positive,verdict,followUp,citations});
  }
  return checks;
+}
+
+// Do not let the proposed checks hide a conflicting observation on the
+// same candidate, metric and period. Only compare cited structured cells.
+function omittedConflicts(checks,reasons,references){
+ const used=new Set([...checks,...reasons].flatMap(r=>r.citations));
+ const candidates=new Map(),found=[];
+ const keyOf=r=>[r.source,r.location,r.quote].join('\n');
+ const seen=new Set([...checks].filter(c=>c.verdict==='conflict').map(c=>c.citations.map(keyOf).sort().join('\t')+'|'+c.indicator));
+ for(const [id,ref] of references){
+  const variant=cleanCell(ref.variant||ref.ownSku),record=tableRow(ref);
+  if(!variant||!record)continue;
+  for(const name of record.fields.filter(f=>measured.test(f))){
+   const value=measure(record,name);
+   if(!value)continue;
+   const key=[variant,value.name,value.unit,value.qualifiers,cleanCell(ref.period)].join('\t');
+   const group=candidates.get(key)||[];
+   for(const other of group){
+    if((!used.has(ref)&&!used.has(other.ref))||value.value===other.value||channel(ref)===channel(other.ref))continue;
+    const pair=[keyOf(ref),keyOf(other.ref)].sort().join('\t')+'|'+value.name;
+    if(seen.has(pair))continue;
+    seen.add(pair);
+    const [check]=crossReview([{citationIds:[other.id,id],sku:'same',period:'same',metric:'same',metricName:name,
+     verdict:'support',reason:'系统复核同一指标',followUp:'回查两份报表的统计范围、更新时间与退货处理。'}],references);
+    if(check?.verdict==='conflict')found.push(check);
+    if(found.length===4)return found;
+   }
+   group.push({ref,id,value:value.value});candidates.set(key,group);
+  }
+ }
+ return found;
 }
 
 // A requested upgrade, a model-generated URL or a review variant cannot
@@ -115,9 +145,12 @@ function reviewHandoff(opportunity,process){
    /使用评价|购前提问|搜索|交易|成交|销量|支付|买家数|销售额/.test(ref.location+' '+ref.quote);
  });
  const weak=!crossChecks.length||crossChecks.some(c=>['conflict','insufficient'].includes(c.verdict));
+ const onlyLeads=!crossChecks.some(c=>c.verdict==='support'&&c.positive&&transactionMetric(c.indicator))&&
+  !refs.some(ref=>ref.ownSku&&/使用评价/.test(ref.location));
  if(!crossChecks.length)checks.push(sources.length<2?'本次判断只引用单一来源，未交叉验证。需补独立来源核对。':'本次引用多个来源，但缺少可核对的对应关系，未交叉验证。请补查同款、同期、同口径数据。');
  else if(weak)checks.push('交叉分析存在冲突或证据缺口，补查后再判断。');
  else if(!crossChecks.some(c=>c.verdict==='support'))checks.push('各渠道仅提供互补线索，尚未按同款、同期、同口径相互印证。');
+ if(onlyLeads)checks.push('还缺可相互核对的正向成交记录或本店实际使用反馈。搜索、排名、标价和上新只能提示方向。');
  const notCited=(Array.isArray(process.sources)?process.sources:[]).filter(s=>s?.name&&(s.site||reportRoles.some(r=>r.named.test(s.name)))&&!sources.includes(channel({source:s.name}))).map(s=>s.name);
  if(notCited.length)checks.push('本次判断未引用'+notCited.join('、')+'的数据，不能据此判断这些渠道的表现。');
  if(!ownSkus.length){
@@ -133,8 +166,10 @@ function reviewHandoff(opportunity,process){
  if(!process.category)checks.push('需确认类目和实际经营范围。');
  if(!process.priceBand)checks.push('需确认供应可覆盖的目标售价区间，再核对商品成本及履约费用。');
  if(!links.length&&opportunity.competitors.length)checks.push('未引到具体天猫商品链接，对标款的主图、规格和价格仍需逐款核对。');
- if(opportunity.decision==='advance'&&(opportunity.path==='unknown'||missingMarketCheck||weak)){
+ if(opportunity.decision==='advance'&&(opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
   opportunity.decision='verify';
+  opportunity.proposedDirection=opportunity.direction;
+  opportunity.direction='核对关键证据后再决定是否打样';
  }
  const gaps=(process.gaps||[]).filter(gap=>/授权|缺少|补证|未读到/.test(gap));
  opportunity.limits=[...new Set([...checks,...gaps,...opportunity.limits])];
@@ -143,7 +178,7 @@ function reviewHandoff(opportunity,process){
  opportunity.productLinks=links;
  return [
   '总控交叉分析　'+(sources.length?sources.join('、'):'来源待核实'),
-  ...(!crossChecks.length?[checks[0]]:crossChecks.map(c=>c.text+'\n补查　'+c.followUp+'\n'+c.citations.map(cite).join('\n'))),
+  ...(!crossChecks.length?[checks[0]]:crossChecks.map(c=>c.text+'\n下一步　'+c.followUp+'\n'+c.citations.map(cite).join('\n'))),
   '委托范围　'+(line(process.category)||'类目待核实')+' · '+(line(process.priceBand)||'可做价格带待核实'),
   ...(ownSkus.length?['依据中的自有 SKU　'+ownSkus.join('、')]:[]),
   ...(links.length?['引文关联商品（未核实页面全部信息）',...links]:[])
@@ -152,6 +187,22 @@ function reviewHandoff(opportunity,process){
 
 function cite(ref){
  return '「'+ref.quote+'」 '+[ref.source,ref.location].filter(Boolean).join(' · ');
+}
+
+// Keep the discussion readable. Source rows remain in the handoff file and
+// in the versioned evidence chain attached to the final report.
+function briefReport(opportunity,heading,process){
+ const {crossChecks,reasons,limits,decision}=opportunity;
+ const problem=crossChecks.find(c=>['conflict','insufficient'].includes(c.verdict));
+ const concise=(s,n)=>s.length<=n?s:s.slice(0,n-1)+'…';
+ const scope=[process.category,process.priceBand].filter(Boolean).join(' · ');
+ const next=decision==='advance'?opportunity.supplyChecks[0]:problem?.followUp||limits[0]||'核对原始资料后再判断。';
+ return [heading,scope?'本次范围　'+scope:'',
+  ...reasons.slice(0,4).map((r,i)=>(i+1)+'. '+concise(r.text,115)),
+  (problem||crossChecks[0])?.text,
+  '下一步　'+concise(next,155),
+  '判断边界　'+concise(limits.slice(0,2).join(' '),180),
+  '原始记录见选品交接单和证据链。尚未对外发送或下单。'].filter(Boolean).join('\n');
 }
 
 export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
@@ -191,12 +242,26 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
  const opportunity={decision:result.decision,path:result.path,direction:claim(result.direction),scenario:claim(result.scenario),
   ownFit:claim(result.ownFit),competitors:list(result.competitors).map(claim),requirements:list(result.requirements).map(claim),supplyChecks:list(result.supplyChecks).map(claim),
   limits:list(result.limits).map(claim),reasons:reasons.map(r=>({text:claim(r.text),citations:r.citationIds.map(id=>references.get(id))}))};
- if(process)opportunity.crossChecks=crossReview(result.crossChecks,references);
+ if(process){
+  for(const r of opportunity.reasons){
+   const error=misquotedMetric(r.text,r.citations);
+   if(error)return analysisBlocked('总控判断的'+error);
+  }
+  opportunity.crossChecks=crossReview(result.crossChecks,references);
+  // The model sees a short list per analysis. A contradictory row cited
+  // later by the employee must still participate in the local audit.
+  const audited=new Map(references);
+  for(const row of reports){
+   for(const ref of row.citations.slice(15))audited.set('audit'+audited.size,ref);
+  }
+  opportunity.crossChecks.push(...omittedConflicts(opportunity.crossChecks,opportunity.reasons,audited));
+ }
  const scope=process?reviewHandoff(opportunity,process):[];
  const heading=(process?'总控判断　':'')+choices[opportunity.decision]+' · '+paths[opportunity.path]+' · '+opportunity.direction;
+ if(process)opportunity.briefing=briefReport(opportunity,heading,process);
  const shown=new Set((opportunity.crossChecks||[]).flatMap(c=>c.citations));
  const reasonsText=opportunity.reasons.map(r=>[r.text,...r.citations.filter(ref=>!shown.has(ref)).map(process?cite:ref=>'「'+ref.quote+'」 '+ref.source)].join('\n'));
- const body=[heading,...scope,'场景与需求　'+opportunity.scenario,'我方布局　'+opportunity.ownFit,
+ const body=[heading,...(opportunity.proposedDirection?['待验证提案（暂不执行）　'+opportunity.proposedDirection]:[]),...scope,'场景与需求　'+opportunity.scenario,'我方布局　'+opportunity.ownFit,
    '参考竞品　'+(opportunity.competitors.join('、')||'本次未列对标款'),
    '机会依据',...reasonsText,
    '产品要求',...opportunity.requirements,'采购待核',...opportunity.supplyChecks,'适用范围与风险',...opportunity.limits.filter(item=>!scope.includes(item)),
@@ -204,7 +269,7 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
  const findings=[...(opportunity.crossChecks||[]),...opportunity.reasons];
  return {status:'succeeded',summary:heading,artifacts:[{title:'选品机会与采购交接单',body,opportunity,
    evidenceItems:findings.map(reason=>({conclusion:reason.verdict?'总控交叉分析　'+reason.text:heading+'。'+reason.text,
-     limitations:reason.followUp?['补查　'+reason.followUp,...opportunity.limits]:opportunity.limits,
+   limitations:reason.followUp?['下一步　'+reason.followUp,...opportunity.limits]:opportunity.limits,
      sources:reason.citations,...(process&&(opportunity.decision==='verify'||['conflict','insufficient'].includes(reason.verdict))?{status:'unverified'}:{})})),
    evidence:[...new Set(findings.flatMap(r=>r.citations.map(ref=>ref.source)))].join('\n')}],
    metrics:{decision:opportunity.decision,path:opportunity.path},missing:[]};

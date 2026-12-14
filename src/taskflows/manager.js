@@ -1505,7 +1505,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const reports=delivered.filter(row=>row.skillId);
     const planning=delivered.filter(row=>row.planning);
     const primary=card||reports[0]||planning[0]||delivered.find(row=>row.browserObservation);
-    const text=[primary?.body,planning.length?'已按我方确认资料交付　'+planning.map(row=>row.title).join('、')+'。未执行出图或发布。':'',
+    const text=[card?.opportunity?.briefing||primary?.body,planning.length?'已按我方确认资料交付　'+planning.map(row=>row.title).join('、')+'。未执行出图或发布。':'',
      reports.length>1?'分析依据　'+reports.map(row=>row.title).join('、'):'',notes].filter(Boolean).join('\n\n');
     const ordered=[...new Set([primary,...delivered])].filter(Boolean);
     return {...output('目标交付汇总',text,ordered.map(a=>a.evidence).filter(Boolean).join('\n')),report:{text,artifactIds:ordered.map(a=>a.id),imageIds:[]}};
@@ -1819,7 +1819,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    else if(!g.flow.refreshNodes?.length&&n.status==='succeeded'&&n.capability==='analysis.opportunity'&&dispatch?.planning){
     const card=g.artifacts.find(a=>n.artifactIds.includes(a.id)&&a.opportunity);
-    if(card){event(g,card.body);Object.assign(g.messages.at(-1),{artifactIds:[card.id],runId:n.runId,goalVersion:g.version});}
+    if(card){event(g,card.opportunity.briefing||card.body);Object.assign(g.messages.at(-1),{artifactIds:[card.id],runId:n.runId,goalVersion:g.version});}
    }
    else if(!g.flow.refreshNodes?.length){
     const investigation=result?.marketBrief||result?.decisionBrief;

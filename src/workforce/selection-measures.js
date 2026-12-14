@@ -1,0 +1,70 @@
+import {readBusinessTable} from '../../public/business-csv.js';
+
+// Only values recoverable from the cited row may establish agreement.
+// A sale measured in units is not an order count. Retrieval time is not
+// a reporting window. SKU labels can be reused on different item pages.
+export const measured=/搜索人数|搜索量|搜索指数|销量|销售量|成交量|成交金额|支付人数|支付金额|访客数|转化率|销售额|买家数|客单价/;
+export const transactionMetric=name=>/销量|销售量|成交量|成交金额|支付人数|支付金额|销售额|买家数/.test(name)&&
+ !/排名|排位|排行|名次|预估|估算|预计|预测|指数|区间|增速|增长|同比|环比|涨幅|降幅|占比|比率|变化|趋势|退货|退款|目标/.test(name);
+export const cleanCell=value=>{
+ const text=String(value??'').trim().normalize('NFKC').replace(/\s+/g,'');
+ return /^(?:未知|未提供|待确认|暂无|未标注|待核实?|[-—–]+|null|N\/?A|无)$/i.test(text)?'':text;
+};
+export function tableRow(ref){
+ const header=ref.location?.split('字段 ').at(1);
+ if(!header)return;
+ try{
+  const {header:fields,rows}=readBusinessTable(header+'\n'+ref.quote);
+  if(rows.length!==1||fields.length!==rows[0].length)return;
+  const cells=rows[0];
+  const field=pattern=>cleanCell(cells[fields.findIndex(label=>pattern.test(cleanCell(label)))]);
+  return {fields,cells,field};
+ }catch{return;}
+}
+export function measure(record,selected){
+ if(!record)return;
+ const {fields,cells}=record;
+ const metrics=fields.filter(f=>!/(?:单位|口径)$/.test(cleanCell(f))&&(selected?cleanCell(f)===cleanCell(selected)&&(measured.test(f)||/售价|价格/.test(f)):measured.test(f)));
+ if(metrics.length!==1)return;
+ const name=cleanCell(metrics[0]),raw=cleanCell(cells[fields.indexOf(metrics[0])]);
+ const numeric=raw.match(/^([¥￥]?)(\d+(?:,\d{3})*(?:\.\d+)?)(万?(?:件|人次|人|次|元|单|套|台|个|笔)|%)?$/);
+ if(!numeric)return;
+ const value=Number(numeric[2].replaceAll(',',''));
+ if(!Number.isFinite(value))return;
+ const explicit=fields.flatMap((label,i)=>cleanCell(label)===name+'单位'||/^(?:计量单位|数量单位|单位)$/.test(cleanCell(label))?[cleanCell(cells[i])]:[]);
+ if(explicit.some(unit=>!unit))return;
+ const units=new Set([...explicit,numeric[1]?'元':'',numeric[3],name.match(/\((万?(?:件|人次|人|次|元|单|套|台|个|笔)|%)\)$/)?.[1]].filter(Boolean));
+ if(units.size>1)return;
+ const unit=[...units][0]||'';
+ const scope=fields.flatMap((label,i)=>/^(?:指标口径|统计口径|成交口径|销量口径|退款口径|渠道|销售渠道|币种|统计范围|是否含退款)$/.test(cleanCell(label))?
+  [[cleanCell(label),cleanCell(cells[i])]]:[]);
+ if(scope.some(([,v])=>!v))return;
+ return {name,value,unit,qualifiers:JSON.stringify(scope.sort())};
+}
+
+// Audit literal claims against one unambiguous, attributable table row.
+// Comparisons, aggregates, estimates and free-form reviews are not single-row
+// facts. Leave those to the cross-check, scope warnings and manual review.
+function canonical(value,unit=''){
+ return {value:value*(unit.startsWith('万')?10000:1),unit:unit.replace(/^万/,'')};
+}
+export function misquotedMetric(text,refs){
+ if(!refs.length||refs.some(r=>r.quote!==refs[0].quote||r.source!==refs[0].source||r.location!==refs[0].location))return;
+ const table=tableRow(refs[0]);
+ if(!table)return;
+ const normalized=cleanCell(text);
+ for(const claim of normalized.matchAll(/(搜索人数|搜索量|销量|销售量|成交量|成交金额|支付人数|支付金额|销售额|访客数|买家数|售价|价格)(?:字段)?(?:为|达|达到|是|为:|:|=)?([¥￥]?)(\d+(?:,\d{3})*(?:\.\d+)?)(万?(?:件|人次|人|次|元|单|套|台|个|笔))?(?![0-9.万亿%~～至－-])/g)){
+  const [,label,currency,digits,unit]=claim;
+  if(/目标|预估|估算|假如|假设|若|预计|测算|试算|可能|合计|累计|建议|拟定|均值|计划|推算|假定|预测/.test(normalized.slice(Math.max(0,claim.index-12),claim.index)))continue;
+  const fields=table.fields.filter(h=>cleanCell(h).replace(/\([^)]*\)$/,'').replace(/^(近\d+[天日月]|本月|上月|本周|上周)/,'')===label);
+  if(fields.length!==1)continue;
+  const actual=measure(table,fields[0]);
+  if(!actual)continue;
+  const a=canonical(actual.value,actual.unit);
+  const b=canonical(Number(digits.replaceAll(',','')),unit||(currency?'元':''));
+  if(Math.abs(a.value-b.value)>1e-8||a.unit&&b.unit&&a.unit!==b.unit){
+   return '引述的「'+label+'」与原表不符。'+(refs[0].title||'原表')+' '+(refs[0].location.split(' · ')[0]||'')+
+    ' 的「'+actual.name+'」为 '+actual.value+actual.unit+'。请按原字段核对数值和单位后重做。';
+  }
+ }
+}

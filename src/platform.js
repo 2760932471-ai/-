@@ -82,7 +82,7 @@ async function prepareGoalUploads(value){
  }
  return uploads;
 }
-export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBrowser,getBrowser=()=>agentBrowser,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
+export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBrowser,getBrowser=()=>agentBrowser,getSiteDirectory=getBrowser,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
@@ -571,7 +571,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    return op;
   },
   closeBrowser:()=>getBrowser()?.close?.(),
-  browserSession:(request,owner)=>(requireActive(),getBrowser()).exchange(request,{
+  browserSession:(request,owner)=>(requireActive(),getSiteDirectory()).exchange(request,{
    owner,getGoal:id=>data.goals.find(g=>g.id===id),
    resume:(site,target)=>transaction(async d=>{
     const g=findGoal(d,target.goalId);

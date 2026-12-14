@@ -25,7 +25,7 @@ function citation(source){
  return {title,quote,location,url,time};
 }
 
-function findings(goal){
+export function evidenceFindings(goal){
  return currentItems(goal).map(item=>{
   const sources=(Array.isArray(item.sources)?item.sources:[]).filter(Boolean).map(citation)
    .filter(source=>source.title&&source.quote&&!/^（(?:已省略|.*已隐藏)）$/.test(source.quote));
@@ -38,7 +38,7 @@ function findings(goal){
 }
 
 export function evidencePanel(goal,esc,disclosure){
- const items=findings(goal);
+ const items=evidenceFindings(goal);
  if(!items.length)return '';
  const key=goal.id+'/'+goal.version+'/evidence/';
  const pending=items.filter(item=>item.pending).length;
@@ -60,6 +60,7 @@ export function evidencePanel(goal,esc,disclosure){
  return '<section class="evidence-chain" tabindex="-1" aria-label="本轮证据链"><header>'+
    '<h3>证据链</h3><small>'+items.length+' 条结论'+(pending?' · '+pending+' 条待核实':'')+'</small>'+
    '<button type="button" class="text-button" data-evidence-export="'+esc(goal.id)+'" title="下载 Markdown 文件，分享前请复核">导出证据链</button></header>'+
+   (rows.length>3?'<div class="evidence-search"><input data-evidence-filter type="search" placeholder="搜索结论、来源、SKU 或原文" aria-label="搜索证据链"><span role="status"></span></div>':'')+
    rows.slice(0,3).join('')+(rows.length>3?'<details class="evidence-more" '+disclosure(key+'more')+'><summary>另有 '+(rows.length-3)+' 条结论</summary>'+rows.slice(3).join('')+'</details>':'')+'</section>';
 }
 
@@ -69,7 +70,7 @@ function markdownText(value){
  return value.replace(/[\r\n]+/g,' ').replace(/([\\`*_{}\[\]<>#!|~&])/g,'\\$1');
 }
 export function evidenceMarkdown(goal){
- const items=findings(goal);
+ const items=evidenceFindings(goal);
  if(!items.length)return '';
  const lines=['# 分析证据链','','任务 '+markdownText(safeEvidenceText(goal.id))+' · 第 '+goal.version+' 版 · '+items.length+' 条结论',
   '','仅列出本轮引用的资料。报表可能需要登录，页面数据可能随时间变化。分享前请复核。'];

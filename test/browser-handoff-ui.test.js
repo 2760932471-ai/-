@@ -84,6 +84,14 @@ test('without extensions the workbench recovers failed setup, scales input and r
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base+'/#ai-config/skills/browser.investigate');
  const boot=page.locator('[data-browser-boot]');
+ // Administration is available even if Chromium has never been launched.
+ await page.locator('[data-bookmark-edit=dmp]').click();
+ const offline=page.locator('.browser-bookmark-dialog');
+ assert(!await offline.locator('[value=login]').isVisible());
+ await offline.locator('[name=name]').fill('新品周榜');
+ await offline.locator('[value=save]').click();
+ await page.locator('[data-browser-catalog-item=dmp]').filter({hasText:'新品周榜'}).waitFor();
+ assert.equal(await page.locator('[data-browser-start=dmp]').count(),0);
  const startBrowser=async()=>{
   const response=page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action==='boot');
   await boot.click();
@@ -93,9 +101,15 @@ test('without extensions the workbench recovers failed setup, scales input and r
  await page.locator('.browser-boot').filter({hasText:'模拟首次安装失败'}).waitFor();
  await page.goto(base+'/#ai-config/connectors');
  await boot.filter({hasText:'重试启动'}).waitFor();
+ await page.locator('[data-browser-card=dmp]').filter({hasText:'新品周榜'}).waitFor();
+ await page.locator('[data-bookmark-edit=dmp]').waitFor();
  await startBrowser();
  await boot.waitFor({state:'detached'});
  for(const site of ['1688','tmall','bi','dmp','sycm'])await page.locator('[data-browser-card="'+site+'"] [data-browser-start]').waitFor();
+ await page.locator('[data-browser-card=dmp]').filter({hasText:'新品周榜'}).waitFor();
+ page.once('dialog',d=>d.accept());
+ await page.locator('[data-bookmark-restore=dmp]').click();
+ await page.locator('[data-bookmark-restore=dmp]').waitFor({state:'detached'});
  const screen=page.locator('img[data-browser-frame]'),dialog=page.locator('#browser-session-dialog');
  const finish=dialog.locator('[data-browser-finish]');
  const next=action=>page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action===action);

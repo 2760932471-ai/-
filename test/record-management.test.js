@@ -90,6 +90,8 @@ test('delete restrictions protect references and archive summaries never reveal 
  await p.records.restore(bin.token);
  await p.records.restore(staff.token);
  assert.equal(p.workforce.view().models[0].revision,2);
+ assert.equal(p.workforce.view().employees.find(e=>e.id===employee.id).revision,2);
+ await assert.rejects(p.records.remove('employees',employee.id,version(1)),{status:409});
  await assert.rejects(p.records.remove('models',model.id,version(1)),{status:409});
  const code=await p.workforce.saveEmployee(null,{mode:'code',name:'定制脚本',codeLanguage:'javascript',codeSource:'export const customPrivate = 123;'});
  const archived=await p.records.remove('employees',code.id,version(1));
@@ -132,6 +134,8 @@ test('templates, image profiles, shops, connectors, materials, and synchronized 
  assert(another.revision>image.revision);
  for(const item of bin)await recordRoute('recycle/'+item.token+'/restore','POST',null,p)();
  assert(p.images.view().models.find(r=>r.id===image.id).revision>another.revision);
+ await assert.rejects(p.flowTemplatesManager.save(tpl.id,{...tpl,name:'过期的编辑'}),{status:409});
+ await assert.rejects(p.sources.saveSource(source.id,{...source,name:'过期的编辑'}),{status:409});
  for(const [kind,obj,items] of cases)assert(items().some(r=>r.id===obj.id),kind);
  assert(!p.records.list().length);
 });
@@ -151,4 +155,21 @@ test('a custom analysis skill is removed with its entire history and can be rest
  for(const {token} of entries)await p.records.restore(token);
  assert.equal(p.workforce.view().skills.find(s=>s.id===id).version,2);
  assert.equal(p.workforce.view().learnedMethods.length,1);
+});
+
+test('restoring a derived analysis checks its original base version first',async t=>{
+ const dir=await folder(t);
+ await createPlatform(dir);
+ const path=dir+'/platform.json',d=JSON.parse(await readFile(path));
+ const baseId='analysis.custom_origin',id='analysis.custom_derived';
+ d.analysisMethods=[{id:baseId,name:'原分析',version:1},{id,name:'衍生分析',version:1,baseId,baseVersion:1}];
+ await writeFile(path,JSON.stringify(d));
+ const p=await createPlatform(dir);
+ await assert.rejects(p.records.remove('methods',baseId,version(1)),{status:409});
+ const child=await p.records.remove('methods',id,version(1));
+ const parent=await p.records.remove('methods',baseId,version(1));
+ await assert.rejects(p.records.restore(child.token),/基础版本/);
+ await p.records.restore(parent.token);
+ await p.records.restore(child.token);
+ assert.deepEqual(p.records.list(),[]);
 });

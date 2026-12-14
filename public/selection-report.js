@@ -1,0 +1,145 @@
+import {currentMainPlan,referencesPlan} from './selection-design.js';
+import {evidenceFindings} from './evidence-chain.js';
+import {safeEvidenceText} from './deliberation.js';
+
+// Export only current, attributed findings. Do not serialize goal messages,
+// raw prompts, arbitrary attachment content, browser data or model replies.
+const esc=value=>safeEvidenceText(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+ .replaceAll('"','&quot;').replaceAll("'",'&#39;');
+const list=value=>Array.isArray(value)?value:[];
+const present=(g,f)=>f.goalId===g.id&&f.version===g.version&&!['superseded','revision_requested'].includes(f.status)&&!f.partial;
+const decisions={advance:'建议交采购核实',verify:'先补证据',hold:'暂缓推进'};
+export function currentSelection(goal){
+ const flow=goal?.flow,chain=flow?.evidenceChain;
+ if(!flow?.plan?.dispatch?.muyajuProcess||flow.refreshNodes?.length||chain?.version!==goal.version)return;
+ const node=flow.nodes?.find(n=>n.capability==='analysis.opportunity'&&n.status==='succeeded'&&n.runId);
+ if(!node)return;
+ const card=goal.artifacts?.find(f=>present(goal,f)&&f.runId===node.runId&&f.taskId===node.id&&node.artifactIds?.includes(f.id)&&
+  Object.hasOwn(decisions,f.opportunity?.decision));
+ if(!card||!list(chain.items).some(item=>item.id===card.id+'-1'))return;
+ return card;
+}
+function heroFor(g){
+ const plan=currentMainPlan(g);
+ if(!plan)return;
+ return g.artifacts.findLast(file=>present(g,file)&&file.imageJobId&&referencesPlan(file.selectionPlan,plan));
+}
+
+// A single, newly authorized generated main image may accompany a report.
+// Never embed the reference, prior versions, third-party URLs or a cached
+// preview after the operator revoked access to its material.
+async function authorizedPicture(file,api){
+ if(!file)return '';
+ const result=await api('images/jobs/'+encodeURIComponent(file.imageJobId)+'/image',{responseType:'image'});
+ if(result.blob?.type==='image/png'&&result.blob.size<=24*1024*1024)return new Promise((ok,fail)=>{
+  const reader=new FileReader();
+  reader.onload=()=>ok(reader.result);
+  reader.onerror=fail;
+  reader.readAsDataURL(result.blob);
+ });
+ if(result.mime==='image/png'&&result.base64?.length<=32*1024*1024)return 'data:image/png;base64,'+result.base64;
+ return '';
+}
+
+export async function selectionDocument(goal,{api}={}){
+ const card=currentSelection(goal);
+ if(!card)throw Error('任务结果已变化，请重新核对本轮证据链。');
+ const items=evidenceFindings(goal),o=card.opportunity,scope=goal.flow.plan.dispatch.muyajuProcess;
+ const hero=heroFor(goal);
+ let picture='';
+ try{picture=await authorizedPicture(hero,api);}catch{/* A revoked picture must stay omitted. */}
+ if(!picture.startsWith('data:image/png;base64,iVBORw0KGgo')||/[^a-zA-Z0-9+/=]/.test(picture.slice(22)))picture='';
+ const missingPicture=!!hero&&!picture;
+ const samples=/模拟数据|演示数据|仅供演示/.test(goal.text)||items.some(item=>item.sources.some(s=>/（模拟）|模拟采购回执/.test(s.title+s.location)));
+ const title=esc(scope.category||'商品')+'选品报告';
+ const decision=decisions[o.decision];
+ const refs=[],identity=new Map();
+ const linkTo=source=>{
+  // The planning step numbers its own "ref-1", "ref-2" etc. These are
+  // presentation offsets, not extra independent receipts.
+  const location=source.location.replace(/ · 编号 ref-\d+$/,'');
+  const key=JSON.stringify([source.title,location,source.quote,source.url,source.time]);
+  if(!identity.has(key))identity.set(key,refs.push({...source,location}));
+  const id=identity.get(key);
+  return '<a class="ref" href="#r'+id+'" aria-label="查看依据 '+id+'">['+id+']</a>';
+ };
+ const unique=values=>[...new Set(list(values).map(esc).filter(Boolean))];
+ const bullets=values=>'<ul>'+unique(values).map(text=>'<li>'+text+'</li>').join('')+'</ul>';
+ const byId=new Map(items.map(item=>[item.id,item]));
+ const tagged=(text,item)=>{
+  const links=item?.sources.map(linkTo)||[];
+  return '<p>'+esc(text)+(item?.pending||!links.length?' <mark>待核实</mark>':'')+' '+[...new Set(links)].join(' ')+'</p>';
+ };
+ const checks=list(o.crossChecks);
+ const comparisons=checks.map((check,i)=>'<article>'+tagged(check.text,byId.get(card.id+'-'+(i+1)))+
+  '<small>后续核查　'+esc(check.followUp)+'</small></article>').join('');
+ const reasons=list(o.reasons).map((reason,i)=>'<li>'+tagged(reason.text,byId.get(card.id+'-'+(checks.length+i+1)))+'</li>').join('');
+ const sections=new Map();
+ for(const item of items){
+  if(item.id?.startsWith(card.id+'-'))continue;
+  const label=esc(item.step)||'分析记录';
+  const group=sections.get(label)||{items:[],limits:[]};
+  group.items.push(tagged(item.conclusion,item));
+  group.limits.push(...item.limitations);
+  sections.set(label,group);
+ }
+ const findings=[...sections].map(([name,{items,limits}])=>'<article><h3>'+name+'</h3>'+items.join('')+
+  (limits.length?'<small>范围与限制　'+unique(limits).join(' ')+'</small>':'')+'</article>').join('');
+ const sources=refs.map(({title,quote,location,time,url},index)=>'<article id="r'+(index+1)+'"><h3>['+(index+1)+']　'+esc(title)+'</h3><small>'+
+  [location,time].filter(Boolean).map(esc).join('　')+
+  (url?'　<a target="_blank" rel="noreferrer noopener" href="'+url.replaceAll('&','&amp;').replaceAll('"','&quot;')+'">查看来源网页 ↗</a>':'')+
+  '</small><blockquote>'+esc(quote)+'</blockquote></article>').join('');
+ const head=`<div><small>选品评审　·　第 ${esc(goal.version)} 版　·　${esc(scope.priceBand||'目标价带待确认')}</small>
+  <h1>${title}</h1><strong class="choice">${decision}</strong>
+  <h2>${esc(o.direction)}</h2><p>${esc(o.scenario)}</p>
+  <h3>选品依据</h3><ol>${reasons}</ol></div>`;
+ const html=`<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none'">
+<title>${samples?'模拟数据 · ':''}${title}</title><style>${style}</style></head>
+<body><main>
+<header id="start"><strong>慕雅居　/　内部评审</strong><span>${samples?'模拟数据 · 仅供演示':'仅限本轮资料 · 分享前复核'}</span></header>
+<section class="decision">${head}
+${picture?'<figure><img alt="商品主图，发布前核对实物和图位" src="'+picture+'"><figcaption>'+esc(hero.sku)+' 主图　·　发布前请对照实物</figcaption></figure>':''}
+</section>
+${hero?'<aside>'+(picture?esc(hero.imageReport||'使用前核实款号、文字、配件和渠道规格。'):'本文件未附主图，请在工作台核对这张图片的读取权限和状态。')+'</aside>':''}
+<nav><a href="#compare">交叉核对</a><a href="#supply">采购交接</a><a href="#analysis">员工汇报与策划</a><a href="#sources">依据原文（${refs.length}）</a></nav>
+<section id="compare"><h2>总控交叉核对</h2>
+${comparisons||'<p>尚缺同款、同期、同口径的对照。不能把单一来源视为交叉验证。</p>'}
+<p>同一底层数据可能出现在多张报表中。即使数值一致，仍需核对活动、退款与流量变化。</p>
+<h3>适用范围与限制</h3>${bullets(o.limits)}</section>
+<section id="supply"><h2>产品方向与采购交接</h2>
+${o.decision!=='advance'?'<p><mark>暂不推进采购</mark> 以下内容用于补查。</p>':''}
+<h3>我方现有商品</h3><p>${esc(o.ownFit)}</p>
+${o.competitors?.length?'<h3>参考竞品</h3>'+bullets(o.competitors):''}
+<h3>拟验证的产品要求</h3>${bullets(o.requirements)}<h3>采购需核实</h3>${bullets(o.supplyChecks)}
+<p>这份报告仅记录建议与依据。下单、发布和实物验收须另行确认。</p></section>
+<section id="analysis"><h2>员工汇报与策划</h2><p>仅列出本轮已形成的结论。点击方括号内的编号查看原文。</p>${findings}</section>
+<section id="sources"><h2>原始依据</h2><p>共 ${items.length} 条结论，按来源、位置、时间和引文去重后保留 ${refs.length} 条依据。原网页可能需要登录。</p>
+${sources||'<p>尚无可公开的引文。</p>'}</section>
+<a href="#start">返回选品判断 ↑</a>
+</main></body></html>`;
+ return {html,missingPicture};
+}
+
+const style=`
+*{box-sizing:border-box}body{margin:0;background:#f3f3f4;color:#20232b;font:14px/1.75 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:1000px;margin:24px auto;background:white;padding:32px 48px;border-radius:10px;overflow-wrap:anywhere}
+header,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 24px}
+header{padding-bottom:16px;justify-content:space-between;border-bottom:1px solid #dcdde1}
+header span,mark{background:#fff1e6;color:#954500;font-weight:500;padding:2px 8px;border-radius:4px}
+h1,h2,h3,p,ul,ol,figure{margin:0}
+h1{font-size:28px;line-height:36px;margin:8px 0 16px}h2{font-size:20px;line-height:28px;margin-bottom:12px}h3{font-size:16px;line-height:24px;margin-top:16px}
+.choice{display:inline-block;color:#0052d9;background:#edf4ff;border-radius:4px;padding:4px 12px;margin-bottom:12px}
+section{padding:24px 0;border-top:1px solid #dcdde1}
+.decision{border-top:none;display:flex;gap:32px;align-items:flex-start}
+.decision>div{flex:1}figure{width:32%;text-align:center}img{width:100%;max-height:460px;object-fit:contain;border-radius:6px}
+small,figcaption,aside{color:#535d6d;font-size:13px;line-height:22px}
+aside,blockquote{background:#f7f8fa;border-radius:6px;padding:12px 16px;margin:8px 0 0;white-space:pre-line}
+nav{margin:20px 0}a{color:#0052d9;text-underline-offset:3px}a.ref{white-space:nowrap;text-decoration:none;font-weight:600}
+ul,ol{padding-left:20px}
+p,li{margin:8px 0}article{padding:8px 0 16px;scroll-margin:24px}
+article+article{border-top:1px solid #f0f1f3}article:target{background:#eef6ff;outline:8px solid #eef6ff}
+@media(max-width:720px){main{padding:16px 20px;margin:0}.decision{display:block}figure{max-width:320px;width:100%;margin:16px auto 0}h1{font-size:24px}}
+@media print{body{background:white}main{padding:0;margin:0}nav,main>a{display:none}h2,h3{break-after:avoid}article,figure,li{break-inside:avoid}.decision{display:flex}.decision figure{width:30%}article:target{background:transparent;outline:0}}
+`;

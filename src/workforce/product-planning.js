@@ -1,3 +1,4 @@
+import {planningProduct,selectionDesign} from '../../public/selection-design.js';
 import {createHash} from 'node:crypto';
 import {analysisBlocked,analysisEvidence} from './selection-analysis.js';
 
@@ -44,7 +45,7 @@ function ownProduct(input){
   const brief=input.copyBrief;
   if(brief?.confirmed===true&&known(brief.productName)&&known(brief.source)&&
     !/^(?:参考)?竞品|对标款|^同行/.test(brief.source.trim())&&Array.isArray(brief.facts)&&brief.facts.length&&brief.facts.every(known))
-    return {product:brief.productName,sku:brief.sku||input.scope?.sku,facts:brief.facts,source:brief.source,channel:brief.channel,audience:brief.audience};
+    return planningProduct(brief,input.scope?.sku);
   if(brief)return null;
   const facts=input.facts;
   if(facts?.confirmed===true&&known(facts.source)&&known(input.scope?.product)&&!/^(?:参考)?竞品|对标款|^同行/.test(facts.source.trim())){
@@ -74,8 +75,10 @@ export async function runProductPlanning(id,input,{model,modelCall,check=()=>{}}
   const facts=product.facts.join('\n');
   const sources=[{id:'product-facts',title:product.product,text:facts,source:product.source},...evidence];
   check();
+  const main=id==='planning.main';
+  const designGuide=main?' 主图另给 design 对象供人工确认。选一种主版，注明 ratio（1:1、3:4、4:5、2:3、9:16、3:2、4:3、16:9）、use（feed、list、banner、scene 或 catalog 表示白底）、placement（top、side、bottom 或 center）、typeStyle（editorial、quiet、bold 或 festive）、noText 布尔值。字区可选 headline、subtitle、packLabel，各自仅取本节 factQuotes 对应的一整条已核事实，标题也可用产品名。不要使用成本、活动条件或待验证的性能。若图位禁字选 noText 为 true。':'';
   const response=await modelCall(model,[
-    {role:'system',content:spec.description+' 使用我方产品事实。竞品内容仅作为参考，待核事项单独列出。从真实特点和消费者问题推导一个购买理由。围绕给定核心定位组织产物，保留明确的制作细节。交接建议和消费者原话不能证明我方性能。factQuotes 只能摘录 product.facts 中的原句。仅返回 JSON {sections:[{title,text,factQuotes:[逐字引用我方事实的片段]}],pending:[字符串],issues:[字符串]}。每一节必须关联至少一条我方事实。不要生成图片或发送任何材料。'},
+    {role:'system',content:spec.description+' 使用我方产品事实。竞品内容仅作为参考，待核事项单独列出。从真实特点和消费者问题推导一个购买理由。围绕给定核心定位组织产物，保留明确的制作细节。交接建议和消费者原话不能证明我方性能。factQuotes 只能摘录 product.facts 中的原句。仅返回 JSON {sections:[{title,text,factQuotes:[逐字引用我方事实的片段]}],pending:[字符串],issues:[字符串]'+(main?',design:{}':'')+'}。每一节必须关联至少一条我方事实。不要生成图片或发送任何材料。'+designGuide},
     {role:'user',content:JSON.stringify({phase:id,goal:input.goal,product,brief:brief?.body,
       sources,insights,opportunity:opportunity?.opportunity,upstream:upstream.map(row=>({title:row.title,body:row.body})),feedback:input.revisionFeedback||[]})}
   ],[],{maxOutputTokens:3200});
@@ -99,5 +102,5 @@ export async function runProductPlanning(id,input,{model,modelCall,check=()=>{}}
     missing:issues,artifacts:[{title:spec.name,body,evidence:product.source,
       evidenceItems:sections.map(section=>({conclusion:section.title+' · '+section.text,limitations:pending,
         sources:section.factQuotes.map(quote=>({title:product.product,source:product.source,location:product.source,quote}))})),
-      planning:{kind:id,factsVersion,briefId:brief?.id||null},partial:id==='planning.review'&&!!issues.length}],metrics:{pending,issues}};
+      planning:{kind:id,factsVersion,briefId:brief?.id||null,...(main?{design:selectionDesign(result.design,sections,product)}:{})},partial:id==='planning.review'&&!!issues.length}],metrics:{pending,issues}};
 }

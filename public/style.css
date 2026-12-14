@@ -1354,6 +1354,10 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
 .evidence-chain header,.evidence-record li>div {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
 .evidence-chain header {padding-bottom:4px}
 .evidence-chain h3 {font-size:16px;font-weight:600}
+.evidence-chain .evidence-search {display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:4px 0 12px}
+.evidence-chain .evidence-search input {min-width:0;max-width:100%;flex:1 1 210px;min-height:36px;font-size:14px}
+.evidence-chain .evidence-search span {color:var(--muted);font-size:13px}
+.evidence-chain [hidden] {display:none}
 .evidence-chain .text-button {margin-left:auto;min-height:36px;padding:4px 0;font-size:13px}
 .evidence-chain details {border-top:1px solid var(--line)}
 .evidence-chain summary {cursor:pointer;min-height:44px}
@@ -1381,4 +1385,48 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
  .evidence-record {padding-inline:0}
  .evidence-chain .text-button {min-height:44px}
  .evidence-record a {display:inline-flex;align-items:center;min-height:44px}
+}
+
+/* Reserve the final preview height before fetching the private image so a
+   discussion opened at the bottom stays anchored to the last delivery. */
+.chat-log .image-thumbnail {height:clamp(128px,32vh,262px)}
+.chat-log .chat-picture,.chat-log .chat-picture img {display:block;width:100%;height:100%;padding:0;border:none;background:transparent;object-fit:contain;cursor:zoom-in}
+.chat-log .chat-picture:focus-visible {outline:2px solid var(--primary);outline-offset:-3px}
+.conversation-page .goal-header .goal-lead {grid-column:1/-1;justify-self:start}
+@media(min-width:840px){
+ .conversation-page .goal-header .goal-lead {grid-column:1;grid-row:1;margin-inline-start:108px;white-space:nowrap;max-width:calc(100% - 108px);overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:640px){
+ .analysis-bar:has([data-selection-export]) {flex-wrap:wrap;row-gap:0}
+ .analysis-bar:has([data-selection-export]) [role="status"] {order:2;flex-basis:100%;padding-bottom:4px}
+}
+
+dialog.planned-main-dialog {width:min(510px,calc(100vw - 28px));padding:24px;max-height:90dvh;overflow:auto}
+.planned-main-dialog form {display:grid;min-width:0;gap:14px}
+.planned-main-dialog form>* {min-width:0;overflow-wrap:anywhere}
+.planned-main-dialog .dialog-head {display:flex;align-items:center;justify-content:space-between;margin:0}
+.planned-main-dialog h2,.planned-main-dialog p {margin:0;line-height:1.6}
+.planned-main-dialog .planned-main-summary {padding:14px 16px;border-radius:var(--radius-control);background:var(--surface-subtle);font-size:14px}
+.planned-main-summary strong {display:block;margin-bottom:4px}
+.planned-main-summary details {margin-top:8px}
+.planned-main-summary summary {color:var(--primary);cursor:pointer}
+.planned-main-summary details p {margin-top:6px;white-space:pre-line}
+.planned-main-dialog label {font-size:14px;margin:0;line-height:1.6;min-width:0}
+.planned-main-dialog textarea {width:100%;max-width:100%;min-width:0;margin:4px 0 0;padding:8px 10px}
+.planned-main-dialog .planned-photo {position:relative;display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px dashed var(--input-line);border-radius:var(--radius-control);cursor:pointer}
+.planned-main-dialog .planned-photo:focus-within,.planned-main-dialog .planned-photo:hover {border-color:var(--primary);background:var(--tint)}
+.planned-photo input[type=file] {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.planned-photo img {width:54px;height:54px;object-fit:contain}
+.planned-photo span {color:var(--primary);flex:none}
+.planned-photo output {display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:var(--muted)}
+.planned-main-dialog small {margin-top:-10px;color:var(--muted)}
+.planned-main-dialog .confirm-check {align-items:flex-start}
+.planned-main-dialog .confirm-check input {flex:none;margin:4px 6px 0 0}
+.planned-main-dialog [role=alert]:empty {display:none}
+@media(max-width:760px){
+ .analysis-bar:has([data-designed-main]) {flex-wrap:wrap;gap:0 8px}
+ .analysis-bar:has([data-designed-main]) [role=status] {order:2;flex-basis:100%}
+}
+@media(max-width:480px){
+ dialog.planned-main-dialog {padding:16px}
 }

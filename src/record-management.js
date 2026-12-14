@@ -88,6 +88,9 @@ function assertRestore(d,entry){
   if(row.modelId&&!d.models.some(m=>m.id===row.modelId))fail('请先恢复该岗位绑定的模型。');
   if(row.recipeId&&d.employees.some(e=>e.recipeId===row.recipeId))fail('该工作包已重新安装，请检查岗位目录。');
  }
+ if(kind==='methods'&&row.baseId?.startsWith('analysis.custom_')&&
+    !d.analysisMethods?.some(m=>m.id===row.baseId&&m.version===row.baseVersion))
+  fail('请先恢复该分析技能引用的基础版本。');
  if(kind==='methods'&&d.analysisMethods?.some(m=>m.name===row.name))fail('当前空间已有同名分析技能。');
  if(kind==='library'&&d.discoveredSkills?.some(m=>m.source===row.source))fail('该方法已经重新收录。');
  if(kind==='connectors'&&row.executorId&&!d.connectors?.some(c=>c.id===row.executorId))fail('请先恢复该网站关联的执行浏览器。');
@@ -137,6 +140,12 @@ export function createRecordManagement({transaction,getData,getBrowser}){
     row.revision=field==='imageModels'
      ?(d.imageModels||[]).reduce((n,m)=>Math.max(n,m.revision),Math.max(d.imageRevision||0,row.revision))+1
      :(row.revision||1)+1;
+   }
+   // A form opened before deletion can't replace a restored configuration.
+   // Keep document versions and method history stable for past citations.
+   if(['employees','sources','flows/templates'].includes(kind)){
+    row.revision=(row.revision||1)+1;
+    row.updatedAt=moment();
    }
    if(kind==='goals'){
     if(activeGoal(row)&&row.stage!=='review')row.paused=true;

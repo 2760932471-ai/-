@@ -26,6 +26,7 @@ function siteFields(form){
 export function createBrowserBookmarks({state,request,esc,open,toast,update,active}){
  const records=new Map(),removed=new Map();
  let failed=false,clearing='',removing='',dialog=null,query='';
+ const available=()=>active()&&(state.agentBrowser||state.agentBrowserStatus?.siteManagement===true);
  const get=id=>active()?records.get(id):undefined;
  const version=item=>({site:item.site,configRevision:item.configRevision||1});
  function management(id){
@@ -44,15 +45,15 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
   const status=failed?'状态暂不可用':clearing===item.site?'正在清除':removing===item.site?'正在移除':labels[item.state]||'正在检测';
   const stamp=Date.parse(item.savedAt);
   const last=Number.isFinite(stamp)?'<small>上次保存 '+esc(new Date(stamp).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))+'，登录状态以网站为准</small>':'';
-  const login=waiting&&item.goalId?
+  const login=!state.agentBrowser?'':waiting&&item.goalId?
    '<a class="text-button" href="#overview/goal/'+encodeURIComponent(item.goalId)+'">前往任务接管 →</a>':
    '<button type="button" class="text-button" data-browser-start="'+id+'" data-browser-entry="login"'+disabled+'>'+(saved?'重新登录':'登录')+'</button>';
   return '<div class="bookmark-row" role="group" aria-label="'+name+'" data-browser-catalog-item="'+id+'" data-bookmark-site="'+id+'">'+
    '<div class="bookmark-info"><div><strong>'+name+'</strong><span class="ability-status '+(saved&&!failed?'good':'')+'">'+status+'</span></div>'+
    '<small>'+esc(item.endpoint)+'</small>'+(item.description?'<small>'+esc(item.description)+'</small>':'')+last+'</div>'+
    '<div class="bookmark-actions">'+login+
-   (!waiting?'<button type="button" class="text-button" data-browser-start="'+id+'" data-browser-entry="landing"'+disabled+'>打开网站</button>':'')+
-   (saved?'<button type="button" class="secondary" data-seed="'+esc('读取「'+item.name+'」的可见报表')+'"'+disabled+'>读取报表</button>':'')+
+   (state.agentBrowser&&!waiting?'<button type="button" class="text-button" data-browser-start="'+id+'" data-browser-entry="landing"'+disabled+'>打开网站</button>':'')+
+   (state.agentBrowser&&saved?'<button type="button" class="secondary" data-seed="'+esc('读取「'+item.name+'」的可见报表')+'"'+disabled+'>读取报表</button>':'')+
    management(item.site)+'<details><summary>详情</summary><div>'+
    (item.loginUrl&&item.loginUrl!==item.endpoint?'<small>登录页　'+esc(item.loginUrl)+'</small>':'')+
    (item.domains?.length?'<small>授权域名　'+esc(item.domains.join('、'))+'</small>':'')+
@@ -67,10 +68,11 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
    [...records.values()].filter(site=>site.custom).map(row).join('');
  }
  function panel(){
-  if(!state.agentBrowser||!active())return '';
+  if(!available())return '';
   return '<section class="browser-bookmarks" data-browser-bookmarks aria-label="常用网站">'+
    '<div class="bookmark-head"><h3>常用网站</h3><button type="button" class="secondary" data-bookmark-add>＋ 添加网站</button></div>'+
-   '<p>登录后回到业务页面，点「保存会话」。本空间的任务可复用登录状态，读取入口页的可见表格。</p>'+
+   (state.agentBrowser?'<p>登录后回到业务页面，点「保存会话」。本空间的任务可复用登录状态，读取入口页的可见表格。</p>':
+    '<p>可先添加或管理网址。启动工作台浏览器后，即可登录和读取报表。</p>')+
    '<input type="search" data-bookmark-search aria-label="搜索常用网站" placeholder="搜索网站名称、网址或用途" value="'+esc(query)+'">'+
    '<p hidden data-bookmark-empty role="status">没有匹配的网站，请尝试其他关键词。</p>'+
    '<div data-bookmark-list>'+list()+'</div></section>';
@@ -147,8 +149,8 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
    ${item?'<p>更换入口、登录页或域名会清除该网站的旧会话。只改名称或用途可保留登录。</p>':''}
    <p role="alert" hidden></p>
    <div class="dialog-footer"><button type="button" class="text-button">取消</button>
-    <button type="submit" class="${item?'primary':'secondary'}" value="save">${item?'保存修改':'仅添加'}</button>
-    <button type="submit" class="${item?'secondary':'primary'}" value="login">${item?'保存并登录':'添加并登录'}</button></div>
+    <button type="submit" class="${item||!state.agentBrowser?'primary':'secondary'}" value="save">${item?'保存修改':'仅添加'}</button>
+    <button type="submit" ${state.agentBrowser?'':'hidden'} class="${item?'secondary':'primary'}" value="login">${item?'保存并登录':'添加并登录'}</button></div>
    </form>`;
   const form=box.querySelector('form'),error=box.querySelector('[role=alert]');
   if(item){
@@ -196,7 +198,7 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
   box.showModal();
  }
  document.addEventListener('click',event=>{
-  if(!active()||!state.agentBrowser)return;
+  if(!available())return;
   const button=event.target.closest('[data-bookmark-add],[data-bookmark-remove],[data-bookmark-edit],[data-bookmark-restore]');
   if(!button||button.disabled)return;
   if(button.hasAttribute('data-bookmark-add'))add();
@@ -207,5 +209,5 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
  document.addEventListener('input',event=>{
   if(active()&&event.target.matches?.('[data-bookmark-search]')){query=event.target.value;filter();}
  });
- return {panel,paint,get,management,filter};
+ return {available,panel,paint,get,management,filter};
 }

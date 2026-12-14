@@ -5,8 +5,8 @@ import {runSelectionAnalysis} from '../src/workforce/selection-analysis.js';
 import {recordFindings} from '../src/taskflows/evidence-chain.js';
 
 const plan={path:'opportunity',category:'花洒',priceBand:'60–90 元',sources:[{name:'达摩盘',purpose:'查新品'}],gaps:[]};
-const dmp={variant:'A1',id:'r1',title:'达摩盘 · 热销新品',source:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',quote:'花洒A,79,300',location:'取数表第 2 行 · 字段 商品,价格,近7天销量'};
-const sycm={variant:'A1',id:'r2',title:'生意参谋 · 市场洞察',source:'https://sycm.taobao.com/',quote:'花洒A,300',location:'取数表第 5 行 · 字段 商品,近7天销量'};
+const dmp={observedAt:'2026-11-30T05:00:00Z',variant:'A1',id:'r1',title:'达摩盘 · 热销新品',source:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',quote:'花洒A,79,300',location:'取数表第 2 行 · 字段 商品,价格,近7天销量'};
+const sycm={observedAt:'2026-11-30T06:00:00Z',variant:'A1',id:'r2',title:'生意参谋 · 市场洞察',source:'https://sycm.taobao.com/',quote:'花洒A,300',location:'取数表第 5 行 · 字段 商品,近7天销量'};
 const verified={citationIds:['q1','q2'],sku:'same',period:'same',metric:'same',verdict:'support',
  reason:'两份报表中 A 款同一周销量均为 300 件。',followUp:'补查上周同一款销量。'};
 const answer={decision:'advance',path:'new',direction:'先核对小尺寸花洒',scenario:'小户型低水压',ownFit:'我方 A 款有可扩展接口',
@@ -163,4 +163,94 @@ test('two real employee table citations reach the supervisor with source fields,
   assert.match(ref.location,/第 3 行/);
   assert.match(ref.quote,/手持花洒.*300/);
  }
+});
+
+test('same numbers with different units, stores, channels or refund rules cannot clear procurement',async()=>{
+ const column=(r,k,v)=>({...r,quote:r.quote+','+v,location:r.location+','+k});
+ for(const [k,a,b] of [['计量单位','件','单'],['统计范围','全网','本店'],['销售渠道','天猫','淘宝'],['币种','人民币','美元'],
+  ['退款口径','含退款','剔除退款'],['是否含退款','不含','未知'],['店铺','甲店','乙店'],['计量单位','未知','未知']]){
+  const {opportunity:o}=await run({refs:[column(dmp,k,a),column(sycm,k,b)]});
+  assert.equal(o.decision,'verify',k);
+  assert.equal(o.crossChecks[0].verdict,'insufficient',k);
+ }
+ const refs=[dmp,sycm].map(ref=>column(ref,'计量单位','件'));
+ assert.equal((await run({refs})).opportunity.decision,'advance');
+ refs[0].quote=refs[0].quote.replace('300','300单');
+ assert.equal((await run({refs})).opportunity.decision,'verify');
+});
+
+test('the supervisor cannot establish agreement with a generic SKU, different listings or unanchored windows',async()=>{
+ const productUrl='https://detail.tmall.com/item.htm?id=715';
+ for(const refs of [
+  [{...dmp,variant:'白色',productUrl},{...sycm,variant:'白色'}],
+  [{...dmp,productUrl},{...sycm,productUrl:'https://detail.tmall.com/item.htm?id=716'}],
+  [{...dmp,observedAt:undefined},{...sycm,observedAt:undefined}],
+  [dmp,{...sycm,quote:'台盆A,300'}],
+  [dmp,{...sycm,observedAt:undefined}]
+ ]){
+  const {opportunity:o}=await run({refs});
+  assert.equal(o.decision,'verify');
+  assert.equal(o.crossChecks[0].verdict,'insufficient');
+ }
+});
+
+test('if the proposed comparison omitted conflicting rows, surface the actual contradiction with both citations',async()=>{
+ const other={...sycm,id:'r3',quote:'花洒A,211'};
+ const {opportunity:o,evidenceItems}=await run({refs:[dmp,sycm,other]});
+ assert.equal(o.decision,'verify');
+ const failed=o.crossChecks.find(c=>c.verdict==='conflict');
+ assert.deepEqual(failed.citations.map(r=>r.id),['r1','r3']);
+ assert.match(o.briefing,/300.*211/);
+ assert(evidenceItems.every(i=>i.status==='unverified'));
+ const different=await run({refs:[dmp,sycm,{...other,variant:'C00'}]});
+ assert.equal(different.opportunity.decision,'advance');
+});
+
+test('a later employee citation can disprove a short comparison without expanding the model payload',async()=>{
+ const other={...sycm,id:'late',quote:'花洒A,211'};
+ const unrelated=Array.from({length:14},(_,n)=>({...sycm,id:'u'+n,variant:'B'+n}));
+ const observations=[report(dmp),{...report(sycm),citations:[sycm,...unrelated,other]}];
+ const {request,opportunity:o}=await run({observations});
+ assert.equal(request.analyses[1].citations.length,15);
+ assert.equal(o.decision,'verify');
+ assert.deepEqual(o.crossChecks.find(c=>c.verdict==='conflict')?.citations.map(r=>r.id),['r1','late']);
+});
+
+test('agreement on a search count, forecast, ranking, list price or zero sales is not positive transaction evidence',async()=>{
+ for(const metric of ['近7天搜索人数','近7天销量排名','近7天销量预测','近7天价格','近7天销量']){
+  const refs=[dmp,sycm].map(r=>({...r,location:'取数表第 2 行 · 字段 商品,'+metric,quote:'花洒A,'+(metric==='近7天销量'?0:90)}));
+  const {opportunity:o}=await run({refs,choice:{crossChecks:[{...verified,metricName:metric}]}});
+  assert.equal(o.crossChecks[0].verdict,'support',metric);
+  assert.equal(o.decision,'verify',metric);
+  assert.match(o.limits.join(' '),/成交记录/);
+ }
+});
+
+test('an accurate citation cannot be used to report a fabricated exact figure or switch the unit',async()=>{
+ const observations=[{title:dmp.title,evidence:dmp.source,browserObservation:{
+  snapshotOnly:true,observedAt:'2026-12-01T12:00:00Z',tables:[[
+   ['商品名称','SKU','统计周期','销量','计量单位','价格'],
+   ['手持花洒','A1','2026年11月','300','件','79']
+  ]]
+ }}];
+ for(const [conclusion,pass] of [['A1 销量 300 件',true],['手持花洒销量为 301 件',false],['销量是300单',false],['目标销量 600 件，需试销',true]]){
+  const employee=await runSelectionAnalysis('analysis.market_trend',{observations,goal:'分析花洒',muyajuProcess:plan},{
+   model:{},modelCall:async(_,messages)=>{
+    const {evidence:[{id}]}=JSON.parse(messages[1].content);
+    const findings=[{conclusion,evidence:[{id,quote:'手持花洒'}]}];
+    return {message:{content:JSON.stringify({findings})}};
+   }
+  });
+  assert.equal(employee.status,pass?'succeeded':'needs_input',conclusion+' '+employee.summary);
+  if(!pass){
+   assert.equal(employee.artifacts.length,0);
+   assert.match(employee.summary,/销量.*第 2 行.*300件/);
+  }
+ }
+ const result=await runOpportunity({observations:[report(dmp),report(sycm)],goal:'分析花洒',muyajuProcess:plan},{
+  model:{},modelCall:async()=>({message:{content:JSON.stringify({...answer,reasons:[{text:'A1 近7天销量达到 500 万件',citationIds:['q1']}]})}})
+ });
+ assert.equal(result.status,'needs_input');
+ assert.match(result.summary,/总控判断.*原表不符.*300/);
+ assert.equal(result.artifacts.length,0);
 });

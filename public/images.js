@@ -1,3 +1,4 @@
+import {currentMainPlan,imagePlanReference} from './selection-design.js';
 import {imagePlan,imageRoles} from './image-routing.js';
 export function createImagesUI({state,api,esc,toast,refresh,render}){
  const $=s=>document.querySelector(s),post=(r,v,method='POST')=>api(r,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});
@@ -85,7 +86,13 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    const result=await readImage(node.dataset.imageThumbnail);if(!node.isConnected)return;
    const img=document.createElement('img');img.alt='已生成的商品图片，发布前需核对实物';
    img.onerror=()=>{if(node.isConnected)loadError(node,new Error('PNG 文件无法显示，请重试或检查原文件。'),()=>loadThumbnail(node));};
-   img.src=imageURL(node,result);node.dataset.loading='ready';node.replaceChildren(img);
+   img.src=imageURL(node,result);node.dataset.loading='ready';
+   if(node.closest('.chat-log')&&!node.closest('button,a')){
+    const zoom=document.createElement('button');
+    zoom.type='button';zoom.className='chat-picture';zoom.dataset.imageView=node.dataset.imageThumbnail;
+    zoom.setAttribute('aria-label','放大查看商品图和适用说明');
+    zoom.append(img);node.replaceChildren(zoom);
+   }else node.replaceChildren(img);
   }catch(error){if(node.isConnected)loadError(node,error,()=>loadThumbnail(node));}
  }
  async function hydrate(){
@@ -136,15 +143,60 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
  if(b.dataset.imageView)openJob(b.dataset.imageView);if(b.dataset.imageClose&&!submitting)$('#'+b.dataset.imageClose).close();});
  document.addEventListener('submit',async e=>{const f=e.target;if(f.id!=='image-create-form')return;e.preventDefault();if(submitting)return;submitting=true;const b=e.submitter;b.disabled=true;const v=Object.fromEntries(new FormData(f));f.querySelector('.form-error').textContent='';try{await post('images/jobs',{...v,confirmed:v.confirmed==='on',requestId,goalId,expectedModelId:f.dataset.model,expectedRevision:Number(f.dataset.revision)});$('#image-create-dialog').close();await refresh();render(true);toast('已加入图片队列，可在对应的图片模型下查看进度');}catch(e){f.querySelector('.form-error').textContent=e.message;}finally{submitting=false;b.disabled=false;}});
  document.addEventListener('click',e=>{
-  const trigger=e.target.closest('[data-product-upload]');if(!trigger)return;
-  if(data().previewOnly||!anyReady()){toast(data().previewOnly?'静态预览不提供实时出图，请打开完整后端。':data().config.problem||'请先到 AI基础能力配置 → 模型 中添加图片模型。');return;}
+  const trigger=e.target.closest('[data-product-upload],[data-designed-main]');if(!trigger)return;
+  const id=trigger.dataset.productUpload||trigger.dataset.designedMain,goal=state.goals.find(g=>g.id===id);
+  const plan=trigger.dataset.designedMain&&currentMainPlan(goal);
+  if(trigger.dataset.designedMain&&(!plan||goal.paused||goal.stage!=='review')){toast('主图策划已变化，请刷新后核对本轮资料。');return;}
+  if(data().previewOnly||!plan&&!anyReady()){toast(data().previewOnly?'静态预览不提供实时出图，请打开完整后端。':data().config.problem||'请先到 AI基础能力配置 → 模型 中添加图片模型。');return;}
   const dialog=document.createElement('dialog');
   dialog.setAttribute('aria-label','上传商品图出图');
-  dialog.innerHTML=`<form><div class="dialog-head"><h2>用商品实拍出图</h2><button type="button" class="icon-btn" aria-label="关闭">×</button></div><label>商品参考图<input required type="file" name="photo" accept="image/png,image/jpeg,image/webp"></label><small>PNG、JPEG 或 WebP，最大 5 MB</small><label>画面要求<textarea name="brief" maxlength="2000" rows="2" placeholder="例如：主图用白底，详情图放在洗手台场景中"></textarea></label><fieldset><legend>生成图片</legend><label class="confirm-check"><input type="checkbox" name="kind" value="main" checked>商品主图</label><label class="confirm-check"><input type="checkbox" name="kind" value="detail" checked>详情图</label></fieldset><p class="field-hint">原图会发送至当前图片服务，按所选张数调用。</p><p role="alert" class="form-error"></p><button class="primary" type="submit">生成并发回协作</button></form>`;
+  if(plan){
+   const {brief,design}=plan;
+   const lines=[design.headline,design.subtitle,design.packLabel].filter(Boolean);
+   const print=design.noText?'无字版':lines.length?lines.map(v=>'「'+esc(v)+'」').join(' '):'根据已确认的商品名称与实物排版';
+   dialog.className='planned-main-dialog';
+   dialog.setAttribute('aria-label','按策划出图');
+   dialog.innerHTML=`<form><div class="dialog-head"><h2>按策划出图</h2><button type="button" class="icon-btn" aria-label="关闭">×</button></div>
+    <div class="planned-main-summary"><strong>${esc(brief.productName)} · ${esc(brief.sku)}</strong>
+     <p>${esc(brief.channel||'渠道未指定，先作样稿')} · ${esc(design.ratio||'按图位选画幅')}</p><p>${print}</p>
+     <details><summary>核对本轮主图方案</summary><p>${esc(plan.main.body)}</p></details></div>
+    <label class="planned-photo">
+     <input required type="file" name="photo" aria-label="选择同款商品实拍" accept="image/png,image/jpeg,image/webp">
+     <img alt="所选实拍预览" hidden>
+     <span>选择同款商品实拍</span><output>尚未选择</output>
+    </label>
+    <small>PNG、JPEG 或 WebP，最大 5 MB。只上传这一款的实拍。</small>
+    <label>补充画面要求（选填）<textarea name="brief" maxlength="2000" rows="2" placeholder="例如，浅色背景，突出面盖接缝"></textarea></label>
+    <input name="kind" type="hidden" value="main"><p class="field-hint"></p>
+    <label class="confirm-check"><input type="checkbox" name="confirmPlan" required>已核对款号、文案与图片授权，同意将参考图和画面要求发给所列服务并承担本次费用。</label>
+    <p role="alert" class="form-error"></p>
+    <button class="primary" type="submit">生成 1 张主图</button></form>`;
+  }else dialog.innerHTML=`<form><div class="dialog-head"><h2>用商品实拍出图</h2><button type="button" class="icon-btn" aria-label="关闭">×</button></div><label>商品参考图<input required type="file" name="photo" accept="image/png,image/jpeg,image/webp"></label><small>PNG、JPEG 或 WebP，最大 5 MB</small><label>画面要求<textarea name="brief" maxlength="2000" rows="2" placeholder="例如：主图用白底，详情图放在洗手台场景中"></textarea></label><fieldset><legend>生成图片</legend><label class="confirm-check"><input type="checkbox" name="kind" value="main" checked>商品主图</label><label class="confirm-check"><input type="checkbox" name="kind" value="detail" checked>详情图</label></fieldset><p class="field-hint">原图会发送至当前图片服务，按所选张数调用。</p><p role="alert" class="form-error"></p><button class="primary" type="submit">生成并发回协作</button></form>`;
   document.body.append(dialog);const form=dialog.querySelector('form');
-  form.elements.brief.value=document.querySelector('#chat-input')?.value||'';
-  const id=trigger.dataset.productUpload, requestId=crypto.randomUUID();
-  const goal=state.goals.find(g=>g.id===id);
+  if(!plan)form.elements.brief.value=document.querySelector('#chat-input')?.value||'';
+  if(plan){
+   const preview=form.querySelector('.planned-photo img'),caption=form.querySelector('.planned-photo output');
+   let photoURL;
+   const release=()=>{
+    if(photoURL)URL.revokeObjectURL(photoURL);
+    photoURL=null;
+    preview.hidden=true;
+    preview.removeAttribute('src');
+   };
+   dialog.addEventListener('close',release,{once:true});
+   form.addEventListener('input',event=>{
+    if(['photo','brief'].includes(event.target.name))form.elements.confirmPlan.checked=false;
+   });
+   form.elements.photo.addEventListener('change',()=>{
+    release();
+    const file=form.elements.photo.files[0];
+    caption.textContent=file?.name||'尚未选择';
+    if(!file||file.size>5*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type))return;
+    preview.src=photoURL=URL.createObjectURL(file);
+    preview.hidden=false;
+   });
+  }
+  const requestId=crypto.randomUUID();
   let expectedModels;
   function previewRoutes(){
    const description=form.elements.brief.value.trim();
@@ -153,15 +205,16 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    for(const kind of new FormData(form).getAll('kind')){
     const step=waiting.find(n=>n.capability==='image.'+kind&&(!form.elements.productSku?.value||n.preparation.candidate.sku===form.elements.productSku.value));
     const c=imagePlan(data(),{text:description||goal?.text,kind,mode:'reference',plan:description?null:goal?.flow?.plan,edits:description?[]:step?.imageEdits});
+    if(plan)form.querySelector('[type=submit]').disabled=!c.ready;
     expectedModels[kind]={id:c.id,revision:c.revision};
     lines.push((kind==='main'?'主图':'详情图')+' · '+(c.ready?c.model+'（'+c.reason+'）':c.problem));
    }
-   form.querySelector('.field-hint').textContent=[...lines,'原图会发送至所列图片服务，按所选张数调用。'].join('。');
+   form.querySelector('.field-hint').textContent=plan?lines.join('。'):[...lines,'原图会发送至所列图片服务，按所选张数调用。'].join('。');
   }
   form.addEventListener('input',previewRoutes);
   const waiting=(goal?.flow?.nodes||[]).filter(n=>n.status==='needs_input'&&!n.imageJobId&&n.preparation?.candidate&&n.error?.includes('参考图'));
   const products=new Map(waiting.map(n=>[n.preparation.candidate.sku,n.preparation.candidate.name]));
-  if(products.size){
+  if(!plan&&products.size){
    const label=document.createElement('label'),field=document.createElement('select');
    label.textContent='参考图对应的商品';field.name='productSku';field.required=true;
    if(products.size>1)field.add(new Option('选择图片对应的商品',''));
@@ -182,9 +235,10 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    try{
     const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(new Error('商品图读取失败'));reader.readAsDataURL(file);});
     if(sessionStorage.getItem('workspaceId')!==workspace)throw new Error('工作空间已变更，请重新打开');
-    await post('images/upload',{goalId:id,requestId,description:form.elements.brief.value.trim(),kinds,base64,expectedModels,productSku:form.elements.productSku?.value});
+    await post('images/upload',{goalId:id,requestId,description:form.elements.brief.value.trim(),kinds,base64,expectedModels,
+     ...(plan?{confirmed:form.elements.confirmPlan.checked,selectionPlan:imagePlanReference(plan)}:{productSku:form.elements.productSku?.value})});
     dialog.close();await refresh();toast('已提交 '+kinds.length+' 张图片，完成后会发回本目标');
-   }catch(err){error.textContent=err.message;}finally{busy=false;controls.forEach(el=>el.disabled=false);}
+   }catch(err){error.textContent=err.message;}finally{busy=false;controls.forEach(el=>el.disabled=false);if(plan)previewRoutes();}
   };
   dialog.showModal();
  });

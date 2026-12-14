@@ -63,6 +63,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   }
  }
  function reportLogin(site){
+  if(!state.agentBrowser)return '';
   const row=records.get(site),name=esc(siteInfo(site)?.name||reports[site].name);
   if(failed||['waiting','manual','busy'].includes(row?.state))
    return '<a class="text-button" href="#ai-config/connectors" data-report-login="'+site+'">'+(failed?'查看状态':labels[row.state])+' →</a>';
@@ -70,15 +71,15 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   return '<button type="button" class="text-button" data-browser-start="'+site+'" data-report-login="'+site+'" aria-label="'+label+name+'">'+label+'</button>';
  }
  function presetRows(){
-  const model=state.flows?.modelReady;
+  const model=state.agentBrowser&&state.flows?.modelReady;
   const rows=Object.keys(reports).filter(enabled).map(site=>{
    const {name,use,task}=reports[site],item=records.get(site);
    const prompt=model?task:'用浏览器读取'+name+(site==='bi'?' 报表':'报表');
    return '<div class="browser-report-row" data-browser-catalog-item="'+site+'"><div><strong>'+esc(item?.name||name)+'</strong><small>'+esc(item?.modified?((name!==item.name?name+' · ':'')+(item.description||use)):use)+'</small>'+
     (item?.endpoint?'<span class="site-url" dir="ltr">'+esc(item.endpoint)+'</span>':'')+'</div>'+
     '<div class="bookmark-actions">'+reportLogin(site)+bookmarks.management(site)+
-    '<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
-    (model?'发起分析':'读取报表')+'</button></div></div>';
+    (state.agentBrowser?'<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
+    (model?'发起分析':'读取报表')+'</button>':'')+'</div></div>';
   }).join('');
   const shops=['tmall','1688'].filter(site=>enabled(site)&&records.get(site)?.preset).map(site=>{
    const row=records.get(site);
@@ -90,7 +91,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    (shops?'<section data-site-group><h3>商品与评价入口</h3>'+shops+'</section>':'');
  }
  function reportTools(){
-  if(!state.agentBrowser)return '';
+  if(!bookmarks.available())return '';
   return fontWarning()+bookmarks.panel()+'<div data-preset-catalog>'+presetRows()+'</div>';
  }
  function cardGroups(){
@@ -103,7 +104,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  }
  function cards(){
   return '<section class="browser-sessions-list" aria-label="工作台浏览器">'+
-   (state.agentBrowser?fontWarning()+bookmarks.panel():bootPanel())+
+   (state.agentBrowser?fontWarning():bootPanel())+bookmarks.panel()+
    '<div data-browser-card-groups>'+cardGroups()+'</div></section>';
  }
  function button(site,g,n){
@@ -137,7 +138,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   return '<div class="workspace-search compact browser-session-card" data-browser-card="'+site+'" data-browser-catalog-item="'+site+'" '+alias+'><div><h3>'+name+
    '<span class="badge '+(enabled&&!failed&&row?.state==='saved'?'green':waiting?'needs-attention':'')+'">'+esc(status)+'</span>'+
    (enabled?'<small>agent-browser 已启动</small>':'')+'</h3>'+(row?.endpoint?'<span class="site-url" dir="ltr">'+esc(row.endpoint)+'</span>':'')+'<p>'+esc(hint)+'</p></div>'+
-   (enabled?'<div class="action-buttons">'+bookmarks.management(site)+clear+start+'</div>':'')+'</div>';
+   (bookmarks.available()?'<div class="action-buttons">'+bookmarks.management(site)+clear+(enabled?start:'')+'</div>':'')+'</div>';
  }
  function paint(){
   if(!active())return;
@@ -153,7 +154,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  async function tick(){
   taskBrowser.tick();
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
-  if(!active()||!state.agentBrowser){if(view)close(view);return;}
+  if(!active()||!state.agentBrowser){if(view)close(view);if(!bookmarks.available())return;}
   if(checking||view||clearing||Date.now()<checkAfter||document.hidden)return;
   if(!document.querySelector('[data-browser-card],[data-report-login],[data-browser-bookmarks],[data-browser-start],[data-task-browser]'))return;
   return checkSites();
@@ -188,7 +189,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(!name||clearing||view||!active()||!confirm('清除本空间保存的'+name+'浏览器会话？下次访问受限页面时需重新登录。'))return;
   clearing=site;paint();
   try{
-   await request('clear',{site});
+   await request('clear',{site,configRevision:siteInfo(site)?.configRevision||1});
    if(active())toast('已清除本空间的'+name+'会话。');
   }catch(err){if(active())toast(err.message);}
   finally{clearing='';if(active()){paint();update();}}

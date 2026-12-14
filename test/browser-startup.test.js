@@ -71,6 +71,11 @@ test('an existing workspace starts the actual CLI through authenticated workbenc
  const post=(body,headers={})=>fetch(base+'/api/browser-sessions',{method:'POST',
   headers:{'Content-Type':'application/json','X-Workspace-Id':'default',...headers},body:JSON.stringify(body)});
  assert.equal((await health()).agentBrowserStatus.status,'idle');
+ assert.equal((await health()).agentBrowserStatus.siteManagement,true);
+ assert.equal((await post({action:'start',site:'tmall'})).status,409);
+ assert.equal((await post({action:'frame',site:'tmall'})).status,409);
+ assert.equal((await post({action:'status'})).status,200);
+ assert.equal((await health()).agentBrowser,false);
  assert.equal((await post({action:'boot'},{Origin:'https://other.example'})).status,403);
  assert.equal((await post({action:'boot',bin:'bad'})).status,400);
  assert.equal((await post({action:'boot'},{'X-Workspace-Id':'invalid'})).status,404);
@@ -87,5 +92,6 @@ test('an existing workspace starts the actual CLI through authenticated workbenc
  await stop();
  base=await launch(['--no-agent-browser']);
  assert.equal((await health()).agentBrowserStatus.status,'disabled');
+ assert.equal((await post({action:'status'})).status,409);
  assert.equal((await post({action:'boot'})).status,409);
 });

@@ -60,7 +60,9 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   return '<button class="primary emp-assign" data-employee-goal="'+esc(e.id)+'" '+(e.readiness?.ready?'':'disabled')+'>交办任务</button>';
  }
  function selectionExamples(e){
-  if(e?.id!==selectionOwnerId||!e.exclusive||!e.enabled||!e.readiness?.ready)return '';
+  if(e?.id!==selectionOwnerId||!e.exclusive)return '';
+  const demo=!state.connectors?.previewOnly&&/^https?:$/.test(globalThis.location?.protocol)?'<a class="text-button" href="/demo/muyaju" target="_blank" rel="noopener">查看花洒选品演示（模拟数据） ↗</a>':'';
+  if(!e.enabled||!e.readiness?.ready)return demo;
   const examples=[
    ['寻找新款','帮慕雅居做花洒选品，价格带 99–199 元，找值得跟进的新款，说明依据和采购需要核实的事项。'],
    ['评估在售款升级','判断慕雅居现有花洒是否值得升级，从买家评价中找反复出现的问题，说明改进方向和采购需要核实的事项。']
@@ -69,7 +71,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    '<p>填入品类和可做价格带，或提供在售款。总控判断岗位是否适合，再安排取证。点选示例后可修改任务。</p>'+
    '<div class="action-buttons">'+examples.map(([label,prompt])=>
     '<button type="button" class="secondary" data-employee-example="'+esc(e.id)+'" data-prompt="'+esc(prompt)+'">'+label+' →</button>'
-   ).join('')+'</div></section>';
+   ).join('')+demo+'</div></section>';
  }
  function employeeMark(){
   return '<span class="emp-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="7.5" r="3"/><path d="M3 20v-1.8a6.3 6.3 0 0 1 12.6 0V20M16 4.6a3.1 3.1 0 0 1 0 6M18 13a5.8 5.8 0 0 1 3 5.1V20"/></svg></span>';
@@ -379,7 +381,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    '<p>开始浏览网站时，「讨论」页会自动显示「任务浏览器」。需要验证时点「接管浏览器」。</p>':
    browserSessions?.bootPanel?.()||(state.connectors?.previewOnly?'<p>静态预览无法启动浏览器。请打开服务端工作台。</p>':
     '<p>请在服务端运行 <code>npm run start:muyaju</code> 后刷新工作台。</p>');
-  const reports=server&&browser?(browserSessions?.reportTools?.()||''):'';
+  const reports=browser?(browserSessions?.reportTools?.()||''):'';
   const login=server?(!dedicated&&browserSessions?.enabled?.('tmall')!==false?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
    (browser&&browserSessions?.enabled?.('1688')!==false?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
   return guide+(server||dedicated||!browser?'<p>'+review+'</p>':'')+model+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>'+reports;

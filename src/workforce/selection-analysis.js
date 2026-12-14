@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {selectionSignals} from './selection-signals.js';
+import {misquotedMetric} from './selection-measures.js';
 import {reportRoles,reportRole} from './report-routing.js';
 import {reviewSamples,reviewTableRows,tmallProductUrl,safeBusinessMaterial} from './consumer-evidence.js';
 import {readBusinessTable} from '../../public/business-csv.js';
@@ -64,7 +65,7 @@ export function analysisEvidence(input,sourceLines) {
   for(const row of input.exploration?.observations||[])add(row.title,row.text,row.source);
   const files=input.analysisFiles||[];
   for(const file of files){
-    if(file.kind==='table')for(const sheet of file.sheets||[])add(file.name+' · '+sheet.name,sheet.csv,file.name,'table');
+    if(file.kind==='table')for(const sheet of file.sheets||[])add(sheet.name&&sheet.name!==file.name?file.name+' · '+sheet.name:file.name,sheet.csv,file.name,'table');
     if(file.kind==='document')add(file.name,file.text,file.name);
   }
   const tables=input.table?.files|| (input.table?[input.table]:[]);
@@ -171,13 +172,16 @@ export function scopedSelectionEvidence(input){
   if(!kept.length)return [];
   return [{...entry,text:[head.raw,...kept.map(row=>row.raw)].join('\n')}];
  });
- const limitations=[
+ const limitations=scopeLimits(process,{other,outside,unknownCategory,unknownPrice});
+ return {materials,limitations,tables,source};
+}
+function scopeLimits(process,{other,outside,unknownCategory,unknownPrice}){
+ return [
   other&&'已排除 '+other+' 条品名或类目与「'+process.category+'」不匹配的记录。',
   outside&&'已排除 '+outside+' 条与目标售价「'+process.priceBand+'」无交集的市场记录。',
   unknownCategory&&'部分记录未注明可对照的品名或类目，需核实商品归属。',
   unknownPrice&&'部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。'
  ].filter(Boolean);
- return {materials,limitations,tables,source};
 }
 
 function quotedRecord(table,quote){
@@ -398,13 +402,23 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
    rankings?.scope, !scope&&evidence.some(row=>row.truncated)&&'本次资料有截取，结果仅覆盖已读取范围。'].filter(Boolean);
   const scopeText=scope?'本次去重后有 '+scope.reviews+' 条使用评价、'+scope.questions+' 条购前提问，剔除 '+scope.duplicates+' 条重复内容。'+scope.basis+
     (scope.truncated?' 资料有截取。':'')+'\n'+scope.bySku.slice(0,12).map(row=>(row.item?'商品 '+new URL(row.item).searchParams.get('id')+' · ':'')+row.sku+' · 评价 '+row.reviews+' · 提问 '+row.questions).join('\n')+'\n\n':'';
-  const evidenceItems=findings.map(item=>({
-    conclusion:item.conclusion.slice(0,1500),
-    sources:item.evidence.map(ref=>reference(index.get(ref.id),ref.quote,tables)),
-    limitations:[...(Array.isArray(item.limitations)?item.limitations.filter(x=>typeof x==='string').slice(0,5):[]),
-      ...(scope?['仅限本次去重后的 '+scope.reviews+' 条评价、'+scope.questions+' 条购前提问，不能外推全类目。']:[]),
-      ...checked]
-  }));
+  // Keep global filtering totals in the analysis. Each finding carries the
+  // limitations of its own source(s), not those of unrelated attachments.
+  const evidenceItems=findings.map(item=>{
+   const sources=item.evidence.map(ref=>reference(index.get(ref.id),ref.quote,tables));
+   const citedTables=new Set(sources.map(ref=>tables.get(ref.id.replace(/^(e-\w+)-\d+$/,'$1'))).filter(Boolean));
+   const local=process?[...citedTables].flatMap(table=>scopeLimits(process,table)).concat(checked.slice(limitations.length)):checked;
+   return {
+    conclusion:item.conclusion.slice(0,1500),sources,
+    limitations:[...new Set([...(Array.isArray(item.limitations)?item.limitations.filter(x=>typeof x==='string').slice(0,5):[]),
+     ...(scope?['仅限本次去重后的 '+scope.reviews+' 条评价、'+scope.questions+' 条购前提问，不能外推全类目。']:[]),
+     ...local])]
+   };
+  });
+  if(process)for(const item of evidenceItems){
+   const error=misquotedMetric(item.conclusion,item.sources);
+   if(error)return analysisBlocked(spec.name+'的'+error);
+  }
   const reports=process?sourceReports(source,tables,evidenceItems):null;
   const detail=reports?channelText(reports,evidenceItems,checked):findings.map(item=>[
     item.conclusion.slice(0,1500),

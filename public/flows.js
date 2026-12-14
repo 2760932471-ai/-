@@ -1,7 +1,9 @@
+import {currentMainPlan} from './selection-design.js';
 import {imagePlan} from './image-routing.js';
 import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
+import {currentSelection,selectionDocument} from './selection-report.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
@@ -820,12 +822,58 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>${g.flow.plan?.dispatch?.muyajuProcess?'选品计划':'深度分析'}</button>
    ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
+   ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
+   ${currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':''}
    <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
    ${waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
   </div>${browserSessions?.panel?.(g,waiting,handoff)||''}`;
  }
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-selection-export]');
+  if(!button||button.disabled)return;
+  const workspace=currentWorkspace(),find=()=>state.goals.find(g=>g.id===state.goal&&g.id===button.dataset.selectionExport);
+  const goal=find(),card=currentSelection(goal);
+  if(!card)return;
+  button.disabled=true;
+  try{
+   const {html,missingPicture}=await selectionDocument(goal,{api});
+   const latest=find();
+   if(workspace!==currentWorkspace()||currentSelection(latest)?.id!==card.id||latest.updatedAt!==goal.updatedAt)
+    throw Error('工作空间或本轮结果已变化，请重新导出。');
+   const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+   const link=document.createElement('a');
+   link.href=url;link.download='选品报告-'+goal.id.slice(0,8)+'-v'+goal.version+'.html';
+   document.body.append(link);link.click();link.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),30000);
+   toast(missingPicture?'已导出文字与证据。主图暂不可读取，本次未附图。':'已导出本轮选品报告。含业务资料，分享前请复核。');
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+ });
+ document.addEventListener('input',e=>{
+  if(!e.target.matches?.('[data-evidence-filter]'))return;
+  const field=e.target,box=field.closest('.evidence-chain'),more=box.querySelector('.evidence-more');
+  const query=field.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  let count=0;
+  for(const item of box.querySelectorAll('.evidence-finding')){
+   const text=item.textContent.toLowerCase();
+   item.hidden=!query.every(term=>text.includes(term));
+   if(!item.hidden)count++;
+  }
+  field.nextElementSibling.textContent=query.length?(count?'匹配 '+count+' 条':'没有匹配的证据'):'';
+  if(query.length){
+   more.dataset.original??=String(more.open);
+   more.hidden=!more.querySelector('.evidence-finding:not([hidden])');
+   more.open=!more.hidden;
+   more.querySelector('summary').hidden=true;
+  }else{
+   more.hidden=false;
+   if(more.dataset.original)more.open=more.dataset.original==='true';
+   delete more.dataset.original;
+   more.querySelector('summary').hidden=false;
+  }
+ });
  document.addEventListener('click',e=>{
   const button=e.target.closest('[data-analysis-export],[data-analysis-jump],[data-evidence-export],[data-evidence-jump]');
   if(!button)return;
@@ -901,8 +949,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    html+='<section class="selection-data"><h3>我方产品资料</h3>'+
     (card?'<p>选品方向　'+esc(card.opportunity.direction)+'　<button class="text-button" data-preview="'+esc(card.id)+'" data-parent="'+esc(g.id)+'">查看交接单 ↗</button></p>':'')+
     '<p class="field-hint">'+(waiting?'等待本轮选品交接单。收到采购反馈后，在这里填写我方能兑现的产品事实。':'仅填写采购、样品或我方产品资料已经确认的内容。竞品描述和采购目标不作为我方承诺。')+'</p>';
+   if(dispatch?.muyajuProcess&&card&&card.opportunity.decision!=='advance')html+='<p class="field-hint">本轮选品仍需补证或暂缓。请先核对交接单。补充产品资料可以评估方案，不表示总控已建议采购。</p>';
    if(!waiting)html+='<form data-biz-input="product" '+fields+' data-opportunity="'+esc(card?.id||'')+'">'+
-    '<div class="supply-grid">'+input('productName','产品名称','已确认的商品名称')+input('sku','SKU 或规格（可选）','款号、规格或颜色',false)+
+    '<div class="supply-grid">'+input('productName','产品名称','已确认的商品名称')+input('sku','SKU 或规格（按策划出图时需要）','款号、规格或颜色',false)+
     input('source','事实来源','样品记录、采购回执或产品手册')+input('channel','销售渠道（可选）','例如天猫店铺',false)+'</div>'+
     '<label>已确认的产品事实，每行一项<textarea rows="4" name="facts" maxlength="6000" required placeholder="逐条填写材质、接口、配件、规格等已核实的事实">'+esc(Array.isArray(brief.facts)?brief.facts.join('\n'):'')+'</textarea></label>'+choices+
     '<label class="supply-check"><input name="confirmed" type="checkbox" required>我已核对'+(card?'本轮交接单和':'')+'我方产品资料，同意按这些事实策划</label>'+

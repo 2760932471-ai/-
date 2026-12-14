@@ -107,3 +107,23 @@ test('PNG reframing works on both axes and all standard filters, never stretches
  const layout=mainImageLayout('杯子主图1080×1920');
  assert.match(mainImageReport(layout.composition,{width:960,height:960},'reference'),/成图 960×960.*未达到目标比例 9:16.*1080×1920/);
 });
+
+test('a short packaging caption must match SKU facts and respect edits and publication rules',()=>{
+ const packLabel='手持花洒 / 单头装';
+ const design=(brief,facts,preparation={})=>mainImageLayout(brief,facts,'手持花洒',true,[],{
+  preparation,proposal:{headline:'面盖可拆',subtitle:'拆下后可冲洗内侧',packLabel}
+ });
+ const facts=['面盖可拆','拆下后可冲洗内侧',packLabel];
+ const layout=design('手机商品介绍主图，3:4',facts);
+ assert.equal(layout.composition.packLabel,packLabel);
+ assert.match(mainImageReport(layout.composition,{width:1086,height:1448},'reference'),/单头装/);
+ assert.match(layout.prompt,/角落包装说明「手持花洒 \/ 单头装」/);
+ for(const [brief,values,prep] of [
+  ['手机主图',['面盖可拆','花洒套装']],['白底无字主图',facts],['主图只要一行标题',facts],
+  ['做主图，不要角标',facts],['主图，活动价 99元',facts],['手机主图',facts,{publishingRules:[{terms:[packLabel],source:'发布规则'}]}]
+ ]){
+  const layout=design(brief,values,prep);
+  assert(!layout.composition.packLabel,brief);
+  assert.doesNotMatch(layout.prompt,/角落包装说明/);
+ }
+});
