@@ -7,7 +7,7 @@ import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {createAgent1688} from './agent-1688.js';
-import {reportEntries,reportUrl} from './report-sites.js';
+import {reportEntries,reportUrl,reportRoute} from './report-sites.js';
 import {createAgentTmall} from './agent-tmall.js';
 
 const exec=promisify(execFile);
@@ -270,7 +270,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     if(entry){
      const target=documentUrl(site,entry);
      if(before.result!==false||blockedAfter!==false||target.origin!==current.origin||
-        (report?entry!==landing[site]||!reportUrl(entry,current.href):target.pathname!==current.pathname))return null;
+        (report?!reportRoute(site,entry)||!reportUrl(entry,current.href):target.pathname!==current.pathname))return null;
      // A redirected login, another item, or a different query is never a
      // preview of the task. Tracking parameters added by the site are OK.
      for(const key of ['q','keywords','id']){
@@ -288,7 +288,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   return {
    async open(url){
     const u=documentUrl(site,url);
-    if(report?url!==landing[site]:!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
+    if(report?!reportRoute(site,url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
     await navigate(url);
    },
    login:()=>navigate(login[site]),landing:()=>navigate(landing[site]),save,

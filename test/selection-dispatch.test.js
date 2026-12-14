@@ -120,8 +120,11 @@ test('dispatch uses only relevant skills, binds the actual steps and reports a c
  assert.equal(g.stage,'review',diagnostic(g));
  assert.equal(g.assignedEmployeeId,selectionOwnerId);
  assert.deepEqual(g.flow.nodes.map(n=>n.capability),['analysis.customer_feedback','analysis.opportunity','result.compile']);
- assert(g.flow.nodes.slice(0,2).every(n=>n.assignment.employeeId===selectionOwnerId));
- assert.equal(g.flow.nodes.at(-1).assignment.employeeId,null);
+ assert.equal(g.flow.nodes[0].assignment.employeeId,selectionOwnerId);
+ assert(g.flow.nodes.slice(1).every(n=>n.assignment.employeeId===null&&n.assignment.employeeName==='目标总控'));
+ const check=calls.find(c=>c.phase==='analysis.opportunity');
+ assert(!check.employeeProfile);
+ assert.equal(g.flow.plan.dispatch.muyajuProcess.path,'upgrade');
  const row=calls.find(c=>c.phase==='analysis.customer_feedback');
  assert.equal(row.sampleScope.reviews,2);assert.equal(row.sampleScope.questions,1);assert.equal(row.sampleScope.duplicates,1);
  assert(!JSON.stringify(row).includes('绝不应发送'));

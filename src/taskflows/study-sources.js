@@ -1,3 +1,4 @@
+import {scopedSelectionEvidence} from '../workforce/selection-analysis.js';
 import {privateWebSubject} from '../../public/goal-language.js';
 import {builtinReport,eligibleReport,reportRole} from '../workforce/report-routing.js';
 export function studySourcesCurrent(brief,sites){
@@ -16,10 +17,19 @@ function failure(summary=''){
 
 // Pair each value with the header from the same visible table. Never
 // concatenate across rows, infer dates or treat an index as units sold.
-function reportRows(observation){
+function reportRows(file,process){
+ const observation=file.browserObservation;
  const result=[];
  for(const [i,[header,...records]] of observation.tables.entries()){
+  // Match the employee's selection scope without renumbering the source rows.
+  let allowed;
+  if(process){
+   const snapshot={...file,browserObservation:{...observation,tables:[[header,...records]]}};
+   const {tables}=scopedSelectionEvidence({muyajuProcess:process,observations:[snapshot]});
+   allowed=new Set([...tables.values()].flatMap(t=>t.rows.map(r=>r.from)));
+  }
   for(const [j,row] of records.entries()){
+   if(allowed&&!allowed.has(j+2))continue;
    if(row.length!==header.length)continue;
    const fields=header.flatMap((name,k)=>{
     if(!row[k]||/(?:ID|编号)$/i.test(name))return [];
@@ -35,7 +45,7 @@ function reportRows(observation){
 
 // Only the runtime can bind an investigation to a registered site or a public
 // search. A model proposal cannot supply a URL, browser action or credentials.
-export async function collectStudySources({study,local,sites,request,workspaceOnly,readSite,web,publicAllowed,model,reserveCall,check,record},
+export async function collectStudySources({study,local,sites,request,muyajuProcess,workspaceOnly,readSite,web,publicAllowed,model,reserveCall,check,record},
  {roles,matchesSite,collect,phase,seen=new Set(),retry=false}){
  const rows=[],attempts=[],bindings=[];
  const attempt=async(source,count,status,detail={})=>{
@@ -73,7 +83,7 @@ export async function collectStudySources({study,local,sites,request,workspaceOn
    if(!observation?.snapshotId||typeof file.body!=='string')continue;
    if(file.partial)continue;
    if(builtinReport(site.id)&&observation.snapshotOnly&&observation.siteId===site.id&&observation.tables){
-    for(const {table,row,text} of reportRows(observation)){
+    for(const {table,row,text} of reportRows(file,muyajuProcess)){
      collect(rows,study,{role:role.id,source:site.name,siteId:site.id,url:file.evidence,
       table,row,snapshotId:observation.snapshotId,observedAt:observation.observedAt},text);
     }

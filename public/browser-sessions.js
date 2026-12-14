@@ -2,9 +2,9 @@ import {createTaskBrowserPanel} from './task-browser.js';
 // A manual view is scoped to this window and workspace. Frames, input and
 // control tokens stay out of application state, drafts and task transcripts.
 const reports={
- dmp:{name:'达摩盘',use:'市场排行榜',scope:'核对市场榜单上的商品、成交量和排名。',task:'从达摩盘读取花洒市场排行，做市场趋势分析'},
- sycm:{name:'生意参谋',use:'首页经营报表',scope:'核对首页可见的访客、支付和转化指标。',task:'从生意参谋读取花洒搜索词，做关键词需求分析'},
- bi:{name:'边界 BI',use:'店铺工作台报表',scope:'对照店铺工作台中的商品、销量和售价。',task:'从边界 BI 读取花洒竞店报表，做市场竞争分析'}
+ dmp:{name:'达摩盘',use:'热销新品与市场排行',scope:'优先看热销新品，核对上架天数、成交和榜单口径。',task:'从达摩盘读取花洒市场排行，做市场趋势分析'},
+ sycm:{name:'生意参谋',use:'市场洞察与搜索需求',scope:'核对可见的市场排名、交易、价格带和搜索指标。',task:'从生意参谋读取花洒搜索词，做关键词需求分析'},
+ bi:{name:'边界 BI',use:'竞店上新监控',scope:'对照竞店近期上新的款式、售价和商品链接。',task:'从边界 BI 读取花洒竞店报表，做市场竞争分析'}
 };
 const sites={
  '1688':{name:'1688',use:'搜索货源、读取报价与商品图'},
@@ -77,7 +77,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function cards(){
   return '<section class="browser-sessions-list" aria-label="工作台浏览器">'+
    (state.agentBrowser?'':bootPanel())+
-   '<div class="browser-section-label"><h3>内置分析网站</h3><p>分别登录并保存会话，授权当前空间读取指定入口的可见表格。</p></div>'+
+   '<div class="browser-section-label"><h3>分析网站授权</h3><p>总控按任务安排取数。可在此分别登录并保存会话，授权本空间读取可见报表。</p></div>'+
    '<div class="browser-card-group">'+Object.keys(reports).map(card).join('')+'</div>'+
    '<div class="browser-section-label"><h3>商品与评价</h3><p>公开页面可直接访问，遇到验证时可在任务中接管浏览器。</p></div>'+
    '<div class="browser-card-group">'+card('1688')+card('tmall')+'</div></section>';

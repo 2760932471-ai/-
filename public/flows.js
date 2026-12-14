@@ -185,7 +185,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   // Older blocked tasks have no retained page. The server can still open
   // the site's login screen and retry the original step on confirmation.
   if(n.capability==='sourcing.1688')return '1688';
-  if(n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.siteId)return 'tmall';
+  if(n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.siteId&&!f.plan.dispatch.reportIssue)return 'tmall';
   if(/^(image|copy)\./.test(n.capability)&&n.preparation?.candidate&&
      (n.detailDeadline||n.error?.includes('所选商品的参考图')))return '1688';
   return '';
@@ -203,12 +203,14 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(n.error?.includes('绑定')&&g.flow?.plan?.dispatch?.employeeId)return '<button class="primary" data-flow-replan="'+goal+'">重新评估分工</button>';
   if(n.capability.startsWith('planning.')&&n.status==='needs_input')
    return '<button class="primary" data-tab="facts">核对我方产品资料</button>'+retry;
-  if(g.flow?.plan?.dispatch&&n.status==='needs_input'){
+  const dispatch=g.flow?.plan?.dispatch;
+  if(dispatch&&n.status==='needs_input'&&(!dispatch.mixedSourcing||n.capability==='browser.investigate'||dispatch.skills.some(s=>s.id===n.capability))){
    const browser=n.capability==='browser.investigate';
    const settings=browser?'<a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>':'';
    if(browser&&(g.flow.plan.dispatch.reportIssue||g.flow.plan.dispatch.reportSites?.length)&&!n.browserHandoff){
     if(n.error?.includes('重新规划'))return '<button class="primary" data-flow-replan="'+goal+'">重新规划</button>'+settings;
-    if(g.flow.plan.dispatch.reportIssue)return retry+settings;
+    if(dispatch.muyajuProcess&&!state.agentBrowser&&dispatch.reportIssue?.includes('启动'))return settings;
+    if(dispatch.reportIssue)return retry+settings;
    }
    if(browser&&g.flow.plan.dispatch.requiresTmall){
     const action=!g.flow.model&&state.flows?.modelReady?'<button class="primary" data-flow-replan="'+goal+'">使用已连接模型重新规划</button>':
@@ -309,10 +311,12 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
      return `<div ${location}>${pickBrowser.panel(g,manual)}</div>`;
     }
     const actions=manual+intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
-    const tmall=n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall;
+    const selection=n.capability==='browser.investigate'&&f.plan?.dispatch?.muyajuProcess;
+    const tmall=n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.reportIssue;
+    const startup=!state.agentBrowser&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
     const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
       manual&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
-    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${tmall&&!state.agentBrowser?tmallBrowser?.card(true)||'':''}</section>`;
+    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${startup||''}</section>`;
    }).join('');
   }else if(g.stage==='review'||g.stage==='completed'){
    const delivered=g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').length;
@@ -646,6 +650,23 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function disclosure(key){
   return `data-flow-activity="${esc(key)}" ${expandedPanels.has(key)?'open':''}`;
  }
+ // A plan explains what the employee intends to check. Only the separate
+ // evidence panel below the delivery can say which records support a finding.
+ function selectionPlan(g){
+  const route=g.flow.plan?.dispatch;
+  const plan=route?.muyajuProcess;
+  if(!plan)return '';
+  const paths={opportunity:'寻找新款',upgrade:'在售款升级',extension:'基础款衍生',external:'站外机会验证',internal:'内部推品评估'};
+  const scope=[paths[plan.path],plan.category,plan.priceBand].filter(Boolean).join(' · ');
+  const line=(label,text)=>text?`<p><strong>${esc(label)}</strong><span>${esc(text)}</span></p>`:'';
+  return '<section class="selection-plan" aria-label="本轮选品计划">'+
+   line('选品计划',scope||'按本次委托核对资料')+
+   line('岗位分工',route.employeeId?route.employeeName+'分渠道取证并汇报。总控组织专项分析，交叉核对后决定是否交给采购。':'本轮由总控负责，尚未交办给选品岗位。')+
+   line('工作安排',(plan.steps||[]).join(' → '))+
+   (plan.sources||[]).map(row=>line(row.name,row.purpose)).join('')+
+   line('规划时待补',(plan.gaps||[]).join('　'))+
+   '</section>';
+ }
  // Summarize validated decisions and execution receipts, never raw model responses.
  function analysisSummary(g){
   const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
@@ -709,8 +730,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const decisionNote=market?.review?.status==='rejected'?'复核后已暂停搜索':market?.required?.length?'等待指定来源 · '+market.required.join('、'):market?.query?
    market.query+' · '+market.method:market?.openCategory?'尚未确定安全的采购词':'按原品类核实供货条件';
   return `<section class="analysis-summary" tabindex="-1" aria-label="总控分析摘要">
-   <header><strong>总控分析</strong><span>${esc(analyst||(legacy?'模型未记录':plan?'基础组合':'准备中'))}</span><small>${esc(studyMethod||outcome)}</small></header>
+   <header><strong>总控分析</strong><span>${esc(analyst||(legacy?'模型未记录':plan?'基础组合':'准备中'))}</span><small>${esc(studyMethod||(!analyst&&plan?outcome.replace(/^基础组合 · /,''):outcome))}</small></header>
    ${versionNote?`<p class="decision-warning">${esc(versionNote)}</p>`:''}
+   ${selectionPlan(g)}
    ${detail('模型请求',count)}
    ${detail('首轮未采纳原因',design?.correction)}${detail('方案未通过核验',design?.validation)}
    ${design?.strategy?detail({direct:'按现有条件执行',research:'调查目的',sample:'试样依据'}[design.strategy],design.reason):''}
@@ -795,7 +817,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    study.tentative?'试样方向待验证':sources.size?'已核对 '+sources.size+' 个来源':evidence.marketBrief?'市场资料待核实':'资料待核实';
   const status=[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
-   <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>深度分析</button>
+   <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>${g.flow.plan?.dispatch?.muyajuProcess?'选品计划':'深度分析'}</button>
    ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
    <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
    ${waiting?handoffButton(g,waiting):''}
@@ -846,13 +868,16 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function dispatchSummary(g){
   const route=g.flow.plan.dispatch;
   const fit=({high:'高',partial:'部分适配',low:'低'})[route.fit]||'待评估';
-  const skills=route.skills.map(s=>{
+  const skills=route.skills.filter(s=>s.id!=='browser.investigate'||route.sources!=='browser').map(s=>{
    const label=esc(s.name)+' v'+esc(s.version);
    return s.id===route.trial?.id&&route.trialStatus!=='saved'?label:'<a href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+label+'</a>';
   }).join('、');
   const result=route.trialStatus==='saved'?'已验证并保存为本空间技能':route.trialStatus==='not_saved'?'仅保留本次结果，未保存技能':route.trial?'试跑中，尚未保存技能':'';
-  return '<section class="selection-dispatch"><h3>总控分工 · '+esc(route.employeeName)+'</h3><p>'+esc(route.fitTarget||'任务')+'适配度 · '+esc(fit)+'　'+esc(route.reason)+'</p>'+
-   '<small>'+(route.sources==='browser'?'<a href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>　→　':'')+skills+(route.planning?'　→　产品策划':'')+(result?'　·　'+result:'')+'</small>'+
+  const heading=route.muyajuProcess?'总控分工':'总控分工 · '+esc(route.employeeName);
+  const sequence=[route.sources==='browser'&&'<a href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>',skills,
+   route.mixedSourcing&&'总控核对零售依据',route.mixedSourcing&&'1688 查价',route.planning&&'产品策划'].filter(Boolean).join('　→　');
+  return '<section class="selection-dispatch"><h3>'+heading+'</h3><p>'+esc(route.fitTarget||'任务')+'适配度 · '+esc(fit)+'　'+esc(route.reason)+'</p>'+
+   selectionPlan(g)+'<small>'+sequence+(result?'　·　'+result:'')+'</small>'+
    (!route.planning&&g.stage==='review'&&opportunityCard(g)?'<button type="button" class="text-button" data-tab="facts">回填采购资料，继续产品策划 →</button>':'')+'</section>';
  }
  function opportunityCard(g){

@@ -17,7 +17,7 @@ const samples={
 };
 const all='结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争';
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
-async function setup(t,{withModel=false,ready=true}={}){
+async function setup(t,{withModel=false,ready=true,assigned=true,offers=[]}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];
  const browser=createBrowserService({openSession:async(site,{directory})=>{
   const file=directory+'/'+site+'.bin';
@@ -37,15 +37,31 @@ async function setup(t,{withModel=false,ready=true}={}){
   };
  }});
  const agentBrowser=browser.forWorkspace(root);
- const p=await createPlatform(root,{getBrowser:()=>ready?agentBrowser:null,workspace:()=>({id:'w',bindingRevision:1,employeeBindings:[selectionOwnerId]}),
+ const p=await createPlatform(root,{getBrowser:()=>ready?agentBrowser:null,workspace:()=>({id:'w',bindingRevision:1,employeeBindings:assigned?[selectionOwnerId]:[]}),
+  offerSearch:async query=>{offers.push(query);return [];},
   modelCall:async(_,messages)=>{
    if(messages.length===1)return reply('ok');
    const c=JSON.parse(messages[1].content);
    calls.push(c);
    if(c.templates)return reply(basicFlow({text:c.goal}));
-   if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'核对数据',skills:[]});
+   if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'核对数据',skills:[],siteId:c.sourcePlan?'agent-browser-dmp':null});
+   if(c.phase==='analysis.opportunity'){
+    const citationIds=c.analyses.flatMap(a=>a.citations.map(r=>r.id));
+    return reply({decision:'advance',path:'new',direction:'核查恒温花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
+     reasons:[{text:'有销量、搜索或价格记录，仍需确认具体款式。',citationIds}],requirements:['核实温控方式'],supplyChecks:['核实样品和到货成本'],
+     limits:['仅限可见记录。'],crossChecks:citationIds.length>1?[{citationIds,sku:'unknown',period:'unknown',metric:'different',
+      verdict:'insufficient',reason:'销量、搜索人数和标价的统计口径不同，无法确定同一款的实际成交价。',followUp:'补同款链接和同期成交明细。'}]:[]});
+   }
    if(c.phase?.startsWith('analysis.')){
     const key={'analysis.market_trend':'dmp','analysis.market_competition':'ecbis','analysis.keyword_demand':'sycm'}[c.phase];
+    if(c.muyajuProcess){
+     const tables=c.evidence.filter(r=>r.kind==='table');
+     const matches=tables.filter(r=>r.source.includes(key)||key==='dmp'&&r.source.includes('sycm'));
+     const findings=(matches.length?matches:tables.slice(0,1)).map(r=>({
+      conclusion:r.source.includes('dmp')?'恒温花洒近 30 天销量记录为 611 件。':r.source.includes('sycm')?'恒温花洒搜索人数为 280 人。':'恒温花洒页面标价为 129 元。',
+      evidence:[{id:r.id,quote:r.text.split('\n')[1]}],limitations:['仅限本次可见行。']}));
+     return reply({findings});
+    }
     const row=c.evidence.find(r=>r.source.includes(key)&&r.kind==='table');
     return reply({findings:[{conclusion:'样本出现恒温花洒。',evidence:[{id:row.id,quote:row.text.split('\n')[1]}],limitations:['仅限可见行。']}]});
    }
@@ -193,4 +209,108 @@ test('short 1688 quote requests do not call market reports',()=>{
   assert.ok(flow.nodes.some(n=>n.capability==='sourcing.1688'));
   assert.ok(flow.contract.decision.procurementOnly);
  }
+});
+
+const newProduct='帮慕雅居做花洒选品，价格带 99–199 元，找值得跟进的新款，说明依据和采购需要核实的事项。';
+const statusOf=g=>JSON.stringify([g.stage,g.flow.error,g.flow.nodes.map(n=>[n.capability,n.status,n.error])]);
+test('a plain selection brief delegates research across channels and gives the supervisor the actual records for comparison',async t=>{
+ const {run,enter,opened,calls}=await setup(t,{withModel:true});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run(newProduct);
+ assert.equal(g.stage,'review',statusOf(g));
+ assert.deepEqual(opened,['dmp','sycm','bi']);
+ const {dispatch}=g.flow.plan;
+ assert.equal(dispatch.employeeId,selectionOwnerId);
+ assert.equal(dispatch.muyajuProcess.category,'花洒');
+ assert.match(dispatch.muyajuProcess.priceBand,/99–199/);
+ assert.deepEqual(dispatch.autoReports,['dmp','sycm','bi']);
+ assert.deepEqual(g.flow.nodes.map(n=>n.capability),['browser.investigate','analysis.market_trend','analysis.market_competition','analysis.opportunity','result.compile']);
+ assert(g.flow.nodes.slice(0,3).every(n=>n.assignment.employeeId===selectionOwnerId));
+ assert(g.flow.nodes.slice(3).every(n=>n.assignment.employeeName==='目标总控'&&!n.assignment.employeeId));
+ assert.deepEqual(calls.find(c=>c.phase==='selection_dispatch').sourcePlan.sources.map(s=>s.site),dispatch.autoReports);
+ const check=calls.find(c=>c.phase==='analysis.opportunity');
+ assert(!check.profile);
+ const refs=check.analyses.flatMap(a=>a.citations);
+ assert.equal(new Set(refs.map(r=>r.source)).size,3,JSON.stringify(refs));
+ assert(refs.every(r=>r.quote&&r.location&&r.observedAt));
+ const card=g.artifacts.find(a=>a.opportunity);
+ assert.equal(card.opportunity.decision,'verify');
+ assert.equal(card.opportunity.crossChecks[0].verdict,'insufficient');
+ assert(g.messages.some(m=>m.author==='慕雅居选品负责人'&&m.text.includes('611')));
+ assert(g.flow.evidenceChain.items.some(item=>item.sources.length===3&&item.status==='unverified'));
+ assert(!JSON.stringify(g).includes('hidden-account'));
+});
+
+test('the bound role respects a restricted source and a workspace without the role does not use that process',async t=>{
+ const {run,enter,opened}=await setup(t,{withModel:true});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('只看达摩盘，帮慕雅居做花洒选品');
+ assert.deepEqual(opened,['dmp'],statusOf(g));
+ assert.equal(g.stage,'review',statusOf(g));
+ const card=g.artifacts.find(a=>a.opportunity);
+ assert.equal(card.opportunity.decision,'verify');
+ assert.match(card.body,/单一来源/);
+ const other=await setup(t,{withModel:true,assigned:false});
+ const standalone=await other.run(newProduct);
+ assert(!standalone.flow.plan?.dispatch?.muyajuProcess);
+ assert.deepEqual(other.opened,[]);
+});
+
+test('a compound selection and 1688 task retries employee research first, then reuses it in the market study',async t=>{
+ const offers=[];
+ const {run,startAndRetry,enter,pump,opened}=await setup(t,{withModel:true,ready:false,offers});
+ let g=await run('帮慕雅居选一款花洒，再去1688查货源');
+ assert(g.flow.plan?.dispatch?.mixedSourcing,statusOf(g));
+ assert.match(g.flow.plan.dispatch.reportIssue,/启动工作台浏览器/);
+ assert.equal(offers.length,0);
+ g=await startAndRetry(g);
+ for(const site of Object.keys(samples)){
+  assert.equal(g.flow.nodes[0].browserHandoff,site,statusOf(g));
+  assert.equal(offers.length,0);
+  await enter(site,g);
+  if(site==='bi')opened.length=0;
+  g=await pump(g.id);
+ }
+ const step=g.flow.nodes.find(n=>n.capability==='evidence.collect');
+ assert.equal(step.assignment.employeeName,'目标总控');
+ assert.equal(step.status,'succeeded',statusOf(g));
+ assert.deepEqual(opened,['dmp','sycm','bi','1688']);
+ assert.equal(step.marketBrief.rows.length,3);
+ assert.equal(step.marketBrief.query,'恒温花洒');
+ assert.equal(offers.length,0); // The agent browser opened 1688 without an alternate search.
+});
+
+test('the employee selects distinct sources for extensions and leads, and respects excluded channels',async t=>{
+ const {enter,run,opened}=await setup(t,{withModel:true});
+ for(const site of Object.keys(samples))await enter(site);
+ for(const [text,path,expected] of [
+  ['评估基础款花洒能不能加配件做衍生款','extension',['bi']],
+  ['小红书上的花洒值得跟吗','external',['dmp','sycm','bi']],
+  ['产品部推荐了一款花洒，值得跟吗','internal',['dmp','sycm','bi']],
+  ['帮慕雅居做花洒选品，别查竞店','opportunity',['dmp','sycm']]
+ ]){
+  opened.length=0;
+  const g=await run(text);
+  const route=g.flow.plan?.dispatch;
+  assert.equal(route?.muyajuProcess?.path,path,statusOf(g));
+  assert.deepEqual(opened,expected,text);
+  if(['external','internal'].includes(path))assert(route.muyajuProcess.sources.some(s=>s.lead&&s.purpose.includes('天猫')));
+  if(path==='extension')assert(route.skills.some(s=>s.id==='analysis.product_styles'));
+  if(text.includes('别查竞店'))assert(!route.skills.some(s=>s.id==='analysis.market_competition'));
+ }
+});
+
+test('a delegated market study retains the original row number when another offer is outside the requested price band',async t=>{
+ const {enter,agentBrowser}=await setup(t);
+ await enter('dmp');
+ const request='参考达摩盘，在1688选一款花洒';
+ const study=basicFlow({text:request}).contract.decision.marketStudy;
+ const result=await investigateMarket({study,request,model:{},sites:agentBrowser.reports().sites(),local:[],check(){},record:async()=>{},
+  muyajuProcess:{category:'花洒',priceBand:'99–199 元'},reserveCall:async()=>true,readSite:site=>({status:'succeeded',artifacts:[{
+   title:site.name,body:'本次可见表格',evidence:site.endpoint,browserObservation:{siteId:site.id,snapshotOnly:true,snapshotId:'record',
+   tables:[[['商品名称','近30天销量(件)','价格(元)'],['高端花洒','900','899'],['恒温花洒','611','129']]]}
+  }]})});
+ assert.equal(result.rows.length,1,result.summary);
+ assert.equal(result.rows[0].row,3);
+ assert.equal(result.query,'恒温花洒');
 });

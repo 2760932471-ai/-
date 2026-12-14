@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {requestedWebUrls,requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
 import {tmallProductUrl,tmallTableProducts,tmallSearchUrl,reviewTableRows,cleanReview} from './consumer-evidence.js';
-import {analysisBlocked,analysisEvidence} from './selection-analysis.js';
+import {analysisBlocked,analysisEvidence,scopedSelectionEvidence} from './selection-analysis.js';
 import {builtinReport,namedReports,selectReports,eligibleReport} from './report-routing.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
@@ -52,7 +52,18 @@ export async function runBrowserAgent(input,options={}){
  const urls=[...new Set(supplied.map(tmallProductUrl).filter(Boolean))];
  if(supplied.some(link=>{try{return new URL(link).hostname==='detail.tmall.com'&&!tmallProductUrl(link);}catch{return true;}}))
   return analysisBlocked('天猫商品详情链接无效，请核对商品编号。');
- if(!urls.length)urls.push(...tmallTableProducts(analysisEvidence({analysisFiles:input.analysisFiles,table:input.table,observations:input.observations})));
+ if(!urls.length){
+  const process=input.muyajuProcess;
+  const data={analysisFiles:input.analysisFiles,table:input.table,observations:input.observations};
+  const evidence=process?scopedSelectionEvidence({...data,muyajuProcess:process}).materials:analysisEvidence(data);
+  const links=tmallTableProducts(evidence);
+  // A report may list dozens of items. Use only scoped product links for
+  // an automatic sample. Never silently trim an explicit user-supplied list.
+  if(process&&links.length>2&&!tmallTableProducts(analysisEvidence({...data,observations:[]})).length){
+   urls.push(...links.slice(0,2));
+   await options.record?.({phase:'review_sample',available:links.length,selected:urls.length,method:'按本轮类目和价格筛选后的报表顺序取前两款，仅作评论样本'});
+  }else urls.push(...links);
+ }
  if(urls.length>6)return analysisBlocked('本次有超过 6 条天猫商品链接，请先圈定要查的商品，或直接提供评论导出表。');
  const trace=[],artifacts=[];
  let discovery;
@@ -104,7 +115,7 @@ export async function runBrowserAgent(input,options={}){
 // Each report gets a separate browser session. Stop at the first login
 // challenge so the user can resume this step with that exact account.
 async function readReports(input,options,reports){
- const trace=[],artifacts=[];
+ const trace=[],artifacts=[],reportGaps=[];
  for(const [i,site] of reports.entries()){
   const ref=(typeof options.sites==='function'?options.sites():options.sites||[]).find(row=>row.id===site.id);
   if(!ref?.ready||ref.revision!==site.revision||ref.executorRevision!==site.executorRevision||
@@ -113,10 +124,19 @@ async function readReports(input,options,reports){
    question:'仅在「'+site.name+'」读取本次任务涉及的报表。不要操作其他站点。目标 '+input.goal},{
    ...options,reviewMode:'report',executionKey:(options.executionKey||randomUUID())+'-report-'+i});
   trace.push(...(result.trace||[]));
-  if(result.status!=='succeeded')return {...result,trace};
+  if(result.status!=='succeeded'){
+   // A sparse optional dashboard is a gap, not a license to replace the
+   // evidence. Never ignore a login challenge or a changed account.
+   if(options.allowReportGaps&&/未找到可核对的可见报表|未找到匹配的可见报表/.test(result.summary)){
+    reportGaps.push(site.name+' 未读到相关表格，需补充来源明确的导出表。');
+    continue;
+   }
+   return {...result,trace};
+  }
   artifacts.push(...result.artifacts);
  }
- return {status:'succeeded',summary:'已读取'+reports.map(s=>s.name).join('、')+'的可见报表。',missing:[],trace,artifacts,metrics:{pages:artifacts.length}};
+ if(!artifacts.length)return {...analysisBlocked(reportGaps.join(' ')||'未取得可用报表。'),trace};
+ return {status:'succeeded',summary:'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,artifacts,reportGaps,metrics:{pages:artifacts.length}};
 }
 
 async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[],check=()=>{},record=async()=>{},product=null,search=null,reviewMode=null,
@@ -185,7 +205,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[]
   async function call(tool,args){
     checkTarget();
     if(!await reserveCall())throw Error('本轮浏览器调用预算已用完');
-    const result=await invoke(tool.id,args,{revision:tool.revision});
+    const result=await invoke(tool.id,args,{revision:tool.revision,...(builtin?{reportGoal:requested}:{})});
     checkTarget();
     let page=checkedSnapshot(result,sessionId);
     if(search&&page.url!==search)throw Error('搜索结果与本次关键词不一致，未采用。');

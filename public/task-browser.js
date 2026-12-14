@@ -8,11 +8,18 @@ const hostAction={'s.1688.com':'搜索货源与报价','detail.1688.com':'核对
 const valid=site=>Object.hasOwn(names,site);
 function expectedSite(g){
  const {nodes,plan}=g.flow;
- if(plan?.contract?.decision?.sources==='workspace'||plan?.dispatch?.sources==='files')return '';
+ if(plan?.contract?.decision?.sources==='workspace'||['files','workspace'].includes(plan?.dispatch?.sources))return '';
  const dispatch=plan?.dispatch;
+ if(dispatch?.mixedSourcing&&nodes.some(n=>n.capability==='sourcing.1688'&&n.status!=='pending'))return '1688';
  for(const row of [...(dispatch?.reportSites||[]),dispatch?.reportSite,dispatch]){
   const report=reportSites.find(site=>(row?.siteId||row?.id)==='agent-browser-'+site);
   if(report)return report;
+ }
+ // Automatic selection may require a report even though no website name
+ // appeared in the user message and no browser has been started yet.
+ if(dispatch?.sources==='browser'&&dispatch.reportIssue){
+  const site=dispatch.muyajuProcess?.sources?.find(row=>reportSites.includes(row.site))?.site;
+  if(site)return site;
  }
  if(nodes.some(n=>n.capability==='sourcing.1688'))return '1688';
  if(dispatch?.requiresTmall)return dispatch.siteId?'':'tmall';
@@ -99,7 +106,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   }else if(record?.status==='unavailable'){
    badge='打开失败';tone='attention';title='未能打开'+name;hint='请查看执行步骤，核对网站访问和网络状态。';
   }else if(ended||counted){
-   badge=name+' · 浏览已结束';title=record?.image?'最后画面':'本次浏览已结束';
+   badge=(!record&&list.length>1?'':name+' · ')+'浏览已结束';title=record?.image?'最后画面':'本次浏览已结束';
    hint=(counted?'访问记录 · '+counted+'。':'')+(record?.image?'画面仅短时保留。':'结果请见讨论或执行步骤。');
   }else if(g.flow.status==='awaiting_context'&&el.querySelector('[data-browser-entry]')){
    badge='等待说明';title='可以先打开网站';
@@ -108,7 +115,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    badge='未打开网页';title=final?'本轮没有可显示的浏览记录':'任务尚未进入网页操作';hint=final?'只有工作台浏览器实际访问网站时才会显示画面。':'请先在讨论或执行步骤中处理当前提示。';
   }else{
    badge=name+' · 待执行';title=g.flow.nodes.length?'等待浏览器步骤':'总控正在规划任务';
-   hint='访问'+name+'时会自动显示画面。'+(reportSites.includes(site)?'请在本空间登录'+name+'并保存会话。':'公开页面可直接浏览，无需提前登录。');
+   hint='访问'+name+'时会自动显示画面。'+(reportSites.includes(site)?'如需登录或验证，请按提示接管浏览器。':'公开页面可直接浏览，无需提前登录。');
   }
   const open=v.open??(!!record||!!handoff||!final&&!counted&&!g.paused);
   el.dataset.open=String(open);

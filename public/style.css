@@ -1329,6 +1329,13 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
 .selection-dispatch p,.selection-data p{margin:6px 0;font-size:14px;line-height:1.65}
 .selection-dispatch small{display:block;color:var(--secondary-text);font-size:13px;line-height:1.6}
 .selection-dispatch button{margin-top:6px}
+.selection-plan{margin:12px 0;padding:10px 14px;background:var(--tint);border-radius:8px;overflow-wrap:anywhere}
+.selection-plan p{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:10px;margin:5px 0}
+.flow-attention .browser-boot{margin-top:12px}
+.selection-plan p strong{color:var(--muted);font-weight:500}
+.selection-plan p:first-child{color:var(--text);font-weight:600}
+.selection-plan p:first-child strong{color:var(--primary);font-weight:600}
+@media(max-width:560px){.selection-plan p{grid-template-columns:1fr;gap:2px;margin:9px 0}}
 .selection-data{padding:20px 0;border-bottom:1px solid var(--line)}
 .selection-data summary{cursor:pointer}
 .selection-data form{max-width:820px;display:grid;gap:14px;margin:16px 0 4px}

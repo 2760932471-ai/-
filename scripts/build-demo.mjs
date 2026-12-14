@@ -11,7 +11,7 @@ function moduleBundle(name,source,prelude=''){
 // silently become undefined only in the downloadable preview.
 // The offline UI shares the same task and model routes. Bind the current
 // pure planning modules too, without enabling network or paid providers.
-const skillDependencies=['report-routing','consumer-evidence','selection-signals','selection-analysis','analysis-methods','selection-opportunity','product-planning','browser-agent'].map(name=>'src/workforce/'+name+'.js');
+const skillDependencies=['report-routing','muyaju-process','consumer-evidence','selection-signals','selection-analysis','analysis-methods','selection-opportunity','product-planning','browser-agent'].map(name=>'src/workforce/'+name+'.js');
 const methodDependencies=['evidence-chain','method-memory','method-search','derived-method','method-state','pilot-scheduler',
  'capability-contracts','method-planner','method-executor','method-review','exploration-runtime','exploration-delivery']
  .map(name=>'src/taskflows/'+name+'.js');

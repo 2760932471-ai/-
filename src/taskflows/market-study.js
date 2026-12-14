@@ -321,7 +321,7 @@ export async function designMarket(ctx,correction){
   '不要写示例占位值、网址或声称已有销量。未定品类先提出可试样的具体商品，query 用 2 至 24 字，不加括号。检查项的 terms 只用空格分隔。'+
   (correction?'上次设计未通过，请按用户消息中的 correction 重新给出完整简短方案，保留用户约束。':'')+
   '输出 JSON {"strategy":"direct|sample|research","reason":"依据与取舍","feature":"可选特征词","preferred":"商品名","options":[{"query":"商品名","reason":"具体使用场景与选择理由","risk":"风险"}],"test":"试验或改选条件","checks":[{"id":"英文标识","name":"问题简称","question":"要查什么？","test":"怎么判断","terms":"关键词","siteId":"可选","publicSearch":true}]}。',
-  {correction,category:study.subject,openCategory:!!study.openCategory,scope:study.scope,sites:catalog,constraints,
+  {correction,...(ctx.muyajuProcess?{muyajuProcess:ctx.muyajuProcess}:{}),category:study.subject,openCategory:!!study.openCategory,scope:study.scope,sites:catalog,constraints,
    materials:(study.only?[]:ctx.local).slice(0,6).map(r=>studyText(r.source,100)).filter(Boolean),priorMethods:ctx.priorMethods},receipt);
  const {accepted,options,preferred,test,reason,custom,requested,validation}=validateDesign(proposal,study,catalog,receipt);
  const term=studyText(proposal?.feature,18);
@@ -480,11 +480,12 @@ export async function investigateMarket(context){
  }
  const review={status:required.length?'required_missing':design.strategy==='direct'?'direct':'no_evidence'};
  const proposal=rows.length&&!required.length&&design.strategy!=='direct'?await askStudy(context,call,'sourcing_market_review',
+  (context.muyajuProcess?'你是目标总控。核对员工分渠道提交的原始记录，说明同款、同统计期、同指标是否可比，保留矛盾与缺口。单来源不算交叉验证。不要把站外热度或批发报价作为天猫成交。':'')+
   '按本次成功条件复核候选，允许推翻原方案。检查是否同一期间、渠道和规格。不要把售价、热度、批发报价当销量。'+
   '选择原文中完整出现的商品名，标明可核对的原文编号。若根据销量以外的因素取舍，在 reason 里点明事先选定的判断关键词，引用同时能核实商品和该因素的原文。若只有场景或使用风险的资料，可从备选中选一个小试方向并说明理由，不能宣称热销。'+
   (study.openCategory?'成交判断必须由同一行的商品和销量记录支撑。':'保留用户指定品类。')+
   '输出 JSON {"query":"具体商品词","ids":["m1"],"reason":"采用与放弃的具体原因"}，全部不合适返回 {"reject":true,"reason":"具体风险"}，没有意见返回 {}。',
-  {category:study.subject,scope:study.scope,options:design.options,checks:design.checks,test:design.test,
+  {category:study.subject,scope:study.scope,...(context.muyajuProcess?{muyajuProcess:context.muyajuProcess}:{}),options:design.options,checks:design.checks,test:design.test,
    observations:rows.map(({id,source,kinds,text})=>({id,source,kinds,text}))},review):null;
  const verified=checkedProposal(study,rows,proposal,review);
  const support=supportsTradeoff(study,design,rows,verified,proposal);

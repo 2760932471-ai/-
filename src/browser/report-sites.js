@@ -2,11 +2,11 @@
 // or connector argument may supply a replacement landing address.
 export const reportSites=[
  {site:'bi',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
-  description:'读取已登录店铺工作台入口可见的经营报表，仅支持表格和滚动。'},
+  description:'核对竞店上新、商品与价格。仅从已授权的可见报表取数。'},
  {site:'dmp',name:'达摩盘',endpoint:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',
-  description:'读取已登录市场排行榜的可见表格。时间窗口和类目以当前页面为准。'},
+  description:'优先核对热销新品，也可按指定榜单读取搜索热门、销量明星等可见表格。时间窗口和类目以当前页面为准。'},
  {site:'sycm',name:'生意参谋',endpoint:'https://sycm.taobao.com/',
-  description:'读取生意参谋首页可见报表中的商品、类目、交易、访客和转化指标。'}
+  description:'通过可用的市场洞察或搜索分析入口核对市场排名、价格带、交易与搜索需求。'}
 ].map(row=>({...row,id:'agent-browser-'+row.site}));
 
 export const reportEntries=Object.fromEntries(reportSites.map(({site,endpoint})=>[site,endpoint]));
@@ -24,4 +24,36 @@ export function reportUrl(entry,href){
      ['/index.htm','/portal/home.htm'].includes(u.pathname))return u.href;
   return '';
  }catch{return '';}
+}
+
+// Only follow a visible menu with the matching label and this exact target.
+// These are candidate read-only routes, not a list of URLs to probe.
+const marketHome={labels:['市场洞察'],url:reportEntries.sycm+'mc/index.htm'};
+const marketRank={labels:['市场排行','市场排名','商品排行'],url:reportEntries.sycm+'mc/mq/market_rank.htm'};
+const searchAnalysis={labels:['搜索分析','搜索词分析'],url:reportEntries.sycm+'mc/mq/search_analyze.htm'};
+export function reportRoute(site,url){
+ return reportEntries[site]===url||site==='sycm'&&[marketHome,marketRank,searchAnalysis].some(link=>link.url===url);
+}
+
+// No free text from a task or planner enters the page. A request only
+// selects a preset. A homepage-only request should stay on the homepage.
+export function reportView(site,goal){
+ if(typeof goal!=='string'||!goal||/(?:首页|入口页|工作台首页)/.test(goal))return;
+ if(site==='dmp'){
+  const boards=[
+   [/热销新品/,['热销新品','热销新品榜']],
+   [/搜索新品|搜索热门|搜索榜/,['搜索热门','搜索榜','搜索热门榜']],
+   [/销量明星|销量榜/,['销量明星','销量榜','销量明星榜']],
+   [/营销明星|营销榜/,['营销明星','营销榜','营销明星榜']]
+  ];
+  const match=boards.find(([pattern])=>pattern.test(goal));
+  return {tabs:(match||boards[0])[1],board:true,explicit:!!match};
+ }
+ if(site==='bi')return {tabs:/竞品分析|商品监控/.test(goal)&&!/上新/.test(goal)?
+  ['竞品分析','商品监控']:['竞店上新监控','竞店上新','店铺上新','上新监控','近期上新']};
+ if(site==='sycm'){
+  const search=/搜索分析|搜索词分析/.test(goal)||!/市场洞察|市场排行|市场排名/.test(goal)&&/搜索词|关键词需求|需求词/.test(goal);
+  const section=search?searchAnalysis:marketRank;
+  return {tabs:[...section.labels,...(search?['搜索词','搜索排行']:[]),'市场洞察'],routes:[section,marketHome]};
+ }
 }

@@ -1,7 +1,7 @@
 import {modelDirectory,modelStatus,generationLabels,modelRoles} from './model-routing.js';
 import {imageRoles} from './image-routing.js';
 import {createEmployeeCode} from './employee-code.js';
-import {employeeCategories,employeeCategory} from './employee-categories.js';
+import {employeeCategories,employeeCategory,selectionOwnerId} from './employee-categories.js';
 import {createOperations} from './operations.js';
 import {createSkillLibrary} from './skill-library.js';
 import {createEmployeeExperiences} from './employee-experiences.js';
@@ -58,6 +58,18 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
  }
  function employeeAssignment(e){
   return '<button class="primary emp-assign" data-employee-goal="'+esc(e.id)+'" '+(e.readiness?.ready?'':'disabled')+'>交办任务</button>';
+ }
+ function selectionExamples(e){
+  if(e?.id!==selectionOwnerId||!e.exclusive||!e.enabled||!e.readiness?.ready)return '';
+  const examples=[
+   ['寻找新款','帮慕雅居做花洒选品，价格带 99–199 元，找值得跟进的新款，说明依据和采购需要核实的事项。'],
+   ['评估在售款升级','判断慕雅居现有花洒是否值得升级，从买家评价中找反复出现的问题，说明改进方向和采购需要核实的事项。']
+  ];
+  return '<section class="staff-overview-section selection-examples"><h3>按选品流程交办</h3>'+
+   '<p>填入品类和可做价格带，或提供在售款。总控判断岗位是否适合，再安排取证。点选示例后可修改任务。</p>'+
+   '<div class="action-buttons">'+examples.map(([label,prompt])=>
+    '<button type="button" class="secondary" data-employee-example="'+esc(e.id)+'" data-prompt="'+esc(prompt)+'">'+label+' →</button>'
+   ).join('')+'</div></section>';
  }
  function employeeMark(){
   return '<span class="emp-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="7.5" r="3"/><path d="M3 20v-1.8a6.3 6.3 0 0 1 12.6 0V20M16 4.6a3.1 3.1 0 0 1 0 6M18 13a5.8 5.8 0 0 1 3 5.1V20"/></svg></span>';
@@ -119,16 +131,18 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    const linked=(e.templateIds||[]).map(id=>state.flows?.templates?.find(item=>item.id===id)).filter(Boolean);
    const methods=skills.filter(s=>s.id.startsWith('analysis.')&&s.id!=='analysis.opportunity');
    const resources=e.exclusive?[
-    ['专属空间',esc(e.workspaceName)],['资料采集','<a class="staff-link" href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>'],
-    ['按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
+    ['专属空间',esc(e.workspaceName)],['资料采集','<a class="staff-link" href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>'+
+     (e.id===selectionOwnerId?'<br>按需核对达摩盘榜单、生意参谋市场数据、边界 BI 竞店上新和天猫评价。':'')],
+    [e.id===selectionOwnerId?'总控按需组织分析':'按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
     ['任务流',linked.map(t=>'<button type="button" class="text-button" data-flow-template="'+esc(t.id)+'">'+esc(t.name)+' →</button>').join('、')],
     ['执行模型',state.flows?.modelReady?'跟随总控选模':'<a class="staff-link" href="#ai-config/models">连接分析模型 →</a>']
    ]:[['任务流',flowLinks||'尚无已分配的任务流'],['技能',esc(skills.map(skill=>skill.name).join('、')||'尚未装配')],
     ['任务关联知识库',esc(knowledgeBases.map(base=>base.name).join('、')||'暂无关联资料')],['执行方式',esc(model?.name||employeeMode(e))]];
    content=`<div class="staff-overview-grid"><section class="staff-overview-card">
     <header class="staff-overview-profile">${employeeMark()}<div><h2>${esc(e.name)}</h2><p>${esc(departmentNames.get(employeeCategory(e)))}</p></div>${staffStatusTag(employeeStatus(e))}</header>
+    ${selectionExamples(e)}
     ${block('岗位职责',duties)||block('岗位职责','尚未填写职责')}
-    ${block('工作安排',[e.instructions!==duties?e.instructions:'',profile.deliverable&&'交付要求：'+profile.deliverable,profile.audience&&'服务对象：'+profile.audience].filter(Boolean).join(' · ')||e.readiness?.blockers?.join(' · ')||'尚未单独设置工作安排')}
+    ${block('工作安排',[e.instructions!==duties&&e.instructions!==strategy?e.instructions:'',profile.deliverable&&'交付要求：'+profile.deliverable,profile.audience&&'服务对象：'+profile.audience].filter(Boolean).join(' · ')||e.readiness?.blockers?.join(' · ')||'尚未单独设置工作安排')}
     <section class="staff-overview-section"><div class="staff-overview-heading"><h3>当前执行策略</h3>${link('experiences','查看策略 →')}</div><p>${esc(strategy||'尚未设置岗位策略')}</p></section>
     ${block('职责边界',profile.boundaries)}
     <footer class="staff-overview-footer">${e.revision?`<small>配置版本 v${esc(e.revision)}</small>`:''}${e.mode==='flow'?'':`<button class="secondary" data-employee-edit="${esc(e.id)}">编辑岗位</button>`}</footer>
@@ -363,7 +377,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    '<p>开始浏览网站时，「讨论」页会自动显示「任务浏览器」。需要验证时点「接管浏览器」。</p>':
    browserSessions?.bootPanel?.()||(state.connectors?.previewOnly?'<p>静态预览无法启动浏览器。请打开服务端工作台。</p>':
     '<p>请在服务端运行 <code>npm run start:muyaju</code> 后刷新工作台。</p>');
-  const reports=server&&browser?'<h3>内置分析网站</h3><p>生意参谋、边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>'+
+  const reports=server&&browser?'<h3>报表授权与单独查询</h3><p>生意参谋、边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>'+
    (browserSessions?.reportTools?.()||''):'';
   const login=server?(!dedicated?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
    (browser?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
@@ -418,7 +432,9 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
    ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
    ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>`;
-  const usage=`<section class="panel"><h2>使用技能</h2>${!browser&&skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
+  const selection=browser&&state.flows?.employees?.find(e=>e.id===selectionOwnerId&&e.exclusive);
+  const usage=`<section class="panel">${selection?'<h2>慕雅居选品</h2><p>告诉总控选品目标，或从 <a class="staff-link" href="'+employeeLink(selection)+'">'+esc(selection.name)+' →</a> 交办。总控安排负责人按需取证并汇报，随后交叉核对各渠道资料。需要登录时再接管浏览器。</p>':''}
+   ${selection?'<h3>单独使用浏览器</h3>':'<h2>使用技能</h2>'}${!browser&&skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
    ${browser&&state.agentBrowser?'<p>示例商品为花洒，发送前可以更换。</p>':''}
    ${actions?`<div class="action-buttons">${actions}</div>`:''}${access}
    <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section>`;

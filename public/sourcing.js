@@ -172,6 +172,7 @@ export function sourcingIntent(text){
  if(selection<0)return null;
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
+  .replace(/^(?:(?:请|让|帮|给|为|按照?)慕雅居(?:选品负责人|选品流程|流程)?|慕雅居(?:选品负责人|选品流程))(?:先|帮我|做|进行)?(?=.{2})/,'')
   .replace(/搜(?:索)?一下/g,'搜')
   .replace(/^(?:然后|再|接着)(?=(?:在|从|去)?(?:1688|阿里巴巴))/,'')
   .replace(/(?:适合|合适)(?:在)?(?:春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|当季|这个季节)?(?:销售|售卖|卖)(?:的|得(?=商品|产品|东西|货|品|款))?/g,'')

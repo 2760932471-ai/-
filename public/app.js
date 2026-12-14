@@ -177,7 +177,7 @@ function workspace(){
  return `<div class="workbench"><section class="goal-space">
   <header class="goal-header"><button class="back-to-goals" data-inbox-home>${icon('back')} 返回任务列表</button>
    <div class="goal-header-top"><h2>${esc(g.text)}</h2>${badge(status,true)}</div>
-   ${g.assignedEmployeeId?`<button class="text-button goal-lead" data-view="employees/${esc(encodeURIComponent(g.assignedEmployeeId))}">负责人 · ${esc(g.assignedEmployeeName)} ↗</button>`:''}
+   ${g.assignedEmployeeId?`<button class="text-button goal-lead" data-view="employees/${esc(encodeURIComponent(g.assignedEmployeeId))}">${g.flow?.plan?.dispatch?.muyajuProcess?'取证岗位':'负责人'} · ${esc(g.assignedEmployeeName)} ↗</button>`:''}
   </header>
   <div class="goal-tabs" role="tablist" aria-label="任务内容">${tabs}</div>
   <div class="goal-content" role="tabpanel" id="task-section" aria-labelledby="task-tab-${state.tab}" tabindex="0">${sections[state.tab](g)}</div>
@@ -598,7 +598,7 @@ function receive(g){changeEpoch++;if(preview){const file=(g.artifacts||[]).find(
 async function act(kind,extra={},id=state.goal){const result=await post(`goals/${id}/${kind==='offerDetail'&&extra.detail?.base64?'offer-photo':'actions'}`,{kind,expectedVersion:state.goals.find(g=>g.id===id)?.version,...extra});receive(result);return result;}
 async function refresh(){const epoch=changeEpoch;try{const health=await api('health');if(!canEnter(health))return;const [agents,goals,runs,workforce,sources,knowledge,workspaces,integrations,images,flows,connectors]=await Promise.all([api('agents'),api('goals'),api('runs'),api('workforce'),api('sources'),api('knowledge'),api('workspaces'),api('integrations'),api('images'),api('flows'),api('connectors')]);if(busy||epoch!==changeEpoch)return;state.agentBrowser=health.agentBrowser===true;state.agentBrowserStatus=health.agentBrowserStatus;state.agents=agents;state.goals=goals;state.runs=runs;state.workforce=workforce;state.sources=sources;state.knowledge=knowledge;state.workspaces=workspaces;state.integrations=integrations;state.images=images;state.flows=flows;state.connectors=connectors;setupUI.update();workforceUI.refreshExperiences();workforceUI.operations.refresh();await updateRunPreview();$('#connection-state').textContent='服务已连接';render();}catch(err){$('#connection-state').textContent='连接中断';if(!state.agents.length)$('#main').innerHTML='<div class="panel empty-state"><h2>暂时无法连接</h2><p>请确认服务已启动，页面将自动重试。</p></div>';}}
 let assignedEmployee=null,creationTemplate=null,creationReady=false,draftScope=null;
-function assignEmployee(employee){openCreate('','analysis',null,null,employee);}
+function assignEmployee(employee,prompt=''){openCreate(prompt,'analysis',null,null,employee);}
 function openCreate(text='',kind='analysis',only=null,source=null,assigned=null,template=null){
  if(state.creating||submittingCreate)return;
  const origin=location.hash.slice(1)||'overview/home';
@@ -880,10 +880,11 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.hasAttribute('data-new')){b.closest('#navigation-dialog')?.close();openCreate();}
  if(b.hasAttribute('data-sample'))openCreate('为角阀准备商品资料、内容大纲与经营测算，交付后由我验收','listing');
  if(b.dataset.agent)openCreate('',b.dataset.agent==='product'||b.dataset.agent==='content'?'listing':'analysis',b.dataset.agent);
- if(b.dataset.employeeGoal){
-  const employee=[...(state.flows?.employees||[]),...(state.workforce?.employees||[])].find(e=>e.id===b.dataset.employeeGoal);
+ const targetEmployee=b.dataset.employeeGoal||b.dataset.employeeExample;
+ if(targetEmployee){
+  const employee=[...(state.flows?.employees||[]),...(state.workforce?.employees||[])].find(e=>e.id===targetEmployee);
   if(!employee?.enabled||!employee.readiness?.ready){toast('该员工当前无法接单，请查看岗位设置。');return;}
-  assignEmployee(employee);
+  assignEmployee(employee,b.dataset.prompt);
  }
  if(b.hasAttribute('data-nav-more')){$('#navigation-dialog').showModal();b.setAttribute('aria-expanded','true');}
  if(b.hasAttribute('data-nav-close'))$('#navigation-dialog').close();

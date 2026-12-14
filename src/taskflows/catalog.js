@@ -1,4 +1,5 @@
 import {selectionOwnerId,selectionOwnerName} from '../../public/employee-categories.js';
+import {muyajuDuties} from '../workforce/muyaju-process.js';
 import {opportunityDefinition} from '../workforce/selection-opportunity.js';
 import {selectionAnalyses} from '../workforce/selection-analysis.js';
 import {skillDefinitions} from '../workforce/skills.js';
@@ -47,15 +48,15 @@ export const flowEmployees=[
 export function workspaceFlowEmployees(scope){
  if(!scope?.id||!scope.employeeBindings?.includes(selectionOwnerId))return flowEmployees;
  const profile={tone:'standard',channel:'taobao',
-  responsibilities:'负责天猫选品和在售款升级，核对需求、已有款和可做价格，形成可交给产品部或采购的方向。',
+  responsibilities:'负责慕雅居天猫选品取证。按类目、价格带及商品方向主动查找相关渠道，分来源如实向总控汇报。',
   boundaries:'只读取本空间授权的资料。先验证实际供给，再做策划。不会替采购下单或发布商品。',
-  deliverable:'按需提交分析依据、选品机会与采购交接单、产品策划方案。',
+  deliverable:'按渠道交付可复核的商品、SKU、日期、原始指标、用户原话与证据缺口。由总控交叉判断和形成采购交接单。',
   persona:'负责慕雅居天猫选品，说明机会、限制和判断依据，跟进采购回传。',
-  strategy:'先核对经营类目、可做价格带及自有款，再按具体决策选择证据。区分已有爆品升级、基础款衍生和全新方向。站外线索需要在天猫验证。只把已确认的我方事实交给策划。'};
+  strategy:muyajuDuties};
  return [{id:selectionOwnerId,name:selectionOwnerName,roleId:'selection',department:'commerce',mode:'flow',
   workspaceId:scope.id,workspaceName:scope.name,revision:scope.bindingRevision,exclusive:true,enabled:true,profile,
-  instructions:'接到委托后按需调用分析技能和浏览器。依据不足时列出缺口，给出补查办法。产品部或采购回传后，在原任务继续。',readiness:{ready:true,label:'本空间专属 · 总控按任务评估',blockers:[]},
-  skillIds:['browser.investigate',...selectionAnalyses.map(s=>s.id),'analysis.opportunity',...productPlanningTemplate().nodes.filter(n=>n.capability.startsWith('planning.')).map(n=>n.capability)],
+  instructions:muyajuDuties,readiness:{ready:true,label:'本空间专属 · 总控按任务评估',blockers:[]},
+  skillIds:['browser.investigate',...selectionAnalyses.map(s=>s.id),...productPlanningTemplate().nodes.filter(n=>n.capability.startsWith('planning.')).map(n=>n.capability)],
   templateIds:['product-planning']},...flowEmployees];
 }
 

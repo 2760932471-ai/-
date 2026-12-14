@@ -103,7 +103,9 @@ test('the blocked Muyaju task can replan with imported models and its own Chrome
  assert.equal(g.assignedEmployeeId,selectionOwnerId);
  assert.equal(g.flow.plan.dispatch.workspaceId,scope.id);
  assert.deepEqual(g.flow.nodes.map(n=>n.capability),['browser.investigate','analysis.customer_feedback','analysis.opportunity','result.compile']);
- assert(g.flow.nodes.slice(0,3).every(n=>n.assignment.employeeId===selectionOwnerId));
+ assert(g.flow.nodes.slice(0,2).every(n=>n.assignment.employeeId===selectionOwnerId));
+ assert(g.flow.nodes.slice(2).every(n=>!n.assignment.employeeId&&n.assignment.employeeName==='目标总控'));
+ assert.equal(calls.find(c=>c.phase==='analysis.opportunity').muyajuProcess.path,'upgrade');
  assert.deepEqual(requests.map(r=>r.args.reviewMode||r.tool),['tmall_search','workbench_browser_release','tmall','workbench_browser_action','workbench_browser_release']);
  assert.equal(requests[0].args.entryUrl,tmallSearchUrl('花洒'));
  assert.equal(requests[2].args.entryUrl,product);
