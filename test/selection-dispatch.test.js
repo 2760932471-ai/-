@@ -321,8 +321,10 @@ test('reads only canonical item URLs from designated candidate columns, not inst
  await connect();
  const g=await run(p,{...input,text:'用候选表中的天猫链接做消费者洞察'}, {source:'天猫候选',csv:'商品,天猫商品链接,备注\n花洒,https://detail.tmall.com/item.htm?id=131&spm=secret,https://detail.tmall.com/item.htm?id=888'});
  assert.equal(g.stage,'review',diagnostic(g));
- assert.equal(requests[0].args.entryUrl,'https://detail.tmall.com/item.htm?id=131');
- assert(!JSON.stringify(requests).includes('888'));
+ // Session and command UUIDs may contain the digits 888. Check all navigation
+ // targets and make sure neither the notes URL nor the tracking field was sent.
+ assert.deepEqual(requests.map(r=>r.args.entryUrl).filter(Boolean),['https://detail.tmall.com/item.htm?id=131']);
+ assert.doesNotMatch(JSON.stringify(requests),/id=888|spm=secret/);
 });
 
 test('removing and then granting the same role mid-call cannot adopt a stale result',async t=>{
