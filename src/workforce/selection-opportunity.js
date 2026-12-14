@@ -49,6 +49,8 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
    '产品要求',...opportunity.requirements,'采购待核',...opportunity.supplyChecks,'适用范围与风险',...opportunity.limits,
    '待人工交接，未向外部发送。'].join('\n');
  return {status:'succeeded',summary:heading,artifacts:[{title:'选品机会与采购交接单',body,opportunity,
+   evidenceItems:opportunity.reasons.map(reason=>({conclusion:heading+'。'+reason.text,
+     limitations:opportunity.limits,sources:reason.citations})),
    evidence:[...new Set(opportunity.reasons.flatMap(r=>r.citations.map(ref=>ref.source)))].join('\n')}],
    metrics:{decision:opportunity.decision,path:opportunity.path},missing:[]};
 }

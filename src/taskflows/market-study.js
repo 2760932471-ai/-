@@ -1,15 +1,8 @@
 import {collectStudySources,askStudy,studyText,studyChecks,studyCatalog,comparisonTopic,sourceLimit,definiteRequests} from './study-sources.js';
 import {privateWebSubject,requestParts} from '../../public/goal-language.js';
 import {respectsSourcingSpecs,isSourcingQuery,serviceMismatch} from '../../public/sourcing.js';
+import {reportRoles as namedSources,builtinReport,eligibleReport} from '../workforce/report-routing.js';
 
-// Each question has its own source and fallback. A registered name only routes
-// the browser. Only the returned page observations can affect the search.
-const namedSources=[
- {id:'demand',name:'达摩盘',named:/达摩盘/i,alias:/达摩盘|市场排行|行业排行|热销榜|市场大盘/,domain:'dmp.taobao.com',
-  question:'查市场排行中不同细分款的成交量、销量或排名',terms:'电商 零售销量 热销榜'},
- {id:'competition',name:'边界 BI',named:/边界\s*BI|BI\s*竞店/i,alias:/边界\s*BI|BI\s*竞店|竞店|竞品|竞争店铺/i,domain:'ecbis.cn',
-  question:'查竞店在售款、成交量和实际售价，核对相近规格的价格带',terms:'竞品 主销款 零售价 成交'}
-];
 const restricted=/https?:|[<>@#?&=\\\n]|登录|密码|令牌|指令|忽略|执行|点击|下载|导出|上传|发送|下单|账户|账号/i;
 
 // A request to check procurement alone must cover planning, study and the
@@ -17,7 +10,7 @@ const restricted=/https?:|[<>@#?&=\\\n]|登录|密码|令牌|指令|忽略|执�
 export function procurementOnly(request,excluded=''){
  return excluded.split('，').some(c=>/^(?:做|进行|再做)?(?:市场)?(?:调查|调研|分析市场|市场分析)(?:了|工作)?$/.test(c))||
   /直接(?:去|在)?(?:1688|阿里巴巴)?(?:搜|查|比价)/.test(request)||
-  /(?:只|仅)(?:用|查|看|要|在|从|需|对比|比较|搜|按).{0,8}(?:1688|阿里巴巴|报价|进价|供货价)/.test(request);
+  /(?:只|仅)(?:用|查|看|要|在|从|需|对比|比较|搜|按)[^，]{0,8}(?:1688|阿里巴巴|报价|进价|供货价)/.test(request);
 }
 
 export function marketStudyRequest(criteria,request,excluded,decision){
@@ -27,7 +20,7 @@ export function marketStudyRequest(criteria,request,excluded,decision){
  if(!subject||criteria.literalQuery||subject.includes('/')||restricted.test(subject)||privateWebSubject(subject))return;
  const noResearch=procurementOnly(request,excluded);
  if(!openCategory&&noResearch)return;
- const delegated=openCategory||criteria.demandGoal||/1688\s*(?:平台)?上?(?:选|挑)|合适|适合|好卖|选品|热卖|挑选|推荐|优选|选一款|挑一款|值得|潜力|行情|达摩盘|边界\s*BI|竞店|竞品/i.test(request);
+ const delegated=openCategory||criteria.demandGoal||/1688\s*(?:平台)?上?(?:选|挑)|合适|适合|好卖|选品|热卖|挑选|推荐|优选|选一款|挑一款|值得|潜力|行情|达摩盘|生意参谋|边界\s*BI|竞店|竞品/i.test(request);
  if(!delegated)return;
  const avoidCompetition=comparisonTopic.test(excluded.replace(/边界\s*BI/ig,''));
  const demands=definiteRequests(request);
@@ -53,9 +46,10 @@ export function marketStudyRequest(criteria,request,excluded,decision){
 function matchesSite(site,role){
  let host;
  try{host=new URL(site.endpoint).hostname;}catch{return false;}
- if(site.scope!=='website.read'||role.excluded?.includes(site.name)||
+ if(site.scope!=='website.read'||!eligibleReport(site,role.excluded||'')||
    role.avoidCompetition&&comparisonTopic.test(site.name+' '+site.description))return false;
  if(role.only&&!role.only.includes(site.name)&&!role.named?.test(role.only))return false;
+ if(site.loginRequired&&!role.explicit)return false;
  if(role.siteId)return site.id===role.siteId;
  const known=namedSources.find(r=>host===r.domain||host.endsWith('.'+r.domain));
  if(known)return known.id===role.id;
@@ -77,6 +71,7 @@ const price=/(?:零售价|售价|成交价|价格|到手价|客单价|价位|价
 function signals(text,role,requireSales){
  const kinds=[];
  const record=purchase(text);
+ if(role==='traffic'&&(record||/(?:关键词|搜索词|搜索量|搜索人数|搜索指数|搜索热度|访客数|加购人数|支付金额|转化率|成交金额|交易额|销售额)\s*[：:]?\s*[¥￥]?\d/.test(text)))kinds.push('traffic');
  if(role!=='competition'&&record&&(!requireSales||record.metric!=='排名'))kinds.push('demand');
  if(role!=='demand'&&(role==='competition'||/竞品|竞店|对手|竞对|同款|主销款|竞争店铺/.test(text))&&
     (price.test(text)||sales.test(text)||rank.test(text)))kinds.push('competition');
@@ -96,7 +91,7 @@ function collect(rows,study,source,raw){
   const anchored=study.openCategory?study.terms?.some(t=>text.includes(t)):text.includes(study.subject);
   // An unconstrained ranking can be for apps, creators or other unrelated
   // topics. A public page needs a product anchor or a measured sale.
-  if(study.openCategory&&source.url&&!anchored&&(!sales.test(text)||!observedCategory(text)))continue;
+  if(study.openCategory&&source.url&&!source.siteId&&!anchored&&(!sales.test(text)||!observedCategory(text)))continue;
   const kinds=signals(text,source.role,study.requireSales);
   // A matched, attributable qualitative observation may guide a trial. It
   // cannot be promoted to a sale count or a market ranking.
@@ -116,7 +111,7 @@ function observedCategory(text){
  const metric=sales.exec(text)||rank.exec(text);
  if(!metric||purchase(text.slice(metric.index+metric[0].length)))return '';
  const before=text.slice(0,metric.index).trim().replace(/[\s:：,，、|]+$/g,'');
- const label=before.replace(/^(?:(?:(?:近|最近|过去)\s*\d+\s*(?:天|日|周|个月)|20\d\d年\d{1,2}月|淘宝|天猫|京东|抖音|拼多多|品类|商品名?|产品|类目|款式|热销榜|主销款)[\s:：,，、|]*)+/,'');
+ const label=before.replace(/^(?:(?:(?:近|最近|过去)\s*\d+\s*(?:天|日|周|个月)|20\d\d年\d{1,2}月|淘宝|天猫|京东|抖音|拼多多|品类|(?:商品|产品|宝贝)(?:名称|标题|名)?|类目|款式|热销榜|主销款)[\s:：,，、|]*)+/,'');
  return /^[\p{L}\d-]{2,16}$/u.test(label)?label:'';
 }
 function safeTerm(term,{subject,openCategory}){
@@ -228,6 +223,7 @@ const plainClaim=(value,limit=180)=>{
  return text.length>=4&&!/(?:已查|实测表明|据统计|证实|事实证明|销量(?:暴|大)?涨|必爆|稳赚|[¥￥%％]|\d+(?:万|件|单|元|名))/.test(text)?text:'';
 };
 const demandCheck={id:'demand',name:'购买线索',question:'哪些商品有同渠道、近期的购买线索？',test:'核对商品名称、日期和成交口径，区分零售成交与批发价。',terms:'电商 零售销量 热销榜'};
+const trafficCheck={id:'traffic',name:'搜索与转化',question:'搜索需求与成交表现是否一致？',test:'区分搜索指数、访客数、支付人数与转化率，不把热度当销量。',terms:'搜索词 搜索人数 支付 转化率',publicSearch:false};
 const rivalCheck={id:'competition',name:'竞品对照',question:'可比商品的实际售价和规格如何？',test:'只在渠道、日期和规格相近时对照价格。',terms:'竞品 主销款 零售价 成交'};
 
 // A test is a proposal, never a measured sale. Keep numeric trial conditions
@@ -298,7 +294,7 @@ function validateDesign(proposal,study,catalog,receipt){
 function requestedSites(ctx){
  const {study,request}=ctx;
  const requested=definiteRequests(requestParts(request).requested);
- return ctx.sites.filter(s=>s.scope==='website.read'&&s.name&&requested.includes(s.name)&&!study.excluded?.includes(s.name)&&
+ return ctx.sites.filter(s=>s.scope==='website.read'&&s.name&&requested.includes(s.name)&&eligibleReport(s,study.excluded||'')&&
   (!study.only||study.only.includes(s.name))&&!(study.avoidCompetition&&comparisonTopic.test(s.name+' '+s.description)));
 }
 
@@ -332,29 +328,39 @@ export async function designMarket(ctx,correction){
  const feature=term&&/^[\p{L}\d.-]{2,18}$/u.test(term)&&reason.includes(term)&&
   !study.excluded?.includes(term)&&!/(?:不要|不选|避免|排除|不建议|不需要|舍弃|放弃|不能|不适合)/.test(reason.split(term)[0].slice(-6))?term:null;
  const autonomous=accepted&&['research','direct','sample'].includes(requested);
- const mustLook=study.research||study.only||named.length;
+ // Prefer authorized in-workspace evidence for delegated selection. A
+ // quote-only, local, named, optional or unrelated task keeps its scope.
+ const proactive=ctx.preferReports&&!study.noResearch&&!ctx.workspaceOnly&&!study.only&&!study.sites.length&&!named.length&&
+  !/可选|酌情|如有需要|必要时|按需|不强制/.test(ctx.request)&&!study.excluded?.match(/浏览器|网站|业务报表/);
+ const defaults=proactive?ctx.sites.filter(s=>{
+  const role=builtinReport(s.id);
+  return role&&s.ready&&!s.loginRequired&&eligibleReport(s,study.excluded||'')&&
+   (role.id!=='competition'||!study.avoidCompetition&&(study.competition||study.openCategory));
+ }):[];
+ const mustLook=study.research||study.only||named.length||defaults.length;
  const strategy=study.noResearch?'sample':mustLook?'research':autonomous?(study.openCategory&&requested==='direct'?'sample':requested):
   study.openCategory||study.preferDemand||study.subject&&(/合适|适合|卖得|好卖|热销|需求/.test(ctx.request)||ctx.local.length)?'research':'direct';
  const checks=strategy==='research'&&accepted&&custom?custom.slice():[];
  const requestedIds=new Set(study.sites);
+ for(const site of defaults)requestedIds.add(builtinReport(site.id).id);
  if(study.competition)requestedIds.add('competition');
  if(study.needDemand)requestedIds.add('demand');
  // Explicit requirements and exclusions override the model. A known site
  // that is not configured is mentioned only when the user actually named it.
  if(strategy==='research'){
-  if(!checks.length&&!study.only&&(!study.competition||study.openCategory||requestedIds.has('demand')))checks.push({...demandCheck});
+  if(!checks.length&&!study.only&&!requestedIds.size)checks.push({...demandCheck});
   for(const id of requestedIds){
-   const site=namedSources.find(r=>r.id===id);
+   const site={...namedSources.find(r=>r.id===id),explicit:study.sites.includes(id)};
    const existing=checks.find(c=>c.id===id||c.siteId&&ctx.sites.some(s=>s.id===c.siteId&&matchesSite(s,site)));
-   const spec=id==='demand'?demandCheck:rivalCheck;
+   const spec=id==='demand'?demandCheck:id==='traffic'?trafficCheck:rivalCheck;
    if(!existing)checks.push({...spec});
-   else if(study.sites.includes(id)){
+   else if(study.sites.includes(id)||defaults.some(s=>builtinReport(s.id).id===id)){
     existing.id=id;
     if(!ctx.sites.some(s=>s.id===existing.siteId&&matchesSite(s,site)))delete existing.siteId;
    }
   }
   for(const site of named){
-   if(checks.some(c=>c.siteId===site.id||namedSources.some(r=>r.id===c.id&&matchesSite(site,r))))continue;
+   if(checks.some(c=>c.siteId===site.id||namedSources.some(r=>r.id===c.id&&matchesSite(site,{...r,explicit:true}))))continue;
    checks.push({...demandCheck,id:'site'+checks.length,name:site.name,siteId:site.id,siteName:site.name,publicSearch:false});
   }
  }
@@ -372,13 +378,13 @@ function studyRoutes(ctx,design){
  const terms=design.options.map(o=>o.query);
  return design.checks.map(check=>{
   const known=namedSources.find(r=>r.id===check.id);
-  const role=known&&{...known,only:study.only,excluded:study.excluded,avoidCompetition:study.avoidCompetition};
   const explicit=study.sites.includes(check.id);
-  const preset=role&&!check.siteId&&!role.named.test(study.excluded)&&(explicit||!study.only&&design.origin==='rules')&&
+  const role=known&&{...known,explicit,only:study.only,excluded:study.excluded,avoidCompetition:study.avoidCompetition};
+  const preset=role&&!check.siteId&&!role.named.test(study.excluded)&&(explicit||!study.only&&(design.origin==='rules'||ctx.preferReports))&&
    (explicit||sites.some(site=>site.ready&&matchesSite(site,role)&&!study.excluded?.includes(site.name)));
   const focus=terms.length?' 可对照「'+terms.join('」「')+'」，保留反例。':'';
   const query=[study.openCategory&&terms.length?design.preferred:study.subject,study.scope,check.terms].filter(Boolean).join(' ');
-  return {...(preset?role:{}),...check,only:study.only,excluded:study.excluded,avoidCompetition:study.avoidCompetition,
+  return {...(preset?role:{}),...check,explicit,only:study.only,excluded:study.excluded,avoidCompetition:study.avoidCompetition,
    name:explicit?role.name:check.name,query,
    skipBrowser:!preset&&!check.siteId,publicName:'公开资料 · '+check.name,
    browserQuestion:'只读查询「'+study.subject+'」'+study.scope+'。'+check.question+check.test+focus+'逐条摘录含商品名称与日期的原文，不修改页面或导出数据。'};
@@ -452,8 +458,9 @@ export async function investigateMarket(context){
   local:study.only?[]:context.local,
   study:{...study,checks:design.checks,terms,sites:routes.map(r=>r.id),publicSearch:study.publicSearch&&design.strategy==='research'}},
   {roles:routes,matchesSite,collect,phase:'market_source',seen,retry});
- const {rows,attempts,bindings}=await gather(channels);
+ const {rows,attempts,bindings,login}=await gather(channels);
  const required=requiredSources(context,channels,rows);
+ if(login&&!required.includes(login))required.push(login);
  // A second pass can only use a precommitted alternative, not text returned
  // by a webpage. No repeated, identical searches or forced second channel.
  const missing=channels.filter(r=>r.publicSearch!==false&&!rows.some(row=>row.kinds.includes(r.id)));

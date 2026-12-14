@@ -77,7 +77,8 @@ export function reviewSamples(evidence){
    const counts=bySku.get(group)||{sku,...(item?{item}:{}),reviews:0,questions:0};
    counts[record.kind==='使用评价'?'reviews':'questions']++;
    bySku.set(group,counts);
-   samples.push({id:row.id+'-'+samples.length,title:record.kind,source:item||cleanReview(row.source,140),...record});
+   samples.push({id:row.id+'-'+samples.length,title:record.kind,source:item||cleanReview(row.source,140),...record,
+    materialTitle:cleanReview(row.title,160),...(row.observedAt?{observedAt:row.observedAt}:{})});
   }
  }
  const reviews=samples.filter(x=>x.kind==='使用评价').length;

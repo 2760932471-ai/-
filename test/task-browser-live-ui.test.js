@@ -63,8 +63,11 @@ test('task discussion follows the actual 1688 browser without an extension or lo
   await rm(dir,{recursive:true,force:true});
  });
  const real=new URL('../src/browser/agent-browser.js',import.meta.url);
+ await writeFile(dir+'/provision.mjs','export const supportsPortable=()=>false,provisionBrowser=async()=>({});');
  await writeFile(dir+'/driver.mjs',`import {agentSessions} from '${real}';\nexport ${startAgentBrowser}`);
  await writeFile(dir+'/hook.mjs',`export function resolve(name,context,next){
+  if(name==='./browser/provision.js'&&context.parentURL?.endsWith('/src/server.js'))
+   return {shortCircuit:true,url:new URL('./provision.mjs',import.meta.url).href};
   if(name==='./browser/agent-browser.js'&&context.parentURL?.endsWith('/src/server.js'))
    return {shortCircuit:true,url:new URL('./driver.mjs',import.meta.url).href};
   return next(name,context);

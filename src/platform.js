@@ -81,7 +81,7 @@ async function prepareGoalUploads(value){
  }
  return uploads;
 }
-export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBrowser,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
+export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBrowser,getBrowser=()=>agentBrowser,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
@@ -147,11 +147,11 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  // browser always takes precedence over any old extension tab.
  function reviewBrowser(goalId){
   if(!goalId||connectors.browserSites().some(s=>s.ready&&new URL(s.endpoint).origin==='https://detail.tmall.com'))return null;
-  if(agentBrowser)return agentBrowser.tmall();
+  if(getBrowser())return getBrowser().tmall();
   const chrome=chromeForGoal?.(goalId);
   return chrome?.sites().length?chrome:null;
  }
- function reviewSites(browser,reports=agentBrowser?.reports?.()){
+ function reviewSites(browser,reports=getBrowser()?.reports?.()){
   const sites=connectors.browserSites();
   for(const site of reports?.sites()||[]){
    if(!sites.some(s=>s.ready&&new URL(s.endpoint).origin===new URL(site.endpoint).origin))sites.push(site);
@@ -170,7 +170,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    try{model=requireChatModel(data,modelId,options.model?.revision);}catch{}
    const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
    const browser=id==='browser.investigate'&&options.reviewMode==='tmall'?reviewBrowser(options.goalId):null;
-   const reports=!browser&&id==='browser.investigate'?agentBrowser?.reports?.():null;
+   const reports=!browser&&id==='browser.investigate'?getBrowser()?.reports?.():null;
    return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,
     definitions:()=>browser?browser.definitions():[...connectors.definitions(),...(reports?.definitions()||[])],
     invoke:browser?browser.invoke:reports?(tool,...args)=>reports.owns(tool)?reports.invoke(tool,...args):connectors.invoke(tool,...args):connectors.invoke,
@@ -215,7 +215,8 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  });
  const methodSearch=createMethodSearch({getData:()=>data,transaction,skillWeb,embed,embeddingConfig});
  const flows=createTaskflowManager({workspace,getData:()=>data,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,
-  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:goalId=>reviewSites(reviewBrowser(goalId)),agentSupply:agentBrowser?.supply,browserRun:agentBrowser?.run,skillCall:flowSkillCall||workspaceSkill,
+  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:goalId=>reviewSites(reviewBrowser(goalId)),getSupply:()=>getBrowser()?.supply,
+  browserRun:(goal,step,perform)=>{const browser=getBrowser();return browser?.run?browser.run(goal,step,perform):perform();},skillCall:flowSkillCall||workspaceSkill,
   capabilityDefinitions,offerSearch,offerDetail});
  await transaction(d=>{
   for(const g of d.goals.filter(g=>g.mode==='flow')){
@@ -539,19 +540,20 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   }finally{pumping=false;}
  }
  return {
-  browserSession:(request,owner)=>agentBrowser.exchange(request,{
+  browserSession:(request,owner)=>getBrowser().exchange(request,{
    owner,getGoal:id=>data.goals.find(g=>g.id===id),
    resume:(site,target)=>transaction(async d=>{
     const g=findGoal(d,target.goalId);
-    agentBrowser.checkBrowserStep(g,site,target);
+    getBrowser().checkBrowserStep(g,site,target);
     // An explicit handback can renew this run's report authorization.
     // Previously collected evidence in other tasks stays bound to its version.
     const dispatch=g.flow.plan?.dispatch;
-    if(dispatch&&(site==='bi'||site==='dmp')){
+    if(dispatch&&['bi','dmp','sycm'].includes(site)){
      const current=reviewSites(null).find(s=>s.id==='agent-browser-'+site);
      if(!current)throw Error('报表授权已变更。');
      if(dispatch.siteId===current.id)dispatch.siteRevision=current.revision;
-     if(dispatch.reportSite?.id===current.id)Object.assign(dispatch.reportSite,{
+     const report=dispatch.reportSites?.find(ref=>ref.id===current.id)||dispatch.reportSite;
+     if(report?.id===current.id)Object.assign(report,{
       revision:current.revision,executorRevision:current.executorRevision
      });
     }
@@ -567,6 +569,10 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
     if(goal.initiative){
      currentEvidence??=initiativeEvidenceValidator();
      summary.initiative.evidence=summary.initiative.evidence.filter(currentEvidence);
+    }
+    if(summary.flow){
+     const chain=flows.buildEvidenceChain(summary);
+     if(chain)summary.flow.evidenceChain=chain;
     }
     if(summary.attachments)summary.attachments=summary.attachments.map(({text,sheets,...file})=>file);
     return summary;

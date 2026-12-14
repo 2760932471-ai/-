@@ -107,13 +107,11 @@ test('Chromium reads only visible report metrics, preserving DMP dated item rank
   </table>`}));
  const api=setup({async open(url){assert.equal(url,dmp);await page.goto(url);},async evaluate(expr){return page.evaluate(expr);}},()=>true);
  const goal='在达摩盘查商品单榜增长';
- const result=await runBrowserAgent({goal,browserSiteId:'agent-browser-dmp'},{...api,model:{},modelCall:async(_,messages)=>{
-  const {page}=JSON.parse(messages[1].content);
-  assert.doesNotMatch(JSON.stringify(page),/secret|张三|李四|隐形|13912345678|mail@/);
-  return {message:{content:JSON.stringify({action:'finish',evidence:[{snapshotId:page.snapshotId,quote:'手持花洒'}]})}};
- }});
+ const result=await runBrowserAgent({goal,browserSiteId:'agent-browser-dmp'},
+  {...api,model:{},modelCall:async()=>assert.fail('built-in reports only read projected snapshots')});
  assert.equal(result.status,'succeeded',result.summary);
  assert.equal(result.artifacts[0].evidence,dmp);
+ assert.equal(result.artifacts[0].browserObservation.snapshotOnly,true);
  const evidence=analysisEvidence({observations:result.artifacts});
  assert.doesNotMatch(JSON.stringify(evidence),/secret|张三|李四|隐形|13912345678|mail@/);
  const signals=selectionSignals(goal,evidence);
@@ -127,8 +125,8 @@ test('report sessions bind to a single saved login revision, including pending p
   openSession:async()=>({async open(){},async blocked(){return false;},
    async evaluate(){if(replaceDuringRead)version++;return {tables:sample};},async close(){closeCount++;}})});
  const call=(kind,args,revision)=>api.invoke(tool('bi',kind),args,{revision});
- assert.deepEqual(api.sites().map(s=>[s.revision,s.executorRevision]),[[3,3],[5,5]]);
- assert.deepEqual(api.definitions().map(t=>t.revision),[3,3,3,5,5,5]);
+ assert.deepEqual(api.sites().map(s=>[s.revision,s.executorRevision]),[[3,3],[5,5],[5,5]]);
+ assert.deepEqual(api.definitions().map(t=>t.revision),[3,3,3,5,5,5,5,5,5]);
  await assert.rejects(call('snapshot',start,1));
  const first=await call('snapshot',start,3);
  version++;
@@ -139,7 +137,7 @@ test('report sessions bind to a single saved login revision, including pending p
  assert.equal(closeCount,2);
  assert.equal(api.definitions()[0].revision,5);
  version=0;
- assert.deepEqual(api.sites().map(s=>s.id),['agent-browser-dmp']);
+ assert.deepEqual(api.sites().map(s=>s.id),['agent-browser-dmp','agent-browser-sycm']);
 });
 
 test('real CLI resumes the same DMP page after expiry, persists across restart and can revoke the report',async t=>{
@@ -191,18 +189,14 @@ test('real CLI resumes the same DMP page after expiry, persists across restart a
  async function auto(){
   const reports=ws.reports();
   return ws.run(goal,node,()=>runBrowserAgent({goal:'达摩盘查排名',browserSiteId:'agent-browser-dmp'},
-   {...reports,model:{},modelCall:async(_,messages)=>{
-    const {page}=JSON.parse(messages[1].content);
-    assert(!JSON.stringify(page).includes('secret'));
-    return {message:{content:JSON.stringify({action:'finish',evidence:[{snapshotId:page.snapshotId,quote:'浴巾'}]})}};
-   }}));
+   {...reports,model:{},modelCall:async()=>assert.fail('no model needed for dashboard extraction')}));
  }
  try{
-  assert.equal(ws.reports().sites().length,0);
+  assert.equal(ws.reports().sites().filter(s=>!s.loginRequired).length,0);
   await manual();
-  const firstGrant=ws.reports().sites()[0].revision;
+  const firstGrant=ws.reports().sites().find(row=>row.id==='agent-browser-dmp').revision;
   await service.close();service=create();ws=service.forWorkspace(dir);
-  assert.equal(ws.reports().sites()[0].revision,firstGrant);
+  assert.equal(ws.reports().sites().find(row=>row.id==='agent-browser-dmp').revision,firstGrant);
   const first=await auto();
   assert.equal(first.status,'succeeded',first.summary);
   assert.equal(first.artifacts[0].body,'商品\t排名\n浴巾\t7');
@@ -212,12 +206,105 @@ test('real CLI resumes the same DMP page after expiry, persists across restart a
   node.status='needs_input';node.browserHandoff=second.browserHandoff;
   await manual(true);
   assert.equal(attempts,3);
-  assert(ws.reports().sites()[0].revision>firstGrant);
+  assert(ws.reports().sites().find(row=>row.id==='agent-browser-dmp').revision>firstGrant);
   assert.equal(resumed,1);
   node.status='running';
   const third=await auto();
   assert.equal(third.status,'succeeded',third.summary);
   await request('clear',{});
-  assert.equal(ws.reports().sites().length,0);
+  assert.equal(ws.reports().sites().filter(s=>!s.loginRequired).length,0);
  }finally{await service.close();await rm(dir,{force:true,recursive:true});}
+});
+
+test('preinstalled dashboards only offer handoff until each site is authorized, even on public tables',async t=>{
+ const {createBrowserService}=await import('../src/browser/browser-sessions.js');
+ const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+ const dir=await mkdtemp('/tmp/report-grants-');
+ const calls=[];
+ const service=createBrowserService({openSession:async(site,{directory})=>({
+  async open(url){calls.push(url);},
+  async blocked(){return false;},
+  async evaluate(){calls.push('read');return {tables:sample};},
+  async preview(){calls.push('preview');return null;},
+  async frame(){return {image:'test',width:500,height:400,host:'sycm.taobao.com'};},
+  async save(){await writeFile(directory+'/'+site+'.bin','demo');},
+  async close(){}
+ })});
+ t.after(async()=>{await service.close();await rm(dir,{recursive:true,force:true});});
+ const ws=service.forWorkspace(dir);
+ const node={id:'a',capability:'browser.investigate',status:'running',runId:'r1'};
+ const goal={id:'g',mode:'flow',version:1,flow:{nodes:[node],calls:0}};
+ const read=site=>ws.run(goal,node,()=>runBrowserAgent({goal:'查看经营报表',browserSiteId:'agent-browser-'+site},
+   {...ws.reports(),snapshotOnly:true}));
+ const third=()=>ws.reports().sites().find(s=>s.id==='agent-browser-sycm');
+ const request=msg=>ws.exchange({site:'sycm',...msg},{owner:'test',getGoal:()=>goal,resume:()=>{}});
+ assert.equal(third().loginRequired,true);
+ const first=await read('sycm');
+ assert.equal(first.browserHandoff,'sycm');
+ assert.equal(first.status,'needs_input');
+ assert.deepEqual(first.artifacts,[]);
+ assert.deepEqual(calls,['https://sycm.taobao.com/']);
+ node.status='needs_input';node.browserHandoff=first.browserHandoff;
+ const {sessionId}=await request({action:'start',goalId:'g',nodeId:'a',version:1});
+ await request({action:'frame',sessionId});
+ assert.equal((await request({action:'finish',sessionId})).resumed,true);
+ assert.equal(third().loginRequired,false);
+ assert(third().revision>1);
+ assert(ws.reports().sites().filter(s=>s.id!==third().id).every(s=>s.loginRequired));
+ assert(service.forWorkspace(dir+'/other').reports().sites().every(s=>s.loginRequired));
+ node.status='running';node.runId='r2';
+ const result=await read('sycm');
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(result.artifacts[0].evidence,'https://sycm.taobao.com/');
+ assert.equal(result.artifacts[0].body,'商品名称\t近7天销量\n花洒\t85');
+ await request({action:'clear'});
+ assert.equal(third().loginRequired,true);
+ node.runId='r3';
+ assert.equal((await read('sycm')).browserHandoff,'sycm');
+ assert.equal(calls.filter(c=>c==='read').length,1);
+ assert.equal(calls.filter(c=>c==='preview').length,1);
+ // Other sites may have returned valid data before this first-time login.
+ // Retain their record and pause so the user can finish explicit verification.
+ node.capability='evidence.collect';node.runId='r4';
+ const brief={rows:[{source:'达摩盘',text:'花洒 排名 3'}]};
+ const partial=await ws.run(goal,node,async()=>{
+  const page=await runBrowserAgent({goal:'核对生意参谋',browserSiteId:'agent-browser-sycm'},{...ws.reports(),snapshotOnly:true});
+  assert.equal(page.status,'needs_input');
+  return {status:'succeeded',marketBrief:brief};
+ });
+ assert.equal(partial.browserHandoff,'sycm');
+ assert.equal(partial.status,'needs_input');
+ assert.deepEqual(partial.marketBrief,brief);
+});
+
+test('SYCM homepage redirects keep verifiable, scrubbed transaction data and reject other paths',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to run Chromium integration');
+ const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
+ const browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
+ t.after(()=>browser.close());
+ const page=await browser.newPage();
+ await page.route('**/*',route=>route.fulfill({contentType:'text/html;charset=utf-8',body:`
+  <table><tr><th>类目</th><th>统计周期</th><th>市场排名</th><th>价格带</th><th>交易总量</th><th>交易增速</th><th>会员名</th></tr>
+   <tr><td>花洒</td><td>2026-10-01 至 2026-10-07</td><td>10</td><td>50-80元</td><td>137</td><td>23.8%</td><td>敏感信息</td></tr>
+  </table>`}));
+ async function read(url){
+  const api=setup({async open(entry){assert.equal(entry,'https://sycm.taobao.com/');await page.goto(url);},async evaluate(expr){return page.evaluate(expr);}},()=>true);
+  return runBrowserAgent({goal:'从生意参谋核对市场排名',browserSiteId:'agent-browser-sycm'},{...api,snapshotOnly:true});
+ }
+ const result=await read('https://sycm.taobao.com/portal/home.htm?spm=secret');
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(result.artifacts[0].evidence,'https://sycm.taobao.com/portal/home.htm');
+ assert.match(result.artifacts[0].body,/花洒\t2026-10-01 至 2026-10-07\t10\t50-80元\t137\t23.8%/);
+ assert.doesNotMatch(JSON.stringify(result),/secret|敏感信息|spm=|会员名/);
+ for(const url of ['https://sycm.taobao.com/admin','https://sycm.taobao.com/?token=secret','https://example.org/portal/home.htm']){
+  const blocked=await read(url);
+  assert.equal(blocked.status,'needs_input');
+  assert.deepEqual(blocked.artifacts,[]);
+ }
+});
+
+test('report reader keeps public brand and shop dimensions without projecting account fields',async()=>{
+ const api=setup({async evaluate(){return {tables:[[['店铺名称','品牌名称','账号','成交量'],['厨卫旗舰店','测试品牌','private','19']]]};}});
+ const {structuredContent:page}=await api.invoke(tool('bi','snapshot'),start);
+ assert.deepEqual(page.tables,[[['店铺名称','品牌名称','成交量'],['厨卫旗舰店','测试品牌','19']]]);
 });

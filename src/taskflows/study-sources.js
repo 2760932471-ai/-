@@ -1,4 +1,5 @@
 import {privateWebSubject} from '../../public/goal-language.js';
+import {builtinReport,eligibleReport,reportRole} from '../workforce/report-routing.js';
 export function studySourcesCurrent(brief,sites){
  return brief.bindings.every(binding=>sites.some(site=>site.ready&&site.id===binding.id&&
   site.revision===binding.revision&&site.executorId===binding.executorId&&site.executorRevision===binding.executorRevision));
@@ -11,6 +12,25 @@ function failure(summary=''){
  if(/权限|授权/.test(summary))return '缺少授权';
  if(/配置已变化/.test(summary))return '连接已变更';
  return '未读到可核对的页面';
+}
+
+// Pair each value with the header from the same visible table. Never
+// concatenate across rows, infer dates or treat an index as units sold.
+function reportRows(observation){
+ const result=[];
+ for(const [i,[header,...records]] of observation.tables.entries()){
+  for(const [j,row] of records.entries()){
+   if(row.length!==header.length)continue;
+   const fields=header.flatMap((name,k)=>{
+    if(!row[k]||/(?:ID|编号)$/i.test(name))return [];
+    const unit=name.match(/[（(](元|件|人|次|%)[）)]$/)?.[1];
+    const label=unit?name.slice(0,-3):name;
+    return [label+' '+row[k]+(unit&&/\d$/.test(row[k])?unit:'')];
+   });
+   if(fields.length)result.push({table:i+1,row:j+2,text:fields.join(' ')});
+  }
+ }
+ return result;
 }
 
 // Only the runtime can bind an investigation to a registered site or a public
@@ -42,15 +62,26 @@ export async function collectStudySources({study,local,sites,request,workspaceOn
   let result;
   try{result=await readSite(site,question,role.id);}catch{check();}
   if(result?.status!=='succeeded'){
-   await attempt(site.name,0,failure(result?.summary));continue;
+   const reason=failure(result?.summary);
+   await attempt(site.name,0,reason,{siteId:site.id});
+   if(builtinReport(site.id)&&reason==='需要登录或验证')return {rows,attempts,bindings,login:site.name};
+   continue;
   }
   const before=rows.length;
   for(const file of result.artifacts||[]){
    const observation=file.browserObservation;
    if(!observation?.snapshotId||typeof file.body!=='string')continue;
+   if(file.partial)continue;
+   if(builtinReport(site.id)&&observation.snapshotOnly&&observation.siteId===site.id&&observation.tables){
+    for(const {table,row,text} of reportRows(observation)){
+     collect(rows,study,{role:role.id,source:site.name,siteId:site.id,url:file.evidence,
+      table,row,snapshotId:observation.snapshotId,observedAt:observation.observedAt},text);
+    }
+    continue;
+   }
    const quotes=!model&&observation.snapshotOnly?[file.body]:observation.quotes||[];
    for(const quote of quotes){
-    if(!file.partial&&file.body.includes(quote))collect(rows,study,{role:role.id,source:site.name,siteId:site.id,
+    if(file.body.includes(quote))collect(rows,study,{role:role.id,source:site.name,siteId:site.id,
      snapshotId:observation.snapshotId,observedAt:observation.observedAt},quote);
    }
   }
@@ -58,8 +89,9 @@ export async function collectStudySources({study,local,sites,request,workspaceOn
    const {id,revision,executorId,executorRevision}=site;
    bindings.push({id,revision,executorId,executorRevision});
   }
-  await attempt(site.name,rows.length-before,model?'页面缺少相关记录':'入口无相关内容，点击筛选需连接分析模型',
-   {mode:model?'investigate':'snapshot'});
+  const snapshot=!model||!!builtinReport(site.id);
+  await attempt(site.name,rows.length-before,builtinReport(site.id)?'可见报表缺少相关记录':model?'页面缺少相关记录':'入口无相关内容，点击筛选需连接分析模型',
+   {mode:snapshot?'snapshot':'investigate',siteId:site.id});
  }
  const localStart=rows.length;
  for(const file of retry?[]:local.slice(0,8)){
@@ -71,7 +103,7 @@ export async function collectStudySources({study,local,sites,request,workspaceOn
  // Preserve the run budget for re-reading that source after login.
  const requiredMissing=study.required?.some(id=>!rows.some(r=>r.siteId&&r.role===id));
  if(!requiredMissing&&web&&publicAllowed&&study.publicSearch&&!workspaceOnly){
-  const privateHosts=new Set(['dmp.taobao.com','ecbis.cn','1688.com']);
+  const privateHosts=new Set(['dmp.taobao.com','sycm.taobao.com','ecbis.cn','1688.com']);
   for(const site of sites){
    try{privateHosts.add(new URL(site.endpoint).hostname);}catch{}
   }
@@ -166,7 +198,7 @@ export function sourceLimit(request,sites=[]){
  for(const m of request.matchAll(/(?:只|仅)(?:允许|能|限)?(使用|从|查|看|用|参考|根据|依据)([^，]{2,60})/g)){
   const [,verb,value]=m;
   if(/^(?:报价|进价|供货价|1688|阿里巴巴|工作空间|附件|知识库|本地|已有|现有)/.test(value))continue;
-  if(verb==='从'||/达摩盘|边界\s*BI|网站|报表|资料库|数据库|数据源|平台|系统|看板|仪表盘|排行榜|门户|后台|榜单|官网|[「『“]/i.test(value)||
+  if(verb==='从'||/达摩盘|生意参谋|边界\s*BI|网站|报表|资料库|数据库|数据源|平台|系统|看板|仪表盘|排行榜|门户|后台|榜单|官网|[「『“]/i.test(value)||
    sites.some(s=>s.scope==='website.read'&&s.name&&value.includes(s.name)))return value;
  }
 }
@@ -174,7 +206,8 @@ export function studyCatalog(ctx){
  const {study}=ctx;
  if(ctx.workspaceOnly||study.localOnly)return [];
  return ctx.sites.filter(site=>site.scope==='website.read'&&site.ready&&site.name&&
-  !study.excluded?.includes(site.name)&&(!study.only||study.only.includes(site.name))&&
+  eligibleReport(site,study.excluded||'')&&(!study.only||study.only.includes(site.name)||reportRole(site)?.named.test(study.only))&&
+  (!site.loginRequired||study.sites?.includes(reportRole(site)?.id))&&
   !(study.avoidCompetition&&comparisonTopic.test(site.name+' '+site.description)))
   .slice(0,24).map(({id,name,description})=>({id,name:studyText(name,80),description:studyText(description,240)}))
   .filter(site=>site.name);

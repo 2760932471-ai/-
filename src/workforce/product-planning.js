@@ -97,5 +97,7 @@ export async function runProductPlanning(id,input,{model,modelCall,check=()=>{}}
     (pending.length?'\n\n待核事项\n'+pending.join('\n'):'')+(issues.length?'\n\n复核问题\n'+issues.join('\n'):'');
   return {status:issues.length&&id==='planning.review'?'needs_input':'succeeded',summary:issues.length&&id==='planning.review'?'策划复核有待修正项，请核对本轮方案。':spec.name+'已生成',
     missing:issues,artifacts:[{title:spec.name,body,evidence:product.source,
+      evidenceItems:sections.map(section=>({conclusion:section.title+' · '+section.text,limitations:pending,
+        sources:section.factQuotes.map(quote=>({title:product.product,source:product.source,location:product.source,quote}))})),
       planning:{kind:id,factsVersion,briefId:brief?.id||null},partial:id==='planning.review'&&!!issues.length}],metrics:{pending,issues}};
 }

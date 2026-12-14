@@ -10,8 +10,9 @@ import {createAgentTmall} from './agent-tmall.js';
 import {createAgent1688} from './agent-1688.js';
 import {createTaskBrowser} from './task-browser.js';
 import {createAgentReports} from './agent-reports.js';
+import {reportSites,reportEntries} from './report-sites.js';
 
-const labels={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
+const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
 const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
 const busy=()=>bad('此网站正在使用中，请先完成当前接管或稍后重试。',409,'BROWSER_BUSY');
 const expired=()=>bad('接管已结束或过期，请重新打开浏览器。',409);
@@ -142,7 +143,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    const driver=lease.driver;
    let closed=false;
    return viewer.track(context,site,{
-    preview:driver.preview?.bind(driver),
+    preview:Object.hasOwn(reportEntries,site)&&!saved(slot)?undefined:driver.preview?.bind(driver),
     open:url=>driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
     blocked:()=>driver.blocked(),
     async handoff(){
@@ -169,12 +170,14 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     const {challenge}=context;
     if(!challenge||result.imageJobId)return result;
     const required=['browser.investigate','sourcing.1688'].includes(node.capability)||
-     node.capability==='evidence.collect'&&!result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length;
+     node.capability==='evidence.collect'&&(Object.hasOwn(reportEntries,challenge.site)&&!saved(challenge.slot)||
+       !result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length);
     if(!required&&result.status!=='needs_input')return result;
     const {site}=challenge;
     const message=labels[site]+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
     // No control tokens, page data or cookies in the node or audit log.
     result={status:'needs_input',summary:message,missing:[message],failureKind:'missing_input',browserHandoff:site,artifacts:[],
+     marketBrief:result.marketBrief,decisionBrief:result.decisionBrief,
      offers:result.offers,offerSource:result.offerSource,sourceAttempts:result.sourceAttempts,preparation:result.preparation};
     return result;
    }finally{
@@ -283,7 +286,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(!lease.frame||await driver.blocked())bad('页面仍在登录或验证中，请完成操作并等待页面跳转。',409);
     if(lease.expired)expired();
     if(await driver.save()===false)bad('未检测到可保存的网站会话，请先登录。',409);
-    if(site==='bi'||site==='dmp'){
+    if(Object.hasOwn(reportEntries,site)){
      const next=Math.max(clock(),revision(site)+1);
      writeFileSync(path.join(slot.directory,'login.revision'),String(next),{mode:0o600});
     }
@@ -307,7 +310,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   const scope={exchange,run,checkBrowserStep,
    supply:createAgent1688({openSession:automatic}),
    tmall:()=>createAgentTmall({openSession:automatic}),
-   reports:()=>createAgentReports({openSession:automatic,revision,enabled:site=>!!saved(slots.get(site))}),
+   reports:()=>createAgentReports({openSession:automatic,revision,enabled:site=>slots.has(site),loginRequired:site=>!saved(slots.get(site))}),
    async close(){viewer.clear();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
   workspaces.set(base,scope);

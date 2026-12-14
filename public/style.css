@@ -1341,3 +1341,37 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
 .selection-data input[type="checkbox"]{margin:0;width:16px;height:16px;flex:none;accent-color:var(--primary)}
 .selection-data .primary{justify-self:start}
 .selection-data textarea{resize:vertical}
+
+/* Findings sit next to the report. The conversation remains the only scroll area. */
+.evidence-chain {max-width:760px;margin:0 0 20px 40px;scroll-margin:12px;overflow-wrap:anywhere;font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
+.evidence-chain header,.evidence-record li>div {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+.evidence-chain header {padding-bottom:4px}
+.evidence-chain h3 {font-size:16px;font-weight:600}
+.evidence-chain .text-button {margin-left:auto;min-height:36px;padding:4px 0;font-size:13px}
+.evidence-chain details {border-top:1px solid var(--line)}
+.evidence-chain summary {cursor:pointer;min-height:44px}
+.evidence-chain summary:focus-visible,.evidence-chain:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
+.evidence-finding>summary {display:grid;grid-template-columns:22px minmax(0,1fr) 16px;align-items:start;gap:10px;list-style:none;padding:12px 0}
+.evidence-finding>summary::-webkit-details-marker {display:none}
+.evidence-finding>summary::after {content:'';width:8px;height:8px;margin-top:6px;transform:rotate(45deg);border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted)}
+.evidence-finding[open]>summary::after {margin-top:10px;transform:rotate(225deg)}
+.evidence-index {font-size:12px;text-align:center;line-height:22px;font-weight:600;color:var(--primary);background:var(--tint);border-radius:var(--radius-control)}
+.evidence-caption {display:block;font-size:12px;line-height:22px;color:var(--muted)}
+.evidence-caption b {margin-left:8px;color:var(--warning);font-weight:500}
+.evidence-conclusion {font-weight:500;white-space:pre-line}
+.evidence-finding:not([open]) .evidence-conclusion {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.evidence-record {padding:0 16px 16px 32px}
+.evidence-record ol {list-style:none;margin:0;padding:0}
+.evidence-record li+li {margin-top:16px}
+.evidence-record small {display:flex;flex-wrap:wrap;column-gap:12px}
+.evidence-record a,.evidence-more>summary {color:var(--primary);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.evidence-record blockquote {margin:8px 0 0;padding:8px 12px;border-left:2px solid var(--primary);background:var(--surface-subtle);white-space:pre-wrap}
+.evidence-record p {margin-top:8px;font-size:13px}
+.evidence-more>summary {padding:10px 0;text-decoration:none}
+@media(max-width:760px){
+ .evidence-chain {margin-left:0}
+ .evidence-chain header {gap:4px 8px}
+ .evidence-record {padding-inline:0}
+ .evidence-chain .text-button {min-height:44px}
+ .evidence-record a {display:inline-flex;align-items:center;min-height:44px}
+}

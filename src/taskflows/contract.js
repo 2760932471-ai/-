@@ -1,5 +1,6 @@
 import {decisionStudyRequest,videoRequest} from './decision-study.js';
 import {marketStudyRequest,procurementOnly} from './market-study.js';
+import {namedReports} from '../workforce/report-routing.js';
 import {businessBrief,sourcingIntent,browserSourcingText} from '../../public/sourcing.js';
 import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
@@ -88,11 +89,14 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
  const lookup=criteria?browserSourcingText(requested):requested;
  // The sourcing step already drives the browser. Keep a separate browser
  // step when the brief also commissions a report or another website.
- const dedicated=lookup!==requested&&!/浏览器|browser|网页自动化|网站|报表|榜单|达摩盘|边界\s*BI|天猫.{0,30}(?:评价|评论|消费者洞察)|https?:\/\//i.test(lookup);
- const browserRequested=!dedicated&&resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
+ const dedicated=lookup!==requested&&!/浏览器|browser|网页自动化|网站|报表|榜单|达摩盘|生意参谋|边界\s*BI|天猫.{0,30}(?:评价|评论|消费者洞察)|https?:\/\//i.test(lookup);
+ const directReport=!criteria&&namedReports(actions,excluded).length>0&&!workspaceSourcesOnly(requested,excluded)&&
+  /打开|进入|登录|访问|查|读|采集|核对|分析|对比|调研|看看/.test(actions);
+ const browserRequested=directReport||!dedicated&&resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
  const asksForSynthesis=!browserRequested&&/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
  let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
+ if(directReport&&!skills.some(skill=>skill.capability==='browser.investigate'))skills.push(...resolveCatalogSkillRequests('浏览器执行智能体',skillDefinitions));
  if(dedicated)skills=skills.filter(skill=>skill.capability!=='browser.investigate');
  if(browserRequested||dedicated)skills=skills.filter(skill=>skill.capability!=='web.read');
  const guide=requestedMethodGuide(request);
@@ -164,7 +168,8 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
  }
  if(study){
   decision.marketStudy=study;
-  add('evidence','evidence.collect','判断选品方向与所需资料','根据目标和现有资料决定需要核实的问题，记录假设、来源、缺口与采购方向。',[]);
+  add('evidence','evidence.collect','判断选品方向与所需资料','根据目标和现有资料决定需要核实的问题，记录假设、来源、缺口与采购方向。',
+   browserRequested&&study.sites.length&&!/天猫.{0,20}(?:评价|评论|消费者洞察)/.test(requested)?['browser.investigate']:[]);
  }else add('evidence','evidence.collect','收集相关证据','记录本次查到的资料及其来源，标记缺失或矛盾的信息。',[]);
  const upstream=['evidence.collect'];
  if(audience){

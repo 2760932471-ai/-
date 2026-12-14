@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.46.0';
+export const supervisorVersion='0.47.0';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -97,7 +97,7 @@ export function offerComparison(pick,selected){
 
 // Build the local report from an allowlist. Never export the goal object, tool
 // arguments, chat history, arbitrary error bodies, browser tokens or provider payloads.
-function safeLine(value){
+export function safeEvidenceText(value){
  if(typeof value!=='string'&&typeof value!=='number')return '';
  const s=String(value);
  if(/<\s*\/?(?:think|analysis|reasoning)\b|reasoning_content|chain.of.thought|data:[^,\s]+;base64,/i.test(s))return '（已省略）';
@@ -106,8 +106,28 @@ function safeLine(value){
  }).replace(/(?:\b(?:authorization|set-cookie|cookie|[a-z0-9_-]*(?:secret|token|password|api[-_]?key|session[-_]?id|cookie)[a-z0-9_-]*|api key|passwd|x-auth)\b|(?:密钥|密码|令牌|口令|验证码|手机号|客户编号|订单号))[\s"']*[:=：]\s*[^\n，。]+/gi,'（敏感信息已隐藏）')
  .replace(/(?:密钥|密码|令牌|口令|验证码)(?:为|是|\s)+[^\n，。]+|(?:token|password|cookie|secret|api[-_ ]?key)\s*(?:%3d|%3a)\S+/gi,'（敏感信息已隐藏）')
  .replace(/\b(?:bearer|basic)\s+\S+|(?:sk-|gh[pousr]_|github_pat_|AKIA)[a-z0-9_-]{4,}|[\w.+-]+@[\w.-]+\.\w+/gi,'（已隐藏）')
- .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)|(?<!\d)\d{17}[\dXx](?!\d)/g,'（号码已隐藏）')
- .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g,' ').replace(/[<>\[\]`\\|*!~]/g,' ').trim().slice(0,380);
+ .replace(/(?<!\d)(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)|(?<!\d)\d{17}[\dXx](?!\d)/g,'（号码已隐藏）')
+ .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g,' ').trim();
+}
+function safeLine(value){
+ return safeEvidenceText(value).replace(/[\t\r\n]+/g,' ').replace(/[<>\[\]`\\|*!~]/g,' ').trim().slice(0,380);
+}
+// Keep reproducible citations without propagating account or tracking parameters.
+export function safeEvidenceLink(value){
+ if(typeof value!=='string'||value.length>2048||!/^https:\/\//i.test(value)||/[\s\\<>"]/u.test(value))return '';
+ try{
+  const url=new URL(value);
+  if(url.username||url.password||url.port||!url.hostname.includes('.')||
+   /(?:^|\.)localhost$|\.local$|^\d+(?:\.\d+){3}$/i.test(url.hostname))return '';
+  if(url.hostname==='detail.tmall.com'&&url.pathname==='/item.htm'){
+   const ids=url.searchParams.getAll('id');
+   return ids.length===1&&/^\d{1,22}$/.test(ids[0])?url.origin+'/item.htm?id='+ids[0]:'';
+  }
+  if(url.search||url.hash&&url.href!=='https://dmp.taobao.com/index_new.html#!/compete/market-rank')return '';
+  const route=decodeURIComponent(url.pathname);
+  if(/[?&#=%<>\\\u0000-\u001f]|(?:token|session|secret|passwd|password|api[-_]?key|cookie|bearer|\bsk-|gh[pousr]_|github_pat_)/i.test(route))return '';
+  return url.href;
+ }catch{return '';}
 }
 const duration=(start,end)=>{
  const ms=Date.parse(end)-Date.parse(start);

@@ -40,7 +40,7 @@ export function isSourcingQuery(value,{literalQuery=false}={}){
  if(typeof value!=='string'||!value.trim()||value.length>60||/[\r\n<>]/.test(value))return false;
  if(literalQuery||servicePurchase.test(value))return true;
  if(/(?:销量|成交量|购买记录|成交数据|真实成交|售后风险|退货率|销路|热度)(?:优先|越[高低]越好|最高|最低|为主|决定|排序|为准|第一|$)/.test(value))return false;
- if(/^(?:请|先|可以|帮我|只|仅|去|再|还要|必须|务必)*(?:参考|调研|研究|调查|分析|查(?:找|看|询|一下|数据|最近|榜)|看看|根据|用(?:这个|一下|已有|现有)|使用(?:已有|现有|平台)|从(?:平台|网站|这里)|比较|对比)|(?:达摩盘|边界\s*BI|竞店|竞品调研|销量排行|报表|数据源|销售数据|市场需求|选品方向|主图|详情页|商品图|宣传片制作|拍摄服务|视频制作)/i.test(value))return false;
+ if(/^(?:请|先|可以|帮我|只|仅|去|再|还要|必须|务必)*(?:参考|调研|研究|调查|分析|查(?:找|看|询|一下|数据|最近|榜)|看看|根据|用(?:这个|一下|已有|现有)|使用(?:已有|现有|平台)|从(?:平台|网站|这里)|比较|对比)|(?:达摩盘|生意参谋|边界\s*BI|竞店|竞品调研|销量排行|报表|数据源|销售数据|市场需求|选品方向|主图|详情页|商品图|宣传片制作|拍摄服务|视频制作)/i.test(value))return false;
  return !deliverableAction.test(value)&&!delegatedCategory.test(value)&&!genericCategory.test(value)&&!/(?:主图|详情页)(?:和|与|及|的|图片|图|$)/.test(value)&&
   !/^(?:商品|产品|品类|类目|东西|品|货|款|个|完了?|好后|应季商品|零售商品|实物(?:商品)?|实体(?:商品)?|随便|什么都可以)$/.test(value);
 }
@@ -146,6 +146,9 @@ export function businessBrief(goal){
 // instructions attached to 1688 itself; leave other site requests intact.
 export function browserSourcingText(requested){
  if(!sourcePlatform.test(requested))return requested;
+ // Short quote-only requests should not start a market investigation.
+ requested=requested.replace(/(^|，)(?:请|帮我)?(?:只|仅)?(?:在\s*(1688|阿里巴巴)\s*上?\s*查(?:询|看)?|查(?:询|看)?\s*(1688|阿里巴巴)\s*上?)\s*(?:这款|这个)?([^，。:：/]{1,45}?)的?(报价|进价|价格)(?=，|$)/g,
+  (_,separator,site,other,product,kind)=>separator+'在'+(site||other)+'搜'+product.trim()+kind);
  const instruction=/(^|，)(?:请|麻烦|帮我|帮忙|给我|先|然后|再|接着|同时)*(?:(?:使用|调用|通过|用|让)?\s*(?:浏览器(?:执行智能体|自动化智能体|自动化Agent|采集|调查)?|网页自动化调查|agent[- ]?browser|browser\.investigate)\s*(?:读取已授权的网站，核实)?，?\s*(?:帮我|请|先)?(打开|访问|读取|查看|查询|核实|查找|搜索|找|搜|查|看)?|打开)\s*(?:一下)?(?:在|去|从|到)?\s*(1688|阿里巴巴)(?:平台|网站)?上?\s*(?:，?(?:查询|查看|读取|核实|查|看)(?:一下)?)?/gi;
  return requested.replace(instruction,(match,separator,action,site,offset)=>{
   const rest=requested.slice(offset+match.length).split('，')[0];

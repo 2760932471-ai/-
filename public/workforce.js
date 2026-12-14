@@ -6,7 +6,7 @@ import {createOperations} from './operations.js';
 import {createSkillLibrary} from './skill-library.js';
 import {createEmployeeExperiences} from './employee-experiences.js';
 
-export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
+export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
  const codeDrafts=createEmployeeCode({esc,api,refresh,render,navigate,toast,categories:employeeCategories});
  const skillLibrary=createSkillLibrary({state,api,esc});
  const operations=createOperations({state,api,esc,render,navigate,logsPage,goalPhaseLabel});
@@ -215,7 +215,15 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  const capabilityQueries={skills:'',models:''};
  let skillFilter='';
  function skillSource(s){return s.type==='analysis_method'?'本空间创建':s.type==='method'?'总控收录':s.type==='external'||s.type==='connector'?'连接器':'内置';}
- function skillStatus(s){return s.requiresModel&&!state.flows?.modelReady?'待连接模型':s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
+ function skillStatus(s){
+  if(s.id==='browser.investigate'&&state.agentBrowser)return '可调用';
+  if(s.id==='browser.investigate'&&s.blockers?.length){
+   const label={idle:'待启动',disabled:'已停用',starting:'启动中',failed:'启动失败'}[state.agentBrowserStatus?.status];
+   if(state.connectors?.previewOnly)return '静态预览';
+   if(label)return label;
+  }
+  return s.requiresModel&&!state.flows?.modelReady?'待连接模型':s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';
+ }
  const directoryModels=()=>modelDirectory(state);
  function generationHistory(item){
   if(!item)return '';
@@ -276,11 +284,11 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   // Planning branches are inputs to one flow. Keep standalone skills here.
   const local=data().skills.filter(item=>!item.id.startsWith('planning.')).map(item=>{
    if(item.id==='browser.investigate')return {...item,categories:['选品分析'],
-    description:browser.server?'查询天猫买家评价、1688 货源与报价，或读取已授权的业务报表。':'按任务读取授权网站，记录可核对的网页内容和来源。',
+    description:'查询天猫评价、1688 货源和报价，读取达摩盘、生意参谋和边界 BI 的可见报表。',
     requires:browser.server?['商品关键词、商品链接或已授权的报表名称']:['查询目标和可用的执行浏览器'],
-    outputs:['网页记录','来源与采集范围'],
+    outputs:['网页记录','数据来源与采集范围'],
     inputPolicy:'仅查看任务涉及的网页。遇到登录或安全验证时，由你完成操作。',
-    blockers:browser.configured?[]:['请在服务端运行 npm run start:muyaju 后刷新工作台，或在连接器中配置专用网站。']};
+    blockers:browser.configured?[]:['查询前请启动工作台浏览器。']};
    if(item.id==='analysis.customer_feedback')return {...item,categories:['选品分析'],
     requires:['商品关键词、天猫商品链接或评论导出表'],
     inputPolicy:'在线查询读取商品页可见的买家评价。也可只分析本次上传的评论表。'};
@@ -350,14 +358,16 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   const review=dedicated?byKeyword?'天猫评价与搜索由已连接的专用浏览器执行。':
    '天猫评价使用专用浏览器。请在任务中粘贴商品详情链接，或在同一节点配置天猫搜索。':
    server?'可用商品关键词搜索天猫，也可直接提供商品链接。':'查询天猫评价需启用工作台浏览器或连接天猫商品评价网站。';
-  const model=!state.flows?.modelReady?'<p>在线查评价和分析资料需要 <a class="staff-link" href="#ai-config/models">连接分析模型 →</a></p>':'';
+  const model=!state.flows?.modelReady?'<p>查天猫评价和分析资料仍待连接模型。<a class="staff-link" href="#ai-config/models">连接分析模型 →</a></p>':'';
   const guide=server?'<h3>工作台浏览器　<span class="ability-status good">agent-browser 已启动</span></h3>'+
    '<p>开始浏览网站时，「讨论」页会自动显示「任务浏览器」。需要验证时点「接管浏览器」。</p>':
-   '<h3>工作台浏览器未启动</h3>'+(browser?'':'<p>可在服务端运行 <code>npm run start:muyaju</code> 后刷新。也可只用评论导出表。</p>');
-  const reports=server&&browser?'<p>边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>':'';
+   browserSessions?.bootPanel?.()||(state.connectors?.previewOnly?'<p>静态预览无法启动浏览器。请打开服务端工作台。</p>':
+    '<p>请在服务端运行 <code>npm run start:muyaju</code> 后刷新工作台。</p>');
+  const reports=server&&browser?'<h3>内置分析网站</h3><p>生意参谋、边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>'+
+   (browserSessions?.reportTools?.()||''):'';
   const login=server?(!dedicated?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
    (browser?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
-  return guide+'<p>'+review+'</p>'+model+reports+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>';
+  return guide+(server||dedicated||!browser?'<p>'+review+'</p>':'')+model+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>'+reports;
  }
  function skillPrompt(skill){
   if(skill.id==='analysis.customer_feedback'||skill.id==='browser.investigate'){
@@ -408,7 +418,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
    ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
    ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>`;
-  const usage=`<section class="panel"><h2>使用技能</h2>${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
+  const usage=`<section class="panel"><h2>使用技能</h2>${!browser&&skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
    ${browser&&state.agentBrowser?'<p>示例商品为花洒，发送前可以更换。</p>':''}
    ${actions?`<div class="action-buttons">${actions}</div>`:''}${access}
    <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section>`;

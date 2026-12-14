@@ -7,6 +7,7 @@ import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {createAgent1688} from './agent-1688.js';
+import {reportEntries,reportUrl} from './report-sites.js';
 import {createAgentTmall} from './agent-tmall.js';
 
 const exec=promisify(execFile);
@@ -14,8 +15,7 @@ export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_m
 const config=fileURLToPath(new URL('../../config/browser-policy.agent-browser.json',import.meta.url));
 const landing={
  '1688':'https://www.1688.com/',tmall:'https://www.tmall.com/',
- bi:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
- dmp:'https://dmp.taobao.com/index_new.html#!/compete/market-rank'
+ ...reportEntries
 };
 const login={...landing,'1688':'https://login.1688.com/member/signin.htm',
  tmall:'https://login.taobao.com/member/login.jhtml?redirectURL='+encodeURIComponent(landing.tmall)};
@@ -25,14 +25,14 @@ const taobao=[...authHosts('taobao.com'),'login.m.taobao.com','qrlogin.taobao.co
 const pages={
  '1688':['s.1688.com','detail.1688.com','www.1688.com',...authHosts('1688.com'),'login.alibaba.com','passport.alibaba.com',...taobao],
  tmall:['list.tmall.com','detail.tmall.com','www.tmall.com',...authHosts('tmall.com'),...taobao],
- dmp:['dmp.taobao.com',...taobao],bi:['muyajuweiyu.ecbis.cn']
+ sycm:['sycm.taobao.com',...taobao],dmp:['dmp.taobao.com',...taobao],bi:['muyajuweiyu.ecbis.cn']
 };
 const assets=['*.alicdn.com','*.tbcdn.cn','h5api.m.tmall.com','h5api.m.taobao.com','mtop.taobao.com',
  'fourier.taobao.com','ynuf.alipay.com','nocaptcha.aliyun.com','nocaptcha.alibaba.com',
  'cf.aliyun.com','captcha.aliyun.com','captcha.cn-shanghai.aliyuncs.com'];
 const domains={
  '1688':[...pages['1688'],...assets,'air.1688.com','h5api.m.1688.com','gw.open.1688.com','cbu01.1688.com'],tmall:[...pages.tmall,...assets],
- bi:[...pages.bi,'*.ecbis.cn','*.alicdn.com'],dmp:[...pages.dmp,...assets,'dmp.alimama.com']
+ sycm:[...pages.sycm,...assets],bi:[...pages.bi,'*.ecbis.cn','*.alicdn.com'],dmp:[...pages.dmp,...assets,'dmp.alimama.com']
 };
 const failed='agent-browser 暂时无法执行，请检查浏览器安装、网络或登录要求。';
 
@@ -172,12 +172,25 @@ function gesture(op,size){
  throw Error('浏览器操作无效。');
 }
 
+// Classify only the startup probe. Neither provider output nor local paths
+// should appear in health responses or browser task history.
+function probeFailure(error){
+ const detail=[error?.code,error?.stdout,error?.stderr].join(' ');
+ if(/ENOENT|executable doesn't exist|browser not found/i.test(detail))return '未找到浏览器程序。请检查配置的 agent-browser 和 Chromium 路径。';
+ if(/ENOSPC|no space left/i.test(detail))return '浏览器无法写入临时文件。请清理磁盘空间后重试。';
+ if(/EACCES|permission denied|operation not permitted/i.test(detail))return '浏览器执行权限不足。请检查安装目录权限和容器进程限制。';
+ if(/shared libraries|cannot open shared object/i.test(detail))return 'Chromium 缺少系统运行库，请补齐浏览器依赖后重试。';
+ if(error?.killed||/timed? ?out|timeout/i.test(detail))return '浏览器启动超时。请检查可用内存与 CPU 后重试。';
+ return '浏览器空白页检查未通过。请核对 Chromium 的运行环境或配置的浏览器路径。';
+}
+
 export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
  executable=process.env.AGENT_BROWSER_EXECUTABLE_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(path=>existsSync(path)),run=exec}={}){
  let active=0;
  const queue=[],privateDirs=new Set();
  return async function openSession(site,{directory}={}){
   if(!Object.hasOwn(domains,site))throw Error('浏览器未配置该网站');
+  const report=Object.hasOwn(reportEntries,site);
   const persistent=directory!==undefined;
   const scope=persistent&&isAbsolute(directory)&&join(directory,site);
   if(persistent){
@@ -208,8 +221,10 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     if(commands){
      if(reply.length===commands.length&&reply.every(row=>row.success))return reply.map(row=>row.result);
     }else if(reply.success===true)return reply.data;
-   }catch{}
-   throw Error(failed);
+    throw {stdout:reply.error};
+   }catch(error){
+    throw Object.assign(Error(failed),{probeFailure:probeFailure(error)});
+   }
   }
   const command=(...args)=>request(args);
   const batch=(commands,timeout)=>request(['batch','--bail','--omit-command'],commands,timeout);
@@ -223,9 +238,9 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   }
   async function blocked(){
    const value=await command('eval','('+pageBlocker+')()');
-   documentUrl(site,value.origin);
+   const u=documentUrl(site,value.origin);
    if(typeof value.result!=='boolean')throw Error('网站访问受限，请检查浏览器网络。');
-   return value.result;
+   return value.result||report&&u.origin!==new URL(landing[site]).origin;
   }
   async function save(required=true){
    if(!store||!visited){
@@ -254,10 +269,10 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     const [width,height,blockedAfter]=after.result;
     if(entry){
      const target=documentUrl(site,entry);
-     if(before.result!==false||blockedAfter!==false||target.origin!==current.origin||target.pathname!==current.pathname)return null;
+     if(before.result!==false||blockedAfter!==false||target.origin!==current.origin||
+        (report?entry!==landing[site]||!reportUrl(entry,current.href):target.pathname!==current.pathname))return null;
      // A redirected login, another item, or a different query is never a
      // preview of the task. Tracking parameters added by the site are OK.
-     if((site==='bi'||site==='dmp')&&current.href!==entry)return null;
      for(const key of ['q','keywords','id']){
       if(target.searchParams.has(key)&&(current.searchParams.getAll(key).length!==1||
        current.searchParams.get(key)!==target.searchParams.get(key)))return null;
@@ -273,7 +288,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   return {
    async open(url){
     const u=documentUrl(site,url);
-    if((site==='bi'||site==='dmp')?url!==landing[site]:!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
+    if(report?url!==landing[site]:!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
     await navigate(url);
    },
    login:()=>navigate(login[site]),landing:()=>navigate(landing[site]),save,
@@ -330,10 +345,10 @@ export async function startAgentBrowser(options={}){
  const probe=await openSession('tmall');
  try{
   if(await probe.evaluate('1+1')!==2)throw Error();
- }catch{
-  console.warn('agent-browser 启动检查未通过。请检查 Chromium 及系统依赖。');
+ }catch(error){
+  if(error?.probeFailure)options.onFailure?.(error.probeFailure);
   return null;
  }finally{await probe.close();}
- console.log('agent-browser 已启动并通过空白页检查，可按需访问天猫与 1688。');
+ console.log('agent-browser 已启动并通过空白页检查，可按需访问授权网站。');
  return {openSession,supply:createAgent1688({openSession}),tmall:()=>createAgentTmall({openSession})};
 }

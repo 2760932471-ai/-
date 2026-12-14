@@ -1,6 +1,7 @@
 import {imagePlan} from './image-routing.js';
 import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
+import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
@@ -173,14 +174,14 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(n.status==='needs_input'&&n.capability==='product.compare'&&/业务输入/.test(n.error||''))return '比较至少需要两个有来源的候选商品。请核对商品编号和报价。';
   return n.error||'';
  }
- const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
+ const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋'};
  function handoffSite(g,n){
   const f=g.flow;
   if(!state.agentBrowser||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
    !n.runId||f.refreshNodes?.length||f.calls>=f.policy?.maxCalls||n.failureKind==='budget'||n.imageJobId||
    f.plan?.contract?.decision?.sources==='workspace')return '';
-  if(n.capability==='browser.investigate'&&!f.model)return '';
   if(n.browserHandoff)return Object.hasOwn(handoffNames,n.browserHandoff)?n.browserHandoff:'';
+  if(n.capability==='browser.investigate'&&!f.model)return '';
   // Older blocked tasks have no retained page. The server can still open
   // the site's login screen and retry the original step on confirmation.
   if(n.capability==='sourcing.1688')return '1688';
@@ -204,12 +205,16 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    return '<button class="primary" data-tab="facts">核对我方产品资料</button>'+retry;
   if(g.flow?.plan?.dispatch&&n.status==='needs_input'){
    const browser=n.capability==='browser.investigate';
+   const settings=browser?'<a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>':'';
+   if(browser&&(g.flow.plan.dispatch.reportIssue||g.flow.plan.dispatch.reportSites?.length)&&!n.browserHandoff){
+    if(n.error?.includes('重新规划'))return '<button class="primary" data-flow-replan="'+goal+'">重新规划</button>'+settings;
+    if(g.flow.plan.dispatch.reportIssue)return retry+settings;
+   }
    if(browser&&g.flow.plan.dispatch.requiresTmall){
     const action=!g.flow.model&&state.flows?.modelReady?'<button class="primary" data-flow-replan="'+goal+'">使用已连接模型重新规划</button>':
      !g.flow.model?'<a class="text-button" href="#ai-config/models">查看模型配置</a>':retry;
     return action+'<button class="text-button" data-tab="facts">补充评论表</button><a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>';
    }
-   const settings=browser?'<a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>':'';
    const model=!g.flow.model?'<a class="text-button" href="#ai-config/models">连接分析模型</a><button class="secondary" data-flow-replan="'+goal+'">重新规划</button>':retry;
    return '<button class="primary" data-tab="facts">'+(g.flow.plan.dispatch.consumer?'补充评论表':'补充分析资料')+'</button>'+settings+model;
   }
@@ -747,6 +752,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  function discussionMessages(g,messageView){
   const parts=[],entries=[];
+  const evidence=evidencePanel(g,esc,disclosure);
+  const report=evidence&&g.messages.findLast(m=>m.reportVersion===g.version);
   const receipts=new Set(g.flow.nodes.flatMap(n=>(n.artifactIds||[]).map(id=>n.title+'：'+g.artifacts.find(a=>a.id===id)?.title)));
   function flush(){
    if(entries.length){
@@ -761,8 +768,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     (m.card==='flow-activity'||receipts.has(m.text)||/^(基础组合器|总控模型)已(创建|选择)任务流/.test(m.text));
    if(receipt)entries.push(m);
    else{flush();parts.push(messageView(m,g));}
+   if(m===report)parts.push(evidence);
   }
   flush();
+  if(evidence&&!report)parts.push(evidence);
   const summary=analysisSummary(g);
   if(summary)parts.splice(1,0,summary);
   return parts.join('');
@@ -787,6 +796,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const status=[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>深度分析</button>
+   ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
    <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
    ${waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
@@ -794,25 +804,28 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   </div>${browserSessions?.panel?.(g,waiting,handoff)||''}`;
  }
  document.addEventListener('click',e=>{
-  const button=e.target.closest('[data-analysis-export],[data-analysis-jump]');
+  const button=e.target.closest('[data-analysis-export],[data-analysis-jump],[data-evidence-export],[data-evidence-jump]');
   if(!button)return;
-  const id=button.dataset.analysisExport||button.dataset.analysisJump;
+  const {analysisExport,analysisJump,evidenceExport,evidenceJump}=button.dataset;
+  const id=analysisExport||analysisJump||evidenceExport||evidenceJump;
   const g=state.goals.find(row=>row.id===id&&row.id===state.goal&&row.mode==='flow');
   if(!g)return;
-  if(button.dataset.analysisJump){
-   const target=button.closest('.chat-area').querySelector('.analysis-summary');
+  if(analysisJump||evidenceJump){
+   const target=button.closest('.chat-area').querySelector(evidenceJump?'.evidence-chain':'.analysis-summary');
    if(!target)return;
+   if(evidenceJump&&!target.querySelector('details[open]'))target.querySelector('details').open=true;
    target.focus({preventScroll:true});
    target.scrollIntoView({block:'start'});
    return;
   }
-  const markdown=decisionMarkdown(g,{serverVersion:state.flows?.supervisorVersion,images:state.images,browser:pickBrowser?.browserStatus?.(g)});
+  const markdown=evidenceExport?evidenceMarkdown(g):decisionMarkdown(g,{serverVersion:state.flows?.supervisorVersion,images:state.images,browser:pickBrowser?.browserStatus?.(g)});
+  if(!markdown)return;
   const url=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));
   const a=document.createElement('a');
-  a.href=url;a.download='总控排错记录-'+g.id.slice(0,8)+'-v'+g.version+'.md';
+  a.href=url;a.download=(evidenceExport?'分析证据链-':'总控排错记录-')+g.id.slice(0,8)+'-v'+g.version+'.md';
   document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
-  toast('已导出本轮记录。文件含业务摘要与报价，分享前请复核。');
+  toast(evidenceExport?'已导出本轮结论和引用资料，分享前请复核。':'已导出本轮记录。文件含业务摘要与报价，分享前请复核。');
  });
  function discussion(g,messageView,legacyReport){
   const final=['review','completed'].includes(g.stage);

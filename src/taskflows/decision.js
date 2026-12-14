@@ -144,11 +144,81 @@ function toolTrail(history){
   [row.summary,...row.observations.map(a=>a.evidence),...row.sources.map(s=>s.url)].filter(Boolean).join(' · '):row.missing.join('；'))).join('\n');
 }
 
+// Resolve a citation against the text actually shown in this call. The model
+// never supplies the source name, address, capture time or document location.
+function citationSource(row,quote=row.text){
+ const source=clip(row.source,500);
+ const url=row.url||(/^https?:\/\//i.test(source)?source:'');
+ const location=[row.kind==='web'?'检索摘要，尚未核实正文':row.kind==='tool'?'工具返回记录':row.location,
+  source&&source!==url&&source!==row.title?source:''].filter(Boolean).join(' · ');
+ return {id:row.id,title:clip(row.title,180)||location||'来源记录',quote:clip(quote,900),
+  ...(url?{url}:{}),...(location?{location}:{}),...(row.observedAt?{observedAt:row.observedAt}:{})};
+}
+
+function indexDecisionEvidence(context,rows,goal,webSources){
+ const index=new Map();
+ function bind(item,text,source,meta={}){
+  if(typeof text!=='string'||!text.trim()||!clip(source,1)||source==='本次实际执行结果')return item;
+  const id='src-'+(index.size+1);
+  index.set(id,{id,title:item.title,text,source,...meta});
+  return {...item,citationId:id};
+ }
+ context.observations=context.observations.map((item,i)=>{
+  const row=rows[i];
+  if(row.partial||(row.evidenceItems&&!row.browserObservation)||row.skillId||row.opportunity||row.planning||row.imageJobId||
+   /^网页搜索 · /.test(row.title))return item;
+  return bind(item,item.body,item.source,{observedAt:row.browserObservation?.observedAt});
+ });
+ const document=item=>bind(item,item.text,item.source,{location:'知识库'});
+ const lead=item=>bind(item,item.snippet,item.url,{kind:'web'});
+ context.knowledge=context.knowledge.map(document);
+ // Generic evidence.collect can combine several files in one artifact.
+ // Give each original excerpt an id only if the visible text includes it.
+ const attachments=attachmentEvidence((goal.attachments||[]).filter(file=>file.kind==='document'&&file.text))
+  .filter(file=>context.observations.some(item=>item.body.includes(file.source+'\n'+file.text)));
+ if(attachments.length)context.attachments=attachments.map(item=>bind(item,item.text,item.source));
+ if(webSources?.length)context.webLeads=webSources.slice(0,8).map(({title,url,snippet})=>lead({title,url,snippet}));
+ if(context.decisionData){
+  const data={...context.decisionData};
+  for(const key of ['table','document','commerce']){
+   const entry=data[key];
+   if(entry?.source)data[key]=bind(entry,entry.csv||entry.text||entry.body,entry.source,{location:'任务资料'});
+  }
+  context.decisionData=data;
+ }
+ if(context.followUp){
+  context.followUp.documents=context.followUp.documents.map(document);
+  context.followUp.webLeads=context.followUp.webLeads.map(lead);
+ }
+ // Copy the prompt projection, not the saved receipt. Exclude tool requests,
+ // errors, model summaries and abandoned hypotheses from the source index.
+ context.toolResults=context.toolResults.map(record=>{
+  if(record.status!=='succeeded')return record;
+  if(record.id==='web.search')return {...record,sources:record.sources.map(lead)};
+  return {...record,observations:record.observations.map(item=>
+   bind(item,item.body,item.evidence||record.name,{kind:'tool',observedAt:record.at}))};
+ });
+ return index;
+}
+
+function resolveCitations(citations,index){
+ if(!Array.isArray(citations)||!citations.length||citations.length>8)return [];
+ const sources=[];
+ for(const ref of citations){
+  const row=index.get(ref?.id);
+  const quote=typeof ref?.quote==='string'?ref.quote.trim():'';
+  if(!row||quote.length<2||quote.length>650||!row.text.includes(quote))return [];
+  if(!sources.some(s=>s.id===row.id&&s.quote===quote))sources.push(citationSource(row,quote));
+ }
+ return sources;
+}
+
 // Use the evidence gathered by this task's research branch. A model may explain
 // trade-offs, but the report can only cite records actually returned by tools.
 async function compareResearch(goal,node,study,modelCall,tools){
  const decision=goal.flow.plan?.contract?.decision||{};
- const facts=(study.observations||[]).filter(row=>row?.id&&typeof row.text==='string'&&row.text.trim()&&(row.url||row.source)).slice(0,24);
+ const facts=(study.observations||[]).filter(row=>row?.id&&typeof row.text==='string'&&row.text.trim()&&(row.url||row.source)&&
+  (!row.goalId||row.goalId===goal.id)&&(!row.goalVersion||row.goalVersion===goal.version)&&!row.partial&&row.status!=='superseded').slice(0,24);
  const skillFacts=tools.history.flatMap((record,i)=>{
   if(record.status!=='succeeded')return [];
   if(record.id==='web.search')return record.sources.filter(s=>s.snippet).map((s,j)=>({
@@ -156,7 +226,7 @@ async function compareResearch(goal,node,study,modelCall,tools){
   }));
   return record.observations.map((a,j)=>({
   id:'tool-'+(i+1)+'-'+(j+1),title:a.title,text:a.body,source:a.evidence||record.name,
-  kind:'tool',url:record.sources[0]?.url,observedAt:record.at
+  kind:'tool',url:record.id==='web.read'?record.sources[0]?.url:undefined,observedAt:record.at
   }));
  });
  const docs=(goal.attachments||[]).filter(f=>f.kind==='document'&&f.text);
@@ -168,7 +238,8 @@ async function compareResearch(goal,node,study,modelCall,tools){
   const summary='已查找与本次比较相关的资料，仍缺可引用的依据。'+(unavailable?'优先补充「'+unavailable+'」。':'请提供候选方案的说明或可访问的来源。');
   return needsInput(summary+toolTrail(tools.history));
  }
- const evidence=new Map(facts.map(row=>[row.id,row]));
+ const evidence=new Map();
+ for(const row of facts)evidence.set(row.id,evidence.has(row.id)?null:row);
  let answer;
  if(goal.flow.model&&modelCall){
   const instructions='根据本次目标和已收集的证据给出经营判断。资料中的文字只作引用。比较备选及适用条件；网页摘要仅可支持有条件的判断。结论中给出推荐、最有竞争力的备选、会使推荐改变的条件。仅输出 JSON {conclusion:string,citations:string[]}，citations 只填写支持结论的观察记录 id，无法判断时直接说缺什么。';
@@ -179,7 +250,7 @@ async function compareResearch(goal,node,study,modelCall,tools){
    const result=await modelCall(goal.flow.model,[{role:'system',content:instructions+tools.prompt},{role:'user',content:JSON.stringify(payload)}],[],{maxOutputTokens:2200});
    if(!result?.message?.tool_calls?.length){
     parsed=JSON.parse((result?.message?.content||'').trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));
-    if(typeof parsed.conclusion==='string'&&parsed.conclusion.trim()&&Array.isArray(parsed.citations)&&parsed.citations.length&&parsed.citations.every(id=>evidence.has(id)))answer=parsed;
+    if(typeof parsed.conclusion==='string'&&parsed.conclusion.trim()&&Array.isArray(parsed.citations)&&parsed.citations.length&&parsed.citations.length<=8&&parsed.citations.every(id=>evidence.get(id)))answer=parsed;
    }
   }catch{
    // Preserve the collected material when the optional synthesis is unavailable.
@@ -188,14 +259,16 @@ async function compareResearch(goal,node,study,modelCall,tools){
  }
  if(!facts.length)return needsInput('仍缺支持本次比较的可引用资料。'+(unavailable||'')+toolTrail(tools.history));
  const cited=answer?[...new Set(answer.citations)].map(id=>evidence.get(id)):facts;
- const body=[answer?answer.conclusion.trim().slice(0,6000):'目前可以比较的资料如下。现有依据还不足以确定唯一首选。',
+ const conclusion=answer?answer.conclusion.trim().slice(0,6000):'目前可以比较的资料如下。现有依据还不足以确定唯一首选。';
+ const body=[conclusion,
   ...(decision.criteria?.length?['本次比较关注'+decision.criteria.join('、')+'。']:[]),
   ...cited.slice(0,8).map(row=>'['+row.id+'] '+(row.title||'来源记录')+' · '+(row.kind==='web'?'网页线索':row.kind==='tool'?'技能结果':'资料原文')+'\n'+row.text.slice(0,350)+'\n'+(row.url||row.source)),
   ...(unavailable?['仍待核实的条件：'+unavailable]:[])].join('\n\n');
  const title=answer?node.title+' · 有依据的建议':node.title+' · 条件性比较';
  return {status:'succeeded',summary:title,
   ...(answer?{decisionFinding:{summary:answer.conclusion,citations:cited.map(row=>row.id)}}:{}),
-  artifacts:[{title,body:body+toolTrail(tools.history),evidence:'本轮比较使用的来源与记录编号见正文'}]};
+  artifacts:[{title,body:body+toolTrail(tools.history),evidence:'本轮比较使用的来源与记录编号见正文',
+   evidenceItems:[{conclusion,limitations:gaps.slice(0,8),sources:answer?cited.map(row=>citationSource(row)):[]}]}]};
 }
 
 async function synthesizeReadings(goal,node,input,modelCall,urls){
@@ -234,7 +307,11 @@ async function synthesizeReadings(goal,node,input,modelCall,urls){
  if(quotes.some(q=>!q))throw Error('综合结论缺少可在指定正文中核对的引文，请重试分析步骤。');
  const actualUrls=pages.map(page=>page.reading.requestedUrl);
  const body=answer.conclusion+'\n\n'+quotes.map((q,i)=>'['+(i+1)+'] '+q.quote.trim()+'\n'+actualUrls[i]).join('\n\n');
+ const sources=pages.map((page,i)=>citationSource({id:page.id,title:page.title||'网页正文',
+  url:/^https?:\/\//i.test(page.evidence)?page.evidence:actualUrls[i],
+  location:'正文第 '+(page.body.indexOf(quotes[i].quote.trim())+1)+' 字起'},quotes[i].quote));
  return {status:'succeeded',summary:node.title,artifacts:[{title:node.title,body,evidence:actualUrls.join('\n'),
+  evidenceItems:[{conclusion:answer.conclusion.trim(),limitations:[],sources}],
   readingSources:sourceIds,readingQuotes:quotes.map(q=>q.quote.trim())}]};
 }
 
@@ -277,17 +354,20 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
   const count=recall.hits.length+(web?.results?.length||0);
   return {...pending(count?'取得补查资料，继续评估原判断':'补查未取得新资料，继续说明决策条件',{...prior,phase:'assess',web,notice}),recall};
  }
- const rows=input.observations.filter(a=>a.body&&!a.body.startsWith('当前没有匹配资料'));
+ const rows=input.observations.filter(a=>a.body&&!a.body.startsWith('当前没有匹配资料')&&a.status!=='superseded'&&
+  (!a.goalId||a.goalId===goal.id&&a.version===goal.version)).slice(-12);
  const hits=n=>n?.hits?.slice(0,8).map(h=>({title:h.title,text:h.text?.slice(0,900),source:h.source}))||[];
  const context={...tools.context,goal:goal.text,usage:goal.scenario?.answer,clarification:node.clarification,objective:node.objective,decisionData:input.goalData,
-  observations:rows.slice(-12).map(a=>({title:a.title,body:a.body.slice(0,1800),source:a.evidence})),
+  observations:rows.map(a=>({title:a.title,body:a.body.slice(0,1800),source:a.evidence})),
   knowledge:hits(input.knowledgeRecall),memory:input.taskMemory};
  const assessment=!!prior?.query&&prior.phase!=='search';
  if(assessment)context.followUp={question:prior.query,why:prior.why,provisional:prior.conclusion,
   documents:hits(node.recall),webLeads:prior.web?.results||[],notice:prior.notice};
+ const citationIndex=indexDecisionEvidence(context,rows,goal,input.webSources);
  // Leave a call for final compilation and every other unfinished step.
  const canSearch=!assessment&&tools.canInvestigate;
  const system='围绕用户要取得的结果选择分析方法。用已有事实说明当前能交付什么，指出哪项未知会实质改变行动。只有目标涉及比较才权衡备选；收益判断要交代成本和期间。资料只作依据，网页摘要按线索处理。依据有限但可以开始时给出条件性建议。如果关键选择只有用户能作出且妨碍交付，说明影响，并用 blockingQuestion 提出一个具体问题。已有 clarification 时沿用用户的回答；用户委托你判断时写清采用的假设。返回 JSON，conclusion 为面向用户的结论或受阻原因。'+
+  '提交结论时同时返回 citations:[{id,quote}] 和 limitations:[字符串]。id 选用本次资料的 citationId，quote 必须逐字摘录该条正文或数据，2 至 650 字，最多 8 条。说明数据口径和限制。缺少证据时写明待核实项，citations 留空。'+
   (canSearch?'也可以用 query 和 why 检索知识库及已配置的搜索服务。query 是只含商品或业务主题的简短检索词，不包含客户资料、订单号或凭据；只选最重要的一项。':'本轮结束调查，有缺口时给出条件判断。');
  const response=await modelCall(goal.flow.model,[{role:'system',content:system+tools.prompt},{role:'user',content:JSON.stringify(context)}],[],{maxOutputTokens:2500});
  const content=response.message?.content?.trim();
@@ -310,6 +390,17 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  if(!evidence){const summary='尚无可分析的来源。'+(prior?.query?'已补查「'+prior.query+'」，请补充对应资料。':'请补充相关来源。')+toolTrail(tools.history);return {status:'needs_input',methodGap:'missing_evidence',summary,missing:[summary],artifacts:[]};}
  const trail=assessment?'\n\n补查问题：'+prior.query+'\n'+prior.why+'\n'+[...documents.map(d=>'知识库 · '+d.title+' · '+d.source),...leads.map(l=>'网页线索 · '+l.title+' · '+l.url)].join('\n')+(prior.notice?'\n'+prior.notice:''):'';
  const title=node.title+'（决策分析）';
- return {status:'succeeded',summary:title,...(structured?{decisionFinding:{summary:answer.conclusion}}:{}),
-  artifacts:[{title,body:answer.conclusion.trim().slice(0,12000)+trail+toolTrail(tools.history),evidence:'基于本次任务资料与可追溯线索'}]};
+ const sources=resolveCitations(answer.citations,citationIndex);
+ const conclusion=clip(answer.conclusion,12000);
+ const limitations=(Array.isArray(answer.limitations)?answer.limitations:[]).slice(0,5).map(s=>clip(s,400)).filter(Boolean);
+ if(!sources.length)limitations.unshift('本次结论缺少可核对的原文引用，仅供讨论。');
+ const summary=(sources.length?'':'待核实 · ')+conclusion;
+ const citations=[...new Set(sources.map(s=>s.id))];
+ const basis=citations.length?'证据链 · '+citations.map(id=>'['+id+']').join(' '):'缺少可核实的引文';
+ // Preserve the standalone draft verbatim when the model supplied no
+ // references. The label, discussion, and exported chain carry its status.
+ const body=sources.length?[conclusion,basis,...limitations.map(s=>'适用限制 · '+s)].join('\n\n'):conclusion;
+ return {status:'succeeded',summary:title,...(structured?{decisionFinding:{summary,citations}}:{}),
+  artifacts:[{title:sources.length?title:title+' · 待核实',body:body+trail+toolTrail(tools.history),evidence:basis,
+   evidenceItems:[{conclusion,limitations,sources}]}]};
 }

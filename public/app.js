@@ -596,7 +596,7 @@ function go(route){const canonical=applyRoute(route);$('#navigation-dialog')?.cl
 function openGoal(id,tab='discussion'){capture();state.goal=id;state.tab=tab;sessionStorage.setItem('selectedGoal',id);go('overview/goal/'+id+(tab==='discussion'?'':'/'+tab));}
 function receive(g){changeEpoch++;if(preview){const file=(g.artifacts||[]).find(a=>a.id===preview.id);if(file){preview=file;$('#artifact-meta').textContent=`文件 v${file.artifactRevision||file.version} · ${artNames[file.status]||file.status} · 数据来源见正文`;$('#artifact-review-controls').innerHTML=artifactReviews.controls(g,file);}}const i=state.goals.findIndex(x=>x.id===g.id);if(i<0)state.goals.unshift(g);else state.goals[i]=g;render();}
 async function act(kind,extra={},id=state.goal){const result=await post(`goals/${id}/${kind==='offerDetail'&&extra.detail?.base64?'offer-photo':'actions'}`,{kind,expectedVersion:state.goals.find(g=>g.id===id)?.version,...extra});receive(result);return result;}
-async function refresh(){const epoch=changeEpoch;try{const health=await api('health');if(!canEnter(health))return;const [agents,goals,runs,workforce,sources,knowledge,workspaces,integrations,images,flows,connectors]=await Promise.all([api('agents'),api('goals'),api('runs'),api('workforce'),api('sources'),api('knowledge'),api('workspaces'),api('integrations'),api('images'),api('flows'),api('connectors')]);if(busy||epoch!==changeEpoch)return;state.agentBrowser=health.agentBrowser===true;state.agents=agents;state.goals=goals;state.runs=runs;state.workforce=workforce;state.sources=sources;state.knowledge=knowledge;state.workspaces=workspaces;state.integrations=integrations;state.images=images;state.flows=flows;state.connectors=connectors;setupUI.update();workforceUI.refreshExperiences();workforceUI.operations.refresh();await updateRunPreview();$('#connection-state').textContent='服务已连接';render();}catch(err){$('#connection-state').textContent='连接中断';if(!state.agents.length)$('#main').innerHTML='<div class="panel empty-state"><h2>暂时无法连接</h2><p>请确认服务已启动，页面将自动重试。</p></div>';}}
+async function refresh(){const epoch=changeEpoch;try{const health=await api('health');if(!canEnter(health))return;const [agents,goals,runs,workforce,sources,knowledge,workspaces,integrations,images,flows,connectors]=await Promise.all([api('agents'),api('goals'),api('runs'),api('workforce'),api('sources'),api('knowledge'),api('workspaces'),api('integrations'),api('images'),api('flows'),api('connectors')]);if(busy||epoch!==changeEpoch)return;state.agentBrowser=health.agentBrowser===true;state.agentBrowserStatus=health.agentBrowserStatus;state.agents=agents;state.goals=goals;state.runs=runs;state.workforce=workforce;state.sources=sources;state.knowledge=knowledge;state.workspaces=workspaces;state.integrations=integrations;state.images=images;state.flows=flows;state.connectors=connectors;setupUI.update();workforceUI.refreshExperiences();workforceUI.operations.refresh();await updateRunPreview();$('#connection-state').textContent='服务已连接';render();}catch(err){$('#connection-state').textContent='连接中断';if(!state.agents.length)$('#main').innerHTML='<div class="panel empty-state"><h2>暂时无法连接</h2><p>请确认服务已启动，页面将自动重试。</p></div>';}}
 let assignedEmployee=null,creationTemplate=null,creationReady=false,draftScope=null;
 function assignEmployee(employee){openCreate('','analysis',null,null,employee);}
 function openCreate(text='',kind='analysis',only=null,source=null,assigned=null,template=null){
@@ -1102,20 +1102,17 @@ const createFiles=attachmentUI.picker($('#task-attachments-picker'));
 const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attachmentUI});
 const browserWorkspace=()=>sessionStorage.getItem('workspaceId')||'default';
 const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast});
-const browserCards=()=>'<section class="browser-sessions-list" aria-label="工作台浏览器">'+
- ['tmall','1688','bi','dmp'].map(site=>browserSessions.card(site)).join('')+'</section>';
+const browserCards=()=>browserSessions.cards?.()||'<p class="field-hint">静态预览无法启动浏览器。请打开服务端工作台。</p>';
 const setupUI=createSetupUI({browserCards,state,api,esc,badge,toast,refresh,render,currentWorkspace:browserWorkspace,switchWorkspace:async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();}});
 const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:browserWorkspace});
 function browserConnections(){
- if(state.agentBrowser)return browserCards();
- const guide='<p class="field-hint">独立浏览器未启动。可用 <code>npm run start:muyaju</code> 启动工作台，直接在这里扫码登录和接管网页。</p>';
- return guide+setupUI.searchConnection()+tmallBrowser.card();
+ return browserCards()+(state.agentBrowser?'':setupUI.searchConnection()+tmallBrowser.card());
 }
 const connectorsUI=createConnectorsUI({searchConnection:browserConnections,state,api,esc,badge,toast,refresh,render,icon});
 connectorsUI.mount();
 const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentName,officeFormat,thumbnail:imagesUI.thumbnail,
  linkedText(text){const node=document.createElement('span');setArtifactText(node,text);return node.innerHTML;}});
-const workforceUI=createWorkforceUI({connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
+const workforceUI=createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
 const flowsUI=createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});

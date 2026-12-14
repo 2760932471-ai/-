@@ -1,11 +1,15 @@
 import {createTaskBrowserPanel} from './task-browser.js';
 // A manual view is scoped to this window and workspace. Frames, input and
 // control tokens stay out of application state, drafts and task transcripts.
+const reports={
+ dmp:{name:'达摩盘',use:'市场排行榜',scope:'核对市场榜单上的商品、成交量和排名。',task:'从达摩盘读取花洒市场排行，做市场趋势分析'},
+ sycm:{name:'生意参谋',use:'首页经营报表',scope:'核对首页可见的访客、支付和转化指标。',task:'从生意参谋读取花洒搜索词，做关键词需求分析'},
+ bi:{name:'边界 BI',use:'店铺工作台报表',scope:'对照店铺工作台中的商品、销量和售价。',task:'从边界 BI 读取花洒竞店报表，做市场竞争分析'}
+};
 const sites={
  '1688':{name:'1688',use:'搜索货源、读取报价与商品图'},
  tmall:{name:'天猫',use:'搜索商品、查看买家评价'},
- bi:{name:'边界 BI',use:'读取当前账号可见的业务报表'},
- dmp:{name:'达摩盘',use:'查看市场排行榜的可见表格'}
+ ...reports
 };
 const keys=['Enter','Tab','Backspace','Delete','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'];
 const labels={empty:'未保存会话',saved:'会话已保存',busy:'正在执行',waiting:'等待接管',manual:'人工操作中'};
@@ -14,12 +18,70 @@ const isSite=site=>Object.hasOwn(sites,site);
 export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,toast}){
  const workspace=currentWorkspace();
  const active=()=>currentWorkspace()===workspace;
- let view=null,checking=false,checkAfter=0,clearing='',failed=false;
+ let view=null,checking=false,checkAfter=0,clearing='',failed=false,booting=false;
  const records=new Map();
  const request=(action,fields={},timeout=20000)=>api('browser-sessions',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),
   keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
  });
+ function startup(){
+  const {status,message}=state.agentBrowserStatus||{};
+  const preview=state.connectors?.previewOnly;
+  const pending=status==='starting';
+  const title=preview?'静态预览':pending?'正在启动工作台浏览器':status==='failed'?'工作台浏览器启动失败':
+   status==='disabled'?'工作台浏览器已停用':'工作台浏览器未启动';
+  const hint=preview?'请打开服务端工作台使用浏览器。':message||
+   (status==='idle'?'首次启动会在服务器上安装所需组件，无需浏览器扩展。':'请在服务端运行 npm run start:muyaju 后刷新工作台。');
+  const canStart=!preview&&['idle','failed','starting'].includes(status);
+  const action=canStart?'<button type="button" class="primary" data-browser-boot '+(pending?'disabled':'')+'>'+
+   (pending?'正在启动…':status==='failed'?'重试启动':'启动浏览器')+'</button>':'';
+  return {title,hint,action};
+ }
+ function bootPanel(){
+  const {title,hint,action}=startup();
+  return '<div class="browser-boot"><div role="status"><strong>'+esc(title)+'</strong><p>'+esc(hint)+'</p></div>'+action+'</div>';
+ }
+ async function boot(el){
+  if(!active()||state.agentBrowser||booting||!startup().action||state.agentBrowserStatus?.status==='starting')return;
+  booting=true;el.disabled=true;
+  try{
+   const status=await request('boot');
+   if(active())toast(status.message||'正在启动工作台浏览器。');
+  }catch(error){
+   if(active())toast(error.message);
+  }finally{
+   booting=false;el.disabled=false;
+   if(active())void refresh();
+  }
+ }
+ function reportLogin(site){
+  const row=records.get(site),name=reports[site].name;
+  if(failed||['waiting','manual','busy'].includes(row?.state))
+   return '<a class="text-button" href="#ai-config/connectors" data-report-login="'+site+'">'+(failed?'查看状态':labels[row.state])+' →</a>';
+  const label=row?.state==='saved'?'重新登录':'登录';
+  return '<button type="button" class="text-button" data-browser-start="'+site+'" data-report-login="'+site+'" aria-label="'+label+name+'">'+label+'</button>';
+ }
+ function reportTools(){
+  if(!state.agentBrowser)return '';
+  const model=state.flows?.modelReady;
+  const rows=Object.entries(reports).map(([site,{name,use,task}])=>{
+   const prompt=model?task:'用浏览器读取'+name+(site==='bi'?' 报表':'报表');
+   return '<div class="browser-report-row"><div><strong>'+name+'</strong><small>'+use+'</small></div>'+
+    reportLogin(site)+
+    '<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
+    (model?'发起分析':'读取报表')+'</button></div>';
+  }).join('');
+  return '<div class="browser-report-tools">'+rows+(model?
+   '<button type="button" class="text-button" data-seed="结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争">三站联合分析 →</button>':'')+'</div>';
+ }
+ function cards(){
+  return '<section class="browser-sessions-list" aria-label="工作台浏览器">'+
+   (state.agentBrowser?'':bootPanel())+
+   '<div class="browser-section-label"><h3>内置分析网站</h3><p>分别登录并保存会话，授权当前空间读取指定入口的可见表格。</p></div>'+
+   '<div class="browser-card-group">'+Object.keys(reports).map(card).join('')+'</div>'+
+   '<div class="browser-section-label"><h3>商品与评价</h3><p>公开页面可直接访问，遇到验证时可在任务中接管浏览器。</p></div>'+
+   '<div class="browser-card-group">'+card('1688')+card('tmall')+'</div></section>';
+ }
 
  function button(site,g,n){
   if(!isSite(site)||!state.agentBrowser||!g||!n)return '';
@@ -32,13 +94,13 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const saved=row?.savedAt&&Number.isFinite(Date.parse(row.savedAt));
   const stamp=saved?new Date(row.savedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
   const status=!enabled?'未启动':failed?'状态暂不可用':labels[row?.state]||'正在检测';
-  const hint=!enabled?'在服务端运行 npm run start:muyaju 后刷新工作台。':
+  const hint=!enabled?use:
    failed?'连接暂时中断，正在重试。':
    waiting?'请在原页面完成登录或验证，再继续任务。':
    row?.state==='manual'?'请在已打开的接管窗口中操作。':
    row?.state==='busy'?'当前空间有任务正在使用此浏览器。':
    row?.state==='saved'?'上次保存 '+stamp+'。登录是否有效以网站返回为准。':
-   use+(['bi','dmp'].includes(site)?'。保存即授权本空间任务读取。':'。登录后，后续任务可复用本空间的会话。');
+   (reports[site]?.scope||use+'。登录后，后续任务可复用本空间的会话。');
   const unavailable=clearing===site||row?.state==='busy'||row?.state==='manual';
   const target=waiting&&state.goals?.find(g=>g.id===row.goalId&&(!row.version||g.version===row.version));
   const node=target?.flow?.nodes.find(n=>row.nodeId?n.id===row.nodeId:
@@ -47,7 +109,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    '<button type="button" class="secondary" data-browser-start="'+site+'" '+(unavailable?'disabled':'')+'>'+
    (waiting?'接管浏览器':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
   const clear=saved||row?.state==='saved'?'<button type="button" class="text-button" data-browser-clear="'+site+'" '+(unavailable?'disabled':'')+'>'+(clearing===site?'正在清除':'清除会话')+'</button>':'';
-  const alias=site==='1688'?'data-search-connection':site==='tmall'?'data-tmall-card="list"':'';
+  const alias=!enabled?'':site==='1688'?'data-search-connection':site==='tmall'?'data-tmall-card="list"':'';
   return '<div class="workspace-search compact browser-session-card" data-browser-card="'+site+'" '+alias+'><div><h3>'+name+
    '<span class="badge '+(enabled&&!failed&&row?.state==='saved'?'green':waiting?'needs-attention':'')+'">'+esc(status)+'</span>'+
    (enabled?'<small>agent-browser 已启动</small>':'')+'</h3><p>'+esc(hint)+'</p></div>'+
@@ -59,12 +121,16 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    const site=el.dataset.browserCard;
    if(isSite(site))el.outerHTML=card(site);
   }
+  for(const el of document.querySelectorAll('[data-report-login]')){
+   const site=el.dataset.reportLogin;
+   if(Object.hasOwn(reports,site))el.outerHTML=reportLogin(site);
+  }
  }
- const taskBrowser=createTaskBrowserPanel({state,request,esc,active,button,manual:()=>!!view});
+ const taskBrowser=createTaskBrowserPanel({state,request,esc,active,button,startup,manual:()=>!!view});
  async function tick(){
   taskBrowser.tick();
   if(!active()||!state.agentBrowser){if(view)close(view);return;}
-  if(checking||view||clearing||Date.now()<checkAfter||document.hidden||!document.querySelector('[data-browser-card]'))return;
+  if(checking||view||clearing||Date.now()<checkAfter||document.hidden||!document.querySelector('[data-browser-card],[data-report-login]'))return;
   checking=true;
   const before=JSON.stringify([failed,...records]);
   try{
@@ -262,7 +328,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   dialog.id='browser-session-dialog';dialog.setAttribute('aria-labelledby','browser-session-title');
   const name=sites[site].name;
   dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}</h2>
-   <p>请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。</p></div>
+   <p>请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。${Object.hasOwn(reports,site)?'登录后请等页面回到'+name+'再保存。':''}</p></div>
    <span data-browser-time></span></header>
    <div class="session-tools"><strong data-browser-host dir="ltr"></strong>
     <button type="button" class="text-button" data-browser-login>前往登录页</button>
@@ -312,8 +378,9 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   }
  }
  document.addEventListener('click',event=>{
-  const el=event.target.closest('[data-browser-start],[data-browser-clear]');
+  const el=event.target.closest('[data-browser-start],[data-browser-clear],[data-browser-boot]');
   if(!el||el.disabled)return;
+  if(el.hasAttribute('data-browser-boot')){void boot(el);return;}
   const site=el.dataset.browserStart||el.dataset.browserClear;
   if(!isSite(site))return;
   if(el.dataset.browserClear){void clear(site);return;}
@@ -330,5 +397,5 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  });
  window.addEventListener('pagehide',()=>{if(view)close(view);});
  window.addEventListener('hashchange',()=>{if(view)close(view);});
- return {card,button,tick,open,panel:taskBrowser.panel};
+ return {card,cards,bootPanel,reportTools,button,tick,open,panel:taskBrowser.panel};
 }

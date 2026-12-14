@@ -19,19 +19,23 @@ test('site accounts are bounded independently of guest slots and fixed report en
   return {stdout:JSON.stringify({success:true,data:{}})};
  }});
  const guest1=await open('tmall'),guest2=await open('1688');
- const bi=await open('bi',{directory}),dmp=await open('dmp',{directory});
+ const bi=await open('bi',{directory}),dmp=await open('dmp',{directory}),sycm=await open('sycm',{directory});
  await assert.rejects(open('bi',{directory}),/忙/);
  await assert.rejects(open('tmall',{directory:'relative'}));
  await assert.rejects(bi.open('https://muyajuweiyu.ecbis.cn/admin'));
  await assert.rejects(dmp.open('https://dmp.taobao.com/index_new.html#!/another'));
  await assert.rejects(dmp.open('https://login.taobao.com/'));
+ await assert.rejects(sycm.open('https://sycm.taobao.com/admin'));
+ await assert.rejects(sycm.open('https://sycm.taobao.com/?token=secret'));
+ await assert.rejects(sycm.open('https://dmp.taobao.com/'));
  await assert.rejects(dmp.input({kind:'click',x:1,y:1}),/画面/);
  assert.equal(calls.length,0);
  await bi.login();
  await dmp.login();
- assert.deepEqual(calls.map(args=>args.at(-1)),['https://muyajuweiyu.ecbis.cn/workTable/workTableHome','https://dmp.taobao.com/index_new.html#!/compete/market-rank']);
+ await sycm.login();
+ assert.deepEqual(calls.map(args=>args.at(-1)),['https://muyajuweiyu.ecbis.cn/workTable/workTableHome','https://dmp.taobao.com/index_new.html#!/compete/market-rank','https://sycm.taobao.com/']);
  assert(calls.every(args=>args.includes('--allowed-domains')));
- await Promise.all([guest1.close(),guest2.close(),bi.close({discard:true}),dmp.close({discard:true})]);
+ await Promise.all([guest1.close(),guest2.close(),bi.close({discard:true}),dmp.close({discard:true}),sycm.close({discard:true})]);
 });
 
 test('corrupted private state fails closed, without sending cookies to the CLI or falling back to anonymous login',async t=>{

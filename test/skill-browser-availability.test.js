@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorkforceUI} from '../public/workforce.js';
+import {createBrowserSessions} from '../public/browser-sessions.js';
+import {createAgentReports} from '../src/browser/agent-reports.js';
 import {sourcingIntent} from '../public/sourcing.js';
 import {skillDefinitions} from '../src/workforce/skills.js';
 import {basicFlow} from '../src/taskflows/planner.js';
@@ -10,18 +12,67 @@ import {createAgentTmall} from '../src/browser/agent-tmall.js';
 
 const browser='browser.investigate',feedback='analysis.customer_feedback';
 function fixture(t){
- const doc=globalThis.document,frame=globalThis.requestAnimationFrame;
+ const doc=globalThis.document,frame=globalThis.requestAnimationFrame,win=globalThis.window;
  globalThis.document={addEventListener(){},querySelector:()=>null};
+ globalThis.window={addEventListener(){}};
  globalThis.requestAnimationFrame=()=>{};
- t.after(()=>{globalThis.document=doc;globalThis.requestAnimationFrame=frame;});
+ t.after(()=>{globalThis.document=doc;globalThis.requestAnimationFrame=frame;globalThis.window=win;});
  const skills=skillDefinitions.filter(s=>s.id===browser||s.id===feedback);
  const state={view:'ai-config',configTab:'skills',agentBrowser:true,connectors:{connectors:[]},
   workforce:{employees:[],skills},flows:{modelReady:true}};
- const ui=createWorkforceUI({state,esc:String});
+ const browserSessions=createBrowserSessions({state,esc:String,currentWorkspace:()=>'local'});
+ const ui=createWorkforceUI({state,browserSessions,esc:String});
  const page=id=>{state.skillDetail=id;return ui.capabilityPage();};
- return {state,page};
+ return {state,page,browserSessions};
 }
 const seeds=html=>[...html.matchAll(/data-seed="([^"]+)"/g)].map(m=>m[1]);
+
+test('skill, connectors and task distinguish startup, repair, offline preview and explicit disable',t=>{
+ const {state,page,browserSessions}=fixture(t);
+ state.agentBrowser=false;
+ const goal={text:'读取生意参谋报表',id:'task',version:1,flow:{nodes:[]}};
+ const displays=()=>[page(browser),browserSessions.cards(),browserSessions.panel(goal)];
+ state.agentBrowserStatus={status:'idle'};
+ for(const html of displays())assert.match(html,/data-browser-boot[^>]*>启动浏览器/);
+ state.agentBrowserStatus={status:'starting',message:'正在检查 Chromium'};
+ for(const html of displays())assert.match(html,/data-browser-boot disabled/);
+ state.agentBrowserStatus={status:'failed',message:'安装失败，请检查服务器网络。'};
+ for(const html of displays())assert.match(html,/data-browser-boot[^>]*>重试启动/);
+ assert.match(page(browser),/请检查服务器网络/);
+ state.agentBrowserStatus={status:'disabled',message:'服务端已停用'};
+ assert.match(page(browser),/服务端已停用/);
+ for(const html of displays())assert.doesNotMatch(html,/data-browser-boot/);
+ state.agentBrowserStatus={status:'idle'};
+ state.connectors.previewOnly=true;
+ for(const html of displays())assert.doesNotMatch(html,/data-browser-boot|data-browser-start/);
+ state.connectors.previewOnly=false;
+ state.agentBrowser=true;
+ goal.flow.plan={dispatch:{reportIssue:'请先启动工作台浏览器'}};
+ goal.flow.nodes.push({id:'reports',capability:browser,status:'needs_input'});
+ assert.match(browserSessions.panel(goal),/data-flow-retry="reports"/);
+ goal.paused=true;
+ assert.doesNotMatch(browserSessions.panel(goal),/data-flow-retry/);
+});
+
+test('the three built-in dashboards and joint research prompts reach the corresponding report readers',async t=>{
+ const {state,page,browserSessions}=fixture(t);
+ const detail=page(browser),ids=['dmp','sycm','bi'];
+ const sites=createAgentReports({enabled:()=>true,loginRequired:()=>true}).sites();
+ const tasks=seeds(detail).slice(2);
+ assert.equal(tasks.length,4);
+ for(const [i,text] of tasks.entries()){
+  const plan=await proposeSelection({text,flow:{policy:flowDefaults()}},{data:{},sites});
+  const expected=(i===3?ids:[ids[i]]).map(id=>'agent-browser-'+id);
+  assert.deepEqual(plan.dispatch.reportSites.map(site=>site.id),expected,text);
+  assert.equal(plan.nodes[0].capability,browser);
+ }
+ for(const key of ids){
+  assert.ok(detail.includes('data-browser-start="'+key+'"'));
+  assert.ok(browserSessions.cards().includes('data-browser-card="'+key+'"'));
+ }
+ state.flows.modelReady=false;
+ assert.deepEqual(seeds(page(browser)).slice(1),['用浏览器读取达摩盘报表','用浏览器读取生意参谋报表','用浏览器读取边界 BI 报表']);
+});
 
 test('the live server browser is usable without a website connector and seeds both supported tasks',async t=>{
  const {page}=fixture(t);

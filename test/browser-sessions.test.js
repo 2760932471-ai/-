@@ -71,10 +71,10 @@ test('takeover is workspace, site, owner and token bound; only explicit login pe
  await assert.rejects(exchange(msg),/过期/);
  assert(launched[0].closed);
  assert.equal((await other.exchange({action:'status'},{owner:'operator'})).sites[0].state,'empty');
- assert.equal(scope.reports().sites().length,0);
+ assert.deepEqual(scope.reports().sites().map(s=>[s.name,s.loginRequired]),[['边界 BI',true],['达摩盘',true],['生意参谋',true]]);
  const restored=service().forWorkspace(root);
  const sites=(await restored.exchange({action:'status'},{owner:'operator'})).sites;
- assert.deepEqual(sites.map(s=>s.state),['saved','empty','empty','empty']);
+ assert.deepEqual(sites.map(s=>s.state),['saved','empty','empty','empty','empty']);
  const close=await exchange({action:'start',site:'1688'});
  assert(launched.at(-1).authed);
  assert.equal(launched.at(-1).entry,'login');

@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {requestedWebUrls,requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
 import {tmallProductUrl,tmallTableProducts,tmallSearchUrl,reviewTableRows,cleanReview} from './consumer-evidence.js';
 import {analysisBlocked,analysisEvidence} from './selection-analysis.js';
+import {builtinReport,namedReports,selectReports,eligibleReport} from './report-routing.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
   requiresModel:true,
@@ -27,8 +28,19 @@ export async function runBrowserAgent(input,options={}){
  const {requested,excluded}=requestParts(input.goal);
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
  const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&requestsTmallReviews(requested);
- if(!reviews)return runSession(input,options);
  const registered=typeof options.sites==='function'?options.sites():options.sites||[];
+ if(!reviews){
+  if(options.reportSites?.length)return readReports(input,options,options.reportSites);
+  if(!input.browserSiteId&&!input.browserConnectionId&&!options.snapshotOnly&&!requestedWebUrls(input.goal).length){
+   const roles=namedReports(requested,excluded);
+   if(roles.length){
+    const picked=selectReports(registered,roles,requested);
+    if(picked.issue)return analysisBlocked(picked.issue);
+    return readReports(input,options,picked.sites);
+   }
+  }
+  return runSession(input,options);
+ }
  const pinned=registered.find(s=>s.id===input.browserSiteId);
  const enabled=registered.filter(s=>s.ready&&(!input.browserConnectionId||input.browserConnectionId===s.executorId)&&(!pinned||s.executorId===pinned.executorId));
  const details=enabled.filter(s=>new URL(s.endpoint).origin==='https://detail.tmall.com');
@@ -89,17 +101,40 @@ export async function runBrowserAgent(input,options={}){
  return {status:'succeeded',summary:'已读取 '+artifacts.length+' 个天猫商品的可见评价样本，详见采集范围。',trace,artifacts,missing:[],metrics:{pages:artifacts.length}};
 }
 
+// Each report gets a separate browser session. Stop at the first login
+// challenge so the user can resume this step with that exact account.
+async function readReports(input,options,reports){
+ const trace=[],artifacts=[];
+ for(const [i,site] of reports.entries()){
+  const ref=(typeof options.sites==='function'?options.sites():options.sites||[]).find(row=>row.id===site.id);
+  if(!ref?.ready||ref.revision!==site.revision||ref.executorRevision!==site.executorRevision||
+    site.executorId&&site.executorId!==ref.executorId)return analysisBlocked('报表网站或执行浏览器已变化，请重新规划。');
+  const result=await runSession({...input,browserSiteId:site.id,
+   question:'仅在「'+site.name+'」读取本次任务涉及的报表。不要操作其他站点。目标 '+input.goal},{
+   ...options,reviewMode:'report',executionKey:(options.executionKey||randomUUID())+'-report-'+i});
+  trace.push(...(result.trace||[]));
+  if(result.status!=='succeeded')return {...result,trace};
+  artifacts.push(...result.artifacts);
+ }
+ return {status:'succeeded',summary:'已读取'+reports.map(s=>s.name).join('、')+'的可见报表。',missing:[],trace,artifacts,metrics:{pages:artifacts.length}};
+}
+
 async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[],check=()=>{},record=async()=>{},product=null,search=null,reviewMode=null,
   reserveCall=async()=>true,executionKey=randomUUID(),maxActions=12,snapshotOnly=false}={}){
   const {requested,excluded}=requestParts(input.goal);
   if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
+  // Built-in reports are already projected to approved columns by the
+  // reader. A model cannot navigate them or turn unrelated text into a fact.
+  const builtin=builtinReport(input.browserSiteId);
+  if(builtin)snapshotOnly=true;
   if(snapshotOnly&&!input.browserSiteId)return analysisBlocked('只读快照需要绑定已登记网站。');
   if(!snapshotOnly&&(!model||!modelCall))return analysisBlocked('浏览器调查需要已连接的总控执行模型。');
   const catalog=typeof definitions==='function'?definitions():definitions||[];
   const available=catalog.filter(row=>row.type==='connector'&&row.readOnly&&!row.blockers?.length);
   const snapshots=available.filter(row=>row.toolName==='workbench_browser_snapshot');
   const candidates=snapshots.filter(row=>available.some(tool=>tool.connectorId===row.connectorId&&tool.toolName==='workbench_browser_action'));
-  const registered=typeof sites==='function'?sites():sites,goal=[input.goal,input.question].filter(Boolean).join('\n');
+  const registered=(typeof sites==='function'?sites():sites).filter(s=>eligibleReport(s,excluded)&&
+   (!s.loginRequired||s.id===input.browserSiteId)),goal=[input.goal,input.question].filter(Boolean).join('\n');
   let site,entryUrl=reviewMode==='report'?null:product||search||requestedWebUrls(goal)[0]||requestedWebUrls(input.goal)[0];
   try{
    check();
@@ -203,10 +238,11 @@ async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[]
     // Trusted market-study callers can read an authorized landing report
     // without enabling navigation, generated actions or an unbound URL.
     if(snapshotOnly){
-      if(page.blocked)return analysisBlocked(page.blocked);
+      if(page.blocked)return {...analysisBlocked(page.blocked),trace};
       return {status:'succeeded',summary:'已读取授权入口当前可见内容',trace,missing:[],
         artifacts:[{title:page.title||'入口页面',body:page.text,evidence:page.url,
-          browserObservation:{sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,snapshotOnly:true}}],
+          browserObservation:{sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,snapshotOnly:true,
+            ...(builtin?{siteId:site.id,siteName:site.name,siteRevision:site.revision,tables:page.tables}:{})}}],
         metrics:{pages:1}};
     }
     for(let turn=0;turn<=maxActions;turn++){

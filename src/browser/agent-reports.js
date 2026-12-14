@@ -1,13 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
 import {browserTools} from './protocol.js';
+import {reportSites as reports,reportUrl} from './report-sites.js';
 
-const reports=[
- {site:'bi',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
-  description:'读取已登录店铺工作台入口可见的经营报表，仅支持表格和滚动。'},
- {site:'dmp',name:'达摩盘',endpoint:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',
-  description:'读取已登录市场排行榜的可见表格。时间窗口和类目以当前页面为准。'}
-].map(row=>({...row,id:'agent-browser-'+row.site}));
 const tools=reports.flatMap(report=>browserTools.map(tool=>({
  id:report.id+'-'+tool.name,toolName:tool.name,name:tool.name,description:tool.name==='workbench_browser_action'?'滚动已核实的报表入口。':tool.description,
  connectorId:report.id,type:'connector',inputSchema:tool.inputSchema,outputSchema:tool.outputSchema,
@@ -18,8 +13,8 @@ const token=/^[a-zA-Z0-9_:-]{1,200}$/;
 // This projection runs both in-page and on the server. Never expose whole
 // pages, form fields or unknown columns to the planner, even on a known site.
 function reportTables(raw){
- const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式)?|类目(?:名称)?|品类|品牌|款式|规格|型号|渠道|关键词|搜索词|宝贝标题|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集)?日期|上架天数)$/i;
- const metric=/^(?:近?\d{1,3}[天日]|本月|上月|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量|曝光量|点击量|搜索量|搜索人数|搜索指数|搜索热度|加购人数|收藏人数|客单价|单价|价格|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
+ const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式)?|类目(?:名称)?|品类|品牌(?:名称)?|店铺(?:名称|名)?|款式|规格|型号|渠道|关键词|搜索词|宝贝标题|价格带|价格区间|上架时间|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
+ const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量|曝光量|点击量|搜索量|搜索人数|搜索指数|搜索热度|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
  const output=[];
  let size=0;
  for(const table of raw.slice(0,20)){
@@ -41,7 +36,7 @@ function reportTables(raw){
     const value=row[i].replace(/\s+/g,' ').trim();
     if(!value||value.length>120||/(?:^|\D)1[3-9](?:[ -]?\d){9}(?:\D|$)/.test(value))return '';
     if(item)return /^\d{1,22}$/.test(value)?value:'';
-    if(/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(value)&&/日期|窗口|周期/.test(header))return value;
+    if(/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s*(?:至|~|-|—)\s*\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)?$/.test(value)&&/日期|窗口|周期|上架时间/.test(header))return value;
     if(numeric)return !/\d{9,}/.test(value)&&/^[\d,.¥￥$%％+−\- 万千亿元人件次↑↓]+$/.test(value)&&/\d/.test(value)?value:'';
     return /(?:[<>@:=：]|https?|www\.|[\d -]{9,}|密码|昵称|地址|账号|电话|微信|收件|订单|令牌|验证码|cookie|password|token|bearer|secret|authoriza)/i.test(value)?'':value;
    });
@@ -57,9 +52,9 @@ function reportTables(raw){
  return output;
 }
 
-// Only these two compiled-in landing routes may be read. No user, model,
+// Only compiled-in landing routes may be read. No user, model,
 // session or observed page values are interpolated into this script.
-async function readReport(entry,project){
+async function readReport(entry,project,canonical){
  const visible=node=>node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  function text(cell){
@@ -71,8 +66,9 @@ async function readReport(entry,project){
   }
   return value.slice(0,121);
  }
- for(let pass=0;pass<5;pass++){
-  if(location.href!==entry)return {changed:true};
+ for(let pass=0;pass<10;pass++){
+  const url=canonical(entry,location.href);
+  if(!url)return {changed:true};
   const raw=[];
   for(const table of document.querySelectorAll('table,[role=table],[role=grid]')){
    if(!visible(table))continue;
@@ -94,12 +90,12 @@ async function readReport(entry,project){
    if(raw.length===20)break;
   }
   const tables=project(raw);
-  if(tables.length||pass===4)return {tables};
+  if(tables.length||pass===9)return {tables,url};
   await new Promise(resolve=>setTimeout(resolve,350));
  }
 }
 
-export function createAgentReports({openSession,enabled,revision=()=>1}){
+export function createAgentReports({openSession,enabled,revision=()=>1,loginRequired=()=>false}){
  let session,busy=false;
  function current(site){
   if(!enabled(site))return null;
@@ -109,7 +105,7 @@ export function createAgentReports({openSession,enabled,revision=()=>1}){
  function sites(){
   return reports.flatMap(({site,...r})=>{
    const version=current(site);
-   return version?[{...r,executorId:r.id,ready:true,scope:'website.read',revision:version,executorRevision:version,blockers:[]}]:[];
+   return version?[{...r,executorId:r.id,ready:true,loginRequired:loginRequired(site),scope:'website.read',revision:version,executorRevision:version,blockers:[]}]:[];
   });
  }
  const owns=id=>tools.some(t=>t.id===id);
@@ -148,15 +144,18 @@ export function createAgentReports({openSession,enabled,revision=()=>1}){
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[];
-   if(!await driver.blocked()){
+   let blocked='',tables=[],url=report.endpoint;
+   // A guest may only reach an interactive handoff. The operator must save
+   // this workspace's login before a dashboard can be read or sent to a model.
+   if(!await driver.blocked()&&!loginRequired(report.site)){
     if(!snapshot){
      session.commands.add(args.commandId);
      await driver.scroll(args.value);
     }
-    const page=await driver.evaluate('('+readReport+')('+JSON.stringify(report.endpoint)+','+reportTables+')');
+    const page=await driver.evaluate('('+readReport+')('+JSON.stringify(report.endpoint)+','+reportTables+','+reportUrl+')');
     if(!await driver.blocked()){
-     if(page?.changed)throw Error();
+     if(page?.url!==undefined)url=reportUrl(report.endpoint,page.url);
+     if(!url||page?.changed||loginRequired(report.site))throw Error();
      if(page?.tables)tables=reportTables(page.tables);
      if(!tables.length)blocked='未找到可核对的可见报表。请检查当前账号、入口或补充报表。';
     }
@@ -169,7 +168,7 @@ export function createAgentReports({openSession,enabled,revision=()=>1}){
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url:report.endpoint,title:report.name+' · 可见报表',blocked,text,tables,controls:[]});
+    url,title:report.name+' · 可见报表',blocked,text,tables,controls:[]});
    if(blocked)await close();
    return result;
   }catch(error){

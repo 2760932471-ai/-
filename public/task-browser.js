@@ -1,6 +1,7 @@
 // This panel follows only the task on screen. Browser pixels live outside the
 // application state, discussion history, draft capture and diagnostic export.
-const names={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
+const names={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋'};
+const reportSites=['dmp','sycm','bi'];
 const globe='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
 const expand='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>';
 const hostAction={'s.1688.com':'搜索货源与报价','detail.1688.com':'核对商品详情','list.tmall.com':'查找相关商品','detail.tmall.com':'查看商品与评价'};
@@ -9,14 +10,16 @@ function expectedSite(g){
  const {nodes,plan}=g.flow;
  if(plan?.contract?.decision?.sources==='workspace'||plan?.dispatch?.sources==='files')return '';
  const dispatch=plan?.dispatch;
- const siteId=dispatch?.reportSite?.id||dispatch?.siteId;
- if(siteId==='agent-browser-dmp')return 'dmp';
- if(siteId==='agent-browser-bi')return 'bi';
+ for(const row of [...(dispatch?.reportSites||[]),dispatch?.reportSite,dispatch]){
+  const report=reportSites.find(site=>(row?.siteId||row?.id)==='agent-browser-'+site);
+  if(report)return report;
+ }
  if(nodes.some(n=>n.capability==='sourcing.1688'))return '1688';
  if(dispatch?.requiresTmall)return dispatch.siteId?'':'tmall';
+ if(dispatch?.siteId||dispatch?.reportSites?.length)return '';
  if(nodes.length&&!nodes.some(n=>n.capability==='browser.investigate'))return '';
  if(/只用(?:附件|资料|表格)|不要联网|无需联网/.test(g.text))return '';
- return /1688/.test(g.text)?'1688':/天猫/.test(g.text)?'tmall':/达摩盘/.test(g.text)?'dmp':/边界\s*BI/i.test(g.text)?'bi':'';
+ return /1688/.test(g.text)?'1688':/天猫/.test(g.text)?'tmall':/达摩盘/.test(g.text)?'dmp':/生意参谋/.test(g.text)?'sycm':/边界\s*BI/i.test(g.text)?'bi':'';
 }
 function visits(g){
  const totals={};
@@ -27,7 +30,7 @@ function visits(g){
  }
  return Object.entries(totals);
 }
-export function createTaskBrowserPanel({state,request,esc,active,button,manual}){
+export function createTaskBrowserPanel({state,request,esc,active,button,startup,manual}){
  let current,zoom;
  function reset(){
   clearTimeout(current?.timer);
@@ -45,11 +48,13 @@ export function createTaskBrowserPanel({state,request,esc,active,button,manual})
   const planned=handoff||expectedSite(g)||previous;
   // A dedicated execution node does not provide a local browser stream.
   const choose=!planned&&g.flow.status==='awaiting_context'&&/浏览器|agent[- ]?browser/i.test(g.text);
-  if(!choose&&!planned&&!g.flow.nodes.some(n=>n.capability==='browser.investigate'&&!g.flow.plan?.dispatch?.siteId))return '';
-  if(!state.agentBrowser&&!planned)return '';
+  if(!choose&&!planned&&!g.flow.nodes.some(n=>n.capability==='browser.investigate'&&!g.flow.plan?.dispatch?.siteId&&!g.flow.plan?.dispatch?.reportSites?.length))return '';
+  if(!state.agentBrowser&&!planned&&!choose)return '';
   const ready=!!state.agentBrowser;
+  const retry=ready&&!waiting&&!g.paused&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')&&
+   !(g.flow.calls>=g.flow.policy?.maxCalls)&&g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget');
   const launch=site=>'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+site+'">打开 '+names[site]+'</button>';
-  const quick=!ready||waiting?'':planned?launch(planned):choose?launch('tmall')+launch('1688'):'';
+  const quick=!ready?startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
    '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+
    '<div class="tb-head"><strong>'+globe+'任务浏览器</strong><span role="status" class="tb-status"></span>'+
@@ -59,7 +64,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,manual})
    '<img data-task-browser-frame alt="本次任务的浏览器画面"><span>'+expand+'放大</span></button>'+
    '<div class="tb-info"><strong></strong><p></p></div>'+
    (waiting&&handoff?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
-   '<div class="tb-actions">'+quick+
+   '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>':'')+quick+
    '<a href="#ai-config/connectors">'+(ready?'管理登录':'查看启动方式')+'</a></div></div></aside>';
  }
  function connected(v){return v===current&&active()&&v.el.isConnected&&!document.hidden;}
@@ -75,13 +80,16 @@ export function createTaskBrowserPanel({state,request,esc,active,button,manual})
   const final=['completed','review'].includes(g.stage);
   let badge,title,hint,tone='';
   if(!state.agentBrowser){
-   badge='未启动';title='工作台浏览器未启动';hint='在项目终端运行 npm run start:muyaju，检查启动结果后刷新页面。';tone='attention';
+   ({title,hint}=startup());
+   badge=title.replace('工作台浏览器','');tone='attention';
   }else if(g.paused){
    badge='已暂停';title='等待恢复任务';hint='恢复执行后，任务会按需继续访问网页。';
   }else if(handoff){
    badge=name+' · 待处理';tone='attention';
    title=blocked?.browserHandoff?'需要你完成登录或验证':'网页采集尚未完成';
    hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
+  }else if(el.querySelector('[data-flow-retry]')){
+   badge='已启动';title='可以继续读取报表';hint='点击「从此步继续」重试。遇到登录或验证时，请接管浏览器。';
   }else if(v.error){
    badge='连接中断';title='暂时无法读取画面';hint='正在重新连接。可在执行步骤中查看任务进度。';tone='attention';
   }else if(running){
@@ -100,7 +108,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,manual})
    badge='未打开网页';title=final?'本轮没有可显示的浏览记录':'任务尚未进入网页操作';hint=final?'只有工作台浏览器实际访问网站时才会显示画面。':'请先在讨论或执行步骤中处理当前提示。';
   }else{
    badge=name+' · 待执行';title=g.flow.nodes.length?'等待浏览器步骤':'总控正在规划任务';
-   hint='访问'+name+'时会自动显示画面。公开页面可直接浏览，无需提前登录。';
+   hint='访问'+name+'时会自动显示画面。'+(reportSites.includes(site)?'请在本空间登录'+name+'并保存会话。':'公开页面可直接浏览，无需提前登录。');
   }
   const open=v.open??(!!record||!!handoff||!final&&!counted&&!g.paused);
   el.dataset.open=String(open);

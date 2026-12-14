@@ -8,7 +8,9 @@ export function explorationEvidence(goal, session = goal.flow?.exploration) {
     row.goalId === goal.id && row.goalVersion === goal.version && row.id && row.runId && row.factType !== 'web.lead'
   ).map(row => ({
     id: row.id, title: short(row.title), text: short(row.text, 1400),
-    kind: row.factType, source: short(row.url || row.source, 500), runId: row.runId
+    kind: row.factType, source: short(row.url || row.source, 500), runId: row.runId,
+    ...(row.fieldPath ? {fieldPath: short(row.fieldPath, 160)} : {}),
+    ...(row.observedAt ? {observedAt: row.observedAt} : {})
   })).filter(row => row.text);
   const criteria = (session.method?.criteria || []).map(item => ({
     question: short(item.question), test: short(item.test)
@@ -52,7 +54,8 @@ const synthesis = '根据用户目标和本次真实取证记录提出具体建�
 export async function explorationAnalysis({goal, session = goal.flow?.exploration, model, modelCall, reserveCall}) {
   const {observations, criteria, limitations} = explorationEvidence(goal, session);
   const rows = observations.slice(0, 16);
-  const index = new Map(rows.map(row => [row.id, row]));
+  const index = new Map();
+  for (const row of rows) index.set(row.id, index.has(row.id) ? null : row);
   let recommendations = [];
   if (rows.length && model && modelCall && (!reserveCall || await reserveCall('synthesis'))) {
     try {
@@ -65,7 +68,7 @@ export async function explorationAnalysis({goal, session = goal.flow?.exploratio
         const answer = JSON.parse(raw);
         recommendations = (Array.isArray(answer.recommendations) ? answer.recommendations : []).slice(0, 5)
           .filter(item => short(item?.text) && Array.isArray(item.citations) && item.citations.length &&
-            item.citations.length <= 8 && item.citations.every(id => index.has(id)));
+            item.citations.length <= 8 && item.citations.every(id => index.get(id)));
       }
     } catch {
       // The underlying records remain reviewable if synthesis fails or exceeds its budget.
@@ -86,6 +89,20 @@ export async function explorationAnalysis({goal, session = goal.flow?.exploratio
     [item.question, item.test].filter(Boolean).join(' · ')));
   if (!rows.length) body.push('本轮取证尚未取得可引用的业务记录，以上判断条件有待验证。');
   if (limitations.length) body.push('仍待核实', ...limitations);
+  // Keep each recommendation bound to exactly the records it cites. The
+  // fallback's reading list is available to inspect but supports no decision.
+  const evidenceItems = recommendations.map(item => ({
+    conclusion: short(item.text, 1600), limitations,
+    sources: unique(item.citations).map(id => {
+      const row = index.get(id);
+      const url = /^https?:\/\//i.test(row.source) ? row.source : '';
+      const location = [!url && row.source, row.fieldPath].filter(Boolean).join(' · ');
+      return {id, title: row.title || '观察记录', quote: row.text,
+        ...(url ? {url} : {}), ...(location ? {location} : {}),
+        ...(row.observedAt ? {observedAt: row.observedAt} : {})};
+    })
+  }));
+  if (!evidenceItems.length) evidenceItems.push({conclusion:'尚未形成有可核对依据的建议。', limitations, sources:[]});
   return {
     status:'succeeded', summary:title, missing:[], explorationSynthesis:true,
     ...(recommendations.length ? {decisionFinding:{
@@ -93,6 +110,6 @@ export async function explorationAnalysis({goal, session = goal.flow?.exploratio
     }} : {}),
     artifacts:[{title, body:body.join('\n\n'), evidence:references.length
       ? unique(references.map(row => row.source || row.runId)).join('\n') : '本轮方法与取证缺口',
-      partial: !recommendations.length, observationIds:references.map(row => row.id)}]
+      partial: !recommendations.length, observationIds:references.map(row => row.id), evidenceItems}]
   };
 }

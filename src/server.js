@@ -3,6 +3,9 @@ import {attachmentLimits} from '../public/task-attachment-limits.js';
 import './environment.js';
 import {pushOne,destination} from './stock-push.js';
 import {handleInitiativeRoute} from './initiative/routes.js';
+import {provisionBrowser,supportsPortable} from './browser/provision.js';
+import {browserStartup} from './browser/startup.js';
+import {createBrowserService} from './browser/browser-sessions.js';
 import {accessPolicy} from './access-policy.js';
 import {createTmallRelay} from './browser/tmall-relay.js';
 import {createWorkspaceManager,ensureMuyajuWorkspace} from './workspaces.js';
@@ -48,14 +51,24 @@ const vouchers=()=>(voucherDB??=import('./vouchers.js').then(m=>m.openVouchers(p
 const relay=createTmallRelay();
 const flags=new Set(process.argv.slice(2));
 const browserFlag=path.join(dataDir,'.agent-browser-enabled');
-const runtime=!flags.has('--no-agent-browser')&&(flags.has('--agent-browser')||existsSync(browserFlag))?
- await (await import('./browser/agent-browser.js')).startAgentBrowser():null;
-const agentBrowser=runtime?(await import('./browser/browser-sessions.js')).createBrowserService(runtime):null;
-if(agentBrowser&&flags.has('--agent-browser')&&!existsSync(browserFlag)){
- await writeFile(browserFlag,'enabled\n',{mode:0o600,flag:'wx'});
-}
+const portableFallback=supportsPortable();
+const preferPortable=portableFallback&&existsSync(browserFlag)&&await readFile(browserFlag,'utf8').then(s=>s.trim()==='portable',()=>false);
+const agentBrowser=browserStartup({
+ portableFallback,
+ disabled:flags.has('--no-agent-browser'),
+ provision:provisionBrowser,
+ probe:async options=>(await import('./browser/agent-browser.js')).startAgentBrowser(options),
+ createService:createBrowserService,
+ remember:async portable=>{
+  if(process.env.AGENT_BROWSER_EXECUTABLE_PATH&&existsSync(browserFlag))return;
+  await writeFile(browserFlag+'.tmp',portable?'portable\n':'enabled\n',{mode:0o600});
+  await rename(browserFlag+'.tmp',browserFlag);
+ }
+});
+if(flags.has('--agent-browser')||existsSync(browserFlag))
+ await agentBrowser.start({install:flags.has('--agent-browser'),preferPortable});
 const workspaces=await createWorkspaceManager(dataDir,{factory:(dir,ctx)=>createPlatform(dir,{
- ...ctx,agentBrowser:agentBrowser?.forWorkspace(dir),
+ ...ctx,getBrowser:()=>agentBrowser.forWorkspace(dir),
  chromeForGoal:goalId=>relay.forWorkspace(ctx.workspace().id,goalId)
 })});
 if(process.argv.slice(2).includes('--init-muyaju')){
@@ -88,7 +101,7 @@ const server = http.createServer(async (req, res) => {
       if(access.mode==='local'&&(!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host||'')||req.headers['x-forwarded-host']||req.headers['x-forwarded-proto']))return json(res,403,{error:'本机模式仅供本机使用；远程部署请启用账号登录'});
       if(req.method!=='GET'&&req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return json(res,403,{error:'不允许跨站修改工作空间'});
       const secure=!!req.socket.encrypted||(access.trustHttpsProxy&&req.headers['x-forwarded-proto']==='https');
-      if(url.pathname==='/api/health')return json(res,200,{ok:true,mode:'platform',supervisorVersion,agentBrowser:!!agentBrowser,storeAdapter:'configured-official-adapters',goalStoreAdapter:'simulation',authenticationRequired:!!auth,accessMode:access.mode,secureTransport:secure,accountReady:auth?.ready()??false,authenticated:auth?secure&&auth.accepts(req.headers.cookie):true});
+      if(url.pathname==='/api/health')return json(res,200,{ok:true,mode:'platform',supervisorVersion,agentBrowser:agentBrowser.ready,agentBrowserStatus:!auth||secure&&auth.accepts(req.headers.cookie)?agentBrowser.status:undefined,storeAdapter:'configured-official-adapters',goalStoreAdapter:'simulation',authenticationRequired:!!auth,accessMode:access.mode,secureTransport:secure,accountReady:auth?.ready()??false,authenticated:auth?secure&&auth.accepts(req.headers.cookie):true});
       if(auth&&!secure)return json(res,403,{error:'请通过 HTTPS 打开工作台，并检查 HTTPS 反向代理配置'});
       if(auth&&url.pathname==='/api/auth/login'&&req.method==='POST'){
         if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'请使用 JSON 登录'});
@@ -108,11 +121,17 @@ const server = http.createServer(async (req, res) => {
      if(req.method!=='POST'||!req.headers['x-workspace-id']||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')||
         req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')
       return json(res,403,{error:'请在当前工作台打开浏览器。'});
-     if(!agentBrowser)return json(res,409,{error:'独立浏览器尚未启动，请运行 npm run start:muyaju。'});
+     const request=await body(req,4096);
+     if(request?.action==='boot'){
+      if(!request||Object.keys(request).length!==1)return json(res,400,{error:'启动浏览器无需额外参数。'});
+      if(agentBrowser.status.status==='disabled')return json(res,409,{error:agentBrowser.status.message});
+      void agentBrowser.start({preferPortable});
+      return json(res,agentBrowser.ready?200:202,agentBrowser.status);
+     }
+     if(!agentBrowser.ready)return json(res,409,{error:agentBrowser.status.message});
      // Bind the interactive lease to this authenticated login, not just the
      // account name. Local and private Codespaces each have a single operator.
      const owner=auth?auth.sessionKey(req.headers.cookie):operator(req).id;
-     const request=await body(req,4096);
      return json(res,200,await platform.browserSession(request,owner));
     }
     if(url.pathname==='/api/tmall-browser'&&req.method==='POST'){
@@ -294,7 +313,7 @@ const server = http.createServer(async (req, res) => {
       await save(); return json(res, 200, task);
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: '接口不存在' });
-    const files = { '/task-browser.js':['task-browser.js','text/javascript'], '/browser-sessions.js':['browser-sessions.js','text/javascript'], '/browser-sessions.css':['browser-sessions.css','text/css'], '/tmall-browser.js':['tmall-browser.js','text/javascript'], '/api-response.js':['api-response.js','text/javascript'], '/deliberation.js':['deliberation.js','text/javascript'], '/initiative.js':['initiative.js','text/javascript'], '/cdp-conditions.js':['cdp-conditions.js','text/javascript'], '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/model-routing.js':['model-routing.js','text/javascript'], '/image-routing.js':['image-routing.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
+    const files = { '/evidence-chain.js':['evidence-chain.js','text/javascript'], '/task-browser.js':['task-browser.js','text/javascript'], '/browser-sessions.js':['browser-sessions.js','text/javascript'], '/browser-sessions.css':['browser-sessions.css','text/css'], '/tmall-browser.js':['tmall-browser.js','text/javascript'], '/api-response.js':['api-response.js','text/javascript'], '/deliberation.js':['deliberation.js','text/javascript'], '/initiative.js':['initiative.js','text/javascript'], '/cdp-conditions.js':['cdp-conditions.js','text/javascript'], '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/model-routing.js':['model-routing.js','text/javascript'], '/image-routing.js':['image-routing.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
     const file = files[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
     res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'Cache-Control':'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" }); res.end(await readFile(path.join(root, 'public', file[0])));
   } catch (error) { json(res, error.status || 400, { error: error.message }); }

@@ -8,7 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {testFrame} from './helpers/main-image-png.js';
 
-// Stub just the CLI driver in the child server. All workspace storage,
+// Stub the CLI installer and driver in the child server. All workspace storage,
 // session ownership, task scheduling, HTTP requests and UI logic are real.
 async function startAgentBrowser(){
  const {existsSync,writeFileSync}=await import('node:fs');
@@ -24,7 +24,7 @@ async function startAgentBrowser(){
    async login(){manual=true;verified=false;},
    async landing(){entry='homepage';},
    async open(url){entry=url;},
-   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':entry==='homepage'?'www.1688.com':'s.1688.com'};},
+   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':entry==='homepage'?'www.1688.com':new URL(entry).hostname};},
    async blocked(){return !verified;},
    async input(value){if(value.kind==='drag'||!manual&&value.kind==='click')verified=true;},
    async save(){save();},
@@ -32,6 +32,7 @@ async function startAgentBrowser(){
    async scroll(){},
    async evaluate(){
     if(!verified)return {blocked:'verification'};
+    if(site==='sycm')return {url:entry,tables:[[['商品名称','访客数'],['花洒','125']]]};
     return {entry,rows:Array.from({length:12},(_,i)=>({
      title:'保温杯 '+i,price:20+i,url:'https://detail.1688.com/offer/'+(10000+i)+'.html'
     }))};
@@ -40,7 +41,7 @@ async function startAgentBrowser(){
  }};
 }
 
-test('without extensions the workbench logs in, scales input, clears sessions and resumes the blocked 1688 step',async t=>{
+test('without extensions the workbench recovers failed setup, scales input and resumes 1688 and SYCM after login',async t=>{
  if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to test browser takeover');
  const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
  const dir=await mkdtemp('/tmp/browser-handoff-ui-');
@@ -51,14 +52,22 @@ test('without extensions the workbench logs in, scales input, clears sessions an
   await rm(dir,{recursive:true,force:true});
  });
  await writeFile(dir+'/driver.mjs',`import {testFrame} from '${new URL('./helpers/main-image-png.js',import.meta.url)}';\nexport ${startAgentBrowser}`);
+ await writeFile(dir+'/provision.mjs',`let attempts=0;
+  export const supportsPortable=()=>false;
+  export async function provisionBrowser(){
+   if(!attempts++)throw Object.assign(Error(),{publicMessage:'模拟首次安装失败，请重试。'});
+   return {};
+  }`);
  await writeFile(dir+'/hook.mjs',`export function resolve(name,context,next){
+  if(name==='./browser/provision.js'&&context.parentURL?.endsWith('/src/server.js'))
+   return {shortCircuit:true,url:new URL('./provision.mjs',import.meta.url).href};
   if(name==='./browser/agent-browser.js'&&context.parentURL?.endsWith('/src/server.js'))
    return {shortCircuit:true,url:new URL('./driver.mjs',import.meta.url).href};
   return next(name,context);
  }`);
  await writeFile(dir+'/preload.mjs',`import {register} from 'node:module';register('./hook.mjs',import.meta.url);
   globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
- child=spawn(process.execPath,['--import',dir+'/preload.mjs','src/server.js','--agent-browser'],{
+ child=spawn(process.execPath,['--import',dir+'/preload.mjs','src/server.js'],{
   cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
   env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:dir,PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
  });
@@ -73,8 +82,20 @@ test('without extensions the workbench logs in, scales input, clears sessions an
  const errors=[];
  page.setDefaultTimeout(12000);
  page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(base+'/#ai-config/skills/browser.investigate');
+ const boot=page.locator('[data-browser-boot]');
+ const startBrowser=async()=>{
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action==='boot');
+  await boot.click();
+  assert.deepEqual((await response).request().postDataJSON(),{action:'boot'});
+ };
+ await startBrowser();
+ await page.locator('.browser-boot').filter({hasText:'模拟首次安装失败'}).waitFor();
  await page.goto(base+'/#ai-config/connectors');
- for(const site of ['1688','tmall','bi','dmp'])await page.locator('[data-browser-card="'+site+'"]').waitFor();
+ await boot.filter({hasText:'重试启动'}).waitFor();
+ await startBrowser();
+ await boot.waitFor({state:'detached'});
+ for(const site of ['1688','tmall','bi','dmp','sycm'])await page.locator('[data-browser-card="'+site+'"] [data-browser-start]').waitFor();
  const screen=page.locator('img[data-browser-frame]'),dialog=page.locator('#browser-session-dialog');
  const finish=dialog.locator('[data-browser-finish]');
  const next=action=>page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action===action);
@@ -171,5 +192,31 @@ test('without extensions the workbench logs in, scales input, clears sessions an
  await dialog.locator('[data-browser-host]').filter({hasText:'www.1688.com'}).waitFor();
  await dialog.locator('[data-browser-cancel]').click();
  await dialog.waitFor({state:'detached'});
+ // With no configured model, the dashboard should still be readable and
+ // should hand back exactly this task after the operator saves its session.
+ await page.goto(base+'/#ai-config/skills/browser.investigate');
+ const report=page.locator('.browser-report-tools [data-seed*="生意参谋"]');
+ await report.click();
+ assert.equal(await page.locator('#goal').inputValue(),'用浏览器读取生意参谋报表');
+ await page.locator('#submit-task').click();
+ const takeover=page.locator('[data-browser-start=sycm][data-browser-goal]').first();
+ await takeover.waitFor();
+ const reportId=await takeover.getAttribute('data-browser-goal');
+ await takeover.click();
+ await dialog.locator('[data-browser-host]').filter({hasText:'sycm.taobao.com'}).waitFor();
+ await send(()=>screen.click());
+ const confirmed=next('finish');
+ await finish.click();
+ assert.equal((await (await confirmed).json()).resumed,true);
+ await dialog.waitFor({state:'detached'});
+ const until=Date.now()+12000;
+ let step;
+ do{
+  const found=(await (await page.request.get(base+'/api/goals')).json()).find(g=>g.id===reportId);
+  step=found.flow.nodes.find(n=>n.capability==='browser.investigate');
+  if(step.status==='succeeded')break;
+  await delay(250);
+ }while(Date.now()<until);
+ assert.equal(step.status,'succeeded',step.error);
  assert.deepEqual(errors,[]);
 });

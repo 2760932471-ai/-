@@ -117,7 +117,7 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
  function clearDraft(){draft=null;original=null;initialConfig=null;busy=false;epoch++;}
  function addDialog() {
   mount();originFocus=document.activeElement;
-  $('#connector-add-dialog').innerHTML=`<div class="connector-dialog-heading"><h2 id="connector-add-title">添加连接器</h2>${button('close-add',icon('close'),'connector-icon-button','aria-label="关闭添加连接器"')}</div><div class="connector-add-body"><p>选择服务的接入方式。</p>${[['mcp','MCP 服务','连接 MCP Server，读取并选择它提供的工具。'],['http','HTTP API','连接已有接口或外部工作流，支持 Dify 等服务。'],['browser','浏览器','添加业务网站并关联执行浏览器，供总控观察页面、查询和采集数据。']].map(([kind,name,description])=>button('new',`<span class="connector-method-icon">${icon(kind)}</span><span class="connector-method-copy"><strong>${name}</strong><small>${description}</small></span>${icon('arrow')}`,'connector-method-choice',`data-connector-kind="${kind}"`)).join('')}<p class="connector-footnote">网页搜索、商品查询等用途，在接入后的工具列表中查看。</p></div>`;
+  $('#connector-add-dialog').innerHTML=`<div class="connector-dialog-heading"><h2 id="connector-add-title">添加连接器</h2>${button('close-add',icon('close'),'connector-icon-button','aria-label="关闭添加连接器"')}</div><div class="connector-add-body"><p>选择服务的接入方式。</p>${[['mcp','MCP 服务','连接 MCP Server，读取并选择它提供的工具。'],['http','HTTP API','连接已有接口或外部工作流，支持 Dify 等服务。'],['browser','浏览器','关联专用浏览器，读取其他业务网站。达摩盘、生意参谋和边界 BI 已内置，可在连接器页直接登录。']].map(([kind,name,description])=>button('new',`<span class="connector-method-icon">${icon(kind)}</span><span class="connector-method-copy"><strong>${name}</strong><small>${description}</small></span>${icon('arrow')}`,'connector-method-choice',`data-connector-kind="${kind}"`)).join('')}<p class="connector-footnote">网页搜索、商品查询等用途，在接入后的工具列表中查看。</p></div>`;
   $('#connector-add-dialog').showModal();
  }
  function start(row,view='config',transport='mcp') {
@@ -153,7 +153,7 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
    const tmall=tmallSite();
    return `<div class="connector-form">
     ${!original?'<div class="connector-help">快速填写　'+button('tmall-detail','天猫商品评价','connector-link')+'　'+button('tmall-list','天猫搜索','connector-link')+'</div>':''}
-    ${field('网站名称',input('name','例如：达摩盘、边界 BI','required maxlength="80"'))}
+    ${field('网站名称',input('name','例如：供应商库存中心','required maxlength="80"'))}
     ${field('网站入口',input('endpoint','https://网站地址/','type="url" required maxlength="2048" autocomplete="off"'),'填写实际打开的网页地址，保留 #/ 或 #!/ 后的页面路径。')}
     ${field('网站用途（选填）',`<textarea name="description" data-connector-field="description" rows="3" maxlength="1000" placeholder="例如：查看市场排行榜、类目趋势、商品表现。总控会结合用途选择网站。">${esc(draft.description||'')}</textarea>`)}
     ${field('执行浏览器',select('executorId',options),'选择能访问这个网站的浏览器，网站登录状态保留在它所在的电脑上。')}

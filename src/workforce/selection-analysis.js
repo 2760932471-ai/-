@@ -30,7 +30,7 @@ export const selectionAnalysisDefinitions = selectionAnalyses.map(spec => ({
 
 export function analysisEvidence(input) {
   const entries=[];
-  const add=(title,body,source,kind='document')=>{
+  const add=(title,body,source,kind='document',observation)=>{
     if(typeof body!=='string'||!body.trim()||!source||/^(?:当前没有匹配资料|未召回相关知识|尚未选用参考资料)/.test(body))return;
     const truncated=body.length>12000;
     if(kind==='table'&&truncated)body=body.slice(0,12000).replace(/\n[^\n]*$/,'');
@@ -39,14 +39,17 @@ export function analysisEvidence(input) {
     const id='e-'+createHash('sha256').update(JSON.stringify([source,body])).digest('hex').slice(0,20);
     if(entries.some(row=>row.id===id))return;
     entries.push({id,title:String(title||source).slice(0,160),text:body,
-      source:String(source).slice(0,1000),kind,truncated});
+      source:String(source).slice(0,1000),kind,truncated,...(observation?.observedAt?{observedAt:observation.observedAt}:{})});
   };
   for(const row of input.observations||[]){
-    if(row.partial||row.skillId||row.planning||row.opportunity)continue;
-    if(!row.browserObservation?.reviewOnly)add(row.title,row.body,row.evidence);
+    if(row.partial||(row.evidenceItems&&!row.browserObservation)||row.skillId||row.planning||row.opportunity)continue;
+    // A table's raw text is the same record, not a second independent source.
+    const snapshot=row.browserObservation;
+    if(!snapshot?.reviewOnly&&!(snapshot?.snapshotOnly&&snapshot.tables?.length))
+      add(row.title,row.body,row.evidence,'document',snapshot);
     for(const [i,table] of (row.browserObservation?.tables||[]).entries()){
       const csv=table.map(cells=>cells.map(cell=>'"'+String(cell).replaceAll('"','""')+'"').join(',')).join('\n');
-      add(row.title+' · 可见表格 '+(i+1),csv,row.evidence,'table');
+      add(row.title+' · 可见表格 '+(i+1),csv,row.evidence,'table',snapshot);
     }
   }
   if(input.document)add(input.document.source,input.document.text||input.document.body,input.document.source);
@@ -61,6 +64,29 @@ export function analysisEvidence(input) {
   const tables=input.table?.files|| (input.table?[input.table]:[]);
   for(const table of tables)add(table.source,table.csv,table.source,'table');
   return entries.slice(0,20);
+}
+
+// Cite the actual projected input. Number its text lines, not physical rows
+// of an Excel sheet that may have merged cells or hidden columns.
+function reference(row,quote){
+  const location=[];
+  if(row.kind==='table'){
+    const at=row.text.indexOf(quote,quote.includes('\n')?0:row.text.indexOf('\n')+1);
+    const unique=at>=0&&row.text.indexOf(quote,at+1)===-1;
+    if(unique){
+      const start=row.text.slice(0,at).split('\n').length,end=start+quote.split('\n').length-1;
+      location.push('取数表第 '+start+(start===end?'':'–'+end)+' 行');
+    }else location.push('引文在表内重复，请按字段核对');
+    location.push('字段 '+row.text.split('\n')[0].slice(0,260));
+  }else if(row.kind==='使用评价'||row.kind==='购前提问'){
+    location.push(row.kind,row.sku,row.date);
+  }else if(row.text.indexOf(quote)===row.text.lastIndexOf(quote)){
+    location.push('摘录第 '+row.text.slice(0,row.text.indexOf(quote)).split('\n').length+' 行');
+  }
+  const title=row.materialTitle||row.title;
+  if(!/^https?:/.test(row.source)&&!title.includes(row.source))location.unshift(row.source);
+  return {id:row.id,title,quote,source:row.source,location:location.filter(Boolean).join(' · '),
+    ...(row.observedAt?{observedAt:row.observedAt}:{})};
 }
 
 export function tableEvidenceSummary(evidence) {
@@ -128,6 +154,13 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
    rankings?.scope, !scope&&evidence.some(row=>row.truncated)&&'本次资料有截取，结果仅覆盖已读取范围。'].filter(Boolean);
   const scopeText=scope?'本次去重后有 '+scope.reviews+' 条使用评价、'+scope.questions+' 条购前提问，剔除 '+scope.duplicates+' 条重复内容。'+scope.basis+
     (scope.truncated?' 资料有截取。':'')+'\n'+scope.bySku.slice(0,12).map(row=>(row.item?'商品 '+new URL(row.item).searchParams.get('id')+' · ':'')+row.sku+' · 评价 '+row.reviews+' · 提问 '+row.questions).join('\n')+'\n\n':'';
+  const evidenceItems=findings.map(item=>({
+    conclusion:item.conclusion.slice(0,1500),
+    sources:item.evidence.map(ref=>reference(index.get(ref.id),ref.quote)),
+    limitations:[...(Array.isArray(item.limitations)?item.limitations.filter(x=>typeof x==='string').slice(0,5):[]),
+      ...(scope?['仅限本次去重后的 '+scope.reviews+' 条评价、'+scope.questions+' 条购前提问，不能外推全类目。']:[]),
+      ...checked]
+  }));
   const body=(checked.length?checked.join('\n')+'\n\n':'')+scopeText+findings.map(item=>[
     item.conclusion.slice(0,1500),
     ...item.evidence.map(ref=>'依据 ['+ref.id+'] '+ref.quote+'\n来源 '+index.get(ref.id).source),
@@ -136,7 +169,7 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
   return {status:'succeeded',summary:spec.name+'已完成',missing:[],
     artifacts:[{title:spec.name,body,evidence:[...new Set(findings.flatMap(item=>item.evidence.map(ref=>index.get(ref.id).source)))].join('\n'),
       skillId:id,methodVersion:spec.version||1,verifiedQuotes:findings.reduce((sum,item)=>sum+item.evidence.length,0),
-      citations:findings.flatMap(item=>item.evidence.map(ref=>({id:ref.id,quote:ref.quote,source:index.get(ref.id).source}))),
+      evidenceItems,citations:evidenceItems.flatMap(item=>item.sources),
       ...(scope?{sampleScope:scope}:{}),...(rankings?{rankings}:{})}],metrics:{findings:findings.length,nextQuestions,...(scope?{sampleScope:scope}:{})}};
 }
 
