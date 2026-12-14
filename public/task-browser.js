@@ -1,0 +1,193 @@
+// This panel follows only the task on screen. Browser pixels live outside the
+// application state, discussion history, draft capture and diagnostic export.
+const names={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
+const globe='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
+const expand='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>';
+const hostAction={'s.1688.com':'搜索货源与报价','detail.1688.com':'核对商品详情','list.tmall.com':'查找相关商品','detail.tmall.com':'查看商品与评价'};
+const valid=site=>Object.hasOwn(names,site);
+function expectedSite(g){
+ const {nodes,plan}=g.flow;
+ if(plan?.contract?.decision?.sources==='workspace'||plan?.dispatch?.sources==='files')return '';
+ const dispatch=plan?.dispatch;
+ const siteId=dispatch?.reportSite?.id||dispatch?.siteId;
+ if(siteId==='agent-browser-dmp')return 'dmp';
+ if(siteId==='agent-browser-bi')return 'bi';
+ if(nodes.some(n=>n.capability==='sourcing.1688'))return '1688';
+ if(dispatch?.requiresTmall)return dispatch.siteId?'':'tmall';
+ if(nodes.length&&!nodes.some(n=>n.capability==='browser.investigate'))return '';
+ if(/只用(?:附件|资料|表格)|不要联网|无需联网/.test(g.text))return '';
+ return /1688/.test(g.text)?'1688':/天猫/.test(g.text)?'tmall':/达摩盘/.test(g.text)?'dmp':/边界\s*BI/i.test(g.text)?'bi':'';
+}
+function visits(g){
+ const totals={};
+ for(const node of g.flow.nodes){
+  for(const [site,count] of Object.entries(node.browserVisits||{})){
+   if(valid(site)&&Number.isSafeInteger(count)&&count>0)totals[site]=(totals[site]||0)+count;
+  }
+ }
+ return Object.entries(totals);
+}
+export function createTaskBrowserPanel({state,request,esc,active,button,manual}){
+ let current,zoom;
+ function reset(){
+  clearTimeout(current?.timer);
+  const image=current?.el.querySelector('img');
+  if(image){
+   image.removeAttribute('src');
+   image.parentElement.hidden=true;
+   current.el.querySelector('.tb-location').hidden=true;
+  }
+  current=null;
+  if(zoom){zoom.close();zoom.remove();zoom=null;}
+ }
+ function panel(g,waiting,handoff){
+  const previous=visits(g).at(-1)?.[0];
+  const planned=handoff||expectedSite(g)||previous;
+  // A dedicated execution node does not provide a local browser stream.
+  const choose=!planned&&g.flow.status==='awaiting_context'&&/浏览器|agent[- ]?browser/i.test(g.text);
+  if(!choose&&!planned&&!g.flow.nodes.some(n=>n.capability==='browser.investigate'&&!g.flow.plan?.dispatch?.siteId))return '';
+  if(!state.agentBrowser&&!planned)return '';
+  const ready=!!state.agentBrowser;
+  const launch=site=>'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+site+'">打开 '+names[site]+'</button>';
+  const quick=!ready||waiting?'':planned?launch(planned):choose?launch('tmall')+launch('1688'):'';
+  return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
+   '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+
+   '<div class="tb-head"><strong>'+globe+'任务浏览器</strong><span role="status" class="tb-status"></span>'+
+   '<button type="button" class="text-button" data-task-browser-toggle aria-controls="task-browser-body" aria-expanded="true">收起</button></div>'+
+   '<div class="tb-body" id="task-browser-body"><div class="tb-location"></div>'+
+   '<button type="button" class="tb-screen" data-task-browser-zoom aria-label="放大浏览器画面" hidden>'+
+   '<img data-task-browser-frame alt="本次任务的浏览器画面"><span>'+expand+'放大</span></button>'+
+   '<div class="tb-info"><strong></strong><p></p></div>'+
+   (waiting&&handoff?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
+   '<div class="tb-actions">'+quick+
+   '<a href="#ai-config/connectors">'+(ready?'管理登录':'查看启动方式')+'</a></div></div></aside>';
+ }
+ function connected(v){return v===current&&active()&&v.el.isConnected&&!document.hidden;}
+ function paint(v){
+  const {el,g,record}=v;
+  const site=record?.site||el.dataset.site;
+  const name=names[site]||'网站',list=visits(g);
+  const counted=list.map(([key,n])=>names[key]+' '+n+' 次').join('、');
+  const blocked=g.flow.nodes.find(n=>['failed','needs_input','needs_capability'].includes(n.status));
+  const handoff=el.dataset.handoff;
+  const ended=['ended','unavailable'].includes(record?.status);
+  const running=!!record&&!ended;
+  const final=['completed','review'].includes(g.stage);
+  let badge,title,hint,tone='';
+  if(!state.agentBrowser){
+   badge='未启动';title='工作台浏览器未启动';hint='在项目终端运行 npm run start:muyaju，检查启动结果后刷新页面。';tone='attention';
+  }else if(g.paused){
+   badge='已暂停';title='等待恢复任务';hint='恢复执行后，任务会按需继续访问网页。';
+  }else if(handoff){
+   badge=name+' · 待处理';tone='attention';
+   title=blocked?.browserHandoff?'需要你完成登录或验证':'网页采集尚未完成';
+   hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
+  }else if(v.error){
+   badge='连接中断';title='暂时无法读取画面';hint='正在重新连接。可在执行步骤中查看任务进度。';tone='attention';
+  }else if(running){
+   badge=name+' · 浏览中';tone='live';
+   title=record.status==='opening'?'正在打开'+name:record.status==='scrolling'?'正在滚动网页':hostAction[record.host]||'正在读取可见报表';
+   hint=record.image?'画面随网页操作更新。需要验证时可以接管。':'等待网页画面，登录和验证页面会单独提示。';
+  }else if(record?.status==='unavailable'){
+   badge='打开失败';tone='attention';title='未能打开'+name;hint='请查看执行步骤，核对网站访问和网络状态。';
+  }else if(ended||counted){
+   badge=name+' · 浏览已结束';title=record?.image?'最后画面':'本次浏览已结束';
+   hint=(counted?'访问记录 · '+counted+'。':'')+(record?.image?'画面仅短时保留。':'结果请见讨论或执行步骤。');
+  }else if(g.flow.status==='awaiting_context'&&el.querySelector('[data-browser-entry]')){
+   badge='等待说明';title='可以先打开网站';
+   hint='要让总控自动查询，请在讨论中说明网站、商品和要查的内容。';
+  }else if(blocked||g.flow.status==='planning_failed'||g.flow.status==='awaiting_context'||final){
+   badge='未打开网页';title=final?'本轮没有可显示的浏览记录':'任务尚未进入网页操作';hint=final?'只有工作台浏览器实际访问网站时才会显示画面。':'请先在讨论或执行步骤中处理当前提示。';
+  }else{
+   badge=name+' · 待执行';title=g.flow.nodes.length?'等待浏览器步骤':'总控正在规划任务';
+   hint='访问'+name+'时会自动显示画面。公开页面可直接浏览，无需提前登录。';
+  }
+  const open=v.open??(!!record||!!handoff||!final&&!counted&&!g.paused);
+  el.dataset.open=String(open);
+  el.dataset.tone=tone;
+  const toggle=el.querySelector('[data-task-browser-toggle]');
+  toggle.textContent=open?'收起':'展开';
+  toggle.setAttribute('aria-expanded',String(open));
+  el.querySelector('.tb-body').hidden=!open;
+  const status=el.querySelector('.tb-status');
+  if(status.textContent!==badge)status.textContent=badge;
+  const show=!!record?.image&&!handoff&&!g.paused&&state.agentBrowser;
+  const location=el.querySelector('.tb-location');
+  location.textContent=show?record.host+'  ·  '+(ended?'最后画面':'只读画面')+'  '+new Date(record.at).toLocaleTimeString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}):'';
+  location.hidden=!show;
+  const img=el.querySelector('img');
+  img.parentElement.hidden=!show;
+  if(show&&open&&img.getAttribute('src')!==record.image)img.src=record.image;
+  if(!show||!open)img.removeAttribute('src');
+  el.querySelector('.tb-info strong').textContent=title;
+  el.querySelector('.tb-info p').textContent=hint;
+  for(const link of el.querySelectorAll('[data-browser-entry]'))link.hidden=running||g.paused;
+  if(zoom){
+   if(!show||!open)zoom.close();
+   else{
+    zoom.querySelector('span').textContent=location.textContent;
+    zoom.querySelector('img').src=record.image;
+   }
+  }
+ }
+ function schedule(v,delay){
+  clearTimeout(v.timer);
+  if(connected(v)&&state.agentBrowser&&!manual())v.timer=setTimeout(()=>poll(v),delay);
+ }
+ async function poll(v){
+  if(!connected(v)||manual()||v.reading)return;
+  v.reading=true;
+  const {g}=v;
+  try{
+   const record=await request('observe',{goalId:g.id,version:g.version,knownFrame:v.record?.frameId},6000);
+   if(!connected(v)||manual())return;
+   if(record.frameId&&record.frameId===v.record?.frameId)record.image=v.record.image;
+   if(record.image&&!/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(record.image))delete record.image;
+   v.record=valid(record.site)&&v.g.flow.nodes.some(n=>n.id===record.nodeId&&n.runId===record.runId)?record:null;
+   v.error=false;
+  }catch{
+   if(!connected(v))return;
+   v.error=true;v.record=null;
+  }finally{
+   v.reading=false;
+   if(connected(v)&&!manual()){
+    paint(v);
+    if(v.record||v.error||v.g.flow.nodes.some(n=>n.status==='running')&&!v.g.paused)
+     schedule(v,v.error?3500:v.record?.status==='ended'?1600:950);
+   }
+  }
+ }
+ function tick(){
+  const el=document.querySelector('[data-task-browser]');
+  const g=el&&state.goals.find(goal=>goal.id===el.dataset.taskBrowser&&String(goal.version)===el.dataset.version);
+  if(!g||!active()||document.hidden||manual()){reset();return;}
+  const key=g.id+'/'+g.version;
+  if(current?.key!==key){reset();current={key,record:null};}
+  const v=current;
+  if(v.el===el)return;
+  v.el=el;v.g=g;
+  if(!state.agentBrowser||!g.flow.nodes.some(n=>n.id===v.record?.nodeId&&n.runId===v.record?.runId))v.record=null;
+  paint(v);
+  schedule(v,0);
+ }
+ document.addEventListener('click',event=>{
+  const v=current;
+  if(!v||!connected(v)||!v.el.contains(event.target))return;
+  if(event.target.closest('[data-task-browser-toggle]')){
+   v.open=v.el.dataset.open!=='true';
+   paint(v);
+  }else if(event.target.closest('[data-task-browser-zoom]')&&v.record?.image&&!zoom){
+   const dialog=zoom=document.createElement('dialog');
+   dialog.className='tb-zoom';
+   dialog.setAttribute('aria-label','任务浏览器大图');
+   dialog.innerHTML='<header><span></span><button type="button" class="secondary">关闭</button></header><img alt="本次任务的浏览器画面">';
+   dialog.querySelector('button').onclick=()=>dialog.close();
+   dialog.onclose=()=>{dialog.remove();if(zoom===dialog)zoom=null;};
+   document.body.append(dialog);paint(v);dialog.showModal();
+  }
+ });
+ document.addEventListener('visibilitychange',tick);
+ window.addEventListener('pagehide',reset);
+ window.addEventListener('pageshow',tick);
+ return {panel,tick};
+}

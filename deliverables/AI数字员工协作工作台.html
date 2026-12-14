@@ -2472,6 +2472,77 @@ dialog.connector-editor{position:fixed;inset:0 0 0 auto;margin:0;width:min(640px
  #browser-session-dialog footer p {flex-basis:100%}
 }
 
+/* Live task browser. Keep the composer and message scroller independently usable. */
+.task-browser {flex:none;background:#fff;border-bottom:1px solid var(--line);min-width:0;min-height:0;font-size:13px;line-height:1.55}
+.task-browser [hidden] {display:none!important}
+.tb-head,.tb-head strong,.tb-actions,.tb-status,.tb-screen span,.tb-zoom header {display:flex;align-items:center}
+.tb-head {gap:14px;padding:4px 18px;min-height:46px}
+.tb-head strong {gap:6px;flex:none;font-size:13px;font-weight:600;color:var(--ink)}
+.tb-head svg {width:18px;height:18px;color:var(--primary)}
+.tb-head button {margin-left:auto;min-height:34px;padding:3px 0;flex:none}
+.tb-status {min-width:0;gap:6px;color:var(--muted);font-size:12px}
+.tb-status::before {content:"";width:7px;height:7px;border-radius:50%;background:#8a98ae;flex:none}
+.task-browser[data-tone=live] .tb-status {color:#08744c}
+.task-browser[data-tone=live] .tb-status::before {background:#119865}
+.task-browser[data-tone=attention] .tb-status {color:#914407}
+.task-browser[data-tone=attention] .tb-status::before {background:#d87915}
+.tb-body {flex:1;min-height:0;overflow:auto;background:#f6f8fc;padding:16px 18px;overscroll-behavior:contain}
+.tb-location {background:white;border-radius:9px 9px 0 0;padding:8px 12px;border:1px solid var(--line);border-bottom:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;font-size:12px;color:#495871}
+.tb-screen {display:block;position:relative;width:100%;padding:0;overflow:hidden;cursor:zoom-in;background:white;border:1px solid var(--line);border-radius:0 0 9px 9px}
+.tb-screen img {display:block;width:100%;height:auto;object-fit:contain}
+.tb-screen span {position:absolute;right:10px;bottom:10px;gap:5px;background:#13213bd9;color:white;font-size:12px;padding:5px 10px;border-radius:6px}
+.tb-screen svg {width:14px;height:14px}
+.tb-info strong {font-weight:600;font-size:15px}
+.tb-info {margin:10px 0}
+.tb-info p {margin:4px 0 0;color:var(--muted);font-size:13px}
+.tb-actions {gap:16px;flex-wrap:wrap;min-height:32px}
+.tb-actions .text-button,.tb-actions a,.tb-head .text-button {color:var(--primary);font-size:13px;padding:0;text-decoration:none}
+.tb-actions a:hover {text-decoration:underline}
+.tb-handoff {margin:14px 0}
+.tb-zoom {width:min(96vw,1580px);max-width:96vw;max-height:95dvh;padding:0;border:0;border-radius:12px;background:#fff;color:var(--ink)}
+.tb-zoom::backdrop {background:#111d34a6}
+.tb-zoom header {padding:8px 16px;justify-content:space-between;gap:12px;background:#fff;font-size:13px;border-bottom:1px solid var(--line)}
+.tb-zoom img {display:block;width:100%;max-height:calc(95dvh - 62px);object-fit:contain}
+@media(min-width:1160px){
+ .conversation-page .chat-area:has(>.task-browser[data-open=true]) {display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,46%);grid-template-rows:auto minmax(0,1fr) auto}
+ .chat-area:has(>.task-browser[data-open=true])>.analysis-bar {grid-area:1 / 1 / 2 / 2;min-width:0;flex-wrap:wrap;column-gap:10px;row-gap:0}
+ .chat-area:has(>.task-browser[data-open=true])>.chat-log {grid-area:2 / 1 / 3 / 2;min-width:0;padding-inline:18px}
+ .chat-area:has(>.task-browser[data-open=true])>.chat-composer {grid-area:3 / 1 / 4 / 2;min-width:0;margin-inline:14px}
+ .chat-area:has(>.task-browser[data-open=true]) .composer-bottom {flex-wrap:wrap}
+ .task-browser[data-open=true] {grid-area:1 / 2 / -1 / 3;border-left:1px solid var(--line);border-bottom:0;display:flex;flex-direction:column}
+ .task-browser[data-open=true] .tb-head {border-bottom:1px solid var(--line)}
+ .task-browser[data-open=true] .tb-screen img {max-height:55dvh}
+ .task-browser .tb-screen:not([hidden])+.tb-info {margin-top:16px}
+}
+@media(max-width:1159px){
+ .task-browser[data-open=true] {display:flex;flex-direction:column;max-height:min(32dvh,270px)}
+ .tb-body {padding:8px 12px}
+ .tb-head {min-height:38px;padding:0 12px;gap:10px}
+ .tb-location {font-size:11px;padding:3px 8px}
+ .tb-info {margin:0}
+ .tb-info strong {font-size:13px}
+ .tb-info p {font-size:12px;margin:2px 0}
+ .tb-actions {gap:12px}
+ .tb-screen img {max-height:min(19dvh,160px)}
+ .tb-body:has(.tb-screen:not([hidden])) {padding-block:5px}
+ .tb-screen:not([hidden])~:is(.tb-info,.tb-actions) {display:none}
+ .tb-handoff {display:none}
+}
+@media(max-width:760px){
+ .tb-head {gap:7px;padding:0 10px}
+ .tb-status {font-size:11px;line-height:1.25}
+ .tb-head strong,.tb-head .text-button {font-size:12px}
+ .tb-head svg {width:15px}
+ .tb-body {padding:6px 10px}
+ .tb-screen span {bottom:5px;right:5px}
+}
+@media(max-height:650px) and (max-width:1159px){
+ .task-browser[data-open=true] {max-height:24dvh}
+ .tb-screen img {max-height:14dvh}
+ .conversation-page .chat-area:has(.task-browser[data-open=true]) {overflow-y:auto}
+ .chat-area:has(.task-browser[data-open=true])>.chat-log {min-height:95px}
+}
+
 .preview-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 26px;background:#f6f8fc;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink)}.preview-bar p{color:var(--ink)}.preview-bar button{white-space:nowrap;min-height:44px}.preview-bar~main{min-height:calc(100dvh - 164px)}@media(max-width:760px){.preview-bar{padding:2px 12px;font-size:11px}.preview-bar p{line-height:1.7}}
 </style></head>
 <body><a class="skip-link" href="#main">跳到主要内容</a><div class="shell">
@@ -2570,7 +2641,7 @@ function knowledgeMediaFiles(root){
  return {put:(id,v)=>access(id,'put',v),get:id=>access(id,'get'),remove:id=>access(id,'delete'),removeMany:ids=>access(ids,'deleteMany')};
 }
 const previewBar=document.querySelector('#preview-status');
-previewBar.textContent=previewPersistent?'V0.45.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.45.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
+previewBar.textContent=previewPersistent?'V0.46.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.46.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
 document.querySelector('#preview-reset').onclick=async event=>{
  if(!confirm('清空当前工作空间的目标、附件、消息和配置？其他工作空间和完整后端不受影响。'))return;
  const button=event.currentTarget;
@@ -8389,10 +8460,14 @@ function checkedSnapshot(result,sessionId){
   return page;
 }
 
+function requestsTmallReviews(requested){
+ return /(?:天猫|detail\.tmall\.com)/i.test(requested)&&/评价|评论|消费者洞察/.test(requested);
+}
+
 async function runBrowserAgent(input,options={}){
  const {requested,excluded}=requestParts(input.goal);
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
- const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&/(?:天猫|detail\.tmall\.com)/i.test(requested)&&/评价|评论|消费者洞察/.test(requested);
+ const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&requestsTmallReviews(requested);
  if(!reviews)return runSession(input,options);
  const registered=typeof options.sites==='function'?options.sites():options.sites||[];
  const pinned=registered.find(s=>s.id===input.browserSiteId);
@@ -8621,7 +8696,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[]
     artifacts:product||search?[]:pages.filter(row=>row.text&&!row.blocked).slice(-3).map(row=>({title:row.title||'阶段页面记录',body:row.text,evidence:row.url,partial:true}))};
 }
 
-return {browserAgentDefinition,runBrowserAgent};
+return {browserAgentDefinition,requestsTmallReviews,runBrowserAgent};
 })();
 const previewSkills=(()=>{
 
@@ -9448,7 +9523,7 @@ async function connectMcp(config,{request=requestIntegration}={}) {
   if(result.value?.jsonrpc!=='2.0'||result.value?.id!==id||result.value.error||!result.value.result)throw new Error('MCP '+method+' 未返回匹配的有效结果');
   return result;
  };
- const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.45.0'}});
+ const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.46.0'}});
  const version=initialized.value.result.protocolVersion;
  if(!protocols.has(version))throw new Error('MCP 服务返回不支持的协议版本');
  if(!initialized.value.result.capabilities?.tools)throw new Error('MCP 服务未声明工具能力');
@@ -12179,17 +12254,39 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
   const tone=['可调用','可复用'].includes(status)||status.endsWith('出图成功')?'good':status.endsWith('失败')?'bad':'pending';
   return `<span class="ability-status ${tone}">${esc(status)}</span>`;
  }
+ // Match platform.reviewBrowser: a tested Tmall detail site owns its
+ // account. Search on a different executor cannot use that account.
+ function browserAccess(){
+  const registered=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
+  const ready=registered.filter(row=>row.ready&&row.scope==='website.read');
+  const sites=origin=>ready.filter(row=>{
+   try{return new URL(row.endpoint).origin===origin;}catch{return false;}
+  });
+  const details=sites('https://detail.tmall.com'),search=sites('https://list.tmall.com');
+  const server=state.agentBrowser===true;
+  const dedicated=details.length>0;
+  const paired=search.filter(s=>s.executorId&&details.some(d=>d.executorId===s.executorId));
+  const byKeyword=dedicated?paired.length===1&&details.filter(d=>d.executorId===paired[0].executorId).length===1:server;
+  return {server,dedicated,byKeyword,configured:ready.length>0||server};
+ }
  function directorySkills(){
   const methods=(data().learnedMethods||[]).map(method=>{
    const categories=method.categories||[],guidance=method.methods||[];
    return {...method,type:'method',categories,methods:guidance,
     description:[categories.join('、'),guidance[0]].filter(Boolean).join(' · ')};
   });
-  const connectionsList=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
-  const readyBrowser=connectionsList.some(row=>row.ready&&row.scope==='website.read');
+  const browser=browserAccess();
   // Planning branches are inputs to one flow. Keep standalone skills here.
   const local=data().skills.filter(item=>!item.id.startsWith('planning.')).map(item=>{
-   if(item.id==='browser.investigate')return {...item,categories:['选品分析'],blockers:readyBrowser?[]:['请在连接器中登记网站并绑定已测试的执行浏览器。']};
+   if(item.id==='browser.investigate')return {...item,categories:['选品分析'],
+    description:browser.server?'查询天猫买家评价、1688 货源与报价，或读取已授权的业务报表。':'按任务读取授权网站，记录可核对的网页内容和来源。',
+    requires:browser.server?['商品关键词、商品链接或已授权的报表名称']:['查询目标和可用的执行浏览器'],
+    outputs:['网页记录','来源与采集范围'],
+    inputPolicy:'仅查看任务涉及的网页。遇到登录或安全验证时，由你完成操作。',
+    blockers:browser.configured?[]:['请在服务端运行 npm run start:muyaju 后刷新工作台，或在连接器中配置专用网站。']};
+   if(item.id==='analysis.customer_feedback')return {...item,categories:['选品分析'],
+    requires:['商品关键词、天猫商品链接或评论导出表'],
+    inputPolicy:'在线查询读取商品页可见的买家评价。也可只分析本次上传的评论表。'};
    if(item.id.startsWith('analysis.'))return {...item,categories:[item.type==='analysis_method'?'本空间创建':'选品分析']};
    return item;
   });
@@ -12221,7 +12318,7 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
    const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.roleLabel||(!imageRolesConfigured()&&item.isDefault?'默认出图':'')].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
    const analyst=!image&&!isSkill&&state.flows?.analysisRoute?.id!==item.id&&modelStatus(item)==='可调用';
    const launch=isSkill&&(item.id==='browser.investigate'||item.id.startsWith('analysis.'));
-   const action=launch?'<button type="button" class="text-button" data-seed="'+esc(skillPrompt(item))+'">使用技能</button>':analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const action=launch?launchSkill(item,false):analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
     <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
@@ -12250,19 +12347,40 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
   skillFilter=event.target.value;
   updateAbilityRows(event.target);
  });
- function tmallReadiness(){
-  const registered=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
-  const enabled=origin=>registered.filter(row=>row.scope==='website.read'&&row.ready&&row.endpoint?.startsWith(origin+'/'));
-  const details=enabled('https://detail.tmall.com'),search=enabled('https://list.tmall.com');
-  const discovery=details.some(d=>search.some(s=>s.executorId===d.executorId));
-  const label=discovery?'天猫商品评价与搜索已连接':details.length?'已接商品评价，可以指定商品链接':'可用评论导出表，在线查询还需连接天猫商品评价';
-  return '<p>'+label+'　<a class="staff-link" href="#ai-config/connectors">管理连接 →</a></p>'+
-    (details.length?'<p class="note">实际可读范围以本次页面和登录状态为准。'+(!discovery?'按关键词找商品需为同一执行浏览器添加天猫搜索。':'')+'</p>':'');
+ const quoteExample='在1688找花洒，只查报价';
+ function browserGuidance(browser){
+  const {server,dedicated,byKeyword}=browserAccess();
+  const review=dedicated?byKeyword?'天猫评价与搜索由已连接的专用浏览器执行。':
+   '天猫评价使用专用浏览器。请在任务中粘贴商品详情链接，或在同一节点配置天猫搜索。':
+   server?'可用商品关键词搜索天猫，也可直接提供商品链接。':'查询天猫评价需启用工作台浏览器或连接天猫商品评价网站。';
+  const model=!state.flows?.modelReady?'<p>在线查评价和分析资料需要 <a class="staff-link" href="#ai-config/models">连接分析模型 →</a></p>':'';
+  const guide=server?'<h3>工作台浏览器　<span class="ability-status good">agent-browser 已启动</span></h3>'+
+   '<p>开始浏览网站时，「讨论」页会自动显示「任务浏览器」。需要验证时点「接管浏览器」。</p>':
+   '<h3>工作台浏览器未启动</h3>'+(browser?'':'<p>可在服务端运行 <code>npm run start:muyaju</code> 后刷新。也可只用评论导出表。</p>');
+  const reports=server&&browser?'<p>边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>':'';
+  const login=server?(!dedicated?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
+   (browser?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
+  return guide+'<p>'+review+'</p>'+model+reports+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>';
  }
  function skillPrompt(skill){
-  if(skill.id==='analysis.customer_feedback')return '做消费者洞察。请从天猫商品评论或我提供的评论表中，找出真实使用问题和具体改进建议。';
-  if(skill.id==='browser.investigate')return '请用浏览器执行智能体读取已授权的网站，核实';
+  if(skill.id==='analysis.customer_feedback'||skill.id==='browser.investigate'){
+   const {server,byKeyword,dedicated}=browserAccess();
+   if(skill.id==='browser.investigate'&&server&&!state.flows?.modelReady)return quoteExample;
+   if(byKeyword)return '去天猫查花洒的买家评价，只做消费者洞察。请列出原文依据和改进建议。';
+   if(dedicated)return '请读取以下天猫商品链接的买家评价，只做消费者洞察，列出原文依据和改进建议。';
+   if(skill.id==='analysis.customer_feedback')return '只用附件里的评论表做消费者洞察，列出使用问题、原文依据和改进建议。';
+   return '请用浏览器执行智能体读取已授权网站的可见报表，核实统计周期和成交数据并注明来源。';
+  }
   return '仅使用「'+skill.name+'」分析本次资料，重点判断';
+ }
+ function launchSkill(skill,detail){
+  const browser=skill.id==='browser.investigate',prompt=skillPrompt(skill);
+  if(browser&&skill.blockers?.length)return detail?'':'<a class="staff-link" href="#ai-config/skills/browser.investigate">查看设置 →</a>';
+  const button=(text,name,kind)=>'<button type="button" class="'+kind+'" data-seed="'+esc(text)+'">'+name+'</button>';
+  if(!detail)return button(prompt,'使用技能','text-button');
+  if(!browser||!state.agentBrowser)return button(prompt,'使用技能','primary');
+  const quotes=prompt===quoteExample;
+  return button(prompt,quotes?'查 1688 报价':'查天猫评价','primary')+(quotes?'':button(quoteExample,'查 1688 报价','secondary'));
  }
  function skillDetailPage(id){
   const skill=directorySkills().find(item=>item.id===id);
@@ -12281,22 +12399,23 @@ function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupU
   const employees=[...(state.flows?.employees||[]),...data().employees].filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
   const source=skillSource(skill);
   const analysis=id.startsWith('analysis.'),browser=id==='browser.investigate';
-  const access=id==='analysis.customer_feedback'||browser?tmallReadiness():'';
+  const access=id==='analysis.customer_feedback'||browser?browserGuidance(browser):'';
 
   const edit=skill.type==='analysis_method'?'修订':'改编';
   const methodDetails=skill.type==='analysis_method'?'<dt>试跑来源</dt><dd><a href="#overview/goal/'+encodeURIComponent(skill.goalId)+'/tasks">查看验证任务 ↗</a></dd><dt>核查问题</dt><dd>'+esc(skill.questions.join('　'))+'</dd>'+
    (skill.history?.length?'<dt>历史版本</dt><dd>'+skill.history.map(row=>'<details><summary>v'+esc(row.version)+'</summary><p>'+esc(row.method)+'</p></details>').join('')+'</dd>':''):'';
-  const start='<button class="primary" data-seed="'+esc(skillPrompt(skill))+'">使用技能</button>';
-  const actions=analysis||browser?start+(analysis?'<button class="secondary" data-seed="'+esc(edit+'技能「'+skill.name+'」，新的分析要求是')+'">'+edit+'技能</button>':'<a class="secondary" href="#ai-config/connectors">管理连接器</a>')+
+  const actions=analysis||browser?launchSkill(skill,true)+(analysis?'<button class="secondary" data-seed="'+esc(edit+'技能「'+skill.name+'」，新的分析要求是')+'">'+edit+'技能</button>':'')+
    (skill.sample&&!browser?'<button class="text-button" data-skill-test="'+esc(id)+'">用样例测试</button>':''):id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;
-  return head(esc(skill.name),esc(skill.description))+back+`<div class="ability-detail"><section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
+  const description=`<section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
    <dl><dt>技能标识</dt><dd>${esc(skill.id)}</dd><dt>来源</dt><dd>${source} · v${esc(skill.version||1)}</dd>
    <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
    ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
-   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>
-   <section class="panel"><h2>使用技能</h2>${access}${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
-   <div class="action-buttons">${actions}</div>
-   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section></div>`;
+   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>`;
+  const usage=`<section class="panel"><h2>使用技能</h2>${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
+   ${browser&&state.agentBrowser?'<p>示例商品为花洒，发送前可以更换。</p>':''}
+   ${actions?`<div class="action-buttons">${actions}</div>`:''}${access}
+   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section>`;
+  return head(esc(skill.name),esc(skill.description))+back+'<div class="ability-detail">'+(access?usage+description:description+usage)+'</div>';
  }
  function capabilityPage(){const d=data(),tab=state.configTab||'models';let body='';
  if(tab==='models'&&state.modelForm)return modelPage();
@@ -16141,7 +16260,7 @@ const previewDeliberationSelection=(()=>{
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-const supervisorVersion='0.45.0';
+const supervisorVersion='0.46.0';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -16501,11 +16620,25 @@ function businessBrief(goal){
  return goal.scenario?.answer&&!clarified ? text+'；使用场景：'+goal.scenario.answer : text;
 }
 
+// Browser controls name the delivery mechanism, not merchandise. Only fold
+// instructions attached to 1688 itself; leave other site requests intact.
+function browserSourcingText(requested){
+ if(!sourcePlatform.test(requested))return requested;
+ const instruction=/(^|，)(?:请|麻烦|帮我|帮忙|给我|先|然后|再|接着|同时)*(?:(?:使用|调用|通过|用|让)?\s*(?:浏览器(?:执行智能体|自动化智能体|自动化Agent|采集|调查)?|网页自动化调查|agent[- ]?browser|browser\.investigate)\s*(?:读取已授权的网站，核实)?，?\s*(?:帮我|请|先)?(打开|访问|读取|查看|查询|核实|查找|搜索|找|搜|查|看)?|打开)\s*(?:一下)?(?:在|去|从|到)?\s*(1688|阿里巴巴)(?:平台|网站)?上?\s*(?:，?(?:查询|查看|读取|核实|查|看)(?:一下)?)?/gi;
+ return requested.replace(instruction,(match,separator,action,site,offset)=>{
+  const rest=requested.slice(offset+match.length).split('，')[0];
+  // “读取 1688 上花洒的报价” requests the same lookup as “在 1688 搜花洒”.
+  const quote=!selectGoods.test(rest)&&(/^(?:查找|搜索|找|搜)$/.test(action)||/^[^，:：/]{1,60}(?:报价|价格|进价)$/.test(rest));
+  return separator+'在'+site+(quote?'搜':'');
+ });
+}
+
 // Goal creation, browser discovery and execution need the same category and price basis.
 function sourcingIntent(text){
  if(typeof text!=='string')return null;
  const [action,scenario='']=text.split('；使用场景：');
- const {requested,excluded}=requestParts(action);
+ const {requested:raw,excluded}=requestParts(action);
+ const requested=browserSourcingText(raw);
  if(!sourcePlatform.test(requested)||!selectGoods.test(requested))return null;
  if(purchaseOnly.test(requested)&&!/(?:在|从|去)?(?:1688|阿里巴巴)(?:平台|上)?(?:找|搜|选|挑|比价)/.test(requested))return null;
  if(selectGoods.test(excluded)&&!/(?:1688|阿里巴巴)(?:平台|上)?(?:找|搜|选|挑|比价)/.test(requested))return null;
@@ -16514,6 +16647,7 @@ function sourcingIntent(text){
  if(selection<0)return null;
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
+  .replace(/搜(?:索)?一下/g,'搜')
   .replace(/^(?:然后|再|接着)(?=(?:在|从|去)?(?:1688|阿里巴巴))/,'')
   .replace(/(?:适合|合适)(?:在)?(?:春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|当季|这个季节)?(?:销售|售卖|卖)(?:的|得(?=商品|产品|东西|货|品|款))?/g,'')
   .replace(/(?:至少|不少于)?\s*(?:\d+|[一二两三四五六七八九十]+)家(?:不同的?|独立的?)?(?:供应商|供货商|商家|厂家|店铺|卖家)(?:的)?/g,'')
@@ -17024,7 +17158,7 @@ function sourcingReport(g){
  return {text:lines.join('\n\n'),paragraphs:lines,mainReports,selection:selected,verdict,periodGoal:priority==='periodMargin',candidateCount:rows.length,imageIds:pictures.map(a=>a.id),source:selected.url};
 }
 
-return {serviceMismatch,isSourcingQuery,comparisonMinimums,supplierIdentity,supplierCount,quoteCoverage,businessBrief,sourcingIntent,respectsSourcingSpecs,sourcingPilot,sourcingDirections,sourcingSearch,matchesSourcingQuery,scenarioExpenses,expenseDescription,sourcingURL,offerPhoto,offerFacts,selectedOffer,sourcingPriority,sourcingBasis,verifiedOfferChoice,decisionOrder,cleanOffers,rankedOffers,comparisonSummary,goalSelection,sourcingReport};
+return {serviceMismatch,isSourcingQuery,comparisonMinimums,supplierIdentity,supplierCount,quoteCoverage,businessBrief,browserSourcingText,sourcingIntent,respectsSourcingSpecs,sourcingPilot,sourcingDirections,sourcingSearch,matchesSourcingQuery,scenarioExpenses,expenseDescription,sourcingURL,offerPhoto,offerFacts,selectedOffer,sourcingPriority,sourcingBasis,verifiedOfferChoice,decisionOrder,cleanOffers,rankedOffers,comparisonSummary,goalSelection,sourcingReport};
 })();
 const previewSourcingSkillRouter=(()=>{
 
@@ -19182,7 +19316,7 @@ const previewFlowContract=(()=>{
 
 const {decisionStudyRequest,videoRequest}=previewDecisionStudy;
 const {marketStudyRequest,procurementOnly}=previewMarketStudy;
-const {businessBrief,sourcingIntent}=previewSourcing;
+const {businessBrief,sourcingIntent,browserSourcingText}=previewSourcing;
 const {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest}=previewGoalLanguage;
 const {skillDefinitions}=previewSkills;
 const {planningRequirements}=preview_product_planning;
@@ -19224,6 +19358,10 @@ function hasTaskMaterial(goal){
 
 function clarification(goal,criteria,request){
  if(criteria&&!criteria.query&&!criteria.openCategory)return '这次要在 1688 筛选什么商品？请告诉我品类或搜索关键词。';
+ if(/^(?:请|帮我|麻烦|给我)*(?:用(?:浏览器(?:执行智能体)?|agent[- ]?browser))?(?:打开|访问|进入)(?:一下)?(?:浏览器|1688|天猫)(?:网站|首页|网页|吧)?$/i.test(request.replace(/\s+/g,''))&&!hasTaskMaterial(goal))
+  return '可以在「任务浏览器」打开网站。要自动查询什么内容？例如“在1688找花洒，只查报价”或“去天猫查花洒的买家评价”。';
+ if(/^请用浏览器执行智能体读取已授权的网站，核实$/.test(request)&&!hasTaskMaterial(goal))
+  return '你希望我打开哪个网站，核实什么内容？可以回复“去天猫查花洒的买家评价”或“在1688找保温杯，只查报价”。';
  const subject=request.replace(/(?:一份|一个|份|个)?(?:具体|简单|详细|完整)?(?:方案|计划|建议)(?:出来)?$/,'').replace(/你来定|你决定|按默认|你看着办|随便|都行|想办法|能不能|可以|麻烦|帮我|帮忙|给我|先|再|你|来|把|做|看看|看|搞|处理|跟进|弄|安排|改善|调整|改进|分析|研究|优化|比较|推进|提升|一下|这个|那个|这件事|这块|那块|的事|它|下|吧|吗|呢|了|请|[\s，]/gu,'');
  if(!subject&&!hasTaskMaterial(goal))
   return '你希望我处理什么对象？给我一个名称、一句话描述或一份资料即可。';
@@ -19263,11 +19401,16 @@ function buildGoalContract(goal,{modelQuestions=[],investigationRequested=false,
  const audience=audienceRequest(positive,excluded);
  const {primaryUrls:urls,readFallbacks}=requestedReadSources(request);
  const sourceText=actions.replace(/https?:\/\/[^\s，]+/g,'');
- const browserRequested=resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
+ const lookup=criteria?browserSourcingText(requested):requested;
+ // The sourcing step already drives the browser. Keep a separate browser
+ // step when the brief also commissions a report or another website.
+ const dedicated=lookup!==requested&&!/浏览器|browser|网页自动化|网站|报表|榜单|达摩盘|边界\s*BI|天猫.{0,30}(?:评价|评论|消费者洞察)|https?:\/\//i.test(lookup);
+ const browserRequested=!dedicated&&resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
  const asksForSynthesis=!browserRequested&&/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
  let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
- if(browserRequested)skills=skills.filter(skill=>skill.capability!=='web.read');
+ if(dedicated)skills=skills.filter(skill=>skill.capability!=='browser.investigate');
+ if(browserRequested||dedicated)skills=skills.filter(skill=>skill.capability!=='web.read');
  const guide=requestedMethodGuide(request);
  if(guide&&!criteria&&!audience&&skills.every(skill=>skill.capability==='web.search')){
   const decision=decisionBrief(request,null);
@@ -19318,6 +19461,10 @@ function buildGoalContract(goal,{modelQuestions=[],investigationRequested=false,
   skills=skills.filter(skill=>skill.capability!=='web.search');
  }
  const requirements=[],pending=[],excludedCapabilities=new Set();
+ if(dedicated){
+  excludedCapabilities.add('browser.investigate');
+  excludedCapabilities.add('web.read');
+ }
  const replaced=new Set(skills.flatMap(skill=>skill.supersedes));
  function add(id,capability,title,acceptance,dependsOn,extra={}){
   if(replaced.has(capability)||requirements.some(req=>req.capability===capability&&req.deliverableKey===extra.deliverableKey))return;
@@ -24039,7 +24186,7 @@ const {explorationEvidence, explorationAnalysis}=preview_exploration_delivery;
 const {findComparable,rememberMethod,recordOutcome}=preview_method_memory;
 const {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery}=previewExperienceUse;
 const {attachmentEvidence,taskImageReference,withAttachmentMaterial}=previewAttachmentContext;
-const {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput}=previewGoalLanguage;
+const {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts}=previewGoalLanguage;
 const {supervisorVersion,currentDecisionReview,selectedPlanAction}=previewDeliberationSelection;
 const {offerPhoto,offerPhotos}=previewOfferPhotos;
 const {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers}=previewSourcing;
@@ -24054,6 +24201,7 @@ const {proposeSelection,selectionGrantCurrent,extendSelectionPlanning}=previewSe
 const {analysisMethodDefinitions,publishAnalysisMethod}=preview_analysis_methods;
 const {analysisEvidence}=preview_selection_analysis;
 const {reviewSamples}=preview_consumer_evidence;
+const {requestsTmallReviews}=preview_browser_agent;
 const {flowDefaults,flowTemplates,workspaceFlowEmployees,assignFlowCapability,availableFlowCapabilities}=previewFlowCatalog;
 const {imageDiscussion,imageDesignAdvice,imageAmendmentRequest,amendMainImages,applyMainImageAmendment}=previewImageAmendments;
 const {validateFlow,proposeFlow,reconcileFlow}=previewFlowPlanner;
@@ -24913,13 +25061,16 @@ function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalA
   input.decisionAction=action?{purpose:action.purpose,completion:action.completion,directionIds:action.directionIds}:undefined;
   input.employeeProfile=employeeProfileForTask(n.assignment?.profile,g.text);
   const dispatch=g.flow.plan?.dispatch;
-  if(dispatch&&n.capability==='browser.investigate'){
+  if(n.capability==='browser.investigate'){
    if(workspaceOnly)return blocked('本次仅限工作空间资料。');
-   const lookup=dispatch.requiresTmall??dispatch.consumer;
-   const supplement=lookup&&reviewSamples(analysisEvidence({table:g.skillData.table,document:g.skillData.document})).scope;
+   // A browser-only template or a mixed sourcing task may skip the
+   // selection dispatcher. Bind the same Tmall tools as the review reader.
+   input.goal=brief.split('；使用场景：')[0];
+   const lookup=dispatch?(dispatch.requiresTmall??dispatch.consumer):requestsTmallReviews(requestParts(input.goal).requested);
+   const supplement=dispatch&&lookup&&reviewSamples(analysisEvidence({table:g.skillData.table,document:g.skillData.document})).scope;
    const fromExport=supplement&&(supplement.reviews||supplement.questions&&!/评论|评价|差评/.test(brief))&&n.attempts>1;
    let report;
-   if(dispatch.reportSite){
+   if(dispatch?.reportSite){
     const ref=dispatch.reportSite,site=browserSites().find(row=>row.id===ref.id);
     if(!site?.ready||site.revision!==ref.revision||site.executorRevision!==ref.executorRevision)return blocked('报表网站或执行浏览器已变化，请重新规划。');
     const targets=dispatch.skills.filter(s=>s.id!=='analysis.customer_feedback').map(s=>s.name).join('、');
@@ -24929,12 +25080,12 @@ function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalA
     input.observations=[...input.observations,...report.artifacts];
    }
    if(fromExport)return output('本次补充的评论资料','改用任务中补充的评论导出资料，未访问天猫。','本任务 · 评论导出资料');
-   if(dispatch.siteId){
+   if(dispatch?.siteId){
     const site=browserSites(g.id).find(row=>row.id===dispatch.siteId);
     if(!site?.ready||site.revision!==dispatch.siteRevision)return blocked('选定的网站连接已变化，请重新规划。');
     input.browserSiteId=site.id;
    }
-   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch.reviewQuery});
+   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch?.reviewQuery});
    if(!report)return result;
    return {...result,trace:[...(report.trace||[]),...(result.trace||[])],artifacts:[
     ...report.artifacts.map(row=>result.status==='succeeded'?row:{...row,partial:true}),...result.artifacts]};
@@ -25707,7 +25858,7 @@ function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalA
    }
    const review=currentDecisionReview(g);
    const stamp=review && {basisNodeId:review.basisNodeId,basisRunId:review.basisRunId,runId:review.runId,directionId:review.directionId};
-   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;
+   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;delete n.browserVisits;
    n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment,...(stamp?{decision:stamp}:{})}});sync(g);return {g,n};});if(!snapshot)return;
   let result,error,failureKind;try{const live=find(getData(),id);if(live.version!==snapshot.g.version||live.paused)throw new Error('目标暂停或已更新');sources.resolve(live);let goal=snapshot.g;
    if(['analysis.reason','research.compare'].includes(snapshot.n.capability)&&goal.flow.model){
@@ -25794,7 +25945,7 @@ function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalA
      n.decisionFinding={summary:summary.trim().slice(0,400),citations:citations.slice(0,8)};
     }
    }
-   if(result)for(const key of ['browserHandoff','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['browserHandoff','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);
@@ -26775,7 +26926,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    ${waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
-  </div>`;
+  </div>${browserSessions?.panel?.(g,waiting,handoff)||''}`;
  }
  document.addEventListener('click',e=>{
   const button=e.target.closest('[data-analysis-export],[data-analysis-jump]');

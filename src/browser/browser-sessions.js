@@ -8,6 +8,7 @@ import {rm} from 'node:fs/promises';
 import path from 'node:path';
 import {createAgentTmall} from './agent-tmall.js';
 import {createAgent1688} from './agent-1688.js';
+import {createTaskBrowser} from './task-browser.js';
 import {createAgentReports} from './agent-reports.js';
 
 const labels={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
@@ -62,7 +63,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
  function forWorkspace(dir){
   const base=path.resolve(dir,'browser-sessions');
   if(workspaces.has(base))return workspaces.get(base);
-  const slots=new Map();
+  const slots=new Map(),viewer=createTaskBrowser(clock);
   for(const site of Object.keys(labels)){
    const directory=path.join(base,site);
    const jar=path.join(directory,site+'.bin');
@@ -140,7 +141,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    catch(e){await release(slot,lease);throw e;}
    const driver=lease.driver;
    let closed=false;
-   return {
+   return viewer.track(context,site,{
+    preview:driver.preview?.bind(driver),
     open:url=>driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
     blocked:()=>driver.blocked(),
     async handoff(){
@@ -157,10 +159,10 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      // Guest state is never promoted to a saved account by a task.
      await release(slot,lease,!saved(slot)||context?.challenge?.lease===lease);
     }
-   };
+   });
   }
   async function run(goal,node,perform){
-   const context={target:{goalId:goal.id,nodeId:node.id,version:goal.version,runId:node.runId}};
+   const context={visits:{},target:{goalId:goal.id,nodeId:node.id,version:goal.version,runId:node.runId}};
    let result;
    try{
     result=await contexts.run(context,perform);
@@ -176,6 +178,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      offers:result.offers,offerSource:result.offerSource,sourceAttempts:result.sourceAttempts,preparation:result.preparation};
     return result;
    }finally{
+    // Only bounded counts belong to the permanent task record.
+    if(result&&Object.keys(context.visits).length)result.browserVisits=context.visits;
     const c=context.challenge;
     if(c&&!result?.browserHandoff&&c.lease.phase==='waiting')await release(c.slot,c.lease).catch(()=>{});
    }
@@ -189,6 +193,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     const l=s.current;
     if(l?.until&&clock()>=l.until)await expire(s,l);
    }
+   if(action==='observe')return viewer.read(msg,getGoal(msg.goalId));
    if(action==='status'){
     return {sites:[...slots.values()].map(s=>{
      const lease=s.current,savedAt=saved(s);
@@ -204,6 +209,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(lease&&lease.phase!=='waiting')busy();
     if(lease)await release(slot,lease);
     const clearing=reserve(slot,'clearing');
+    viewer.clear(site);
     try{
      if(existsSync(base)){
       privateFolder(base);
@@ -231,12 +237,14 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      held.add(lease);
      try{
       await launch(slot,lease);
-      await lease.driver.login();
+      if(!target&&msg.entry==='landing')await lease.driver.landing();
+      else await lease.driver.login();
      }catch{
       await release(slot,lease).catch(()=>{});
       bad('无法打开登录页，请检查服务器网络和浏览器状态后重试。',409);
      }
     }
+    viewer.clear(site);
     lease.sessionId=randomUUID();
     lease.owner=owner;
     hold(slot,lease,'manual');
@@ -300,7 +308,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    supply:createAgent1688({openSession:automatic}),
    tmall:()=>createAgentTmall({openSession:automatic}),
    reports:()=>createAgentReports({openSession:automatic,revision,enabled:site=>!!saved(slots.get(site))}),
-   async close(){await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
+   async close(){viewer.clear();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
   workspaces.set(base,scope);
   return scope;

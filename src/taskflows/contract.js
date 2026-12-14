@@ -1,6 +1,6 @@
 import {decisionStudyRequest,videoRequest} from './decision-study.js';
 import {marketStudyRequest,procurementOnly} from './market-study.js';
-import {businessBrief,sourcingIntent} from '../../public/sourcing.js';
+import {businessBrief,sourcingIntent,browserSourcingText} from '../../public/sourcing.js';
 import {requestParts,requestedImages,requestedReadSources,resolveCatalogSkillRequests,asksForMethod,workspaceSourcesOnly,onlineSkillMethodRequest} from '../../public/goal-language.js';
 import {skillDefinitions} from '../workforce/skills.js';
 import {planningRequirements} from '../workforce/product-planning.js';
@@ -42,6 +42,10 @@ export function hasTaskMaterial(goal){
 
 function clarification(goal,criteria,request){
  if(criteria&&!criteria.query&&!criteria.openCategory)return '这次要在 1688 筛选什么商品？请告诉我品类或搜索关键词。';
+ if(/^(?:请|帮我|麻烦|给我)*(?:用(?:浏览器(?:执行智能体)?|agent[- ]?browser))?(?:打开|访问|进入)(?:一下)?(?:浏览器|1688|天猫)(?:网站|首页|网页|吧)?$/i.test(request.replace(/\s+/g,''))&&!hasTaskMaterial(goal))
+  return '可以在「任务浏览器」打开网站。要自动查询什么内容？例如“在1688找花洒，只查报价”或“去天猫查花洒的买家评价”。';
+ if(/^请用浏览器执行智能体读取已授权的网站，核实$/.test(request)&&!hasTaskMaterial(goal))
+  return '你希望我打开哪个网站，核实什么内容？可以回复“去天猫查花洒的买家评价”或“在1688找保温杯，只查报价”。';
  const subject=request.replace(/(?:一份|一个|份|个)?(?:具体|简单|详细|完整)?(?:方案|计划|建议)(?:出来)?$/,'').replace(/你来定|你决定|按默认|你看着办|随便|都行|想办法|能不能|可以|麻烦|帮我|帮忙|给我|先|再|你|来|把|做|看看|看|搞|处理|跟进|弄|安排|改善|调整|改进|分析|研究|优化|比较|推进|提升|一下|这个|那个|这件事|这块|那块|的事|它|下|吧|吗|呢|了|请|[\s，]/gu,'');
  if(!subject&&!hasTaskMaterial(goal))
   return '你希望我处理什么对象？给我一个名称、一句话描述或一份资料即可。';
@@ -81,11 +85,16 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
  const audience=audienceRequest(positive,excluded);
  const {primaryUrls:urls,readFallbacks}=requestedReadSources(request);
  const sourceText=actions.replace(/https?:\/\/[^\s，]+/g,'');
- const browserRequested=resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
+ const lookup=criteria?browserSourcingText(requested):requested;
+ // The sourcing step already drives the browser. Keep a separate browser
+ // step when the brief also commissions a report or another website.
+ const dedicated=lookup!==requested&&!/浏览器|browser|网页自动化|网站|报表|榜单|达摩盘|边界\s*BI|天猫.{0,30}(?:评价|评论|消费者洞察)|https?:\/\//i.test(lookup);
+ const browserRequested=!dedicated&&resolveCatalogSkillRequests(request,skillDefinitions).some(skill=>skill.capability==='browser.investigate');
  const asksForSynthesis=!browserRequested&&/总结|归纳|概括|提炼|综合|分析|对比|比较|建议|判断|结论|要不要|是否需要/.test(sourceText);
  const analyzesLinks=urls.length>0&&asksForSynthesis&&/研究|调研|文章|原文|正文|材料|链接|网页|这[两几一]?篇/.test(sourceText)&&!workspaceSourcesOnly(positive,excluded);
  let skills=resolveCatalogSkillRequests(request,skillDefinitions).filter(skill=>skill.capability!=='commerce.sku_profit'||!criteria||/账单|订单明细/.test(actions));
- if(browserRequested)skills=skills.filter(skill=>skill.capability!=='web.read');
+ if(dedicated)skills=skills.filter(skill=>skill.capability!=='browser.investigate');
+ if(browserRequested||dedicated)skills=skills.filter(skill=>skill.capability!=='web.read');
  const guide=requestedMethodGuide(request);
  if(guide&&!criteria&&!audience&&skills.every(skill=>skill.capability==='web.search')){
   const decision=decisionBrief(request,null);
@@ -136,6 +145,10 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
   skills=skills.filter(skill=>skill.capability!=='web.search');
  }
  const requirements=[],pending=[],excludedCapabilities=new Set();
+ if(dedicated){
+  excludedCapabilities.add('browser.investigate');
+  excludedCapabilities.add('web.read');
+ }
  const replaced=new Set(skills.flatMap(skill=>skill.supersedes));
  function add(id,capability,title,acceptance,dependsOn,extra={}){
   if(replaced.has(capability)||requirements.some(req=>req.capability===capability&&req.deliverableKey===extra.deliverableKey))return;

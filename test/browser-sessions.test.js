@@ -50,7 +50,8 @@ async function fixture(t){
 test('takeover is workspace, site, owner and token bound; only explicit login persists',async t=>{
  const {server,service,root,scope,exchange,launched}=await fixture(t);
  const other=server.forWorkspace(root+'/other');
- const {sessionId}=await exchange({action:'start',site:'1688'});
+ const {sessionId}=await exchange({action:'start',site:'1688',entry:'landing'});
+ assert.equal(launched[0].entry,'landing');
  const msg={action:'frame',site:'1688',sessionId};
  assert(!JSON.stringify(await exchange({action:'status'})).includes(sessionId));
  await assert.rejects(other.exchange(msg,{owner:'operator'}),/过期/);
@@ -76,6 +77,7 @@ test('takeover is workspace, site, owner and token bound; only explicit login pe
  assert.deepEqual(sites.map(s=>s.state),['saved','empty','empty','empty']);
  const close=await exchange({action:'start',site:'1688'});
  assert(launched.at(-1).authed);
+ assert.equal(launched.at(-1).entry,'login');
  await exchange({action:'cancel',site:'1688',sessionId:close.sessionId});
  assert.equal((await exchange({action:'status'})).sites[0].state,'saved');
  await exchange({action:'clear',site:'1688'});

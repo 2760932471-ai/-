@@ -70,6 +70,7 @@ test('agent-browser handles login, interactive frames, gestures and encrypted pe
  const session=await launch('tmall');
  await session.login();
  assert.equal(await session.blocked(),true);
+ assert.equal(await session.preview(item),null);
  const page=await session.frame();
  assert.equal(page.host,'login.taobao.com');
  assert.match(page.image,/^data:image\/jpeg;base64,\/9j/);
@@ -78,6 +79,7 @@ test('agent-browser handles login, interactive frames, gestures and encrypted pe
  await session.evaluate(`document.body.innerHTML='<input type="password" style="position:fixed;top:5px;left:5px;width:160px;height:50px"><div style="height:3500px"></div>';
  document.addEventListener('mouseup',e=>window.endX=e.clientX);true`);
  assert.equal(await session.blocked(),true);
+ assert.equal(await session.preview(item),null);
  await session.frame();
  await assert.rejects(session.input({kind:'text',text:'synthetic-unfocused'}),/输入框/);
  for(const op of [{kind:'click',x:-1,y:2},{kind:'drag',x:1,y:2,toX:page.width,toY:1},{kind:'text',text:'x\n'},
@@ -94,6 +96,8 @@ test('agent-browser handles login, interactive frames, gestures and encrypted pe
  await session.evaluate(`document.body.innerHTML='';document.cookie="session=synthetic-cookie; Path=/; Secure; SameSite=Lax";
  localStorage.setItem('id','synthetic-local');true`);
  assert.equal(await session.blocked(),false);
+ assert.equal(await session.preview(item.replace('1234','4321')),null);
+ assert.equal((await session.preview(item)).host,'detail.tmall.com');
  await session.save();
  await session.close({discard:true});
  const saved=await readFile(directory+'/tmall.bin');

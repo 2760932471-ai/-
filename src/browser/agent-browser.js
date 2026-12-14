@@ -194,11 +194,11 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    '--allowed-domains',domains[site].join(','),'--screenshot-format','jpeg','--screenshot-quality','85',
    ...(executable?['--executable-path',executable]:[])];
   let closed=false,started=false,visited=false,prepared=false,screen;
-  async function request(args,commands){
+  async function request(args,commands,timeout=30000){
    if(closed)throw Error('浏览器会话已结束');
    started=true;
    try{
-    const proc=run(bin,[...flags,...args],{env:browserEnv(),timeout:args[0]==='close'?6000:30000,maxBuffer:512*1024,windowsHide:true});
+    const proc=run(bin,[...flags,...args],{env:browserEnv(),timeout:args[0]==='close'?6000:timeout,maxBuffer:512*1024,windowsHide:true});
     if(commands){
      // In particular, no login text or cookie values in argv or event logs.
      proc.child.stdin.on('error',()=>{});
@@ -212,7 +212,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    throw Error(failed);
   }
   const command=(...args)=>request(args);
-  const batch=commands=>request(['batch','--bail','--omit-command'],commands);
+  const batch=(commands,timeout)=>request(['batch','--bail','--omit-command'],commands,timeout);
   const current=async()=>documentUrl(site,(await command('get','url')).url);
   async function navigate(url){
    if(!prepared&&store)await store.restore(command,batch);
@@ -240,6 +240,36 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    }
    await store.save(command,required);
   }
+  async function capture(entry){
+   return temporary('screen.jpg',async file=>{
+    const size='[innerWidth,innerHeight]';
+    const inspect='('+pageBlocker+')()';
+    const [before,,after]=await batch([
+     entry?['eval',inspect]:['get','url'],['screenshot',file],
+     ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':size]
+    ],entry?3500:30000);
+    const url=entry?before.origin:before.url;
+    const current=documentUrl(site,url);
+    if(after.origin!==url)throw Error('页面正在切换，请刷新画面。');
+    const [width,height,blockedAfter]=after.result;
+    if(entry){
+     const target=documentUrl(site,entry);
+     if(before.result!==false||blockedAfter!==false||target.origin!==current.origin||target.pathname!==current.pathname)return null;
+     // A redirected login, another item, or a different query is never a
+     // preview of the task. Tracking parameters added by the site are OK.
+     if((site==='bi'||site==='dmp')&&current.href!==entry)return null;
+     for(const key of ['q','keywords','id']){
+      if(target.searchParams.has(key)&&(current.searchParams.getAll(key).length!==1||
+       current.searchParams.get(key)!==target.searchParams.get(key)))return null;
+     }
+    }
+    if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096))throw Error(failed);
+    const data=await readFile(file);
+    if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
+    if(!entry)screen={width,height,url};
+    return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname};
+   });
+  }
   return {
    async open(url){
     const u=documentUrl(site,url);
@@ -248,19 +278,11 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    },
    login:()=>navigate(login[site]),landing:()=>navigate(landing[site]),save,
    blocked,
-   async frame(){
-    return temporary('screen.jpg',async file=>{
-     const [before,,after]=await batch([['get','url'],['screenshot',file],['eval','[innerWidth,innerHeight]']]);
-     const {hostname}=documentUrl(site,before.url);
-     if(after.origin!==before.url)throw Error('页面正在切换，请刷新画面。');
-     const [width,height]=after.result;
-     if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096))throw Error(failed);
-     const data=await readFile(file);
-     if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
-     screen={width,height,url:before.url};
-     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:hostname};
-    });
-   },
+   // The read-only viewer cannot acquire keyboard or mouse focus. The CLI
+   // checks both sides of the capture, including login overlays in the same
+   // document. No viewer request can navigate or trigger a capture itself.
+   preview:entry=>capture(entry),
+   frame:()=>capture(),
    async input(op){
     if(!screen)throw Error('请先刷新浏览器画面。');
     const commands=gesture(op,screen);

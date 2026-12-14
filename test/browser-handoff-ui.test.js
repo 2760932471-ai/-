@@ -22,8 +22,9 @@ async function startAgentBrowser(){
   }
   return {
    async login(){manual=true;verified=false;},
+   async landing(){entry='homepage';},
    async open(url){entry=url;},
-   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':'s.1688.com'};},
+   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':entry==='homepage'?'www.1688.com':'s.1688.com'};},
    async blocked(){return !verified;},
    async input(value){if(value.kind==='drag'||!manual&&value.kind==='click')verified=true;},
    async save(){save();},
@@ -159,5 +160,16 @@ test('without extensions the workbench logs in, scales input, clears sessions an
  assert.equal(node.offers.length,12);
  assert.equal(tasks[0].version,goal.version);
  assert.doesNotMatch(JSON.stringify(tasks),/sample-input-only|data:image\/png;base64|synthetic login/);
+ // A request to just open the site has a direct entry and does not
+ // fabricate a product, a market study, or an authenticated search.
+ const createdOpen=await page.request.post(base+'/api/goals',{data:{requestId:randomUUID(),executionMode:'flow',text:'打开1688'}});
+ const openGoal=await createdOpen.json();
+ await page.goto(base+'/#overview/goal/'+openGoal.id);
+ const home=page.locator('[data-task-browser] [data-browser-entry="landing"][data-browser-start="1688"]');
+ await home.waitFor();
+ await home.click();
+ await dialog.locator('[data-browser-host]').filter({hasText:'www.1688.com'}).waitFor();
+ await dialog.locator('[data-browser-cancel]').click();
+ await dialog.waitFor({state:'detached'});
  assert.deepEqual(errors,[]);
 });

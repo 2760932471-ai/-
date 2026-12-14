@@ -1,3 +1,4 @@
+import {createTaskBrowserPanel} from './task-browser.js';
 // A manual view is scoped to this window and workspace. Frames, input and
 // control tokens stay out of application state, drafts and task transcripts.
 const sites={
@@ -59,7 +60,9 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    if(isSite(site))el.outerHTML=card(site);
   }
  }
+ const taskBrowser=createTaskBrowserPanel({state,request,esc,active,button,manual:()=>!!view});
  async function tick(){
+  taskBrowser.tick();
   if(!active()||!state.agentBrowser){if(view)close(view);return;}
   if(checking||view||clearing||Date.now()<checkAfter||document.hidden||!document.querySelector('[data-browser-card]'))return;
   checking=true;
@@ -119,6 +122,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   v.dialog.close();v.dialog.remove();
   if(!finished&&!v.finishing)cancel(v);
   checkAfter=0;
+  taskBrowser.tick();
  }
  function controls(v){
   const blocked=v.acting||!v.sessionId;
@@ -252,12 +256,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   v.stop.onclick=()=>close(v);
   v.dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
  }
- async function open(site,g,n){
+ async function open(site,g,n,entry='login'){
   if(!isSite(site)||!active()||view||clearing||!state.agentBrowser)return;
   const dialog=document.createElement('dialog');
   dialog.id='browser-session-dialog';dialog.setAttribute('aria-labelledby','browser-session-title');
   const name=sites[site].name;
-  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':'独立登录'}</h2>
+  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}</h2>
    <p>请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。</p></div>
    <span data-browser-time></span></header>
    <div class="session-tools"><strong data-browser-host dir="ltr"></strong>
@@ -282,11 +286,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    finish:find('[data-browser-finish]'),reload:find('[data-browser-reload]'),login:find('[data-browser-login]'),landing:find('[data-browser-landing]'),
    failures:0,acting:false,finishing:false};
   v.finishLabel=v.finish.textContent;
+  taskBrowser.tick();
   wireControls(v);controls(v);
   document.body.append(dialog);dialog.showModal();
   try{
    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
-   const start=await request('start',{site,...task},70000);
+   const start=await request('start',{site,...task,...(entry==='landing'?{entry}:{})},70000);
    v.sessionId=start.sessionId;
    if(!live(v)){cancel(v);return;}
    // Prefer a relative lease; the operator's wall clock may differ from the server's.
@@ -312,7 +317,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const site=el.dataset.browserStart||el.dataset.browserClear;
   if(!isSite(site))return;
   if(el.dataset.browserClear){void clear(site);return;}
-  if(!el.dataset.browserGoal){void open(site);return;}
+  if(!el.dataset.browserGoal){void open(site,null,null,el.dataset.browserEntry);return;}
   const g=state.goals.find(goal=>goal.id===el.dataset.browserGoal);
   const n=g?.flow?.nodes.find(node=>node.id===el.dataset.browserNode);
   if(!g||!n||String(g.version)!==el.dataset.browserVersion||(n.runId||'')!==el.dataset.browserRun){toast('任务已更新，请重新打开。');return;}
@@ -325,5 +330,5 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  });
  window.addEventListener('pagehide',()=>{if(view)close(view);});
  window.addEventListener('hashchange',()=>{if(view)close(view);});
- return {card,button,tick,open};
+ return {card,button,tick,open,panel:taskBrowser.panel};
 }

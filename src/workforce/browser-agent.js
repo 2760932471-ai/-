@@ -19,10 +19,14 @@ function checkedSnapshot(result,sessionId){
   return page;
 }
 
+export function requestsTmallReviews(requested){
+ return /(?:天猫|detail\.tmall\.com)/i.test(requested)&&/评价|评论|消费者洞察/.test(requested);
+}
+
 export async function runBrowserAgent(input,options={}){
  const {requested,excluded}=requestParts(input.goal);
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
- const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&/(?:天猫|detail\.tmall\.com)/i.test(requested)&&/评价|评论|消费者洞察/.test(requested);
+ const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&requestsTmallReviews(requested);
  if(!reviews)return runSession(input,options);
  const registered=typeof options.sites==='function'?options.sites():options.sites||[];
  const pinned=registered.find(s=>s.id===input.browserSiteId);

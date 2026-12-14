@@ -251,17 +251,39 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   const tone=['可调用','可复用'].includes(status)||status.endsWith('出图成功')?'good':status.endsWith('失败')?'bad':'pending';
   return `<span class="ability-status ${tone}">${esc(status)}</span>`;
  }
+ // Match platform.reviewBrowser: a tested Tmall detail site owns its
+ // account. Search on a different executor cannot use that account.
+ function browserAccess(){
+  const registered=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
+  const ready=registered.filter(row=>row.ready&&row.scope==='website.read');
+  const sites=origin=>ready.filter(row=>{
+   try{return new URL(row.endpoint).origin===origin;}catch{return false;}
+  });
+  const details=sites('https://detail.tmall.com'),search=sites('https://list.tmall.com');
+  const server=state.agentBrowser===true;
+  const dedicated=details.length>0;
+  const paired=search.filter(s=>s.executorId&&details.some(d=>d.executorId===s.executorId));
+  const byKeyword=dedicated?paired.length===1&&details.filter(d=>d.executorId===paired[0].executorId).length===1:server;
+  return {server,dedicated,byKeyword,configured:ready.length>0||server};
+ }
  function directorySkills(){
   const methods=(data().learnedMethods||[]).map(method=>{
    const categories=method.categories||[],guidance=method.methods||[];
    return {...method,type:'method',categories,methods:guidance,
     description:[categories.join('、'),guidance[0]].filter(Boolean).join(' · ')};
   });
-  const connectionsList=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
-  const readyBrowser=connectionsList.some(row=>row.ready&&row.scope==='website.read');
+  const browser=browserAccess();
   // Planning branches are inputs to one flow. Keep standalone skills here.
   const local=data().skills.filter(item=>!item.id.startsWith('planning.')).map(item=>{
-   if(item.id==='browser.investigate')return {...item,categories:['选品分析'],blockers:readyBrowser?[]:['请在连接器中登记网站并绑定已测试的执行浏览器。']};
+   if(item.id==='browser.investigate')return {...item,categories:['选品分析'],
+    description:browser.server?'查询天猫买家评价、1688 货源与报价，或读取已授权的业务报表。':'按任务读取授权网站，记录可核对的网页内容和来源。',
+    requires:browser.server?['商品关键词、商品链接或已授权的报表名称']:['查询目标和可用的执行浏览器'],
+    outputs:['网页记录','来源与采集范围'],
+    inputPolicy:'仅查看任务涉及的网页。遇到登录或安全验证时，由你完成操作。',
+    blockers:browser.configured?[]:['请在服务端运行 npm run start:muyaju 后刷新工作台，或在连接器中配置专用网站。']};
+   if(item.id==='analysis.customer_feedback')return {...item,categories:['选品分析'],
+    requires:['商品关键词、天猫商品链接或评论导出表'],
+    inputPolicy:'在线查询读取商品页可见的买家评价。也可只分析本次上传的评论表。'};
    if(item.id.startsWith('analysis.'))return {...item,categories:[item.type==='analysis_method'?'本空间创建':'选品分析']};
    return item;
   });
@@ -293,7 +315,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.roleLabel||(!imageRolesConfigured()&&item.isDefault?'默认出图':'')].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
    const analyst=!image&&!isSkill&&state.flows?.analysisRoute?.id!==item.id&&modelStatus(item)==='可调用';
    const launch=isSkill&&(item.id==='browser.investigate'||item.id.startsWith('analysis.'));
-   const action=launch?'<button type="button" class="text-button" data-seed="'+esc(skillPrompt(item))+'">使用技能</button>':analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
+   const action=launch?launchSkill(item,false):analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
     <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
   }).join('');
@@ -322,19 +344,40 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   skillFilter=event.target.value;
   updateAbilityRows(event.target);
  });
- function tmallReadiness(){
-  const registered=Array.isArray(state.connectors)?state.connectors:state.connectors?.connectors||[];
-  const enabled=origin=>registered.filter(row=>row.scope==='website.read'&&row.ready&&row.endpoint?.startsWith(origin+'/'));
-  const details=enabled('https://detail.tmall.com'),search=enabled('https://list.tmall.com');
-  const discovery=details.some(d=>search.some(s=>s.executorId===d.executorId));
-  const label=discovery?'天猫商品评价与搜索已连接':details.length?'已接商品评价，可以指定商品链接':'可用评论导出表，在线查询还需连接天猫商品评价';
-  return '<p>'+label+'　<a class="staff-link" href="#ai-config/connectors">管理连接 →</a></p>'+
-    (details.length?'<p class="note">实际可读范围以本次页面和登录状态为准。'+(!discovery?'按关键词找商品需为同一执行浏览器添加天猫搜索。':'')+'</p>':'');
+ const quoteExample='在1688找花洒，只查报价';
+ function browserGuidance(browser){
+  const {server,dedicated,byKeyword}=browserAccess();
+  const review=dedicated?byKeyword?'天猫评价与搜索由已连接的专用浏览器执行。':
+   '天猫评价使用专用浏览器。请在任务中粘贴商品详情链接，或在同一节点配置天猫搜索。':
+   server?'可用商品关键词搜索天猫，也可直接提供商品链接。':'查询天猫评价需启用工作台浏览器或连接天猫商品评价网站。';
+  const model=!state.flows?.modelReady?'<p>在线查评价和分析资料需要 <a class="staff-link" href="#ai-config/models">连接分析模型 →</a></p>':'';
+  const guide=server?'<h3>工作台浏览器　<span class="ability-status good">agent-browser 已启动</span></h3>'+
+   '<p>开始浏览网站时，「讨论」页会自动显示「任务浏览器」。需要验证时点「接管浏览器」。</p>':
+   '<h3>工作台浏览器未启动</h3>'+(browser?'':'<p>可在服务端运行 <code>npm run start:muyaju</code> 后刷新。也可只用评论导出表。</p>');
+  const reports=server&&browser?'<p>边界 BI 和达摩盘需分别登录并保存会话，仅支持读取指定入口的可见表格。</p>':'';
+  const login=server?(!dedicated?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
+   (browser?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
+  return guide+'<p>'+review+'</p>'+model+reports+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>';
  }
  function skillPrompt(skill){
-  if(skill.id==='analysis.customer_feedback')return '做消费者洞察。请从天猫商品评论或我提供的评论表中，找出真实使用问题和具体改进建议。';
-  if(skill.id==='browser.investigate')return '请用浏览器执行智能体读取已授权的网站，核实';
+  if(skill.id==='analysis.customer_feedback'||skill.id==='browser.investigate'){
+   const {server,byKeyword,dedicated}=browserAccess();
+   if(skill.id==='browser.investigate'&&server&&!state.flows?.modelReady)return quoteExample;
+   if(byKeyword)return '去天猫查花洒的买家评价，只做消费者洞察。请列出原文依据和改进建议。';
+   if(dedicated)return '请读取以下天猫商品链接的买家评价，只做消费者洞察，列出原文依据和改进建议。';
+   if(skill.id==='analysis.customer_feedback')return '只用附件里的评论表做消费者洞察，列出使用问题、原文依据和改进建议。';
+   return '请用浏览器执行智能体读取已授权网站的可见报表，核实统计周期和成交数据并注明来源。';
+  }
   return '仅使用「'+skill.name+'」分析本次资料，重点判断';
+ }
+ function launchSkill(skill,detail){
+  const browser=skill.id==='browser.investigate',prompt=skillPrompt(skill);
+  if(browser&&skill.blockers?.length)return detail?'':'<a class="staff-link" href="#ai-config/skills/browser.investigate">查看设置 →</a>';
+  const button=(text,name,kind)=>'<button type="button" class="'+kind+'" data-seed="'+esc(text)+'">'+name+'</button>';
+  if(!detail)return button(prompt,'使用技能','text-button');
+  if(!browser||!state.agentBrowser)return button(prompt,'使用技能','primary');
+  const quotes=prompt===quoteExample;
+  return button(prompt,quotes?'查 1688 报价':'查天猫评价','primary')+(quotes?'':button(quoteExample,'查 1688 报价','secondary'));
  }
  function skillDetailPage(id){
   const skill=directorySkills().find(item=>item.id===id);
@@ -353,22 +396,23 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   const employees=[...(state.flows?.employees||[]),...data().employees].filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
   const source=skillSource(skill);
   const analysis=id.startsWith('analysis.'),browser=id==='browser.investigate';
-  const access=id==='analysis.customer_feedback'||browser?tmallReadiness():'';
+  const access=id==='analysis.customer_feedback'||browser?browserGuidance(browser):'';
 
   const edit=skill.type==='analysis_method'?'修订':'改编';
   const methodDetails=skill.type==='analysis_method'?'<dt>试跑来源</dt><dd><a href="#overview/goal/'+encodeURIComponent(skill.goalId)+'/tasks">查看验证任务 ↗</a></dd><dt>核查问题</dt><dd>'+esc(skill.questions.join('　'))+'</dd>'+
    (skill.history?.length?'<dt>历史版本</dt><dd>'+skill.history.map(row=>'<details><summary>v'+esc(row.version)+'</summary><p>'+esc(row.method)+'</p></details>').join('')+'</dd>':''):'';
-  const start='<button class="primary" data-seed="'+esc(skillPrompt(skill))+'">使用技能</button>';
-  const actions=analysis||browser?start+(analysis?'<button class="secondary" data-seed="'+esc(edit+'技能「'+skill.name+'」，新的分析要求是')+'">'+edit+'技能</button>':'<a class="secondary" href="#ai-config/connectors">管理连接器</a>')+
+  const actions=analysis||browser?launchSkill(skill,true)+(analysis?'<button class="secondary" data-seed="'+esc(edit+'技能「'+skill.name+'」，新的分析要求是')+'">'+edit+'技能</button>':'')+
    (skill.sample&&!browser?'<button class="text-button" data-skill-test="'+esc(id)+'">用样例测试</button>':''):id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;
-  return head(esc(skill.name),esc(skill.description))+back+`<div class="ability-detail"><section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
+  const description=`<section class="panel"><div class="section-title"><h2>技能说明</h2>${abilityBadge(skillStatus(skill))}</div>
    <dl><dt>技能标识</dt><dd>${esc(skill.id)}</dd><dt>来源</dt><dd>${source} · v${esc(skill.version||1)}</dd>
    <dt>所需输入</dt><dd>${esc((skill.requires||[]).join('、')||'按任务提供')}</dd>
    ${skill.outputs?.length?`<dt>输出</dt><dd>${esc(skill.outputs.join('、'))}</dd>`:''}
-   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>
-   <section class="panel"><h2>使用技能</h2>${access}${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
-   <div class="action-buttons">${actions}</div>
-   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section></div>`;
+   ${skill.inputPolicy?`<dt>调用说明</dt><dd>${esc(skill.inputPolicy)}</dd>`:''}${methodDetails}</dl></section>`;
+  const usage=`<section class="panel"><h2>使用技能</h2>${skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
+   ${browser&&state.agentBrowser?'<p>示例商品为花洒，发送前可以更换。</p>':''}
+   ${actions?`<div class="action-buttons">${actions}</div>`:''}${access}
+   <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section>`;
+  return head(esc(skill.name),esc(skill.description))+back+'<div class="ability-detail">'+(access?usage+description:description+usage)+'</div>';
  }
  function capabilityPage(){const d=data(),tab=state.configTab||'models';let body='';
  if(tab==='models'&&state.modelForm)return modelPage();

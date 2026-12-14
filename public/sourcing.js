@@ -142,11 +142,25 @@ export function businessBrief(goal){
  return goal.scenario?.answer&&!clarified ? text+'；使用场景：'+goal.scenario.answer : text;
 }
 
+// Browser controls name the delivery mechanism, not merchandise. Only fold
+// instructions attached to 1688 itself; leave other site requests intact.
+export function browserSourcingText(requested){
+ if(!sourcePlatform.test(requested))return requested;
+ const instruction=/(^|，)(?:请|麻烦|帮我|帮忙|给我|先|然后|再|接着|同时)*(?:(?:使用|调用|通过|用|让)?\s*(?:浏览器(?:执行智能体|自动化智能体|自动化Agent|采集|调查)?|网页自动化调查|agent[- ]?browser|browser\.investigate)\s*(?:读取已授权的网站，核实)?，?\s*(?:帮我|请|先)?(打开|访问|读取|查看|查询|核实|查找|搜索|找|搜|查|看)?|打开)\s*(?:一下)?(?:在|去|从|到)?\s*(1688|阿里巴巴)(?:平台|网站)?上?\s*(?:，?(?:查询|查看|读取|核实|查|看)(?:一下)?)?/gi;
+ return requested.replace(instruction,(match,separator,action,site,offset)=>{
+  const rest=requested.slice(offset+match.length).split('，')[0];
+  // “读取 1688 上花洒的报价” requests the same lookup as “在 1688 搜花洒”.
+  const quote=!selectGoods.test(rest)&&(/^(?:查找|搜索|找|搜)$/.test(action)||/^[^，:：/]{1,60}(?:报价|价格|进价)$/.test(rest));
+  return separator+'在'+site+(quote?'搜':'');
+ });
+}
+
 // Goal creation, browser discovery and execution need the same category and price basis.
 export function sourcingIntent(text){
  if(typeof text!=='string')return null;
  const [action,scenario='']=text.split('；使用场景：');
- const {requested,excluded}=requestParts(action);
+ const {requested:raw,excluded}=requestParts(action);
+ const requested=browserSourcingText(raw);
  if(!sourcePlatform.test(requested)||!selectGoods.test(requested))return null;
  if(purchaseOnly.test(requested)&&!/(?:在|从|去)?(?:1688|阿里巴巴)(?:平台|上)?(?:找|搜|选|挑|比价)/.test(requested))return null;
  if(selectGoods.test(excluded)&&!/(?:1688|阿里巴巴)(?:平台|上)?(?:找|搜|选|挑|比价)/.test(requested))return null;
@@ -155,6 +169,7 @@ export function sourcingIntent(text){
  if(selection<0)return null;
  const explicit=[requested,scenario].join('，').match(/(?:品类|类目|关键词)(?:[：:为是 ]+)([^，,、。；;\n]{1,60})/);
  const cleanCategory=value=>value
+  .replace(/搜(?:索)?一下/g,'搜')
   .replace(/^(?:然后|再|接着)(?=(?:在|从|去)?(?:1688|阿里巴巴))/,'')
   .replace(/(?:适合|合适)(?:在)?(?:春季|夏季|秋季|冬季|春天|夏天|秋天|冬天|当季|这个季节)?(?:销售|售卖|卖)(?:的|得(?=商品|产品|东西|货|品|款))?/g,'')
   .replace(/(?:至少|不少于)?\s*(?:\d+|[一二两三四五六七八九十]+)家(?:不同的?|独立的?)?(?:供应商|供货商|商家|厂家|店铺|卖家)(?:的)?/g,'')

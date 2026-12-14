@@ -9,7 +9,7 @@ import {explorationEvidence, explorationAnalysis} from './exploration-delivery.j
 import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
-import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput} from '../../public/goal-language.js';
+import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts} from '../../public/goal-language.js';
 import {supervisorVersion,currentDecisionReview,selectedPlanAction} from '../../public/deliberation.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
 import {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
@@ -24,6 +24,7 @@ import {proposeSelection,selectionGrantCurrent,extendSelectionPlanning} from './
 import {analysisMethodDefinitions,publishAnalysisMethod} from '../workforce/analysis-methods.js';
 import {analysisEvidence} from '../workforce/selection-analysis.js';
 import {reviewSamples} from '../workforce/consumer-evidence.js';
+import {requestsTmallReviews} from '../workforce/browser-agent.js';
 import {flowDefaults,flowTemplates,workspaceFlowEmployees,assignFlowCapability,availableFlowCapabilities} from './catalog.js';
 import {imageDiscussion,imageDesignAdvice,imageAmendmentRequest,amendMainImages,applyMainImageAmendment} from './image-amendments.js';
 import {validateFlow,proposeFlow,reconcileFlow} from './planner.js';
@@ -883,13 +884,16 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   input.decisionAction=action?{purpose:action.purpose,completion:action.completion,directionIds:action.directionIds}:undefined;
   input.employeeProfile=employeeProfileForTask(n.assignment?.profile,g.text);
   const dispatch=g.flow.plan?.dispatch;
-  if(dispatch&&n.capability==='browser.investigate'){
+  if(n.capability==='browser.investigate'){
    if(workspaceOnly)return blocked('本次仅限工作空间资料。');
-   const lookup=dispatch.requiresTmall??dispatch.consumer;
-   const supplement=lookup&&reviewSamples(analysisEvidence({table:g.skillData.table,document:g.skillData.document})).scope;
+   // A browser-only template or a mixed sourcing task may skip the
+   // selection dispatcher. Bind the same Tmall tools as the review reader.
+   input.goal=brief.split('；使用场景：')[0];
+   const lookup=dispatch?(dispatch.requiresTmall??dispatch.consumer):requestsTmallReviews(requestParts(input.goal).requested);
+   const supplement=dispatch&&lookup&&reviewSamples(analysisEvidence({table:g.skillData.table,document:g.skillData.document})).scope;
    const fromExport=supplement&&(supplement.reviews||supplement.questions&&!/评论|评价|差评/.test(brief))&&n.attempts>1;
    let report;
-   if(dispatch.reportSite){
+   if(dispatch?.reportSite){
     const ref=dispatch.reportSite,site=browserSites().find(row=>row.id===ref.id);
     if(!site?.ready||site.revision!==ref.revision||site.executorRevision!==ref.executorRevision)return blocked('报表网站或执行浏览器已变化，请重新规划。');
     const targets=dispatch.skills.filter(s=>s.id!=='analysis.customer_feedback').map(s=>s.name).join('、');
@@ -899,12 +903,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     input.observations=[...input.observations,...report.artifacts];
    }
    if(fromExport)return output('本次补充的评论资料','改用任务中补充的评论导出资料，未访问天猫。','本任务 · 评论导出资料');
-   if(dispatch.siteId){
+   if(dispatch?.siteId){
     const site=browserSites(g.id).find(row=>row.id===dispatch.siteId);
     if(!site?.ready||site.revision!==dispatch.siteRevision)return blocked('选定的网站连接已变化，请重新规划。');
     input.browserSiteId=site.id;
    }
-   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch.reviewQuery});
+   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch?.reviewQuery});
    if(!report)return result;
    return {...result,trace:[...(report.trace||[]),...(result.trace||[])],artifacts:[
     ...report.artifacts.map(row=>result.status==='succeeded'?row:{...row,partial:true}),...result.artifacts]};
@@ -1677,7 +1681,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const review=currentDecisionReview(g);
    const stamp=review && {basisNodeId:review.basisNodeId,basisRunId:review.basisRunId,runId:review.runId,directionId:review.directionId};
-   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;
+   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;delete n.browserVisits;
    n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment,...(stamp?{decision:stamp}:{})}});sync(g);return {g,n};});if(!snapshot)return;
   let result,error,failureKind;try{const live=find(getData(),id);if(live.version!==snapshot.g.version||live.paused)throw new Error('目标暂停或已更新');sources.resolve(live);let goal=snapshot.g;
    if(['analysis.reason','research.compare'].includes(snapshot.n.capability)&&goal.flow.model){
@@ -1764,7 +1768,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      n.decisionFinding={summary:summary.trim().slice(0,400),citations:citations.slice(0,8)};
     }
    }
-   if(result)for(const key of ['browserHandoff','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['browserHandoff','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);
