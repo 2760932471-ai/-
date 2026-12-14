@@ -3,6 +3,7 @@ import {openOfferDetail,downloadSelectedPhoto} from './offer-detail.js';
 import {collectSearch,readSearch,rememberSearch} from './collect-1688.js';
 import {readProduct,fillDraft} from './pages.js';
 import {runCdpPreview} from './cdp-preview.js';
+import {tmallCommand,tmallOrigins,approveTmall} from './tmall-agent.js';
 const sites=[
  {url:'https://*.meituan.com/*',roles:['source']},
  {url:'https://*.goofish.com/*',roles:['source','target']},
@@ -99,9 +100,12 @@ function grantContext(cmd,sender,page){
 async function requestSearchConnection(cmd,sender,page){
  const grant=grantContext(cmd,sender,page);
  if(await grantedWorkspace(cmd,sender,page))return {searchGranted:true};
+ return requestSiteConnection(grant,sender);
+}
+async function requestSiteConnection(grant,sender,tmall=false){
  const now=Date.now(),{searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
  const pending=Object.fromEntries(Object.entries(searchGrantRequests).filter(([,r])=>r.expires>now));
- const old=Object.values(pending).find(r=>r.tabId===sender.tab.id&&r.documentId===sender.documentId&&r.scope===grant.scope&&r.workspace===grant.workspace);
+ const old=Object.values(pending).find(r=>!!r.tmall===tmall&&r.tabId===sender.tab.id&&r.documentId===sender.documentId&&r.scope===grant.scope&&r.workspace===grant.workspace);
  if(old?.reviewTab){
   try{
    const tab=await chrome.tabs.get(old.reviewTab);
@@ -111,7 +115,7 @@ async function requestSearchConnection(cmd,sender,page){
  if(old)delete pending[old.id];
  const id=crypto.randomUUID();
  const url=chrome.runtime.getURL('authorize.html')+'?request='+id;
- pending[id]={id,url,...grant,tabId:sender.tab.id,documentId:sender.documentId,expires:now+300000};
+ pending[id]={id,url,tmall,...grant,tabId:sender.tab.id,documentId:sender.documentId,expires:now+300000};
  await chrome.storage.session.set({searchGrantRequests:pending});
  // The extension document binds its own tab on the first review. It can
  // load before tabs.create resolves and must not depend on a second write.
@@ -127,10 +131,11 @@ async function reviewSearchConnection(cmd,sender){
  if(cmd.op==='searchGrantReview'){
   request.reviewTab=sender.tab.id;
   await chrome.storage.session.set({searchGrantRequests});
-  return {scope:request.scope,workspace:request.workspace};
+  return {scope:request.scope,workspace:request.workspace,...(request.tmall?{tmallOrigins:tmallOrigins(request.scope)}:{})};
  }
  if(sender.tab.id!==request.reviewTab)throw Error('请先核对待连接的工作空间。');
- if(cmd.op==='approveSearch'){
+ if(cmd.op==='approveSearch'&&request.tmall)await approveTmall(request);
+ else if(cmd.op==='approveSearch'){
   if(!await chrome.permissions.contains({origins:['https://s.1688.com/*']}))throw Error('请在扩展设置中允许访问 1688 搜索页后重试。');
   await chrome.storage.local.set({searchGrant:{scope:request.scope,workspace:request.workspace}});
  }
@@ -217,6 +222,12 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
  if(!sender.tab||!cmd||sender.frameId>0||!sender.url)return;
  const page=new URL(sender.url);
  if(page.origin==='https://2760932471-ai.github.io'&&!page.pathname.startsWith('/-/'))return;
+ if(cmd.op==='tmallBrowser'){
+  if(!grantOrigin(page))return;
+  tmallCommand(cmd,sender,page,grant=>requestSiteConnection(grant,sender,true))
+   .then(reply,e=>reply({error:e.message}));
+  return true;
+ }
  if(cmd.op==='workspaceBrowser'){
   (async()=>{
    if(cmd.action==='cdpPreview'||cmd.action==='cdpStatus')return run({...cmd,op:cmd.action},sender,true);
@@ -226,7 +237,7 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
     if(searchGrant?.scope===grant.scope&&searchGrant.workspace===grant.workspace)await chrome.storage.local.remove('searchGrant');
     const {searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
     for(const [id,item] of Object.entries(searchGrantRequests)){
-     if(item.scope===grant.scope&&item.workspace===grant.workspace)delete searchGrantRequests[id];
+     if(!item.tmall&&item.scope===grant.scope&&item.workspace===grant.workspace)delete searchGrantRequests[id];
     }
     await chrome.storage.session.set({searchGrantRequests});
     return {searchGranted:false};

@@ -98,6 +98,16 @@ test('planning never opens a tab and only visible approved collection dispatches
  assert.deepEqual(bg.opened,[]);
 });
 
+test('insufficient server quotes distinguish agent-browser from the optional local grant',t=>{
+ const bg=browser(t,(_cmd,reply)=>reply({requiresGrant:true}));
+ const goal=pickGoal(),state={agentBrowser:true,goal:goal.id,goals:[goal]};
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ bg.tick();
+ assert.match(ui.panel(goal),/公开报价不足，等待本机 Chrome 补采/);
+ assert.match(ui.panel(goal),/agent-browser 未取得足够报价/);
+ assert.doesNotMatch(ui.panel(goal),/浏览器尚未连接|请重新连接当前工作空间/);
+});
+
 test('reconnecting resumes a failed automatic open instead of keeping the old one-shot failure',t=>{
  const commands=[];let paired=false;
  const bg=browser(t,(cmd,reply)=>{commands.push(cmd);reply(paired?{value:true}:{error:'请重新连接当前工作空间'});});

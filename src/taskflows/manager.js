@@ -65,7 +65,7 @@ function readyDeliverables(goal){
  return goal.flow.nodes.filter(n=>n.capability!=='evidence.collect')
   .flatMap(n=>deliveryFiles(goal,n).filter(file=>n.status==='succeeded'||file.partial)).slice(-4);
 }
-export function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites=()=>[],skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
+export function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites=()=>[],agentSupply,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
  let pumping=false;
  const chatSkills=createDiscussionSkills({inputs,enqueue});
  const settings=()=>({...flowDefaults(),...getData().flowSettings,capabilityDefinitions:capabilityDefinitions()});
@@ -86,7 +86,11 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
  function assertGrant(g){
   if(!selectionGrantCurrent(g.flow.plan?.dispatch,workspace()))throw Error('选品岗位的工作空间绑定已变化，请重新规划后继续。');
  }
- const exploration=createExplorationRuntime({getData,transaction,methodSearch,modelCall,trackedCall,knowledge,skillWeb,skillCall,offerSearch,capabilities,initiativeEvidenceCurrent,event});
+ // Public searches and detail checks share the same isolated agent-browser
+ // as consumer research. Keep the existing reader for deployments without it.
+ const search1688=agentSupply?query=>agentSupply.search(query):offerSearch;
+ const read1688=agentSupply?sku=>agentSupply.detail(sku):offerDetail;
+ const exploration=createExplorationRuntime({getData,transaction,methodSearch,modelCall,trackedCall,knowledge,skillWeb,skillCall,offerSearch:search1688,capabilities,initiativeEvidenceCurrent,event});
  const find=(d,id)=>d.goals.find(g=>g.id===id&&g.mode==='flow')||fail('任务流目标不存在');
  const currentModel=(need='reasoning')=>{
   const route=analysisRoute(getData(),null,need);
@@ -737,7 +741,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const planModelCall=(...args)=>{planningCalls++;return propose(...args);};
   try{
    if(snapshot.initiative&&!initiativeEvidenceCurrent(snapshot.initiative.evidence))throw Error('立项时的调查依据已变化，需要重新核对资料');
-   proposed=await proposeSelection(snapshot,{scope:workspace(),data:getData(),sites:browserSites(),modelCall:planModelCall,knowledge,resolveReferences:g=>sources.resolve(g)});
+   proposed=await proposeSelection(snapshot,{scope:workspace(),data:getData(),sites:browserSites(snapshot.id),liveSites:()=>browserSites(snapshot.id),modelCall:planModelCall,knowledge,resolveReferences:g=>sources.resolve(g)});
    if(!proposed){
     previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));
     proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,planModelCall,getData().flowTemplates||[],previousMethods,getData().employees);
@@ -798,7 +802,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
  async function enrich(offer,refresh=false){
   if(!refresh&&offer.photo&&offer.facts?.length)return offer;
   let detail;
-  try{detail=await offerDetail(offer.sku);}catch{}
+  try{detail=await read1688(offer.sku);}catch{}
   return mergeDetail(offer,detail);
  }
  function mergeDetail(offer,detail){
@@ -896,11 +900,11 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    if(fromExport)return output('本次补充的评论资料','改用任务中补充的评论导出资料，未访问天猫。','本任务 · 评论导出资料');
    if(dispatch.siteId){
-    const site=browserSites().find(row=>row.id===dispatch.siteId);
+    const site=browserSites(g.id).find(row=>row.id===dispatch.siteId);
     if(!site?.ready||site.revision!==dispatch.siteRevision)return blocked('选定的网站连接已变化，请重新规划。');
     input.browserSiteId=site.id;
    }
-   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch.reviewQuery});
+   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch.reviewQuery});
    if(!report)return result;
    return {...result,trace:[...(report.trace||[]),...(result.trace||[])],artifacts:[
     ...report.artifacts.map(row=>result.status==='succeeded'?row:{...row,partial:true}),...result.artifacts]};
@@ -1045,7 +1049,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     for(const row of quotes)seenHere.add(row.sku);
     if(quotes.length){
      offers=cleanOffers([...(offers||[]),...quotes]);
-     source='本轮已核查的 1688 公开报价';
+     source=(agentSupply?'agent-browser · ':'')+'本轮已核查的 1688 公开报价';
      attempts.add('复用「'+search.query+'」的 '+quotes.length+' 件试验报价');
     }
    }
@@ -1055,7 +1059,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    async function collectDetails(ids,label){
     const checked=await Promise.all([...ids].filter(id=>!requestedDetails.has(id)).slice(0,4).map(async sku=>{
      requestedDetails.add(sku);
-     try{const detail=await offerDetail(sku);const quote=cleanOffers([detail?.quote])[0];
+     try{const detail=await read1688(sku);const quote=cleanOffers([detail?.quote])[0];
       if(detail?.sku===sku&&quote?.sku===sku){
        const row=mergeDetail(quote,detail);
        if(matchesSourcingQuery(row,search.query))return row;
@@ -1090,13 +1094,20 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(!workspaceOnly&&preferDetail&&gap())await useDetailLeads();
    const untriedSearch=search.directionId && !seenHere.size && !history.some(row=>row.directionId===search.directionId);
    if(!workspaceOnly&&(gap()||untriedSearch)){
+    const reader=agentSupply?'agent-browser · 1688 搜索页':'公开搜索页';
     try{
-     const publicRows=cleanOffers(await offerSearch(search.query),row=>search.directionId?matchesSourcingQuery(row,search.query):!serviceMismatch(row,search.query));
+     check();
+     const publicRows=cleanOffers(await search1688(search.query),row=>search.directionId?matchesSourcingQuery(row,search.query):!serviceMismatch(row,search.query));
      for(const row of publicRows)seenHere.add(row.sku);
-     if(offers?.length&&publicRows.length&&source!=='公开搜索页')source+='与公开搜索页';
-     offers=cleanOffers([...(offers||[]),...publicRows]);attempts.add('公开搜索页'+(search.directionId?'「'+search.query+'」':'')+'取得 '+publicRows.length+' 条有效报价');
+     if(publicRows.length)source=offers?.length&&source!==reader?source+'与'+reader:reader;
+     offers=cleanOffers([...(offers||[]),...publicRows]);attempts.add(reader+(search.directionId?'「'+search.query+'」':'')+'取得 '+publicRows.length+' 条有效报价');
     }
-    catch{reason='服务端未能读取公开搜索页。';}
+    catch(error){
+     check();
+     reason=!agentSupply?'服务端未能读取公开搜索页。':
+      /登录|验证/.test(error.message)?'agent-browser 访问 1688 需要登录或验证，请在已授权的 Chrome 继续。':
+      'agent-browser 未能读取匹配的 1688 搜索页，请检查页面、网络或登录状态。';
+    }
     if(reason)attempts.add(reason);
    }
    let discovery=n.discovery;
@@ -1139,7 +1150,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(!workspaceOnly&&(methods.some(m=>m.matchedFacetIds.length)||/利润|收益|盈利|赚/.test(brief)||unknown.length||criteria.maxMinimumOrder||criteria.maxBatchCost!=null||criteria.maxUnitPrice!=null||criteria.stableSupply)){
     const finalists=[...new Map([...initial.slice(0,2),...unknown.slice(0,4)].map(row=>[row.sku,row])).values()];
     const details=await Promise.all(finalists.map(async row=>{
-     try{return await offerDetail(row.sku);}catch{return null;}
+     try{return await read1688(row.sku);}catch{return null;}
     }));
     const updates=new Map();
     finalists.forEach((row,index)=>{

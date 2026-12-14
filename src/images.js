@@ -48,6 +48,19 @@ function assertCurrentImageStep(job,goal){
  const node=goal?.flow?.nodes?.find(n=>n.id===job.flowNodeId);
  if(!node||node.runId!==job.flowRunId||node.imageChangePending)fail('制图要求已更新，原请求尚未提交图片服务。',409);
 }
+export function validateImageProfile(input){
+ const provider=input.provider||'openai',enabled=input.enabled===true,name=String(input.name||'').trim();
+ if(!['openai','gemini','codex_local'].includes(provider))fail('图片服务类型无效');
+ if(name.length>80)fail('显示名称请控制在 80 字以内');
+ if(provider==='codex_local')return {provider,name,enabled,endpoint:'',secretEnv:'',model:'Codex'};
+ let url;try{url=new URL(input.endpoint);}catch{fail('请输入生图服务的 HTTPS API 根地址');}
+ if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.hostname.includes('.'))fail('生图接口根地址无效');
+ if(typeof input.secretEnv!=='string'||!/^IMAGE_SECRET_[A-Z0-9_]{1,60}$/.test(input.secretEnv))fail('只填写 IMAGE_SECRET_ 开头的环境变量名');
+ if(typeof input.model!=='string'||!input.model.trim()||input.model.length>120)fail('请填写图片模型名称');
+ const endpoint=url.href.replace(/\/$/,''),model=input.model.trim();
+ if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(model)))fail('Gemini 请选择官方 API 地址与有效图片模型名称');
+ return {provider,name,endpoint,model,secretEnv:input.secretEnv,enabled};
+}
 export function createImages({getData,transaction,knowledge,files,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
  let running=false;
  // Treat the legacy single profile and any jobs pinned to it as the same model.
@@ -126,19 +139,6 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
   const routes={delivery:routeView(d,'delivery'),creative:routeView(d,'creative')};
   return {config:list.find(c=>c.isDefault)||describe(empty),routes,models:list,jobs:(d.imageJobs||[]).slice(0,50).map(publicJob)};
  }
- function profile(input){
-  const provider=input.provider||'openai',enabled=input.enabled===true,name=String(input.name||'').trim();
-  if(!['openai','gemini','codex_local'].includes(provider))fail('图片服务类型无效');
-  if(name.length>80)fail('显示名称请控制在 80 字以内');
-  if(provider==='codex_local')return {provider,name,enabled,endpoint:'',secretEnv:'',model:'Codex'};
-  let url;try{url=new URL(input.endpoint);}catch{fail('请输入生图服务的 HTTPS API 根地址');}
-  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.hostname.includes('.'))fail('生图接口根地址无效');
-  if(typeof input.secretEnv!=='string'||!/^IMAGE_SECRET_[A-Z0-9_]{1,60}$/.test(input.secretEnv))fail('只填写 IMAGE_SECRET_ 开头的环境变量名');
-  if(typeof input.model!=='string'||!input.model.trim()||input.model.length>120)fail('请填写图片模型名称');
-  const endpoint=url.href.replace(/\/$/,''),model=input.model.trim();
-  if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(model)))fail('Gemini 请选择官方 API 地址与有效图片模型名称');
-  return {provider,name,endpoint,model,secretEnv:input.secretEnv,enabled};
- }
  // The legacy PUT edits the default. Explicit POST always adds a separate model.
  const save=input=>saveModel(undefined,input);
  function saveModel(id,input){
@@ -149,7 +149,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    if(previous&&(input.revision!==previous.revision||legacy&&input.id&&input.id!==previous.id))fail('生图配置已变化，请刷新',409);
    // Revisions are unique across profiles, including for legacy clients which send only a revision.
    const revision=list.reduce((max,m)=>Math.max(max,m.revision),0)+1;
-   const next={...profile(input),id:previous?.id||'image-'+randomUUID(),revision};
+   const next={...validateImageProfile(input),id:previous?.id||'image-'+randomUUID(),revision};
    if(previous?.id)list[list.indexOf(previous)]=next;
    else list.push(next);
    if(imageRole(next.model)!=='creative')d.defaultImageModelId??=next.id;

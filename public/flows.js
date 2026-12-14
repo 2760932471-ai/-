@@ -132,7 +132,7 @@ export function createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWo
  return {panel,execute,evidence,auto,pairingAttributes};
 }
 
-export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
+export function createFlowsUI({tmallBrowser,expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
  const cdp=createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWorkspace,render,esc});
  const schedulePreview=()=>{
   const waiting=document.querySelector('[data-cdp-wait-until]');
@@ -184,6 +184,11 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
    return '<button class="primary" data-tab="facts">核对我方产品资料</button>'+retry;
   if(g.flow?.plan?.dispatch&&n.status==='needs_input'){
    const browser=n.capability==='browser.investigate';
+   if(browser&&g.flow.plan.dispatch.requiresTmall){
+    const action=!g.flow.model&&state.flows?.modelReady?'<button class="primary" data-flow-replan="'+goal+'">使用已连接模型重新规划</button>':
+     !g.flow.model?'<a class="text-button" href="#ai-config/models">查看模型配置</a>':retry;
+    return action+'<button class="text-button" data-tab="facts">补充评论表</button><a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>';
+   }
    const settings=browser?'<a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>':'';
    const model=!g.flow.model?'<a class="text-button" href="#ai-config/models">连接分析模型</a><button class="secondary" data-flow-replan="'+goal+'">重新规划</button>':retry;
    return '<button class="primary" data-tab="facts">'+(g.flow.plan.dispatch.consumer?'补充评论表':'补充分析资料')+'</button>'+settings+model;
@@ -275,7 +280,9 @@ export function createFlowsUI({expandedPanels,readQuotes,previewCdp,cdpReady,pic
      return `<div ${location}>${pickBrowser.panel(g)}</div>`;
     }
     const actions=intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
-    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(nodeIssue(n))}</p><div class="action-buttons">${actions}</div></section>`;
+    const tmall=n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall;
+    const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':nodeIssue(n);
+    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${tmall?tmallBrowser?.card(true)||'':''}</section>`;
    }).join('');
   }else if(g.stage==='review'||g.stage==='completed'){
    const delivered=g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').length;
@@ -743,7 +750,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const sources=new Set((study?.rows||[]).map(r=>r.source));
   const quote=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers?.length;
   const active=g.flow.modelCalls?.findLast(c=>c.status==='running');
-  const warning=versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
+  const canReplan=!g.paused&&g.flow.plan?.dispatch?.requiresTmall&&!g.flow.model&&state.flows?.modelReady&&
+   g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status==='needs_input');
+  const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
   const mode=study?.design?.strategy||study?.strategy;
   const sourceStatus=!study?'':mode==='direct'?'按已有条件执行':study.review?.status==='rejected'?'未选定方向':
    study.tentative?'试样方向待验证':sources.size?'已核对 '+sources.size+' 个来源':evidence.marketBrief?'市场资料待核实':'资料待核实';
@@ -751,6 +760,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>深度分析</button>
    <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
+   ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
   </div>`;
  }

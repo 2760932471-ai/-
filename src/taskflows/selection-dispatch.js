@@ -58,7 +58,7 @@ function parseChoice(response){
  return choice;
 }
 
-export async function proposeSelection(goal,{scope,data,sites=[],modelCall,knowledge,resolveReferences}){
+export async function proposeSelection(goal,{scope,data,sites=[],liveSites,modelCall,knowledge,resolveReferences}){
  if(goal.initiative||goal.requestedTemplate&&goal.requestedTemplate.id!==branch)return null;
  const preferred=goal.requestedEmployeeId||goal.assignedEmployeeId;
  if(preferred&&preferred!==selectionOwnerId)return null;
@@ -100,7 +100,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],modelCall,knowl
  const localFeedback=reviewSamples(material).scope;
  const tableHeaders=[...(goal.attachments||[]).flatMap(file=>(file.sheets||[]).map(s=>s.csv)),goal.skillData?.table?.csv]
   .filter(x=>typeof x==='string').map(text=>text.split(/\r?\n/)[0].slice(0,260));
- const available=sites.filter(site=>site.ready&&!local);
+ let available=sites.filter(site=>site.ready&&!local);
  const disabled=new Set(methods.filter(item=>matched(item,excluded)).map(item=>item.id));
  for(const [re,id] of analysisSignals)if(re.test(excluded))disabled.add(id);
  if(/竞品|对标|竞争/.test(excluded))disabled.add('analysis.market_competition');
@@ -165,6 +165,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],modelCall,knowl
  const hasReviews=consumer&&(localFeedback.reviews>0||!/(?:评价|评论|差评)/.test(requested)&&localFeedback.questions>0);
  const urls=requestedWebUrls(brief);
  const explicitWeb=/浏览器|网页自动化|在线采集|实时查询|实时读取|打开(?:网页|天猫)|去天猫|去查|去找天猫/.test(requested);
+ // A workbench tab may finish binding to the newly created goal while
+ // the planning model is running. Refresh only its transient review sites.
+ if(consumer&&!local&&liveSites)available=liveSites().filter(site=>site.ready);
  const named=available.filter(x=>requested.includes(x.name)||urls.some(url=>{try{return new URL(url).origin===new URL(x.endpoint).origin;}catch{return false;}}));
  const isTmall=x=>['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(x.endpoint).origin);
  const suggested=available.find(x=>x.id===choice?.siteId);
@@ -194,7 +197,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],modelCall,knowl
    sources:needBrowser?'browser':onlyFiles?'files':'workspace',consumer,planning,requiresTmall,
    ...(report?{reportSite:{id:report.id,revision:report.revision,executorRevision:report.executorRevision,name:report.name}}:{}),
    ...(consumer&&needBrowser&&tmallSearchUrl(choice?.reviewQuery)&&requested.includes(choice.reviewQuery)?{reviewQuery:choice.reviewQuery}:{}),
-   ...(needBrowser&&website&&(!consumer||requiresTmall)?{siteId:website.id,siteRevision:website.revision}:{}),
+   ...(needBrowser&&website&&(!consumer||requiresTmall)&&!['agent-browser-tmall','chrome-tmall'].includes(website.executorId)?{siteId:website.id,siteRevision:website.revision}:{}),
    skills:chosen.map(x=>({id:x.id,name:x.name,version:x.version||1})),
    ...(trial?{trial}:{}),...(planning?{templateId:branch}:{})};
  const requirements=[];

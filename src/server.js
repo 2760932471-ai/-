@@ -4,6 +4,7 @@ import './environment.js';
 import {pushOne,destination} from './stock-push.js';
 import {handleInitiativeRoute} from './initiative/routes.js';
 import {accessPolicy} from './access-policy.js';
+import {createTmallRelay} from './browser/tmall-relay.js';
 import {createWorkspaceManager,ensureMuyajuWorkspace} from './workspaces.js';
 import {chunkText} from './knowledge-retrieval.js';
 import { previewGoal } from './agents/builtins.js';
@@ -43,7 +44,13 @@ let roomSaving=Promise.resolve();
 function saveRooms(){const snapshot=JSON.stringify(rooms,null,2);roomSaving=roomSaving.then(async()=>{await writeFile(roomsFile+'.tmp',snapshot);await rename(roomsFile+'.tmp',roomsFile);});return roomSaving;}
 let voucherDB;
 const vouchers=()=>(voucherDB??=import('./vouchers.js').then(m=>m.openVouchers(path.join(dataDir,'vouchers.sqlite'))));
-const workspaces=await createWorkspaceManager(dataDir);
+const relay=createTmallRelay();
+const flags=new Set(process.argv.slice(2));
+const agentBrowser=flags.has('--agent-browser')?
+ await (await import('./browser/agent-browser.js')).startAgentBrowser():null;
+const workspaces=await createWorkspaceManager(dataDir,{factory:(dir,ctx)=>createPlatform(dir,{
+ ...ctx,agentBrowser,chromeForGoal:goalId=>relay.forWorkspace(ctx.workspace().id,goalId)
+})});
 if(process.argv.slice(2).includes('--init-muyaju')){
  try{
   await ensureMuyajuWorkspace(workspaces);
@@ -51,6 +58,14 @@ if(process.argv.slice(2).includes('--init-muyaju')){
  }catch(error){
   console.error('慕雅居空间初始化未完成，工作台将继续启动。',error.code||error.message);
  }
+}
+if(flags.has('--import-muyaju-models')){
+ try{
+  const {status,chat,image,skipped}=await workspaces.importMuyajuModels();
+  console.log(status==='unbound'?'未找到已绑定选品负责人的独立慕雅居空间，未导入模型。':
+   status==='empty'?'默认工作空间没有已保存的模型，请核对原来的 DATA_DIR。':
+   '慕雅居模型导入完成。新增对话模型 '+chat+' 个，图片模型 '+image+' 个，已有或无效配置跳过 '+skipped+' 个。');
+ }catch(error){console.error('模型导入未完成，请核对数据目录与配置。',error.code||'');}
 }
 function json(res, status, body) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); }
 async function body(req, maxBytes) {
@@ -66,7 +81,7 @@ const server = http.createServer(async (req, res) => {
       if(access.mode==='local'&&(!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host||'')||req.headers['x-forwarded-host']||req.headers['x-forwarded-proto']))return json(res,403,{error:'本机模式仅供本机使用；远程部署请启用账号登录'});
       if(req.method!=='GET'&&req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return json(res,403,{error:'不允许跨站修改工作空间'});
       const secure=!!req.socket.encrypted||(access.trustHttpsProxy&&req.headers['x-forwarded-proto']==='https');
-      if(url.pathname==='/api/health')return json(res,200,{ok:true,mode:'platform',supervisorVersion,storeAdapter:'configured-official-adapters',goalStoreAdapter:'simulation',authenticationRequired:!!auth,accessMode:access.mode,secureTransport:secure,accountReady:auth?.ready()??false,authenticated:auth?secure&&auth.accepts(req.headers.cookie):true});
+      if(url.pathname==='/api/health')return json(res,200,{ok:true,mode:'platform',supervisorVersion,agentBrowser:!!agentBrowser,storeAdapter:'configured-official-adapters',goalStoreAdapter:'simulation',authenticationRequired:!!auth,accessMode:access.mode,secureTransport:secure,accountReady:auth?.ready()??false,authenticated:auth?secure&&auth.accepts(req.headers.cookie):true});
       if(auth&&!secure)return json(res,403,{error:'请通过 HTTPS 打开工作台，并检查 HTTPS 反向代理配置'});
       if(auth&&url.pathname==='/api/auth/login'&&req.method==='POST'){
         if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'请使用 JSON 登录'});
@@ -82,6 +97,12 @@ const server = http.createServer(async (req, res) => {
     const workspaceMatch=url.pathname.match(/^\/api\/workspaces\/([^/]+)$/);if(workspaceMatch&&req.method==='PUT')return json(res,200,await workspaces.save(workspaceMatch[1],await body(req)));
     const workspaceId=req.headers['x-workspace-id']||'default';
     const platform=url.pathname.startsWith('/api/')?await workspaces.get(workspaceId):null;
+    if(url.pathname==='/api/tmall-browser'&&req.method==='POST'){
+     if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'请使用 JSON 提交浏览器回执'});
+     const msg=await body(req);
+     if(!platform.hasFlowGoal(msg?.goalId))return json(res,404,{error:'当前空间没有此任务'});
+     return json(res,200,relay.exchange(workspaceId,msg));
+    }
     if(url.pathname.startsWith('/api/operations/initiative')&&await handleInitiativeRoute({url,req,res,platform,operator,body,json}))return;
     if(workspaceId!=='default'&&/^\/api\/(rooms|tasks|plan)(\/|$)/.test(url.pathname))return json(res,404,{error:'旧版演示接口仅属于默认工作空间'});
     const voucherRoute=url.pathname.match(/^\/api\/vouchers(?:\/(add|manual|original|confirm|deliver|reconcile|returns|refund))?$/);
@@ -255,7 +276,7 @@ const server = http.createServer(async (req, res) => {
       await save(); return json(res, 200, task);
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: '接口不存在' });
-    const files = { '/api-response.js':['api-response.js','text/javascript'], '/deliberation.js':['deliberation.js','text/javascript'], '/initiative.js':['initiative.js','text/javascript'], '/cdp-conditions.js':['cdp-conditions.js','text/javascript'], '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/model-routing.js':['model-routing.js','text/javascript'], '/image-routing.js':['image-routing.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
+    const files = { '/tmall-browser.js':['tmall-browser.js','text/javascript'], '/api-response.js':['api-response.js','text/javascript'], '/deliberation.js':['deliberation.js','text/javascript'], '/initiative.js':['initiative.js','text/javascript'], '/cdp-conditions.js':['cdp-conditions.js','text/javascript'], '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/model-routing.js':['model-routing.js','text/javascript'], '/image-routing.js':['image-routing.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
     const file = files[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
     res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'Cache-Control':'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" }); res.end(await readFile(path.join(root, 'public', file[0])));
   } catch (error) { json(res, error.status || 400, { error: error.message }); }

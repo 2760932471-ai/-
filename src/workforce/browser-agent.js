@@ -31,7 +31,7 @@ export async function runBrowserAgent(input,options={}){
  const lists=enabled.filter(s=>new URL(s.endpoint).origin==='https://list.tmall.com');
  if(input.browserSiteId&&![...details,...lists].includes(pinned))return analysisBlocked('指定的天猫网站还未就绪，或与执行浏览器不一致。');
  const websites=details.includes(pinned)?[pinned]:details;
- if(!websites.length)return analysisBlocked('请在本空间的连接器中登记天猫商品详情站点 https://detail.tmall.com 并关联执行浏览器，或导入评论表。');
+ if(!websites.length)return analysisBlocked('请启用 agent-browser 或在「连接器」授权天猫评价，也可登记天猫商品详情站点 https://detail.tmall.com 并关联执行浏览器，或导入评论表。');
  const supplied=requestedWebUrls(input.goal);
  const urls=[...new Set(supplied.map(tmallProductUrl).filter(Boolean))];
  if(supplied.some(link=>{try{return new URL(link).hostname==='detail.tmall.com'&&!tmallProductUrl(link);}catch{return true;}}))

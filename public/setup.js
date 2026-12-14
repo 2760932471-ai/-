@@ -101,7 +101,7 @@ export function createSetupUI({state,api,esc,badge,toast,refresh,render,switchWo
  let selection=null,searchSeq=0;
  const listingStatus={draft:'待确认',submitting:'正在提交',unknown:'结果待核对，请查看店铺后台',published:'平台已返回发布回执'};
  const vouchers=createVoucherUI({api,post,esc,render,toast,state,currentWorkspace});
- const browser=createCloudBrowser({esc,render,currentWorkspace,post,refresh});
+ const browser=createCloudBrowser({esc,render,currentWorkspace,post,refresh,serverBrowser:()=>state.agentBrowser});
  const requestedMethod=new URLSearchParams(location.search).get('method');
  let marketMethod=['api','vouchers'].includes(requestedMethod)?requestedMethod:'browser';
  document.addEventListener('click',e=>{const b=e.target.closest('[data-market-method]');if(b){marketMethod=b.dataset.marketMethod;render(true);}});

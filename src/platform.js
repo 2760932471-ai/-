@@ -1,3 +1,4 @@
+import {modelProfiles,addModelProfiles} from './workspace-models.js';
 import {analysisMethodDefinitions} from './workforce/analysis-methods.js';
 import {createConnectorManager} from './connectors.js';
 import {createInitiativeManager} from './initiative/manager.js';
@@ -80,7 +81,7 @@ async function prepareGoalUploads(value){
  }
  return uploads;
 }
-export async function createPlatform(dataDir,{workspace=()=>null,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
+export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBrowser,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
  await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
  let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
@@ -142,6 +143,18 @@ export async function createPlatform(dataDir,{workspace=()=>null,invoke=invokeAg
  const storeOperations=createStoreOperations({getData:()=>data,transaction,nativeStoreCall});
  const research=createResearchManager({getData:()=>data,transaction,sources,event,integrations});
  const production=createProductionManager({getData:()=>data,transaction,images,event});
+ // Only the review skill can see these task-scoped tools. A saved, tested
+ // browser site keeps its account binding. Otherwise prefer a live Chrome
+ // grant over a new anonymous agent-browser session.
+ function reviewBrowser(goalId){
+  if(!goalId||connectors.browserSites().some(s=>s.ready&&new URL(s.endpoint).origin==='https://detail.tmall.com'))return null;
+  const chrome=chromeForGoal?.(goalId);
+  return chrome?.sites().length?chrome:agentBrowser?.tmall();
+ }
+ function reviewSites(browser){
+  const sites=connectors.browserSites();
+  return browser?[...sites.filter(s=>!['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(s.endpoint).origin)),...browser.sites()]:sites;
+ }
  function workspaceSkill(id,input,options={}){
   if(id==='browser.investigate'||id.startsWith('analysis.')||id.startsWith('planning.')){
    if(id.startsWith('analysis.custom_')&&!options.analysisMethod){
@@ -153,7 +166,10 @@ export async function createPlatform(dataDir,{workspace=()=>null,invoke=invokeAg
    let model;
    try{model=requireChatModel(data,modelId,options.model?.revision);}catch{}
    const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
-   return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,definitions:()=>connectors.definitions(),invoke:connectors.invoke,sites:connectors.browserSites});
+   const browser=id==='browser.investigate'&&options.reviewMode==='tmall'?reviewBrowser(options.goalId):null;
+   return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,
+    definitions:()=>browser?browser.definitions():connectors.definitions(),
+    invoke:browser?browser.invoke:connectors.invoke,sites:()=>reviewSites(browser)});
   }
   if(id.startsWith('connector_tool_')||id.startsWith('external_'))return connectors.invoke(id,input,options);
   if(id==='web.search'||id==='web.read'){
@@ -194,7 +210,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,invoke=invokeAg
  });
  const methodSearch=createMethodSearch({getData:()=>data,transaction,skillWeb,embed,embeddingConfig});
  const flows=createTaskflowManager({workspace,getData:()=>data,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,
-  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:connectors.browserSites,skillCall:flowSkillCall||workspaceSkill,
+  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:goalId=>reviewSites(reviewBrowser(goalId)),agentSupply:agentBrowser?.supply,skillCall:flowSkillCall||workspaceSkill,
   capabilityDefinitions,offerSearch,offerDetail});
  await transaction(d=>{
   for(const g of d.goals.filter(g=>g.mode==='flow')){
@@ -518,6 +534,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,invoke=invokeAg
   }finally{pumping=false;}
  }
  return {
+  hasFlowGoal:id=>data.goals.some(g=>g.id===id&&g.mode==='flow'),
   goals:()=>{
    let currentEvidence;
    return data.goals.map(goal=>{
@@ -541,6 +558,9 @@ export async function createPlatform(dataDir,{workspace=()=>null,invoke=invokeAg
   saveAgent:(id,input)=>transaction(d=>{const prev=findAgent(d,id);const next=validateConfig(input,prev);d.agents[d.agents.indexOf(prev)]=next;return publicConfig(next);}),
   testAgent:(id,input)=>transaction(d=>{if(input!==undefined&&(!input||typeof input!=='object'||Array.isArray(input)))throw new Error('测试输入必须为JSON对象');const run=enqueue(d,id,input??testSample(id),{purpose:'test'});return {id:run.id,status:run.status};}),
   sample:id=>{findAgent(data,id);return testSample(id);},
+  // Only the workspace manager calls these during explicit startup provisioning.
+  modelProfiles:()=>modelProfiles(data),
+  addModelProfiles:source=>transaction(d=>addModelProfiles(d,source)),
   close:()=>chain
  };
 }

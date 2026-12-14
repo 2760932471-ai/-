@@ -32,10 +32,21 @@ export async function createWorkspaceManager(root,{factory=createPlatform}={}){
   });
   chain=op.catch(()=>{});return op;
  }
+ // Serialize with directory changes. A name alone must never grant access.
+ function importMuyajuModels(){
+  const op=chain.then(async()=>{
+   const target=rows.find(w=>w.id!=='default'&&w.name==='慕雅居'&&w.employeeBindings?.includes(selectionOwnerId));
+   if(!target)return {status:'unbound',chat:0,image:0,skipped:0};
+   const [source,destination]=await Promise.all([get('default'),get(target.id)]);
+   return destination.addModelProfiles(source.modelProfiles());
+  });
+  chain=op.catch(()=>{});
+  return op;
+ }
  // Resume persisted jobs in all workspaces; data and configuration stay in separate files.
  for(const row of rows)await get(row.id);
  return {
-  list:()=>structuredClone(rows),get,save,
+  list:()=>structuredClone(rows),get,save,importMuyajuModels,
   async pumpImages(){await Promise.all([...platforms.values()].map(async p=>(await p).images.pump()));},
   pumpInitiatives:()=>Promise.all([...platforms.values()].map(async p=>(await p).initiative.pump())),
   async pump(options){
