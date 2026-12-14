@@ -294,3 +294,23 @@ test('chat image revisions reuse the selected product and recover the previous m
  await writeFile(file,JSON.stringify(data));p=await createPlatform(dir,options);await finish();
  assert.equal(requests.length,3);assert.equal(searches,1);assert.equal(p.goals()[0].text,g.text);assert.equal(p.goals()[0].stage,'review');
 });
+
+test('a Sunburst listing task waits for the selected SKU photo and keeps the offer selection',async t=>{
+ const dir=await mkdtemp('/tmp/sunburst-quote-');t.after(()=>rm(dir,{recursive:true,force:true}));
+ const jobs=[];
+ const p=await createPlatform(dir,{offerSearch:async()=>rows,offerDetail:async()=>null,photoDownload:async()=>referencePng,
+  imageReady:()=>true,imageCall:async(config,input)=>{jobs.push(input);throw Error('fixture stop');}});
+ await p.images.saveModel(null,{provider:'openai',enabled:true,model:'gpt-image-2.6-sunburst',endpoint:'https://api.example.com/v1',secretEnv:'IMAGE_SECRET_TEST'});
+ const g=await p.create({executionMode:'flow',requestId:randomUUID(),text:'在1688找露营灯，做一张主图'});
+ for(let i=0;i<5;i++){await p.pump();await p.images.pump();}
+ const current=()=>p.goals().find(row=>row.id===g.id);
+ const image=()=>current().flow.nodes.find(n=>n.capability==='image.main');
+ assert.equal(jobs.length,0);
+ assert.match(image().error,/所选商品的参考图/);
+ const pick=current().flow.nodes.find(n=>n.capability==='sourcing.1688').runId;
+ await p.action(g.id,{kind:'offerDetail',expectedVersion:1,detail:{sku:'123',photo:'https://cbu01.alicdn.com/img/ibank/123.jpg'}});
+ await p.pump();
+ assert.equal(image().status,'waiting_external');
+ assert.equal(image().preparation.candidate.sku,'123');
+ assert.equal(current().flow.nodes.find(n=>n.capability==='sourcing.1688').runId,pick);
+});

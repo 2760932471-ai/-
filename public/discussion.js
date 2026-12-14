@@ -1,3 +1,5 @@
+import {modelDirectory,modelStatus} from './model-routing.js';
+
 export function createDiscussionUI({state,api,esc,receive,render,targets,drafts,storage,navigate}){
  const $=s=>document.querySelector(s),replyIds=new Map(),picked=new Map();let menu=[],active=0,anchor=null,editing=null;
  const people=g=>[...new Set([...(g.mode==='team'?g.members:g.members.map(id=>({product:'employee-merchandise',insight:'employee-profit',content:'employee-creative',service:'employee-service'}[id]||id))),...(g.participants||[])])];
@@ -11,19 +13,26 @@ export function createDiscussionUI({state,api,esc,receive,render,targets,drafts,
  }
  function unavailableReason(model){
   if(state.images?.previewOnly)return '仅服务端可用';
-  if(model.enabled===false)return '已停用';
-  if(!model.credentialConfigured)return model.provider==='codex-local'?'桥接未启用':'未配置密钥';
-  if(model.lastTest?.status!=='succeeded'||model.lastTest.revision!==model.revision)return '需测试连接';
-  return '';
+  const status=modelStatus(model);
+  return status==='可调用'?'':status;
  }
  function modelPicker(g){
-  const models=state.workforce?.models||[],saved=storage.getItem(modelKey(g.id))||'';
+  const directory=modelDirectory(state),saved=storage.getItem(modelKey(g.id))||'';
+  const models=directory.filter(m=>m.type!=='image');
   const missing=saved&&!models.some(model=>model.id===saved);
   const options=models.map(model=>{
    const reason=unavailableReason(model);
    return `<option value="${esc(model.id)}" ${model.id===saved?'selected':''} ${reason?'disabled':''}>${esc(model.name)}${reason?' · '+reason:''}</option>`;
   }).join('');
-  return `<span class="composer-model"><select id="chat-model" title="仅选择本次讨论的回复模型，不改变任务分析或图片模型" aria-label="对话模型"><option value="" ${saved?'':'selected'}>${state.images?.previewOnly?'模型 · 本地预览':'模型 · 默认'}</option>${missing?`<option value="${esc(saved)}" selected disabled>原模型已移除，请重选</option>`:''}${options}${models.length?'':'<option disabled>尚未配置模型</option>'}<option value="@configure">管理模型连接…</option></select></span>`;
+  const images=directory.filter(m=>m.type==='image').map(m=>
+   `<option disabled value="@image/${esc(m.id)}">${esc(m.name)} · ${esc(modelStatus(m))}</option>`).join('');
+  const route=state.flows?.analysisRoute;
+  const label=state.images?.previewOnly?'本地预览':g.mode!=='flow'?'默认':route?.source==='auto'?'自动分工':route?.model||'基础组合';
+  return `<span class="composer-model"><select id="chat-model" title="选择当前任务的讨论回复模型。任务分析和图片模型单独调度。" aria-label="对话模型">
+   <option value="" ${saved?'':'selected'}>模型 · ${esc(label)}</option>${missing?`<option value="${esc(saved)}" selected disabled>原模型已移除，请重选</option>`:''}
+   <optgroup label="对话 · 仅切换回复模型">${options||'<option disabled>尚未配置模型</option>'}</optgroup>
+   ${images?'<optgroup label="图片 · 按用途自动调用">'+images+'</optgroup>':''}
+   <option value="@configure">管理模型连接…</option></select></span>`;
  }
  function selectedModel(){
   const id=$('#chat-model')?.value;

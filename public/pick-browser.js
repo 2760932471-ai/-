@@ -2,7 +2,7 @@ import {offerPhoto,offerPhotos} from './offer-photos.js';
 import {businessBrief,sourcingIntent,sourcingBasis,sourcingSearch,sourcingURL,decisionOrder,selectedOffer,quoteCoverage} from './sourcing.js';
 import {readOfferCards} from './offer-cards.js';
 
-export function createPickBrowser({state,act,esc,render}){
+export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  const extension='mbbgfpiakdofbpceibocmbbnenocfdeb',jobs=new Map(),bridgeWaits=new Map();
  const estimates=new Map(),lifetime=12*60*60*1000;
  const workspace=()=>sessionStorage.getItem('workspaceId')||'default';
@@ -72,7 +72,8 @@ export function createPickBrowser({state,act,esc,render}){
   }catch{return null;}
  }
  // The selected goal ID survives navigation to settings and the task list.
- const visibleTask=g=>g.id===state.goal&&!document.hidden&&!state.home&&!state.creating&&(!state.view||state.view==='overview');
+ const visibleTask=g=>g.id===state.goal&&!document.hidden&&!state.home&&!state.creating&&(!state.view||state.view==='overview')&&
+  (!globalThis.location||location.hash.split('/').slice(0,3).join('/')==='#overview/goal/'+g.id);
  function waitingSearch(g){
   if(!g||g.mode!=='flow'||g.paused||g.stage==='completed'||workspaceOnly(g)||g.flow.calls>=g.flow.policy?.maxCalls)return null;
   const pick=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
@@ -126,7 +127,7 @@ export function createPickBrowser({state,act,esc,render}){
   getReply().then(async res=>{
    if(jobs.get(key)!==entry||!stillWaiting(g,search)||session(g,search)?.key!==s.key)return;
    if(!res.phase&&Array.isArray(res.rows)&&res.rows.length<2){
-    entry.phase='install';entry.message='检测到旧版连接器。更新到 1.9.1 后，工作台会自动向下浏览并读取更多商品。';
+    entry.phase='install';entry.message='检测到旧版连接器。更新到 1.9.2 后，工作台会自动向下浏览并读取更多商品。';
     if(!res.rows?.length)return;
    }else entry.phase=res.phase||'scanning';
    const rows=res.rows||[];
@@ -173,13 +174,13 @@ export function createPickBrowser({state,act,esc,render}){
   const attached=session(g,search),expired=attached&&Date.now()-attached.at>lifetime;
   const phase=expired?'expired':entry.phase||(attached?'scanning':'connecting'),count=n.offers?.length||0;
   const gap=quoteCoverage(n.offers,intent.minimums);
-  const headline=!gap?'正在核对采购条件':{connecting:'正在连接浏览器',unpaired:'浏览器尚未连接',scanning:'正在收集报价',install:'需要连接浏览器',verify:'等待 1688 页面验证',login:'等待 1688 登录',unavailable:'等待 1688 搜索页就绪',popup:'浏览器拦截了新标签页',exhausted:'当前结果中的报价不足',expired:'本次浏览器采集已结束'}[phase]||'正在接收商品报价';
+  const headline=!gap?'正在核对采购条件':{connecting:'正在连接浏览器',syncing:'工作空间已连接，等待任务页同步',unpaired:'浏览器尚未连接',scanning:'正在收集报价',install:'需要连接浏览器',verify:'等待 1688 页面验证',login:'等待 1688 登录',unavailable:'等待 1688 搜索页就绪',popup:'浏览器拦截了新标签页',exhausted:'当前结果中的报价不足',expired:'本次浏览器采集已结束'}[phase]||'正在接收商品报价';
   const install=['install','unpaired','unavailable','popup'].includes(phase);
   return `<section class="pick-import" data-cloud-workspace="${esc(workspace())}" tabindex="-1"><h3>${esc(headline)} · ${esc(search.query)}</h3><p><strong>已保存 ${count} 件</strong> · ${esc(gap||n.error||'请核实这些报价是否满足本次采购条件。')}</p>${count?`<p>已保存：${n.offers.map(r=>esc(r.title)+' · ¥'+esc(r.price)).join('、')}</p>`:''}
   <p role="status">${esc(entry.message||(!attached||expired?'正在连接当前窗口，准备打开品类搜索。':'正在检测搜索页与浏览器连接器。'))}</p>
   <button class="secondary" data-pick-open="${esc(g.id)}" ${entry.opening?'disabled':''}>${attached?'重新打开 1688 搜索 ↗':'手动打开 1688 搜索 ↗'}</button>
   ${install?`<button class="secondary" data-pick-reconnect="${esc(g.id)}">重新检测浏览器连接</button>`:''}
-  ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器 v1.9.1</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。到 <a href="#ai-config/connectors">AI 基础能力配置 → 连接器</a> 点击「连接 1688」并确认一次。也可从扩展选择「允许自动打开 1688」。自定义域名请选「连接商品工作台」。</p>`:''}
+  ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器 v1.9.2</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。到 <a href="#ai-config/connectors">AI 基础能力配置 → 连接器</a> 点击「连接 1688」并确认一次。也可从扩展选择「允许自动打开 1688」。自定义域名请选「连接商品工作台」。</p>`:''}
   <p>可直接在目标讨论里发 1688 商品详情链接，工作台会尝试读取公开报价。需要使用已登录页面时，在同一 Chrome 窗口连接已安装的扩展。</p><details><summary>手动补充报价（可选）</summary><label>粘贴选中的商品卡片<textarea data-pick-paste="${esc(g.id)}" rows="2" placeholder="从 1688 搜索结果复制商品卡片，可逐件粘贴。"></textarea></label></details></section>`;
 
  }
@@ -217,10 +218,29 @@ export function createPickBrowser({state,act,esc,render}){
   if(existing&&entry.restored)return;
   entry.opening=true;
   mark(g,'request');
-  function finish(reply){
+  const opening={op:'workspaceBrowser',action:'openSearch',goalId:g.id,key,query};
+  const current=()=>scope===workspace()&&jobs.get(storage)===entry&&stillWaiting(g,search)&&session(g,search)?.key===existing?.key;
+  function finish(reply,checked=false){
    const ok=reply?.value===true;
+   // 1.9.1 reports every open failure as a lost grant. Recheck the same
+   // workspace before suggesting authorization. Never retry an ambiguous timeout.
+   if(!checked&&current()&&visibleTask(g)&&reply?.version&&(reply.code==='task_mismatch'||reply.requiresGrant)){
+    request({op:'workspaceBrowser',action:'status'},status=>{
+     if(!current()||!visibleTask(g)){entry.opening=false;return;}
+     if(!status?.value?.searchGranted){
+      finish(status?.value?.installed?{error:'请先连接当前工作空间。',requiresGrant:true,version:reply.version}:status,true);
+      return;
+     }
+     request(opening,second=>{
+      if(second?.code==='task_mismatch'||second?.requiresGrant&&!second.code){
+       finish({code:'task_mismatch',error:'工作空间已连接，当前任务页尚未同步。请保存输入后刷新任务页，工作台会自动继续。',version:second.version},true);
+      }else finish(second,true);
+     });
+    });
+    return;
+   }
    entry.opening=false;entry.nextOpen=Date.now()+30000;
-   if(scope!==workspace()||jobs.get(storage)!==entry||!stillWaiting(g,search)||session(g,search)?.key!==existing?.key)return;
+   if(!current())return;
    const ticket=scope+'/'+storageKey(g);
    const retry=entry.pendingReconnect;
    delete entry.pendingReconnect;
@@ -232,7 +252,20 @@ export function createPickBrowser({state,act,esc,render}){
     entry.phase='scanning';entry.message='搜索页已在当前窗口打开，正在读取报价。';
    }else{
     const timeout=reply?.error?.includes('未响应');
-    const unpaired=!timeout&&/连接当前工作空间|重新连接当前工作空间|重新连接扩展/.test(reply?.error||'');
+    if(reply?.code==='task_mismatch'){
+     mark(g,'task_mismatch',undefined,reply.version);
+     entry.phase='syncing';entry.message=reply.error;
+     // A restored Chrome document may not expose tabs.get().url to the
+     // extension. Rebind the visible task once, without throwing away edits.
+     const flag=attemptKey(g)+'-resync';
+     if(visibleTask(g)&&state.tab==='discussion'&&globalThis.location?.reload&&!sessionStorage.getItem(flag)&&
+        !hasDraft()&&!document.querySelector('dialog[open],.reply-draft,[contenteditable="true"]')&&
+        !Array.from(document.querySelectorAll('textarea,input')).some(el=>el.value&&(el.type==='file'||el.getClientRects().length))){
+      try{sessionStorage.setItem(flag,'1');location.reload();return;}catch{}
+     }
+     render(true);return;
+    }
+    const unpaired=!timeout&&(reply?.requiresGrant||/连接当前工作空间|重新连接当前工作空间|重新连接扩展/.test(reply?.error||''));
     mark(g,timeout?'timeout':unpaired?'unpaired':'unavailable',undefined,reply?.version);
     if(retry&&visibleTask(g)){
      entry.nextOpen=0;autoOpen(g,entry,search,existing);return;
@@ -249,7 +282,7 @@ export function createPickBrowser({state,act,esc,render}){
    }
    render(true);
   }
-  request({op:'workspaceBrowser',action:'openSearch',goalId:g.id,key,query},finish);
+  request(opening,finish);
  }
  function checkGoals(){
   for(const g of state.goals){

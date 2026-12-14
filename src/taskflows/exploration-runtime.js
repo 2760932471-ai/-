@@ -130,7 +130,7 @@ export function createExplorationRuntime(services) {
     if (!snapshot) return;
     const {goal,command} = snapshot;
     const phase={retrieve:'检索与筛选方法',compose:'构建分析框架',probe:'小样本验证',review:'评估试验结果',revise:'修订分析框架'}[command.kind];
-    const modelCall=services.trackedCall?.(goal,phase,command.id) || services.modelCall;
+    const modelCall=services.trackedCall?.(goal,phase,command.id,command.kind==='retrieve'?'routine':'reasoning') || services.modelCall;
     const session = goal.flow.exploration;
     const plan = goal.flow.plan;
     const policy = plan.contract.decision.sources === 'workspace' || privateWebSubject(goal.text) ||

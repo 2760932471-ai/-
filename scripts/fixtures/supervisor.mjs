@@ -13,7 +13,7 @@ globalThis.fetch=async(url,options)=>{
  if(hostname==='s.1688.com')return new Response('<main></main>');
  if(hostname!=='api.openai.com'||pathname!=='/v1/chat/completions')return new Response('unavailable',{status:404});
  const {model,messages}=JSON.parse(options.body);
- if(model!=='gpt-6.3-astra')throw Error('Unexpected model in supervisor check');
+ if(!['gpt-6.3-astra','gpt-6.2-sol'].includes(model))throw Error('Unexpected model in supervisor check');
  const input=messages.length>1?JSON.parse(messages.at(-1).content):{};
  let answer=input.request==='test_model_connection'?{ok:true}:{};
  if(input.templates)answer=basicFlow({text:input.goal});
@@ -21,6 +21,13 @@ globalThis.fetch=async(url,options)=>{
   options:[{query:'抽拉水龙头',risk:'抽拉管回收空间受限'},{query:'恒温水龙头',risk:'冷热水接口可能不匹配'}],
   test:'核对两个款式在同一渠道和期间的成交表现，若安装条件受限则改选。'
  };
+ if(input.phase==='sourcing_study_design'&&input.category==='杯子'){
+  if(model!=='gpt-6.2-sol')throw Error('Expected routine design to use Sol');
+  answer={strategy:'sample',reason:'冬季通勤先测试保温和防漏。',preferred:'杯子 不锈钢真空保温杯',
+   options:[{query:'杯子 不锈钢真空保温杯',reason:'适合冬季通勤。',risk:'杯盖密封需要验证。'},
+    {query:'杯子 陶瓷马克杯',reason:'适合办公室。',risk:'运输容易破损。'}],
+   checks:[],test:'先拿两件样品，倒置漏水就改选。'};
+ }
  if(input.phase==='sourcing_study_design'&&input.openCategory){
   answer.options[0].reason='方便冲洗水槽角落。';
   if(process.env.FIXTURE_REVISE_STUDY==='1'){

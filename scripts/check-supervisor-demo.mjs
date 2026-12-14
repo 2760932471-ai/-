@@ -29,6 +29,8 @@ try{
  const model='gpt-6.3-astra';
  const analyst=await post('models',{name:model,model,provider:'api',secretEnv:'MODEL_SECRET_DEMO',endpoint:'https://api.openai.com/v1/chat/completions'});
  await post('models/'+analyst.id+'/test',{});
+ const sol=await post('models',{name:'常规分析',model:'gpt-6.2-sol',provider:'api',secretEnv:'MODEL_SECRET_DEMO',endpoint:'https://api.openai.com/v1/chat/completions'});
+ await post('models/'+sol.id+'/test',{});
  execFileSync('unzip',['-q','public/cloud-browser.zip','-d',ext]);
  ctx=await chromium.launchPersistentContext(temp+'/profile',{executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',
   headless:true,ignoreDefaultArgs:['--disable-extensions','--disable-popup-blocking'],
@@ -42,7 +44,8 @@ try{
   if(url.origin===base)return route.continue();
   if(url.hostname!=='s.1688.com')return route.abort();
   queries.push(url.searchParams.get('keywords'));
-  const body=Array.from({length:12},(_,i)=>`<article><a href="https://detail.1688.com/offer/${100+i}.html"><h3>厨房水龙头 ${i}</h3><span>¥${12+i}</span></a></article>`).join('');
+  const product=queries.at(-1).includes('杯子')?'杯子 不锈钢真空保温杯':'厨房水龙头';
+  const body=Array.from({length:12},(_,i)=>`<article><a href="https://detail.1688.com/offer/${100+i}.html"><h3>${product} ${i}</h3><span>¥${12+i}</span></a></article>`).join('');
   return route.fulfill({contentType:'text/html; charset=utf-8',body:'<main>'+body+'</main>'});
  });
  page=ctx.pages()[0];
@@ -88,11 +91,17 @@ try{
     result:await tabs.get(target.tabId).evaluate(func,args[0])}]}
   };
   await import(ext+'/worker.js');
-  await page.exposeFunction('supervisorBridge',(cmd,url)=>new Promise(resolve=>{
-   external(cmd,{tab:{id:1,windowId:5,active:true},frameId:0,url,documentId:'local-workbench'},resolve);
+  await page.exposeFunction('supervisorBridge',(cmd,url,initial)=>new Promise(resolve=>{
+   // The second task exercises Chrome without workbench host access.
+   // Only the initial document URL is exposed until the page is refreshed.
+   const opening=cmd.action==='openSearch';
+   const tab={id:1,windowId:5,active:true};
+   if(!queries.length)tab.url=url;
+   external(cmd,{tab,frameId:0,url:opening?initial:url,documentId:'local-workbench'},resolve);
   }));
   await page.addInitScript(()=>{
-   window.chrome.runtime={sendMessage:(id,cmd,receive)=>window.supervisorBridge(cmd,location.href).then(receive)};
+   const initial=location.href;
+   window.chrome.runtime={sendMessage:(id,cmd,receive)=>window.supervisorBridge(cmd,location.href,initial).then(receive)};
   });
  }
  await page.goto(base+'/');
@@ -111,12 +120,12 @@ try{
  assert.doesNotMatch(diagnostic,/fixture-never-export|MODEL_SECRET|请核对证据/);
  assert.deepEqual(queries,[]);
  await page.locator('#close-run').click();
- const submit=async()=>{
+ const submit=async(cup=false)=>{
   await page.locator('.sidebar-create').click();
-  await page.locator('#goal').fill('在1688搜寻合适的水龙头产品，并生成商品主图和商品详情页图片');
+  await page.locator('#goal').fill(cup?'在1688上选一款适合冬天卖的杯子，并制作主图':'在1688搜寻合适的水龙头产品，并生成商品主图和商品详情页图片');
   await page.locator('#submit-task').click();
   await page.locator('.analysis-bar').waitFor();
-  await page.locator('.analysis-summary').getByText(/抽拉管回收空间受限/).first().waitFor();
+  await page.locator('.analysis-summary').getByText(cup?/杯盖密封需要验证/:/抽拉管回收空间受限/).first().waitFor();
  };
  // Connect from the workbench before creating any goal, with no toolbar popup.
  await page.goto(base+'/#ai-config/connectors');
@@ -154,7 +163,7 @@ try{
  await submit();
  const assertResult=async count=>{
   await page.locator('.analysis-summary').getByText(/12 款报价/).first().waitFor();
-  assert.deepEqual(queries,Array(count).fill('水龙头'));
+  assert.deepEqual(queries,['水龙头','杯子 不锈钢真空保温杯'].slice(0,count));
   assert.equal((worker?await worker.evaluate(()=>chrome.storage.session.get('pair')):await chrome.storage.session.get('pair')).pair,undefined);
   assert.equal(await page.evaluate(()=>document.hidden),false);
   await page.locator('[data-analysis-jump]').click();
@@ -164,15 +173,16 @@ try{
   const download=await downloaded;
   assert.match(download.suggestedFilename(),/^总控排错记录-.+\.md$/);
   const md=await readFile(await download.path(),'utf8');
-  for(const expected of [supervisorVersion,'gpt-6.3-astra','HTTP 200','X-Client-Request-Id','时限 120 秒','扩展已打开或复用搜索页','报价已回传','复核 1688 实际报价','首选','已采纳并核对','厨房水龙头','12'])
+  for(const expected of [supervisorVersion,'gpt-6.3-astra','HTTP 200','X-Client-Request-Id','时限 120 秒','扩展已打开或复用搜索页','报价已回传','复核 1688 实际报价','首选','已采纳并核对',count===2?'不锈钢真空保温杯':'厨房水龙头','实际 gpt-6.2-sol','12'])
    assert(md.includes(expected),expected+' not found in export\n'+md);
+  if(simulated&&count===2)assert.match(md,/工作空间已连接，当前任务页未同步/);
   assert.doesNotMatch(md,/fixture-never-export|MODEL_SECRET|#pick-|chrome-extension:/);
  };
  await assertResult(1);
  // A new document and goal must use the grant without the manual open button.
  await page.goto(base+'/#overview');
  await page.reload();
- await submit();
+ await submit(true);
  await assertResult(2);
  await page.goto(base+'/#ai-config/connectors');
  await card.getByRole('button',{name:'断开 1688'}).click();

@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.40.2';
+export const supervisorVersion='0.41.0';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -33,7 +33,7 @@ export const analysisStates={
  abstained:'模型未推荐可比的候选，采用规则初筛',no_evidence:'没有可核实的原文',required_missing:'指定来源缺失',single:'仅一款符合条件'
 };
 const browserPhases={
- request:'已请求连接器打开搜索',extension_opened:'扩展已打开或复用搜索页',unpaired:'未连接当前工作空间',
+ task_mismatch:'工作空间已连接，当前任务页未同步',request:'已请求连接器打开搜索',extension_opened:'扩展已打开或复用搜索页',unpaired:'未连接当前工作空间',
  browser_auto:'浏览器自动开页',browser_manual:'手动开页',received:'报价已回传',scanning:'扫描中',login:'等待登录',
  unavailable:'未找到搜索页或连接器',verify:'等待网站验证',timeout:'连接器未响应',popup:'浏览器拦截了新标签页',
  exhausted:'当前页报价不足',install:'需更新连接器',complete:'搜索页采集完成',connecting:'正在连接浏览器'
@@ -44,6 +44,8 @@ export function modelCallDetail(call,{verbose=false}={}){
  const labels=[call.failure,call.diagnostic?.hint,call.failure&&phase?'阶段 '+phase:'',
   t.httpStatus&&!call.diagnostic?'HTTP '+t.httpStatus:'',t.finishReason,t.elapsedMs!=null?(t.elapsedMs/1000).toFixed(2)+' 秒':'',
   t.timeoutMs?'时限 '+t.timeoutMs/1000+' 秒':'',t.tokenParameter,t.instructionRole,t.retries?'兼容重试 '+t.retries+' 次':''];
+ if(call.roleLabel)labels.push(call.roleLabel,call.plannedModel&&'计划 '+call.plannedModel,'实际 '+call.model,call.fallbackReason,
+  call.adoption==='adopted'?'已采用':call.adoption?'未采用':call.status==='returned'?'未单独记录采纳结果':'');
  if(verbose)labels.push(t.headersMs!=null?'收到响应头 '+t.headersMs+' ms':'',
   t.promptTokens!=null?'输入 '+t.promptTokens:'',t.completionTokens!=null?'输出 '+t.completionTokens:'',
   t.reasoningTokens!=null?'其中推理 '+t.reasoningTokens:'',t.maxOutputTokens?'输出上限 '+t.maxOutputTokens:'',
@@ -57,7 +59,7 @@ export function analysisStatus(g,serverVersion){
  const outcome=legacy?'旧任务 · 无逐次调用记录':plan?.planner==='model'?'已采用模型计划':plan?.planner==='template'?'按指定任务流执行':
   planning?.status==='running'?'正在分析目标':f.status==='planning_failed'?'规划失败':
   f.status==='awaiting_context'?'等待澄清':planning?'已回退到基础组合':plan?'基础组合 · 未调用规划模型':'等待规划';
- const analyst=calls.at(-1)?.model||route?.model||f.model?.model||f.model?.name;
+ const analyst=route?.model||f.model?.model||f.model?.name||calls.at(-1)?.model;
  const fallback={format:'模型响应未提供可解析的计划',missing_steps:'模型返回内容缺少可执行步骤',
   validation:'模型计划未通过依赖或能力校验',transport:'未取得规划模型响应'};
  const reason=planning&&plan?.planner==='rules'?(planning.status==='failed'?'规划调用失败'+(planning.failure?'（'+planning.failure+'）':'')+'，按目标要求组合步骤':

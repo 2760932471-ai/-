@@ -69,9 +69,22 @@ async function grantedWorkspace(cmd,sender,page){
  return !!searchGrant&&searchGrant.scope===page.origin+page.pathname&&searchGrant.workspace===cmd.workspace&&
   await chrome.permissions.contains({origins:['https://s.1688.com/*']});
 }
-function searchAllowed(cmd,sender,page){
- return typeof cmd.goalId==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(cmd.goalId)&&
-  page.hash.split('/').slice(0,3).join('/')==='#overview/goal/'+cmd.goalId&&grantedWorkspace(cmd,sender,page);
+// Chrome can retain the initial document URL in MessageSender after a
+// same-document navigation. Never use a URL supplied by page JavaScript.
+async function checkSearchTask(cmd,sender,page){
+ if(!await grantedWorkspace(cmd,sender,page)){
+  throw Object.assign(Error('请先在工作台连接当前工作空间。'),{code:'grant_required'});
+ }
+ const tab=await chrome.tabs.get?.(sender.tab.id);
+ const matches=value=>{
+  const current=new URL(value);
+  return current.origin===page.origin&&current.pathname===page.pathname&&
+   current.hash.split('/').slice(0,3).join('/')==='#overview/goal/'+cmd.goalId;
+ };
+ if(typeof cmd.goalId!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(cmd.goalId)||
+    !matches(tab?.url||sender.tab.url||sender.url)||tab?.pendingUrl&&!matches(tab.pendingUrl)){
+  throw Object.assign(Error('工作空间已连接，当前标签页与选品任务尚未同步。'),{code:'task_mismatch'});
+ }
 }
 function grantOrigin(page){
  return page.protocol==='https:'&&(page.hostname.endsWith('.app.github.dev')||
@@ -223,13 +236,16 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
     await chrome.permissions.contains({origins:cmd.action==='offerDetail'?['https://detail.1688.com/*']:cmd.action==='openSearch'?['https://s.1688.com/*']:['https://*.meituan.com/*','https://*.goofish.com/*']});
    if(cmd.action==='status')return {installed:true,paired,version:chrome.runtime.getManifest?.().version,
     searchGranted:await grantedWorkspace(cmd,sender,page)};
-   if(!paired&&cmd.action==='openSearch'&&await searchAllowed(cmd,sender,page))return openSearch(cmd,sender);
+   if(!paired&&cmd.action==='openSearch'){
+    await checkSearchTask(cmd,sender,page);
+    return openSearch(cmd,sender);
+   }
    if(!paired||!['tabs','disconnect','read','fill','openSearch','offerDetail'].includes(cmd.action))throw Error('请先在扩展中连接当前工作空间。');
    // A restored tab may have a new document. The external request already
    // proved its approved tab, exact workbench URL and workspace above.
    return run({...cmd,op:cmd.action},sender,true);
   })().then(value=>reply({value,...(cmd.action==='openSearch'?{version:chrome.runtime.getManifest?.().version}:{})}),
-   e=>reply({error:e.message,...(cmd.action==='openSearch'?{requiresGrant:true,version:chrome.runtime.getManifest?.().version}:{})}));return true;
+   e=>reply({error:e.message,...(cmd.action==='openSearch'?{code:e.code||'open_failed',requiresGrant:e.code==='grant_required',version:chrome.runtime.getManifest?.().version}:{})}));return true;
  }
  if(cmd.op!=='pick1688')return;
  readPick(cmd,sender).then(reply,error=>reply({phase:'unavailable',message:error.message}));return true;

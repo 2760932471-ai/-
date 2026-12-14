@@ -182,7 +182,7 @@ export async function createPlatform(dataDir,{invoke=invokeAgent,modelCall=callM
   createGoal:spec=>create({text:spec.text,requestId:spec.requestId,executionMode:'flow'},spec)
  });
  const methodSearch=createMethodSearch({getData:()=>data,transaction,skillWeb,embed,embeddingConfig});
- const flows=createTaskflowManager({getData:()=>data,transaction,inputs,enqueue,event,initiativeEvidenceCurrent,
+ const flows=createTaskflowManager({getData:()=>data,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,
   knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:connectors.browserSites,skillCall:flowSkillCall||workspaceSkill,
   capabilityDefinitions:()=>connectors.definitions(),offerSearch,offerDetail});
  await transaction(d=>{

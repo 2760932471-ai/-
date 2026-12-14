@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {createPlatform} from '../src/platform.js';
 import {generateImage,testImageConnection} from '../src/image-transport.js';
+import {checkedModelNeeds,stepNeed,taskNeed} from '../public/model-routing.js';
 import {analysisRoute,requireChatModel} from '../src/workforce/model.js';
 
 const astra='gpt-6.3-astra',flare='gpt-image-2.6-flare';
@@ -178,4 +179,88 @@ test('a failed analysis request is visible without persisting gateway error text
  assert.equal(flow.modelCalls[0].status,'failed');
  assert.equal(flow.modelCalls[0].failure,'HTTP 403');
  assert.doesNotMatch(JSON.stringify(flow.modelCalls),/private-error-here/);
+});
+
+test('automatic role order skips stale, disabled and unverified connections, and never plans with mini',async t=>{
+ const {p}=await setup(t);
+ const connections=['gpt-6.3-astra','gpt-6.2-astra','gpt-6.2-sol','gpt-6.1-terra','gpt-4.1-mini']
+  .map((model,i)=>({...chat,id:'model-'+i,model,revision:2,lastTest:{revision:2,status:'succeeded'}}));
+ const choose=(need,models=connections)=>analysisRoute({models},null,need);
+ assert.equal(choose('reasoning').model,astra);
+ assert.equal(choose('routine').model,'gpt-6.2-sol');
+ assert.equal(choose('extract').model,'gpt-4.1-mini');
+ assert.equal(choose('page').model,'gpt-6.1-terra');
+ connections[0].revision++;
+ assert.equal(choose('reasoning').model,'gpt-6.2-astra');
+ connections[1].enabled=false;
+ assert.equal(choose('reasoning').model,'gpt-6.2-sol');
+ connections[2].lastTest=null;
+ assert.equal(choose('reasoning').id,undefined);
+ connections[3].enabled=false;
+ assert.equal(choose('vision').id,undefined);
+ assert.equal(p.flows.view().modelRoutes.routine.model,astra);
+ assert.match(p.flows.view().modelRoutes.routine.fallbackReason,/gpt-6.2-sol/);
+});
+
+test('chat chooses per request and an explicit reply selection does not change the task model',async t=>{
+ const calls=[];
+ const {p,m}=await setup(t,{modelCall:async(model,messages)=>{
+  if(messages.length>1)calls.push(model.model);
+  return {message:{content:JSON.stringify({intent:'discussion',answer:'已对照当前任务记录。'})}};
+ }});
+ for(const model of ['gpt-6.2-sol','gpt-4.1-mini']){
+  const c=await p.workforce.saveModel(null,{...chat,name:model,model});
+  await p.workforce.testModel(c.id);
+  await p.pump();
+ }
+ const {id}=await p.create({executionMode:'flow',text:'帮我分析这个月是否值得扩店',requestId:crypto.randomUUID()});
+ for(const [text,chatModelId] of [['总结一下要点'],['帮我提取其中的字段'],['这两个目标有冲突，怎么取舍？'],['再总结一遍',m.id]]){
+  await p.action(id,{kind:'message',text,chatModelId,intent:'auto',expectedVersion:1});
+ }
+ assert.deepEqual(calls,['gpt-6.2-sol','gpt-4.1-mini',astra,astra]);
+ const goal=p.goals().find(g=>g.id===id);
+ assert.equal(goal.planningModelId,undefined);
+ assert.deepEqual(goal.messages.filter(m=>m.role==='coordinator'&&m.chatModelName).map(m=>m.chatModelName),['gpt-6.2-sol','gpt-4.1-mini','分析','分析']);
+});
+
+test('a visual analysis sends the selected goal image only to Terra, with no bytes in run history',async t=>{
+ const recipients=[];
+ const {p}=await setup(t,{modelCall:async(model,messages)=>{
+  if(Array.isArray(messages.at(-1).content)){
+   recipients.push(model.model);
+   assert.equal(messages.at(-1).content[1].image_url.url,'data:image/png;base64,'+png);
+   return {message:{content:'图中可见一个像素。'}};
+  }
+  assert(!JSON.stringify(messages).includes(png));
+  return {message:{content:'{}'}};
+ }});
+ const model='gpt-6.1-terra',m=await p.workforce.saveModel(null,{...chat,name:'看图',model});
+ await p.workforce.testModel(m.id);await p.pump();
+ const {id}=await p.create({executionMode:'flow',requestId:crypto.randomUUID(),text:'请分析这张图片的内容',attachments:[{name:'样图.png',base64:png}]});
+ for(let i=0;i<8;i++)await p.pump();
+ const g=p.goals().find(row=>row.id===id);
+ assert.deepEqual(recipients,[model],JSON.stringify(g.flow.nodes.map(n=>[n.capability,n.status,n.error])));
+ const vision=g.flow.modelCalls.find(c=>c.need==='vision');
+ assert.equal(vision.model,model);
+ assert.equal(vision.adoption,'adopted');
+ assert.equal(g.stage,'review');
+ assert(!JSON.stringify([g,p.run(vision.runId)]).includes(png));
+});
+
+test('a planner can escalate a writing step but cannot name an endpoint or downgrade a critical decision',()=>{
+ const writer={id:'script',capability:'copy.video'},analysis={id:'decision',capability:'analysis.reason'};
+ const plan={nodes:[writer,analysis,{id:'photo',capability:'image.main'}],
+  contract:{brief:'分析多方证据冲突并写视频脚本',decision:{}}};
+ const goal={flow:{plan}};
+ assert.equal(stepNeed(goal,writer),'routine');
+ plan.modelNeeds=checkedModelNeeds(plan,[
+  {nodeId:'absent',need:'routine'},{nodeId:'photo',need:'reasoning'},
+  {nodeId:writer.id,need:'reasoning',endpoint:'https://ignored.invalid',modelId:'untrusted'},
+  {nodeId:analysis.id,need:'routine'}
+ ]);
+ assert.deepEqual(plan.modelNeeds,[{nodeId:'script',need:'reasoning'},{nodeId:'decision',need:'routine'}]);
+ assert.equal(stepNeed(goal,writer),'reasoning');
+ assert.equal(stepNeed(goal,analysis),'reasoning');
+ assert.equal(taskNeed('提取发票字段',{},true),'routine');
+ assert.equal(taskNeed('提取发票字段'),'extract');
 });

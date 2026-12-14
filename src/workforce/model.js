@@ -1,3 +1,4 @@
+import {modelRoles} from '../../public/model-routing.js';
 import {callLocalCodex,codexEnvironment} from './codex-local.js';
 import {validateDestination} from '../agents/registry.js';
 export function validateModel(input,previous){
@@ -29,22 +30,23 @@ export function requireChatModel(data,id,expectedRevision){
  return model;
 }
 // Return only the selected role and display metadata. Credentials stay in the registry.
-export function analysisRoute(data,taskModelId){
+export function analysisRoute(data,taskModelId,need='reasoning'){
  const settings=data.flowSettings;
  const id=taskModelId||settings?.modelId;
  // A legacy user who explicitly saved an empty model selected rules only.
  const rules=settings?.routing==='rules'||(!settings?.routing&&settings?.modelId===null);
  const source=taskModelId?'task':id?'workspace':rules?'rules':'auto';
- const preferred='gpt-6.3-astra';
+ const role=modelRoles[need],preferred=role.models[0];
  if(source==='rules')return {source,reason:'工作空间已选择基础组合'};
- const candidates=id?data.models.filter(m=>m.id===id):data.models.filter(m=>m.provider==='api'&&m.model===preferred);
+ const candidates=id?data.models.filter(m=>m.id===id):role.models.flatMap(name=>data.models.filter(m=>m.provider==='api'&&m.model===name));
  for(const item of candidates){
   try{
    const m=requireChatModel(data,item.id);
    // Scope and task intent decide when to probe. Legacy manual planners
    // may still opt into the full cycle for broad, unspecified analyses.
    const framework=source==='auto'||source==='task'||settings?.framework===true;
-   return {source,id:m.id,model:m.model||m.name,revision:m.revision,framework};
+   return {source,id:m.id,model:m.model||m.name,revision:m.revision,framework,need,
+    ...(source==='auto'&&m.model!==preferred?{fallbackReason:preferred+' 未就绪'}:{})};
   }catch{}
  }
  const label=id?'指定的分析模型':preferred;

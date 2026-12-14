@@ -626,3 +626,14 @@
  .initiative-detail {padding:0 16px 16px}
  .initiative-detail dl>div {grid-template-columns:70px minmax(0,1fr);gap:8px}
 }
+
+.model-map {border-bottom:1px solid var(--line);padding:0 22px;background:var(--surface);font-size:13px}
+.model-map summary {cursor:pointer;padding:15px 0;font-weight:500}
+.model-map summary span {color:var(--primary);margin-left:12px;font-weight:400}
+.model-map p {margin:0 0 14px;line-height:1.7;color:var(--secondary-text)}
+.model-map button {margin-bottom:14px}
+.model-map .table-scroll {margin-bottom:14px}
+.model-route {display:grid;grid-template-columns:1.2fr 2.4fr 1.4fr 120px;align-items:center;gap:18px;min-width:710px;padding:12px 14px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;line-height:1.55}
+.model-route:first-child {background:var(--canvas);color:var(--secondary-text)}
+.model-route strong {font-weight:500}
+.model-route .ability-status {justify-self:start}

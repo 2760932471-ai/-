@@ -8,15 +8,16 @@ import {decisionMarkdown,supervisorVersion,liveStudy} from '../public/deliberati
 import {sourcingSearch,goalSelection,sourcingReport} from '../public/sourcing.js';
 import {basicFlow} from '../src/taskflows/planner.js';
 
-async function setup(t,{afterSnapshot,maxCalls=24,snapshotOverride={},market,options={}}={}){
+async function setup(t,{afterSnapshot,autoRoute=false,maxCalls=24,snapshotOverride={},market,options={}}={}){
  const dir=await mkdtemp('/tmp/browser-platform-');t.after(()=>rm(dir,{recursive:true,force:true}));
  const key='MODEL_SECRET_BROWSER_TEST',old=process.env[key];process.env[key]='test-only';
  t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
- const calls=[],requests=[],urls=new Map();
+ const calls=[],requests=[],urls=new Map(),dispatched=[];
  const p=await createPlatform(dir,{modelCall:async(_model,messages)=>{
   const reply=value=>({message:{content:JSON.stringify(value)}});
   if(messages.length===1)return reply('connected');
   const ctx=JSON.parse(messages[1].content);
+  dispatched.push([ctx.phase||'plan',_model.model]);
   if(market){
    if(ctx.templates)return reply(basicFlow({text:ctx.goal}));
    if(ctx.phase==='browser_decision')return reply(ctx.page.text==='待查询'?{action:'click',ref:'r0',reason:'按类目查询'}:
@@ -56,10 +57,14 @@ async function setup(t,{afterSnapshot,maxCalls=24,snapshotOverride={},market,opt
  connector=await p.connectors.updateTools(connector.id,{revision:connector.revision,tools:browserTools.map(tool=>({name:tool.name,enabled:true}))});
  await p.connectors.test(connector.id,{revision:connector.revision});
  if(market?.snapshot)return {p,calls,requests,dir,connector:p.connectors.get(connector.id)};
- const model=await p.workforce.saveModel(null,{name:'总控',provider:'api',model:market?.design?'gpt-6.3-astra':'test',endpoint:'https://model.example.com/chat',secretEnv:key,timeoutMs:1000});
+ const model=await p.workforce.saveModel(null,{name:'总控',provider:'api',model:market?.design||autoRoute?'gpt-6.3-astra':'test',endpoint:'https://model.example.com/chat',secretEnv:key,timeoutMs:1000});
  await p.workforce.testModel(model.id);await p.pump();
- await p.flows.saveSettings({...p.flows.view().settings,modelId:model.id,maxCalls});
- return {p,calls,requests,dir,connector:p.connectors.get(connector.id)};
+ if(autoRoute){
+  const terra=await p.workforce.saveModel(null,{name:'页面',provider:'api',model:'gpt-6.1-terra',endpoint:'https://model.example.com/chat',secretEnv:key});
+  await p.workforce.testModel(terra.id);await p.pump();
+ }
+ await p.flows.saveSettings({...p.flows.view().settings,modelId:autoRoute?'@auto':model.id,maxCalls});
+ return {p,calls,requests,dir,dispatched,connector:p.connectors.get(connector.id)};
 }
 
 test('normal task dispatches MCP observation/action, supplies actual evidence to its analyst and persists trace',async t=>{
@@ -545,4 +550,15 @@ test('undecided product uses a corrected proposal and exposes the field in discu
  assert.match(md,/首轮未采纳原因.*test/);
  assert.match(md,/先拿2件/);
  assert.doesNotMatch(md+JSON.stringify(goal)+JSON.stringify(requests),/private-design-data/);
+});
+
+test('an automatic browser task sends only the page judgments to Terra',async t=>{
+ const {p,dispatched}=await setup(t,{autoRoute:true});
+ const goal=await p.create({executionMode:'flow',text:'浏览器采集后做市场趋势分析',requestId:'browser-route-auto'});
+ for(let i=0;i<8;i++)await p.pump();
+ const g=p.goals().find(item=>item.id===goal.id);
+ assert.equal(g.stage,'review',JSON.stringify(dispatched));
+ assert.equal(dispatched.filter(([phase])=>phase==='browser_decision').length,2);
+ for(const [phase,model] of dispatched)assert.equal(model,phase==='browser_decision'?'gpt-6.1-terra':'gpt-6.3-astra',phase);
+ assert.equal(g.flow.modelCalls.filter(c=>c.need==='page'&&c.model==='gpt-6.1-terra').length,2);
 });

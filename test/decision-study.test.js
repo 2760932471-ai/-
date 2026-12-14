@@ -14,10 +14,10 @@ const proposal={
  checks:[{id:'context',question:'受众关心什么？',test:'查热榜的问题词及日期',terms:'热点榜 关注'},
   {id:'comparison',question:'同行如何讲解？',test:'对比开头和反馈',terms:'同类账号 竞品 开场'}]
 };
-async function fixture(t,{text=request,trend='实测',analyst=true}={}){
+async function fixture(t,{text=request,trend='实测',analyst=true,multi=false,pinned=false,editWriter=false}={}){
  const dir=await mkdtemp('/tmp/decision-study-');
  t.after(()=>rm(dir,{recursive:true,force:true}));
- const events=[];
+ const events=[],dispatched=[];
  const p=await createPlatform(dir,{
   skillIndexRead:async()=>null,
   webPageRead:async url=>{
@@ -31,6 +31,7 @@ async function fixture(t,{text=request,trend='实测',analyst=true}={}){
    if(messages.length===1)return reply('OK');
    const input=JSON.parse(messages.at(-1).content);
    events.push(input.phase||'plan');
+   dispatched.push([input.phase||'plan',model.model]);
    if(input.phase==='design_investigation')return reply(proposal);
    if(input.phase==='review_investigation'){
     const test=input.observations.some(r=>r.text.includes('实测'));
@@ -46,6 +47,7 @@ async function fixture(t,{text=request,trend='实测',analyst=true}={}){
    return reply({nodes:[],clarification:{missing:'subject',question:'选什么？',alternatives:['甲','乙']}});
   }
  });
+ let pin,writer;
  if(analyst){
   const env={MODEL_SECRET_PRIMARY:'test-only',AGENT_ALLOWED_HOSTS:'gateway.example.org'};
   for(const [name,value] of Object.entries(env)){
@@ -55,14 +57,22 @@ async function fixture(t,{text=request,trend='实测',analyst=true}={}){
   const m=await p.workforce.saveModel(null,{provider:'api',name:'分析',model:'gpt-6.3-astra',endpoint:'https://gateway.example.org/v1/chat/completions',secretEnv:'MODEL_SECRET_PRIMARY'});
   await p.workforce.testModel(m.id);
   await p.pump();
+  if(multi){
+   const sol=await p.workforce.saveModel(null,{provider:'api',name:'写作',model:'gpt-6.2-sol',endpoint:'https://gateway.example.org/v1/chat/completions',secretEnv:'MODEL_SECRET_PRIMARY'});
+   await p.workforce.testModel(sol.id);
+   await p.pump();
+   writer=sol;
+   if(pinned)pin=m.id;
+  }
  }
- const {id}=await p.create({executionMode:'flow',text,requestId:crypto.randomUUID()});
+ const {id}=await p.create({executionMode:'flow',text,modelId:pin,requestId:crypto.randomUUID()});
  for(let i=0;i<12;i++){
   await p.pump();
+  if(i===0&&editWriter)await p.workforce.saveModel(writer.id,{...writer,endpoint:'https://gateway.example.org/v2/chat/completions'});
   if(p.goals().find(g=>g.id===id).stage==='review')break;
  }
  const g=p.goals().find(g=>g.id===id);
- return {g,events,dir,id,p};
+ return {g,events,dispatched,dir,id,p};
 }
 
 test('the same request leads to a different shooting script when channel observations change',async t=>{
@@ -277,4 +287,27 @@ test('when the user requests new facts a direct proposal cannot skip that step',
  assert.ok(queries.length);
  assert.equal(study.strategy,'research');
  assert.ok(study.partial);
+});
+
+test('one task routes planning and judgment to Astra, the script to Sol, or honors an explicit pin',async t=>{
+ for(const pinned of [false,true]){
+  const {g,dispatched}=await fixture(t,{multi:true,pinned});
+  assert.equal(g.stage,'review');
+  const astra='gpt-6.3-astra',writer=pinned?astra:'gpt-6.2-sol';
+  assert.deepEqual(dispatched,[['plan',astra],['design_investigation',astra],['review_investigation',astra],['apply_decision',writer]]);
+  const calls=g.flow.modelCalls;
+  assert.deepEqual(calls.map(c=>c.model),dispatched.map(c=>c[1]));
+  assert.equal(calls.at(-1).need,'routine');
+  assert.equal(calls.at(-1).adoption,'adopted');
+  assert.equal(calls.at(-1).plannedModel,writer);
+  assert.ok(decisionMarkdown(g,{serverVersion:supervisorVersion}).includes('实际 '+writer));
+ }
+});
+
+test('a changed writing connection cannot receive input from an existing task',async t=>{
+ const {g,dispatched}=await fixture(t,{multi:true,editWriter:true});
+ assert.equal(g.stage,'review');
+ assert.deepEqual(dispatched.at(-1),['apply_decision','gpt-6.3-astra']);
+ assert.equal(g.flow.modelCalls.at(-1).plannedModel,'gpt-6.2-sol');
+ assert.match(g.flow.modelCalls.at(-1).fallbackReason,/配置已变更/);
 });

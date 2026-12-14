@@ -78,6 +78,21 @@ test('remembered search permission only grants background 1688 searches to the a
  assert.equal((await send()).value,true);
  assert.equal(tabs.length,1);
  const url=new URL(tabs[0].url);
+ // A single-page workbench can switch from creation to a goal without
+ // navigating the document. The live browser tab must still match this goal.
+ const old={url:scope+'#overview/new',tab:{...sender.tab,url:sender.url}};
+ assert.equal((await send({action:'status'},old)).value.searchGranted,true);
+ const cup={key:crypto.randomUUID(),query:'杯子 不锈钢真空保温杯'};
+ assert.equal((await send(cup,old)).value,true);
+ assert.equal(new URL(tabs[1].url).searchParams.get('keywords'),cup.query);
+ for(const live of [scope+'#overview/goal/other',scope+'#ai-config/connectors',sender.url.replace('/workbench/','/')]){
+  const blocked=await send(cup,{tab:{...sender.tab,url:live}});
+  assert.equal(blocked.code,'task_mismatch');
+  assert.equal(blocked.requiresGrant,false);
+ }
+ assert.equal((await send({...cup,workspace:'other'},old)).requiresGrant,true);
+ assert.equal((await send({key:'invalid'})).requiresGrant,false);
+ tabs.pop();
  assert.equal(url.host,'s.1688.com');
  assert.equal(url.searchParams.get('keywords'),cmd.query);
  assert.equal(tabs[0].active,false);

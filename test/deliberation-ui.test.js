@@ -251,3 +251,34 @@ test('rejecting legacy popup does not loop or create speculative search sessions
  assert.equal(ui.browserStatus(goal).phase,'popup');
  assert.match(ui.panel(goal),/手动打开/);
 });
+
+test('a legacy grant refusal is verified and retried once with the same task key',t=>{
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]},requests=[];
+ const bg=browser(t,(cmd,reply)=>{
+  requests.push(cmd);
+  if(cmd.action==='status')return reply({value:{installed:true,searchGranted:true}});
+  if(requests.length===1)return reply({error:'请先在扩展中连接当前工作空间。',requiresGrant:true,version:'1.9.1'});
+  reply({value:true,version:'1.9.1'});
+ });
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ bg.tick();
+ assert.deepEqual(requests.map(x=>x.action),['openSearch','status','openSearch']);
+ assert.deepEqual(requests[0],requests[2]);
+ assert.equal(ui.browserStatus(goal).phase,'scanning');
+ assert.equal(bg.opened.length,0);
+});
+
+test('a confirmed workspace grant and a stale task page never produce a disconnection prompt',t=>{
+ const goal=pickGoal(),state={goal:goal.id,goals:[goal]},requests=[];
+ const bg=browser(t,(cmd,reply)=>{
+  requests.push(cmd);
+  if(cmd.action==='status')return reply({value:{installed:true,searchGranted:true}});
+  reply({error:'请先在扩展中连接当前工作空间。',requiresGrant:true,version:'1.9.1'});
+ });
+ const ui=createPickBrowser({state,esc:String,render(){},act(){}});
+ bg.tick();bg.tick();
+ assert.equal(requests.length,3);
+ assert.equal(ui.browserStatus(goal).phase,'syncing');
+ assert.doesNotMatch(ui.panel(goal),/重新连接|下载 Chrome/);
+ assert.equal(bg.opened.length,0);
+});

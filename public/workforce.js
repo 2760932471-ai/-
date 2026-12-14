@@ -1,3 +1,5 @@
+import {modelDirectory,modelStatus,generationLabels,modelRoles} from './model-routing.js';
+import {imageRoles} from './image-routing.js';
 import {createEmployeeCode} from './employee-code.js';
 import {employeeCategories,employeeCategory} from './employee-categories.js';
 import {createOperations} from './operations.js';
@@ -205,11 +207,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
  let skillFilter='';
  function skillSource(s){return s.type==='method'?'总控收录':s.type==='external'||s.type==='connector'?'连接器':'内置';}
  function skillStatus(s){return s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';}
- // Merge only for the settings directory. Chat and employee pickers keep their own eligible models.
- function directoryModels(){
-  return [...data().models,...(state.images?.models||[]).map(m=>({...m,type:'image'}))];
- }
- const generationLabels={queued:'排队中',running:'生成中',succeeded:'出图成功',failed:'出图失败',unknown:'结果待确认'};
+ const directoryModels=()=>modelDirectory(state);
  function generationHistory(item){
   if(!item)return '';
   const source=item.credentialSource===item.secretEnv?item.credentialSource:item.credentialSource==='MODEL_SECRET_PRIMARY'?'复用同一 API 根地址的 MODEL_SECRET_PRIMARY':item.credentialSource;
@@ -221,19 +219,24 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
   return `<section class="generation-history" aria-label="本配置最近出图记录"><div>凭证来源 · ${esc(source||'尚未连接')}</div>${rows.join('')}</section>`;
  }
  const imageRolesConfigured=()=>state.images?.models?.some(m=>m.roleLabel);
- function modelStatus(m){
-  if(m.type==='image'){
-   if(!m.enabled)return '已停用';
-   if(!m.credentialConfigured)return m.provider==='codex_local'?'待连接':'缺少密钥';
-   const latest=Object.values(m.recent||{}).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
-   if(latest)return (latest.mode==='reference'?'参考图':'文生图')+' · '+generationLabels[latest.status];
-   if(m.lastTest?.revision!==m.revision)return '已配置';
-   return m.lastTest.status==='succeeded'?'已识别 · 未出图':'检查失败';
+ function modelMap(){
+  const lead=state.flows?.analysisRoute,routes=state.flows?.modelRoutes||{},directory=directoryModels();
+  const auto=lead?.source==='auto';
+  const mode=auto?'总控自动分工':lead?.source==='workspace'?'工作空间指定模型':'基础组合';
+  function row(label,preferred,route,image=false){
+   const item=directory.find(m=>m.id===route?.id&&(m.type==='image')===image);
+   const actual=item?item.name+(item.name===item.model?'':' · '+item.model):'—';
+   const status=item?modelStatus(item):route?.source==='rules'?'已关闭':'未就绪';
+   return '<div class="model-route"><strong>'+esc(label)+'</strong><span>'+esc(preferred)+'</span><span>'+esc(actual)+'</span>'+abilityBadge(status)+'</div>';
   }
-  if(m.enabled===false)return '已停用';
-  if(m.lastTest?.revision===m.revision&&m.lastTest.status==='failed')return '测试失败';
-  if(!m.credentialConfigured)return '待配置';
-  return m.lastTest?.revision===m.revision&&m.lastTest.status==='succeeded'?'可调用':'待测试';
+  const analysis=Object.entries(modelRoles).map(([key,role])=>row(role.label,role.models.join(' → '),routes[key])).join('');
+  const images=Object.entries(imageRoles).map(([key,role])=>row(role.label,role.model,state.images?.routes?.[key],true)).join('');
+  return `<details class="model-map"><summary>模型适用场景与路由 <span>${esc(mode)}</span></summary>
+   <p>总控按任务和步骤选择能力。自动分工从左到右找可用连接，只有需要该能力时才调用。手动指定任务模型优先，图片按用途单独选择。</p>
+   ${auto?'':'<button type="button" class="secondary" data-analysis-default="@auto">为新任务启用自动分工</button>'}
+   <div class="table-scroll"><div class="model-route"><strong>使用场景</strong><span>自动选择顺序</span><span>当前连接</span><span>状态</span></div>${analysis}${images}</div>
+   <p>网页判断使用浏览器提供的页面信息。图片附件只交给已测试的看图模型。任务中的实际调用和采纳情况见「深度分析」。</p>
+  </details>`;
  }
  function abilityBadge(status){
   const tone=['可调用','可复用'].includes(status)||status.endsWith('出图成功')?'good':status.endsWith('失败')?'bad':'pending';
@@ -281,7 +284,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    ${isSkill?`<label class="ability-filter"><select id="ability-filter" data-catalog="skills" aria-label="按来源或收录分类筛选">${options.map(([key,label])=>`<option value="${esc(key)}" ${key===skillFilter?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`:''}
    <label class="ability-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="ability-search" data-catalog="${tab}" value="${esc(query)}" placeholder="搜索名称或内容" aria-label="搜索名称或内容"></label>
    ${isSkill?'':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
-   <div class="table-scroll"><table class="ability-table"><thead><tr><th>能力名称</th><th>类型</th><th>来源</th><th>状态</th></tr></thead>
+   ${isSkill?'':modelMap()}<div class="table-scroll"><table class="ability-table"><thead><tr><th>能力名称</th><th>类型</th><th>来源</th><th>状态</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="4" class="ability-empty">${blank}</td></tr>`}</tbody></table></div></section>`;
  }
  function updateAbilityRows(control){
@@ -624,7 +627,7 @@ export function createWorkforceUI({connectorsUI,goalPhaseLabel,logsPage,imagesUI
    const {revision,parallel,maxNodes,maxCalls}=state.flows.settings;
    try{
     await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,parallel,maxNodes,maxCalls,modelId:analyst.dataset.analysisDefault,framework:true})});
-    await refresh();toast('已设置新任务的默认分析模型');
+    await refresh();toast(analyst.dataset.analysisDefault==='@auto'?'新任务将按步骤自动选择模型':'已设置新任务的默认分析模型');
    }catch(error){toast(error.message);}finally{analyst.disabled=false;}
    return;
   }
