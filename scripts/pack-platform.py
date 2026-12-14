@@ -16,6 +16,7 @@ for folder in ['src','public','test','scripts','docs','design-system','browser-c
             files.append(p)
 files.extend((root/'config').glob('browser-policy*.example.json'))
 files.append(root/'config/browser-policy.agent-browser.json')
+files.extend(root/'config/fonts'/name for name in ('fonts.conf','WorkbenchHanSC-Regular.otf','OFL.txt'))
 files.append(root/'deliverables/历史交互原型_V1.html')
 files.append(root/'deliverables/电商数字员工通用知识包_V0.14.md')
 files.extend((root/'deliverables/知识库入门包_V0.14').glob('*.md'))

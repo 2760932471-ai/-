@@ -22,6 +22,8 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  const active=()=>currentWorkspace()===workspace;
  let view=null,checking=null,checkAfter=0,clearing='',failed=false,booting=false;
  const records=new Map();
+ const fontWarning=()=>state.agentBrowserStatus?.chineseFonts===false?
+  '<p role="alert">浏览器中文显示检查未通过，部分文字可能显示为方块。请检查发布包中的 config/fonts 目录并重启工作台。</p>':'';
  const request=(action,fields={},timeout=20000)=>api('browser-sessions',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),
   keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
@@ -76,12 +78,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
     '<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
     (model?'发起分析':'读取报表')+'</button></div>';
   }).join('');
-  return bookmarks.panel()+'<h3>预设报表</h3><div class="browser-report-tools">'+rows+(model?
+  return fontWarning()+bookmarks.panel()+'<h3>预设报表</h3><div class="browser-report-tools">'+rows+(model?
    '<button type="button" class="text-button" data-seed="结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争">三站联合分析 →</button>':'')+'</div>';
  }
  function cards(){
   return '<section class="browser-sessions-list" aria-label="工作台浏览器">'+
-   (state.agentBrowser?bookmarks.panel():bootPanel())+
+   (state.agentBrowser?fontWarning()+bookmarks.panel():bootPanel())+
    '<div class="browser-section-label"><h3>分析网站授权</h3><p>总控按任务安排取数。可在此分别登录并保存会话，授权本空间读取可见报表。</p></div>'+
    '<div class="browser-card-group">'+Object.keys(reports).map(card).join('')+'</div>'+
    '<div class="browser-section-label"><h3>商品与评价</h3><p>公开页面可直接访问，遇到验证时可在任务中接管浏览器。</p></div>'+
@@ -413,7 +415,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    info.custom?'请先核对网站域名。登录后如未自动跳转，请点「返回网站」，回到'+name+'再保存。':
    '请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。'+(reports[site]?'登录后请等页面回到'+name+'再保存。':'');
   dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}</h2>
-   <p>${loginHint}</p></div>
+   <p>${loginHint}</p>${fontWarning()}</div>
    <span data-browser-time></span></header>
    <div class="session-tools"><div><strong data-browser-host dir="ltr"></strong><span data-browser-progress aria-live="polite"></span></div>
     <button type="button" class="text-button" data-browser-login>前往登录页</button>

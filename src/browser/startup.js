@@ -29,7 +29,9 @@ export function browserStartup({disabled,provision,probe,createService,remember,
    let note='';
    try{await remember(attempt.portable);}
    catch{note=' 本次已启用，未能保存自动启动设置，请检查数据目录权限。';log.warn(note);}
-   status={status:'ready',message:'agent-browser 已启动并通过空白页检查。'+note};
+   const chineseFonts=attempt.runtime.chineseFonts;
+   if(chineseFonts===false)note+=' 中文显示检查未通过。请确认发布包的 config/fonts 完整并重启工作台。';
+   status={status:'ready',chineseFonts,message:'agent-browser 已启动并通过空白页检查。'+note};
   }catch(error){
    // Provisioning exposes a fixed public message, never raw CLI output.
    if(error?.publicMessage)message=error.publicMessage;

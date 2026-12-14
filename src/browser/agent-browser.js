@@ -13,6 +13,7 @@ import {createAgentTmall} from './agent-tmall.js';
 const exec=promisify(execFile);
 export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_modules/.bin/agent-browser',import.meta.url));
 const config=fileURLToPath(new URL('../../config/browser-policy.agent-browser.json',import.meta.url));
+const fonts=fileURLToPath(new URL('../../config/fonts/fonts.conf',import.meta.url));
 const landing={
  '1688':'https://www.1688.com/',tmall:'https://www.tmall.com/',
  ...reportEntries
@@ -213,6 +214,9 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   // provision.js already checks the installed version. Avoid a separate
   // update request on the first command of each private browser process.
   const env={...browserEnv(),AGENT_BROWSER_NO_VERSION_CHECK:'1'};
+  // Hosted Linux images may only have Latin fonts. The screenshots are
+  // rendered in this process, not in the operator's local browser.
+  if(process.platform==='linux')env.FONTCONFIG_FILE=fonts;
   // Only the service creates these rules, after resolving and checking all
   // permitted addresses. A proxy doing its own DNS lookup would bypass them.
   if(bookmark)for(const key of Object.keys(env))if(/proxy/i.test(key))delete env[key];
@@ -391,15 +395,39 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
  };
 }
 
+// Run once on the blank probe, never on a page holding account data.
+// A successful font lookup alone does not tell us whether the fallback can
+// draw Han characters. Missing glyphs all rasterize as the same square.
+export function browserHasChineseGlyphs(){
+ const canvas=document.createElement('canvas');
+ canvas.width=canvas.height=40;
+ const context=canvas.getContext('2d',{willReadFrequently:true});
+ if(!context)return false;
+ context.font='28px "Microsoft YaHei", Arial, sans-serif';
+ const shapes=new Set();
+ for(const char of '登录验证天猫商品'){
+  context.clearRect(0,0,40,40);
+  context.fillText(char,1,31);
+  const pixels=context.getImageData(0,0,40,40).data;
+  let hash=0;
+  for(let i=3;i<pixels.length;i+=4)hash=(Math.imul(hash,31)+pixels[i])|0;
+  if(!hash||shapes.has(hash))return false;
+  shapes.add(hash);
+ }
+ return true;
+}
+
 export async function startAgentBrowser(options={}){
  const openSession=agentSessions(options);
  const probe=await openSession('tmall');
+ let chineseFonts=false;
  try{
   if(await probe.evaluate('1+1')!==2)throw Error();
+  chineseFonts=await probe.evaluate('('+browserHasChineseGlyphs+')()').catch(()=>false)===true;
  }catch(error){
   if(error?.probeFailure)options.onFailure?.(error.probeFailure);
   return null;
  }finally{await probe.close();}
- console.log('agent-browser 已启动并通过空白页检查，可按需访问授权网站。');
- return {openSession,supply:createAgent1688({openSession}),tmall:()=>createAgentTmall({openSession})};
+ console.log('agent-browser 已启动并通过空白页检查。'+(chineseFonts?'中文字体检查通过。':'中文显示检查失败，请检查 config/fonts 和系统中文字体。'));
+ return {openSession,chineseFonts,supply:createAgent1688({openSession}),tmall:()=>createAgentTmall({openSession})};
 }
