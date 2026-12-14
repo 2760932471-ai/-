@@ -32,6 +32,17 @@ test('workspace role binding, skill launch and submitting real task materials th
   await page.fill('#workspace-name-input','慕雅居');
   assert(await page.locator('[name=bindSelection]').isChecked());
   await shot('workspace');
+  let attempts=0;
+  const missing=async route=>{
+   if(route.request().method()!=='POST')return route.continue();
+   attempts++;
+   await route.fulfill({status:404,body:'Not Found'});
+  };
+  await page.route('**/api/workspaces',missing);
+  await page.locator('#workspace-save').click();
+  await page.locator('#workspace-form .form-error').filter({hasText:'--init-muyaju'}).waitFor();
+  assert.equal(attempts,1);
+  await page.unroute('**/api/workspaces',missing);
   await page.locator('#workspace-save').click();
   await page.waitForFunction(()=>sessionStorage.getItem('workspaceId')&&sessionStorage.getItem('workspaceId')!=='default');
   await page.waitForLoadState('domcontentloaded');

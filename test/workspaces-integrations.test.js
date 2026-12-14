@@ -31,3 +31,21 @@ test('shop identity checks are real transport calls, wrong shop IDs fail and bin
 test('outbound connector validates host, prevents redirects and rejects echoed credentials',async t=>{
  const oldHosts=process.env.AGENT_ALLOWED_HOSTS,oldKey=process.env.SEARCH_SECRET_TEST;process.env.AGENT_ALLOWED_HOSTS='search.example.com';process.env.SEARCH_SECRET_TEST='private-test-secret';t.after(()=>{if(oldHosts===undefined)delete process.env.AGENT_ALLOWED_HOSTS;else process.env.AGENT_ALLOWED_HOSTS=oldHosts;if(oldKey===undefined)delete process.env.SEARCH_SECRET_TEST;else process.env.SEARCH_SECRET_TEST=oldKey;});const resolve=async()=>[{address:'8.8.8.8',family:4}];let requested=false;await assert.rejects(()=>requestIntegration('https://wrong.example.com',{}, {resolve,fetch:async()=>{requested=true;}}),/域名/);assert.equal(requested,false);await assert.rejects(()=>requestIntegration('https://search.example.com',{}, {resolve,secretEnv:'SEARCH_SECRET_TEST',fetch:async(u,o)=>{assert.equal(o.redirect,'error');assert.equal(o.headers.Authorization,'Bearer private-test-secret');return new Response(JSON.stringify({content:'private-test-secret'}));}}),/敏感凭证/);const r=await requestIntegration('https://search.example.com',{}, {resolve,fetch:async()=>new Response('{"ok":true}')});assert(r.value.ok);
 });
+
+test('explicit Muyaju startup creates once, reuses an existing space and respects exclusive bindings',async t=>{
+ const {ensureMuyajuWorkspace}=await import('../src/workspaces.js');
+ const root=await dir(t),manager=await createWorkspaceManager(root);
+ const initial=manager.list()[0];
+ const w=await ensureMuyajuWorkspace(manager);
+ assert.deepEqual(w.employeeBindings,['flow-muyaju-selection']);
+ const restarted=await createWorkspaceManager(root);
+ assert.deepEqual(await ensureMuyajuWorkspace(restarted),w);
+ assert.deepEqual(restarted.list(),[initial,w]);
+ await restarted.save(w.id,{...w,employeeBindings:[]});
+ assert.equal((await ensureMuyajuWorkspace(restarted)).id,w.id);
+ const other=await createWorkspaceManager(await dir(t));
+ await other.save(null,{name:'其他空间',employeeBindings:w.employeeBindings});
+ const before=other.list();
+ await assert.rejects(ensureMuyajuWorkspace(other),/已绑定其他/);
+ assert.deepEqual(other.list(),before);
+});

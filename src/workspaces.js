@@ -45,3 +45,14 @@ export async function createWorkspaceManager(root,{factory=createPlatform}={}){
   }
  };
 }
+
+// Explicit startup option only. Run before accepting requests, using the normal directory checks.
+export async function ensureMuyajuWorkspace(manager){
+ const name='慕雅居';
+ const existing=manager.list().find(w=>w.name===name);
+ const workspace=existing?.employeeBindings?.includes(selectionOwnerId)
+  ?existing
+  :await manager.save(existing?.id??null,{name,revision:existing?.revision,employeeBindings:[selectionOwnerId]});
+ await manager.get(workspace.id);
+ return workspace;
+}

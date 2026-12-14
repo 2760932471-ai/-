@@ -71,7 +71,29 @@ export function createSetupUI({state,api,esc,badge,toast,refresh,render,switchWo
   if(b.dataset.storeTest){b.disabled=true;b.textContent='检查中…';try{await post('integrations/stores/'+b.dataset.storeTest+'/test');toast('店铺身份检查通过。商品写权限会在平台提交时校验');}finally{await refresh();render(true);}}
  }catch(err){toast(err.message);b.disabled=false;}});
  document.addEventListener('submit',async e=>{const f=e.target;if(!['workspace-form','store-form','search-config-form','search-query-form'].includes(f.id))return;e.preventDefault();const b=e.submitter,error=f.querySelector('.form-error'),v=Object.fromEntries(new FormData(f));b.disabled=true;error.textContent='';try{
-  if(f.id==='workspace-form'){const w=await post('workspaces'+(editingWorkspace?'/'+editingWorkspace.id:''),{name:v.name,revision:editingWorkspace?.revision,employeeBindings:v.bindSelection?[selectionOwnerId]:[]},editingWorkspace?'PUT':'POST');if(!editingWorkspace){await switchWorkspace(w.id);return;}await refresh();update();showWorkspacePicker();toast('工作空间设置已保存');}
+  if(f.id==='workspace-form'){
+   const editing=editingWorkspace;
+   const input={name:v.name.trim(),revision:editing?.revision,employeeBindings:v.bindSelection?[selectionOwnerId]:[]};
+   if(editing){
+    await post('workspaces/'+editing.id,input,'PUT');
+    await refresh();update();showWorkspacePicker();toast('工作空间设置已保存');
+   }else{
+    let created;
+    try{created=await post('workspaces',input);}
+    catch(err){
+     if(err.status!==404)throw err;
+     // A proxy can lose the response after a successful write. Never repeat the POST.
+     const rows=await api('workspaces').catch(()=>null);
+     if(!rows)throw new Error('创建请求返回 404，无法核对空间列表。请刷新工作台，检查服务和端口连接。');
+     state.workspaces=rows;
+     if(rows.some(w=>w.name===input.name)){
+      showWorkspacePicker();toast('已有同名空间，请在空间设置核对岗位绑定。');return;
+     }
+     throw new Error('创建请求返回 404，列表中未找到该空间。'+(input.name==='慕雅居'&&v.bindSelection?'请停止原服务，更新 main 后执行 npm start -- --init-muyaju。':'请检查工作台服务和端口连接。'));
+    }
+    await switchWorkspace(created.id);return;
+   }
+  }
   if(f.id==='store-form'){await post('integrations/stores'+(editingStore?'/'+editingStore.id:''),{...v,revision:editingStore?.revision,enabled:v.enabled==='on',listingEnabled:v.listingEnabled==='on',writesEnabled:v.writesEnabled==='on'},editingStore?'PUT':'POST');$('#store-dialog').close();await refresh();render(true);toast('连接配置已保存，请检查授权后管理商品');}
   if(f.id==='search-config-form'){await post('integrations/search',{...v,revision:Number(v.revision),enabled:v.enabled==='on',readOnlyConfirmed:v.readOnlyConfirmed==='on'},'PUT');await refresh();render(true);toast('已保存，请用下方测试验证连接');}
   if(f.id==='search-query-form'){b.textContent='搜索中…';await post('integrations/search/'+(data().search.ready?'query':'test'),v);await refresh();render(true);}

@@ -4,7 +4,7 @@ import './environment.js';
 import {pushOne,destination} from './stock-push.js';
 import {handleInitiativeRoute} from './initiative/routes.js';
 import {accessPolicy} from './access-policy.js';
-import {createWorkspaceManager} from './workspaces.js';
+import {createWorkspaceManager,ensureMuyajuWorkspace} from './workspaces.js';
 import {chunkText} from './knowledge-retrieval.js';
 import { previewGoal } from './agents/builtins.js';
 import { createPlatform } from './platform.js';
@@ -44,6 +44,14 @@ function saveRooms(){const snapshot=JSON.stringify(rooms,null,2);roomSaving=room
 let voucherDB;
 const vouchers=()=>(voucherDB??=import('./vouchers.js').then(m=>m.openVouchers(path.join(dataDir,'vouchers.sqlite'))));
 const workspaces=await createWorkspaceManager(dataDir);
+if(process.argv.slice(2).includes('--init-muyaju')){
+ try{
+  await ensureMuyajuWorkspace(workspaces);
+  console.log('慕雅居工作空间已就绪，已绑定慕雅居选品负责人。请在左下角切换空间。');
+ }catch(error){
+  console.error('慕雅居空间初始化未完成，工作台将继续启动。',error.code||error.message);
+ }
+}
 function json(res, status, body) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); }
 async function body(req, maxBytes) {
   const limit=maxBytes ?? (/^\/api\/(knowledge|goals|skills|external-skills)(\/|$)/.test(req.url)?512000:64000);
