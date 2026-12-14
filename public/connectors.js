@@ -71,7 +71,7 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
    <td><span class="connector-protocol">${transportLabels[row.transport]}</span></td>
    <td>${website(row)?'网页观察与查询':row.transport==='browser'?'预览 CDP 人群':button('tools',`${(row.tools||[]).filter(t=>t.enabled&&!t.blockedReason).length} 个工具 ${icon('arrow')}`,'connector-link',`data-connector-id="${esc(row.id)}"`)}</td>
    <td>${status(row)}</td><td class="connector-time">${row.transport==='browser'&&!website(row)?'—':esc(date(row.lastTest?.at||row.lastTest?.testedAt))}</td>
-   <td>${button('edit','配置','connector-link',`data-connector-id="${esc(row.id)}"`)}</td>
+   <td><div class="record-connector-actions">${button('edit','配置','connector-link',`data-connector-id="${esc(row.id)}"`)}${state.recordsUI?.remove('connectors',row)||''}</div></td>
   </tr>`).join('')||`<tr><td colspan="6" class="connector-empty">${rows().length?'没有匹配的连接器，请调整名称或接入方式。':'还没有添加其他连接器。'}</td></tr>`;
  }
  function page() {
@@ -86,7 +86,7 @@ export function createConnectorsUI({searchConnection=()=>'',state,api,esc,toast=
    originFocus=$('[data-connector-action="add"]');renderEditor();$('#connector-editor').showModal();
   });
   return `<section class="panel connector-panel" aria-label="连接器目录">
-   <div class="connector-lead"><div><h2>连接器</h2><p>接入外部工具，供总控与数字员工按需调用。</p></div>${button('add',`${icon('plus')}添加连接器`,'primary')}</div>
+   <div class="connector-lead"><div><h2>连接器</h2><p>接入外部工具，供总控与数字员工按需调用。</p></div>${state.recordsUI?.bin()||''}${button('add',`${icon('plus')}添加连接器`,'primary')}</div>
    ${searchConnection()}
    <div class="connector-toolbar"><label class="connector-search">${icon('search')}<input id="connector-search" type="search" aria-label="搜索连接器或工具" placeholder="搜索连接器或工具" value="${esc(query)}"></label><select id="connector-filter" aria-label="筛选接入方式"><option value="all"${filter==='all'?' selected':''}>全部方式</option><option value="mcp"${filter==='mcp'?' selected':''}>MCP</option><option value="http"${filter==='http'?' selected':''}>HTTP API</option><option value="browser"${filter==='browser'?' selected':''}>浏览器</option></select><span class="connector-total" aria-live="polite">其他连接器 ${filterConnectors(rows(),query,filter).length} 个</span></div>
    ${state.connectors==null?'<p class="connector-empty" role="status">正在读取连接器配置…</p>':`<div class="connector-scroll"><table class="connector-table"><thead><tr><th scope="col">连接名称</th><th scope="col">接入方式</th><th scope="col">工具</th><th scope="col">状态</th><th scope="col">最近检测</th><th scope="col">操作</th></tr></thead><tbody id="connector-rows">${listRows()}</tbody></table></div>`}

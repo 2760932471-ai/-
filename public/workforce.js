@@ -112,7 +112,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   return `<tr data-staff-card data-staff-search="${esc(row.search)}" ${row.search.includes(query)?'':'hidden'}>
    <td><a class="staff-identity" href="${href}">${employeeMark(e)}<span class="staff-copy"><strong>${esc(e.name)}${e.exclusive?'<span class="staff-scope">本空间专属</span>':''}</strong><small title="${esc(description||'')}">${esc(description||'')}</small></span></a></td>
    <td>${esc(label)}</td><td title="${esc(names.join('、'))}">${names.length?esc(names.join('、')):'—'}</td>
-   <td>${staffStatusTag(status)}</td></tr>`;
+   <td><div class="record-employee-actions">${staffStatusTag(status)}${!code&&e.mode!=='flow'?state.recordsUI?.remove('employees',e)||'':e.exclusive?'<button class="text-button" type="button" data-workspaces>空间设置</button>':''}</div></td></tr>`;
  }
  function employeeDetails(e,runs){
   const work=employeeWork(e),outputs=employeeOutputs(e,work,runs),tab=state.employeeTab||'work',skills=employeeSkills(e);
@@ -145,7 +145,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
     ${block('工作安排',[e.instructions!==duties&&e.instructions!==strategy?e.instructions:'',profile.deliverable&&'交付要求：'+profile.deliverable,profile.audience&&'服务对象：'+profile.audience].filter(Boolean).join(' · ')||e.readiness?.blockers?.join(' · ')||'尚未单独设置工作安排')}
     <section class="staff-overview-section"><div class="staff-overview-heading"><h3>当前执行策略</h3>${link('experiences','查看策略 →')}</div><p>${esc(strategy||'尚未设置岗位策略')}</p></section>
     ${block('职责边界',profile.boundaries)}
-    <footer class="staff-overview-footer">${e.revision?`<small>配置版本 v${esc(e.revision)}</small>`:''}${e.mode==='flow'?'':`<button class="secondary" data-employee-edit="${esc(e.id)}">编辑岗位</button>`}</footer>
+    <footer class="staff-overview-footer">${e.revision?`<small>配置版本 v${esc(e.revision)}</small>`:''}${e.mode==='flow'?'':`<button class="secondary" data-employee-edit="${esc(e.id)}">编辑岗位</button>${state.recordsUI?.remove('employees',e)||''}`}</footer>
    </section><aside class="staff-overview-card"><h3>关联资源</h3><dl class="staff-resources">${resources.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
    <div class="staff-overview-footer">${link('settings','岗位设置 →')}${link('deliveries','交付记录 →')}</div></aside></div>`;
    content+='<section class="emp-section staff-overview-card"><div class="staff-overview-heading"><h3>负责的任务</h3>'+employeeAssignment(e)+'</div>'+(work.length?'<div class="emp-rows">'+work.map(g=>'<button data-open="'+esc(g.id)+'" data-open-tab="discussion"><span>'+esc(g.text)+'</span><span>查看任务 →</span></button>').join('')+'</div>':'<p class="emp-muted">还没有负责的任务。</p>')+'</section>';
@@ -208,7 +208,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    <section class="staff-list-panel" aria-labelledby="staff-directory-title"><div class="emp-tools">
     <div class="staff-directory-count"><strong id="staff-directory-title">岗位名录</strong><small id="employee-visible-count" aria-live="polite">${count} 项</small></div>
     <label class="staff-directory-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="employee-search" value="${esc(employeeSearch)}" aria-label="搜索岗位名录" placeholder="搜索名称或内容"></label>
-    <button type="button" class="primary" data-employee-new><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>创建岗位</button></div>
+    ${state.recordsUI?.bin()||''}<button type="button" class="primary" data-employee-new><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>创建岗位</button></div>
     <div class="table-scroll"><table class="staff-table"><thead><tr><th scope="col">数字员工</th><th scope="col">所属岗位</th><th scope="col">任务流</th><th scope="col">状态</th></tr></thead><tbody>${records.map(row=>directoryRow(row,query)).join('')}</tbody></table></div>
     <p class="emp-empty" id="employee-empty" ${count?'hidden':''}>${records.length?'没有符合搜索条件的员工。':'这个分类还没有员工。'}</p>
    </section></div>`;
@@ -336,16 +336,18 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    const glyph=image?'M3 4h18v16H3z M3 17l6-6 4 4 3-3 5 5 M15 8h1':isSkill?'M3 8l9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5':'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4';
    const description=isSkill?item.description:image?[item.name!==item.model?item.model:'',item.provider==='codex_local'?'本机 Codex':item.provider==='gemini'?'Google Gemini':'OpenAI Images 兼容',item.roleLabel||(!imageRolesConfigured()&&item.isDefault?'默认出图':'')].filter(Boolean).join(' · '):[isLocal?'本机 Codex':item.model||item.endpoint,state.flows?.analysisRoute?.id===item.id?'默认分析':''].filter(Boolean).join(' · ');
    const analyst=!image&&!isSkill&&state.flows?.analysisRoute?.id!==item.id&&modelStatus(item)==='可调用';
+   const manage=!isSkill?state.recordsUI?.remove(image?'images/models':'models',item):
+    item.type==='method'?state.recordsUI?.remove('library',item):item.type==='analysis_method'?state.recordsUI?.remove('methods',item):'';
    const launch=isSkill&&(item.id==='browser.investigate'||item.id.startsWith('analysis.'));
    const action=launch?launchSkill(item,false):analyst?`<button type="button" class="text-button" data-analysis-default="${id}">设为默认分析</button>`:image&&!imageRolesConfigured()&&!item.isDefault&&item.ready?`<button type="button" class="text-button" data-image-default="${id}">设为默认</button>`:isSkill&&item.id==='cdp.preview'?'<button class="text-button" data-seed="在公司 CDP 预览人群，">创建预览任务</button>':isSkill&&skillLibrary.includes(item.id)?`<button class="text-button" data-launch-skill="${id}">使用技能</button>`:'';
    return `<tr><td><div class="ability-name"><span class="ability-mark"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="${glyph}"/></svg></span><div>${name}<small>${esc(description)}</small></div></div></td>
-    <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}</div></td></tr>`;
+    <td>${item.type==='method'?'技能方法':isSkill?'技能':image?'图片模型':'对话模型'}</td><td>${isSkill?skillSource(item):'工作空间'}</td><td><div class="ability-row-end">${abilityBadge(isSkill?skillStatus(item):modelStatus(item))}${action}${manage||''}</div></td></tr>`;
   }).join('');
   const blank=needle?'没有匹配的能力':isSkill&&skillFilter==='learned'?'总控尚未收录公开技能方法':isSkill?'当前没有匹配的技能':'尚未添加模型连接';
   return `<section class="ability-directory"><div class="ability-toolbar"><h2>能力目录 <small id="ability-count">${visible.length} 项</small></h2>
    ${isSkill?`<label class="ability-filter"><select id="ability-filter" data-catalog="skills" aria-label="按来源或收录分类筛选">${options.map(([key,label])=>`<option value="${esc(key)}" ${key===skillFilter?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`:''}
    <label class="ability-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="ability-search" data-catalog="${tab}" value="${esc(query)}" placeholder="搜索名称或内容" aria-label="搜索名称或内容"></label>
-   ${isSkill?'<button type="button" class="primary" data-seed="新建一个可复用的分析技能。我希望它解决的问题是">＋ 创建分析技能</button>':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
+   ${state.recordsUI?.bin()||''}${isSkill?'<button type="button" class="primary" data-seed="新建一个可复用的分析技能。我希望它解决的问题是">＋ 创建分析技能</button>':'<button type="button" class="primary" data-model-new>＋ 添加模型</button>'}</div>
    ${isSkill?'':modelMap()}<div class="table-scroll"><table class="ability-table"><thead><tr><th>能力名称</th><th>类型</th><th>来源</th><th>状态</th></tr></thead>
     <tbody>${rows||`<tr><td colspan="4" class="ability-empty">${blank}</td></tr>`}</tbody></table></div></section>`;
  }
@@ -415,7 +417,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
     <ul class="skill-methods">${instructions.map(method=>`<li>${esc(method)}</li>`).join('')}</ul></section>
     <section class="panel"><h2>收录信息</h2><dl><dt>分类</dt><dd>${esc(skill.categories.join('、'))}</dd>
     <dt>来源</dt><dd>${source?`<a href="${esc(source.href)}" target="_blank" rel="noopener noreferrer">${esc(source.hostname)} · 查看技能原文 ↗</a>`:'公开技能文档'}</dd>
-    <dt>文档版本</dt><dd><code>${esc(skill.revision)}</code></dd></dl></section></div>`;
+    <dt>文档版本</dt><dd><code>${esc(skill.revision)}</code></dd></dl>${state.recordsUI?.remove('library',skill)||''}</section></div>`;
   }
   const employees=[...(state.flows?.employees||[]),...data().employees].filter(e=>e.skillIds?.includes(id)).map(e=>`<a href="#employees/${encodeURIComponent(e.id)}">${esc(e.name)}</a>`);
   const source=skillSource(skill);
@@ -436,7 +438,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   const usage=`<section class="panel">${selection?'<h2>慕雅居选品</h2><p>告诉总控选品目标，或从 <a class="staff-link" href="'+employeeLink(selection)+'">'+esc(selection.name)+' →</a> 交办。总控安排负责人按需取证并汇报，随后交叉核对各渠道资料。需要登录时再接管浏览器。</p>':''}
    ${selection?'<h3>单独使用浏览器</h3>':'<h2>使用技能</h2>'}${!browser&&skill.blockers?.length?`<p>${esc(skill.blockers.join('；'))}</p>`:''}
    ${browser&&state.agentBrowser?'<p>示例商品为花洒，发送前可以更换。</p>':''}
-   ${actions?`<div class="action-buttons">${actions}</div>`:''}${access}
+   ${actions?`<div class="action-buttons">${actions}${skill.type==='analysis_method'?state.recordsUI?.remove('methods',skill)||'':''}</div>`:''}${access}
    <h3>已装配的岗位</h3><p class="ability-roles">${employees.join(' · ')||(analysis||browser?'当前由总控按任务调度':'尚无岗位装配')}</p></section>`;
   return head(esc(skill.name),esc(skill.description))+back+'<div class="ability-detail">'+(access?usage+description:description+usage)+'</div>';
  }

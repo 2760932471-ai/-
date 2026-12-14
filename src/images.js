@@ -148,7 +148,7 @@ export function createImages({getData,transaction,knowledge,files,readGoalAttach
    if(id&&!previous)fail('找不到图片模型',404);
    if(previous&&(input.revision!==previous.revision||legacy&&input.id&&input.id!==previous.id))fail('生图配置已变化，请刷新',409);
    // Revisions are unique across profiles, including for legacy clients which send only a revision.
-   const revision=list.reduce((max,m)=>Math.max(max,m.revision),0)+1;
+   const revision=list.reduce((max,m)=>Math.max(max,m.revision),d.imageRevision||0)+1;
    const next={...validateImageProfile(input),id:previous?.id||'image-'+randomUUID(),revision};
    if(previous?.id)list[list.indexOf(previous)]=next;
    else list.push(next);

@@ -1,0 +1,75 @@
+.record-dialog {width:min(510px,calc(100vw - 28px));padding:22px 24px;max-height:88vh;max-height:88dvh;overflow:auto;overscroll-behavior:contain}
+.record-dialog header,.record-dialog footer,.record-list>div,.record-employee-actions,.record-connector-actions {display:flex;gap:12px;align-items:center}
+.record-dialog header,.record-list>div {justify-content:space-between}
+.record-dialog h2 {font-size:18px;margin:0}
+.record-dialog label {display:grid;gap:6px;font-size:14px}
+.record-dialog p,.record-dialog summary {font-size:14px;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
+.record-dialog summary {cursor:pointer}
+.record-dialog .record-name {font-size:16px;font-weight:600;color:var(--ink)}
+.record-dialog [role=alert],.text-button.record-remove {color:var(--danger)}
+.record-dialog .record-confirm {background:#b42318;color:white;border-color:#b42318}
+.record-dialog .record-confirm:hover {background:#9f1c12}
+.record-dialog footer {justify-content:flex-end;border-top:1px solid var(--line);margin-top:20px;padding-top:16px;flex-wrap:wrap}
+.record-dialog header {margin-bottom:16px}
+.record-dialog details {margin-top:12px}
+.record-dialog details p {white-space:pre-wrap}
+.record-dialog footer .record-remove {margin-right:auto}
+.record-list>div {padding:14px 0;border-bottom:1px solid var(--line);font-size:14px}
+.record-list>div>div {min-width:0;overflow-wrap:anywhere}
+.record-list>div>button {flex:none}
+.record-list small {font-size:12px;display:block;color:var(--muted);margin-top:5px}
+.record-list {max-height:52vh;overflow-y:auto;margin-top:8px}
+.record-bin-link.text-button {white-space:nowrap;color:var(--muted);font-size:13px}
+.record-bin-link.text-button:hover {color:var(--primary)}
+.record-filter {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0;color:var(--muted);font-size:13px}
+.record-filter input {width:min(290px,100%)}
+.record-filter+div article[hidden] {display:none}
+.record-employee-actions,.record-connector-actions,.ability-row-end,.flow-template-actions {flex-wrap:wrap;row-gap:4px}
+.record-employee-actions .text-button,.record-connector-actions .text-button,.ability-row-end .record-remove {font-size:13px}
+.record-task.text-button {min-width:30px;font-size:12px;color:var(--muted);padding:4px;border-radius:6px;letter-spacing:1px}
+.record-task.text-button:hover {background:var(--tint);color:var(--primary)}
+.task-history .history-time.record-time {display:flex;gap:4px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#workspace-search {margin:4px 0 12px;width:100%}
+#workspace-list {max-height:49vh;overflow:auto}
+#workspace-picker .record-bin-link {margin-left:14px}
+#workspace-list .workspace-row .record-remove {padding-inline:5px;font-size:13px}
+#workspace-list .workspace-row[hidden] {display:none}
+/* Keep primary actions in the viewport without dropping the row metadata. */
+@media (max-width:800px) {
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table),
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody {
+  display:block;min-width:0;width:100%;max-width:none
+ }
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) thead {
+  position:absolute;width:1px;height:1px;clip-path:inset(100%);overflow:hidden
+ }
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody tr:not([hidden]) {
+  display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)
+ }
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody tr:last-child {border:0}
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody td {
+  padding:0;min-width:0;max-width:100%;width:auto;border:0;height:auto;overflow-wrap:anywhere;white-space:normal
+ }
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody td:first-child {flex-basis:100%;width:100%}
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody td:not(:first-child,:last-child) {
+  color:var(--muted);font-size:12px
+ }
+ #main :is(.staff-table,.ability-table,.flow-table-scroll table,.connector-table) tbody td:last-child:not(:first-child) {margin-left:auto}
+ #main .flow-template-actions {display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+ #main :is(.record-employee-actions,.ability-row-end,.record-connector-actions,.flow-template-actions) {justify-content:flex-end}
+ #main :is(.record-employee-actions,.ability-row-end,.record-connector-actions,.flow-template-actions) .text-button {
+  display:inline-flex;align-items:center;min-height:32px;font-size:13px
+ }
+ #main .connector-record-copy,#main .flow-directory-name>div {min-width:0}
+ #main .ability-search input::placeholder {font-size:12px}
+}
+@media (max-width:760px) {
+ .record-dialog {padding:18px}
+ .record-dialog input {font-size:16px}
+ .record-task.text-button {min-height:30px}
+ .task-history .history-time.record-time {justify-content:flex-end}
+ .task-history .history-controls,.ability-toolbar,.staff-list-panel .emp-tools {flex-wrap:wrap}
+ #workspace-list .workspace-choice {flex-wrap:wrap;gap:3px}
+ #workspace-list .workspace-choice span {flex-basis:100%;text-align:left}
+ .record-dialog footer {gap:6px}
+}

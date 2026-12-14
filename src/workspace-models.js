@@ -43,7 +43,7 @@ export function addModelProfiles(data,source){
  // the original profile to be silently re-created when startup is repeated.
  function append(kind,current){
   const original=current.slice(),ids=new Map(),seen=new Set(previous[kind]);
-  let revision=kind==='image'?original.reduce((n,m)=>Math.max(n,m.revision),0):0;
+  let revision=kind==='image'?original.reduce((n,m)=>Math.max(n,m.revision),data.imageRevision||0):0;
   for(const {sourceId,profile} of source[kind]){
    if(seen.has(sourceId)||original.some(m=>(m.name&&m.name===profile.name)||
      (m.provider===profile.provider&&m.model===profile.model)))continue;

@@ -80,6 +80,7 @@ export function createMethodLibrary({getData,transaction}) {
       if (saved) return saved;
       const library = data.discoveredSkills ??= [];
       const source = sourceIdentity(method.sourceUrl);
+      if (data.recordBin?.some(item => item.kind === 'library' && item.rows.some(row => row.source === source))) return null;
       let entry = library.find(item => item.source === source);
       // Another request may have verified an updated manifest since this read.
       if (archived && (!entry || entry.revision !== method.revision)) return null;

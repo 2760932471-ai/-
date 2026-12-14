@@ -443,7 +443,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const goal=state.goals.find(item=>item.id===button.dataset.crmImport);
   if(goal)openAudienceImport(goal);
  });
- const builtinIds=new Set(['analysis','compare','content','images']);
+ const builtinIds=new Set(['product-planning','analysis','compare','content','images']);
  const isBuiltin=template=>template.builtin===true||template.readOnly===true||builtinIds.has(template.id);
  const catalogScopes={all:'全部任务流',builtin:'内置任务流',workspace:'工作空间'};
  let catalogScope='all',catalogQuery='',settingsOpen=false;
@@ -463,7 +463,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    const id=esc(template.id);
    return `<tr><td><div class="flow-directory-name"><span class="flow-directory-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></svg></span><div><a class="flow-name-link" href="#${detailRoute(template.id)}" data-flow-template-detail="${id}" aria-label="查看${esc(template.name)}的步骤">${esc(template.name)}</a><small>${esc(template.description||template.rationale||'')}</small></div></div></td>
     <td>${flowSource(template)}</td><td>${template.nodes.length} 个步骤</td>
-    <td><div class="flow-template-actions"><button type="button" class="text-button" data-flow-template="${id}">使用</button><a class="text-button" href="#${editRoute(template)}" data-flow-template-edit="${id}">${isBuiltin(template)?'复制并编辑':'编辑'}</a></div></td></tr>`;
+    <td><div class="flow-template-actions"><button type="button" class="text-button" data-flow-template="${id}">使用</button><a class="text-button" href="#${editRoute(template)}" data-flow-template-edit="${id}">${isBuiltin(template)?'复制并编辑':'编辑'}</a>${!isBuiltin(template)?state.recordsUI?.remove('flows/templates',template)||'':''}</div></td></tr>`;
   }).join('')||`<tr><td colspan="4" class="emp-empty">${catalogQuery?'没有匹配的任务流，请调整搜索内容。':catalogScope==='workspace'?'工作空间还没有任务流，可新建任务流，或从已验收任务中保存。':'暂无任务流。'}</td></tr>`;
  }
  function page(){
@@ -480,7 +480,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    <div class="config-sections flow-directory"><nav class="config-section-nav" aria-label="任务流范围">${Object.entries(catalogScopes).map(([key,name])=>`<button type="button" data-flow-scope="${key}" aria-pressed="${catalogScope===key}">${name}</button>`).join('')}</nav>
    <section class="panel flow-template-table"><div class="section-title"><h2>任务流列表</h2><span id="flow-catalog-count" aria-live="polite">${templates.length} 项</span><div class="flow-directory-tools">
     <label class="library-query"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="flow-catalog-search" aria-label="搜索任务流名称或内容" placeholder="搜索名称或内容" value="${esc(catalogQuery)}"></label>
-    <a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
+    ${state.recordsUI?.bin()||''}<a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
     <div class="flow-table-scroll" role="region" aria-label="任务流目录" tabindex="0"><table><thead><tr><th scope="col">任务流</th><th scope="col">来源</th><th scope="col">步骤</th><th scope="col">操作</th></tr></thead><tbody>${templateRows(templates)}</tbody></table></div></section>
    <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p><div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>每轮执行调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><p class="field-hint">上限控制运行资源，不限制可以提出什么方案；不是精确费用预算。已有执行使用创建时的设置快照。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
     <p class="field-hint">新能力设计可保留为待验证方案。真实店铺操作需要单独授权。</p></section></details></div>`;
@@ -515,7 +515,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const steps=nodes.map((node,index)=>`<li><span class="flow-step-index">${index+1}</span><div><h3>${esc(node.title)}</h3><p>${esc(node.objective)}</p><small>验收要求 · ${esc(node.acceptance)}</small><small>执行能力 · ${esc(ability(node.capability))}</small>${node.dependsOn?.length?`<small>前置步骤 · ${node.dependsOn.map(id=>esc(nodes.find(item=>item.id===id)?.title||id)).join('、')}</small>`:''}</div></li>`).join('');
   return flowHeading(template.name,'查看任务流的输入、步骤与交付要求。')+`<div class="flow-detail-page">${backLink('flows','返回任务流')}<div class="flow-detail-grid">
    <section class="flow-page-card"><header class="flow-card-title"><h2>执行步骤</h2><small>${nodes.length} 个步骤</small></header><ol class="flow-detail-steps">${steps}</ol>
-    <footer class="flow-page-actions"><button type="button" class="primary" data-flow-template="${esc(template.id)}">用此任务流创建任务</button><a class="secondary" href="#${editRoute(template)}" data-flow-template-edit="${esc(template.id)}">${isBuiltin(template)?'复制并编辑':'编辑步骤'}</a></footer></section>
+    <footer class="flow-page-actions"><button type="button" class="primary" data-flow-template="${esc(template.id)}">用此任务流创建任务</button><a class="secondary" href="#${editRoute(template)}" data-flow-template-edit="${esc(template.id)}">${isBuiltin(template)?'复制并编辑':'编辑步骤'}</a>${!isBuiltin(template)?state.recordsUI?.remove('flows/templates',template)||'':''}</footer></section>
    <aside class="flow-page-card flow-properties"><h2>任务流信息</h2><dl><dt>适用场景</dt><dd>${esc(template.description||template.rationale||'未填写')}</dd>
     <dt>负责岗位</dt><dd>总控根据步骤所需能力安排执行。</dd>
     <dt>输入</dt><dd>任务目标，可随任务附上业务资料。</dd>

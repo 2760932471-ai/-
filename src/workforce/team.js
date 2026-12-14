@@ -43,7 +43,8 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
  function selectionTeam(d){return ['research','selection','coordination'].map(role=>d.employees.find(e=>e.roleId===role&&e.skillIds.includes(({research:'product.compare',selection:'selection.score',coordination:'task.brief'})[role])&&employeeReadiness(e,models(d),d.externalSkills.map(publicExternal),connectorDefinitions()).ready)?.id).filter(Boolean);}
  function receipt(g,e,text,extra={}){g.messages.push({id:randomUUID(),role:'agent',employeeId:e.id,author:e.name,text,goalVersion:g.version,at:stamp(),...extra});}
  function installLocalMatches(d,text){
-  for(const recipe of matchingRecipes(text))if(!d.employees.some(e=>e.recipeId===recipe.id||recipe.skillIds.every(id=>e.skillIds.includes(id)))){
+  for(const recipe of matchingRecipes(text))if(!d.recordBin?.some(r=>r.kind==='employees'&&r.rows.some(e=>e.recipeId===recipe.id))&&
+   !d.employees.some(e=>e.recipeId===recipe.id||recipe.skillIds.every(id=>e.skillIds.includes(id)))){
    d.employees.push({id:randomUUID(),recipeId:recipe.id,name:recipe.employeeName,roleId:recipe.roleId,skillIds:recipe.skillIds,enabled:true,mode:'skills',modelId:null,instructions:recipe.output+'；保留来源，不执行业务写入',maxSteps:5,revision:1});
   }
  }

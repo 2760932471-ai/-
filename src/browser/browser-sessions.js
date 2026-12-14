@@ -401,6 +401,15 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    tmall:()=>slots.has('tmall')?createAgentTmall({openSession:automatic}):null,
    reports:()=>createAgentReports({openSession:automatic,customSites:()=>bookmarks.list(),preset:site=>slots.get(site)?.profile,
     revision,enabled:site=>slots.has(site),loginRequired:site=>!saved(slots.get(site))}),
+   async abandon(goalId){
+    for(const slot of slots.values()){
+     const lease=slot.current;
+     if(lease?.target?.goalId!==goalId)continue;
+     viewer.clear(slot.site);
+     if(lease.inFlight)lease.expired=true;
+     else await release(slot,lease).catch(()=>{});
+    }
+   },
    async close(){viewer.clear();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
   workspaces.set(base,scope);

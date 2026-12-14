@@ -42,6 +42,7 @@ import {createExperienceDistiller} from './workforce/experience-distill.js';
 import {createExperienceAnalytics} from './workforce/experience-analytics.js';
 import {interruptEmployeeLearning} from './workforce/experience-queue.js';
 import {createTeamManager} from './workforce/team.js';
+import {createRecordManagement} from './record-management.js';
 import {runEmployee} from './workforce/runtime.js';
 import {diagnoseModel} from './workforce/model-diagnostic.js';
 import {callModel,requireChatModel,analysisRoute,modelTimeout} from './workforce/model.js';
@@ -89,7 +90,8 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   model.timeoutMs=modelTimeout(model);
   model.timeoutPolicy=2;
  }
- for(const e of defaultEmployees())if(!data.employees.some(x=>x.id===e.id||(!e.specialty&&x.mode!=='code'&&x.roleId===e.roleId&&!x.specialty)))data.employees.push(e);
+ for(const e of defaultEmployees())if(!data.recordBin?.some(r=>r.kind==='employees'&&r.id===e.id)&&
+  !data.employees.some(x=>x.id===e.id||(!e.specialty&&x.mode!=='code'&&x.roleId===e.roleId&&!x.specialty)))data.employees.push(e);
  for(const doc of data.knowledge.documents)if(doc.index.status==='indexing')doc.index={status:'failed',error:'服务重启中断索引，请重试'};
  for(const s of data.sources)if(s.syncing){s.syncing=false;s.lastSync={status:"failed",at:now(),error:"服务重启中断同步，请重试"};}
  // Resolve the current grant for staff and experience lookups. It never
@@ -97,8 +99,21 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  const scoped=d=>Object.defineProperty(d,'workspaceScope',{get:workspace,enumerable:false,configurable:true});
  scoped(data);
  migrateEmployeeExperiences(data);
- let chain=Promise.resolve(),pumping=false;
- async function transaction(fn){const op=chain.then(async()=>{const next=scoped(structuredClone(data));const result=await fn(next);await writeFile(file+'.tmp',JSON.stringify(next),{mode:0o600});await rename(file+'.tmp',file);data=next;return structuredClone(result);});chain=op.catch(()=>{});return op;}
+ let chain=Promise.resolve(),pumping=false,archived=false;
+ function requireActive(){
+  if(archived)throw Object.assign(Error('工作空间已删除'),{status:404});
+ }
+ async function transaction(fn){
+  const op=chain.then(async()=>{
+   requireActive();
+   const next=scoped(structuredClone(data));
+   const result=await fn(next);
+   await writeFile(file+'.tmp',JSON.stringify(next),{mode:0o600});
+   await rename(file+'.tmp',file);data=next;
+   return structuredClone(result);
+  });
+  chain=op.catch(()=>{});return op;
+ }
  await transaction(d=>{for(const listing of d.channelListings||[])if(listing.status==='submitting')listing.status='unknown';for(const j of d.imageJobs||[])if(j.status==='running'){j.status='unknown';j.error='服务重启中断出图，结果未确认。不会自动重新提交或扣费';}for(const o of d.storeOperations||[])if(o.status==='submitting'){o.status='unknown';o.message='服务重启中断结果确认；请回查平台状态，不会重复提交';}for(const r of d.runs)if(r.status==='running'){r.status='interrupted';r.error='服务重启中断了本次调用，请确认后重试';r.finishedAt=now();const g=d.goals.find(g=>g.id===r.goalId);if(g?.runtime?.runId===r.id)g.runtime={...g.runtime,status:'failed',error:r.error};}});
  const findGoal=(d,id)=>{const g=d.goals.find(g=>g.id===id);if(!g)throw Object.assign(new Error('目标不存在'),{status:404});return g;};
  const findAgent=(d,id)=>{const a=d.agents.find(a=>a.id===id);if(!a)throw Object.assign(new Error('Agent不存在'),{status:404});return a;};
@@ -540,8 +555,23 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    }
   }finally{pumping=false;}
  }
+ const records=createRecordManagement({transaction,getData:()=>data,getBrowser});
  return {
-  browserSession:(request,owner)=>getBrowser().exchange(request,{
+  records,
+  // Serialize the last activity check with writes. A restored space uses a
+  // fresh platform, so a delayed request cannot overwrite the restored file.
+  suspendForRemoval(){
+   const op=chain.then(()=>{
+    requireActive();
+    records.checkWorkspace();
+    archived=true;
+    return ()=>{archived=false;};
+   });
+   chain=op.catch(()=>{});
+   return op;
+  },
+  closeBrowser:()=>getBrowser()?.close?.(),
+  browserSession:(request,owner)=>(requireActive(),getBrowser()).exchange(request,{
    owner,getGoal:id=>data.goals.find(g=>g.id===id),
    resume:(site,target)=>transaction(async d=>{
     const g=findGoal(d,target.goalId);

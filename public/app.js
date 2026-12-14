@@ -1,3 +1,4 @@
+import {createRecordUI} from './record-management.js';
 import {supervisorVersion} from './deliberation.js';
 import {requestAPI} from './api-response.js';
 import {createTaskAttachmentUI} from './task-attachment-ui.js';
@@ -127,10 +128,10 @@ function historyRow({g,status,detail}){
  const progress=tasks.length?done+' / '+tasks.length+' 步完成':'待规划';
  const owner=g.assignedEmployeeName||g.coordinator||(g.mode==='flow'?'目标总控':'—');
  return `<li>
-  <button class="inbox-row" data-open="${esc(g.id)}" data-open-tab="discussion"><span class="history-title"><span class="history-icon">${icon('file')}</span><span class="history-name"><strong>${esc(g.text)}</strong>${detail?`<small title="${esc(detail)}">${esc(detail)}</small>`:''}</span></span></button>
+  <button class="inbox-row" data-open="${esc(g.id)}" data-open-tab="discussion"><span class="history-title"><span class="history-icon">${icon('file')}</span><span class="history-name"><strong>${esc(g.displayTitle||g.text)}</strong>${detail?`<small title="${esc(detail)}">${esc(detail)}</small>`:''}</span></span></button>
   <span class="history-owner">${esc(owner)}</span>
-  <button class="history-open" data-open="${esc(g.id)}" data-open-tab="${next.tab}" data-open-focus="${next.focus||''}" data-step-id="${esc(next.node||'')}" aria-label="${esc(g.text)}：${esc(next.label)}" title="${esc(progress+' · '+next.label)}"><span class="history-state ${status.group}">${status.group==='active'?'执行中':status.label}</span></button>
-  <time class="history-time" datetime="${esc(updated)}">${updated?date(updated):'—'}</time></li>`;
+  <button class="history-open" data-open="${esc(g.id)}" data-open-tab="${next.tab}" data-open-focus="${next.focus||''}" data-step-id="${esc(next.node||'')}" aria-label="${esc(g.displayTitle||g.text)}：${esc(next.label)}" title="${esc(progress+' · '+next.label)}"><span class="history-state ${status.group}">${status.group==='active'?'执行中':status.label}</span></button>
+  <div class="history-time record-time"><time datetime="${esc(updated)}">${updated?date(updated):'—'}</time>${recordUI.task(g)}</div></li>`;
 }
 function historyParts(){
  const rows=state.goals.map(g=>{
@@ -139,9 +140,9 @@ function historyParts(){
  });
  const filters=inboxFilters.filter(([key])=>!['paused','attention'].includes(key)||inboxFilter===key||rows.some(r=>r.status.group===key));
  const query=historySearch.trim().toLocaleLowerCase();
- const matching=rows.filter(({g,detail})=>!query||[g.text,detail,g.assignedEmployeeName,g.coordinator].some(v=>v?.toLocaleLowerCase().includes(query)));
+ const matching=rows.filter(({g,detail})=>!query||[g.displayTitle,g.text,detail,g.assignedEmployeeName,g.coordinator].some(v=>v?.toLocaleLowerCase().includes(query)));
  const visible=matching.filter(r=>inboxFilter==='all'||r.status.group===inboxFilter).sort(({g:a},{g:b})=>{
-  if(historySort==='name')return a.text.localeCompare(b.text,'zh-CN');
+  if(historySort==='name')return (a.displayTitle||a.text).localeCompare(b.displayTitle||b.text,'zh-CN');
   if(historySort==='created')return Date.parse(b.createdAt)-Date.parse(a.createdAt);
   const difference=Date.parse(b.updatedAt||b.createdAt)-Date.parse(a.updatedAt||a.createdAt);
   return historySort==='oldest'?-difference:difference;
@@ -161,7 +162,7 @@ function workspaceHome(){
   <section class="history-panel" aria-labelledby="history-list-title"><div class="history-controls">
    <div class="history-count"><h2 id="history-list-title">任务列表</h2><small id="history-visible-count" aria-live="polite">${count} 项</small></div>
    <label class="history-search"><span aria-hidden="true">${icon('search')}</span><input type="search" id="history-search" aria-label="搜索任务或当前事项" placeholder="搜索名称或内容" value="${esc(historySearch)}" maxlength="200"></label>
-   <button class="primary" data-new>${icon('plus')}新建任务</button>
+   ${recordUI.bin()}<button class="primary" data-new>${icon('plus')}新建任务</button>
   </div><div id="history-result">${rowsHTML}</div></section></section>`;
 }
 function workspace(){
@@ -176,7 +177,7 @@ function workspace(){
  }).join('');
  return `<div class="workbench"><section class="goal-space">
   <header class="goal-header"><button class="back-to-goals" data-inbox-home>${icon('back')} 返回任务列表</button>
-   <div class="goal-header-top"><h2>${esc(g.text)}</h2>${badge(status,true)}</div>
+   <div class="goal-header-top"><h2>${esc(g.displayTitle||g.text)}</h2>${badge(status,true)}${recordUI.task(g)}</div>
    ${g.assignedEmployeeId?`<button class="text-button goal-lead" data-view="employees/${esc(encodeURIComponent(g.assignedEmployeeId))}">${g.flow?.plan?.dispatch?.muyajuProcess?'取证岗位':'负责人'} · ${esc(g.assignedEmployeeName)} ↗</button>`:''}
   </header>
   <div class="goal-tabs" role="tablist" aria-label="任务内容">${tabs}</div>
@@ -506,7 +507,7 @@ function renderSidebarRecent(){
  const recent=[...state.goals].sort((a,b)=>Date.parse(b.updatedAt||b.createdAt)-Date.parse(a.updatedAt||a.createdAt)).slice(0,3);
  list.innerHTML=recent.map(g=>{
   const selected=state.view==='overview'&&!state.home&&state.goal===g.id;
-  return `<a class="rail-recent-item" href="#overview/goal/${encodeURIComponent(g.id)}" title="${esc(g.text)}"${selected?' aria-current="page"':''}>${icon('chat')}<span>${esc(g.text)}</span></a>`;
+  return `<a class="rail-recent-item" href="#overview/goal/${encodeURIComponent(g.id)}" title="${esc(g.displayTitle||g.text)}"${selected?' aria-current="page"':''}>${icon('chat')}<span>${esc(g.displayTitle||g.text)}</span></a>`;
  }).join('');
 }
 function fitChatInput(){const el=$('#chat-input');if(el){el.style.height='44px';el.style.height=Math.min(120,Math.max(44,el.scrollHeight))+'px';}}
@@ -596,7 +597,7 @@ function go(route){const canonical=applyRoute(route);$('#navigation-dialog')?.cl
 function openGoal(id,tab='discussion'){capture();state.goal=id;state.tab=tab;sessionStorage.setItem('selectedGoal',id);go('overview/goal/'+id+(tab==='discussion'?'':'/'+tab));}
 function receive(g){changeEpoch++;if(preview){const file=(g.artifacts||[]).find(a=>a.id===preview.id);if(file){preview=file;$('#artifact-meta').textContent=`文件 v${file.artifactRevision||file.version} · ${artNames[file.status]||file.status} · 数据来源见正文`;$('#artifact-review-controls').innerHTML=artifactReviews.controls(g,file);}}const i=state.goals.findIndex(x=>x.id===g.id);if(i<0)state.goals.unshift(g);else state.goals[i]=g;render();}
 async function act(kind,extra={},id=state.goal){const result=await post(`goals/${id}/${kind==='offerDetail'&&extra.detail?.base64?'offer-photo':'actions'}`,{kind,expectedVersion:state.goals.find(g=>g.id===id)?.version,...extra});receive(result);return result;}
-async function refresh(){const epoch=changeEpoch;try{const health=await api('health');if(!canEnter(health))return;const [agents,goals,runs,workforce,sources,knowledge,workspaces,integrations,images,flows,connectors]=await Promise.all([api('agents'),api('goals'),api('runs'),api('workforce'),api('sources'),api('knowledge'),api('workspaces'),api('integrations'),api('images'),api('flows'),api('connectors')]);if(busy||epoch!==changeEpoch)return;state.agentBrowser=health.agentBrowser===true;state.agentBrowserStatus=health.agentBrowserStatus;state.agents=agents;state.goals=goals;state.runs=runs;state.workforce=workforce;state.sources=sources;state.knowledge=knowledge;state.workspaces=workspaces;state.integrations=integrations;state.images=images;state.flows=flows;state.connectors=connectors;setupUI.update();workforceUI.refreshExperiences();workforceUI.operations.refresh();await updateRunPreview();$('#connection-state').textContent='服务已连接';render();}catch(err){$('#connection-state').textContent='连接中断';if(!state.agents.length)$('#main').innerHTML='<div class="panel empty-state"><h2>暂时无法连接</h2><p>请确认服务已启动，页面将自动重试。</p></div>';}}
+async function refresh(){const epoch=changeEpoch;try{const health=await api('health');if(!canEnter(health))return;const [agents,goals,runs,workforce,sources,knowledge,workspaces,integrations,images,flows,connectors]=await Promise.all([api('agents'),api('goals'),api('runs'),api('workforce'),api('sources'),api('knowledge'),api('workspaces'),api('integrations'),api('images'),api('flows'),api('connectors')]);if(busy||epoch!==changeEpoch)return;state.agentBrowser=health.agentBrowser===true;state.agentBrowserStatus=health.agentBrowserStatus;state.agents=agents;state.goals=goals;state.runs=runs;state.workforce=workforce;state.sources=sources;state.knowledge=knowledge;state.workspaces=workspaces;state.integrations=integrations;state.images=images;state.flows=flows;state.connectors=connectors;setupUI.update();workforceUI.refreshExperiences();workforceUI.operations.refresh();await updateRunPreview();$('#connection-state').textContent='服务已连接';render();}catch(err){if(err.status===404&&err.message==='工作空间已删除'&&browserWorkspace()!=='default'){void switchWorkspace('default');return;}$('#connection-state').textContent='连接中断';if(!state.agents.length)$('#main').innerHTML='<div class="panel empty-state"><h2>暂时无法连接</h2><p>请确认服务已启动，页面将自动重试。</p></div>';}}
 let assignedEmployee=null,creationTemplate=null,creationReady=false,draftScope=null;
 function assignEmployee(employee,prompt=''){openCreate(prompt,'analysis',null,null,employee);}
 function openCreate(text='',kind='analysis',only=null,source=null,assigned=null,template=null){
@@ -1104,7 +1105,10 @@ const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attac
 const browserWorkspace=()=>sessionStorage.getItem('workspaceId')||'default';
 const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast});
 const browserCards=()=>browserSessions.cards?.()||'<p class="field-hint">静态预览无法启动浏览器。请打开服务端工作台。</p>';
-const setupUI=createSetupUI({browserCards,state,api,esc,badge,toast,refresh,render,currentWorkspace:browserWorkspace,switchWorkspace:async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();}});
+const switchWorkspace=async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();};
+const recordUI=createRecordUI({state,api,esc,refresh:()=>{changeEpoch++;return refresh();},toast,go,currentWorkspace:browserWorkspace,switchWorkspace});
+Object.defineProperty(state,'recordsUI',{value:recordUI});
+const setupUI=createSetupUI({browserCards,state,api,esc,badge,toast,refresh,render,currentWorkspace:browserWorkspace,switchWorkspace});
 const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:browserWorkspace});
 function browserConnections(){
  return browserCards()+(state.agentBrowser?'':setupUI.searchConnection()+tmallBrowser.card());
