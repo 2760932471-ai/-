@@ -45,7 +45,7 @@ function visits(g){
  }
  return Object.entries(totals);
 }
-export function createTaskBrowserPanel({state,request,esc,active,button,startup,manual}){
+export function createTaskBrowserPanel({state,request,esc,active,button,startup,manual,enabled=()=>true}){
  let current,zoom;
  function reset(){
   clearTimeout(current?.timer);
@@ -68,7 +68,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const ready=!!state.agentBrowser;
   const retry=ready&&!waiting&&!g.paused&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')&&
    !(g.flow.calls>=g.flow.policy?.maxCalls)&&g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget');
-  const launch=site=>'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
+  const launch=site=>!enabled(site)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
   const quick=!ready?startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
    '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+

@@ -1,5 +1,4 @@
-// Signed-in dashboards are fixed product features. No task, model, saved page
-// or connector argument may supply a replacement landing address.
+// Factory defaults for analysis roles. Only an operator may override them in a workspace.
 export const reportSites=[
  {site:'bi',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
   description:'核对竞店上新、商品与价格。仅从已授权的可见报表取数。'},

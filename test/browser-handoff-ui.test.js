@@ -195,6 +195,27 @@ test('without extensions the workbench recovers failed setup, scales input and r
  // With no configured model, the dashboard should still be readable and
  // should hand back exactly this task after the operator saves its session.
  await page.goto(base+'/#ai-config/skills/browser.investigate');
+ const sycm='https://sycm.taobao.com/mc/mq/search_analyze.htm';
+ await page.locator('[data-bookmark-search]').fill('sycm.taobao.com');
+ const edit=page.locator('[data-bookmark-edit="sycm"]');
+ await edit.waitFor();
+ assert.equal(await page.locator('[data-browser-catalog-item]:visible').count(),1);
+ await edit.click();
+ const form=page.locator('.browser-bookmark-dialog');
+ await form.locator('[name=endpoint]').fill('https://other.example.org/dashboard');
+ await form.getByText('保存修改').click();
+ await form.locator('[role=alert]').filter({hasText:'业务域名'}).waitFor();
+ await form.locator('[name=endpoint]').fill(sycm);
+ await form.getByText('保存修改').click();
+ await form.waitFor({state:'detached'});
+ await page.reload();
+ await page.locator('[data-browser-catalog-item=sycm]').filter({hasText:sycm}).waitFor();
+ const capture=process.env.BROWSER_TEST_CAPTURE_DIR;
+ if(capture){
+  await page.setViewportSize({width:1512,height:1050});
+  await page.locator('[data-browser-bookmarks]').scrollIntoViewIfNeeded();
+  await page.screenshot({path:capture+'/managed-sites.png'});
+ }
  const report=page.locator('.browser-report-tools [data-seed*="生意参谋"]');
  await report.click();
  assert.equal(await page.locator('#goal').inputValue(),'用浏览器读取生意参谋报表');
@@ -218,5 +239,22 @@ test('without extensions the workbench recovers failed setup, scales input and r
   await delay(250);
  }while(Date.now()<until);
  assert.equal(step.status,'succeeded',step.error);
+ const completed=(await (await page.request.get(base+'/api/goals')).json()).find(g=>g.id===reportId);
+ assert(completed.artifacts.some(a=>a.runId===step.runId&&a.evidence===sycm&&a.browserObservation?.tables.length));
+ assert(completed.flow.evidenceChain.items.some(i=>i.sources.some(s=>s.url===sycm&&s.quote.includes('125'))));
+ await page.goto(base+'/#ai-config/connectors');
+ const connected=page.locator('[data-browser-card=sycm]');
+ await connected.filter({hasText:sycm}).waitFor();
+ await connected.filter({hasText:'会话已保存'}).waitFor();
+ page.once('dialog',d=>d.accept());
+ await connected.getByText('删除',{exact:true}).click();
+ await connected.waitFor({state:'detached'});
+ await page.reload();
+ await page.locator('.bookmark-trash summary').click();
+ assert.equal(await connected.count(),0);
+ page.once('dialog',d=>d.accept());
+ await page.locator('[data-bookmark-restore=sycm]').click();
+ await connected.filter({hasText:'未保存会话'}).waitFor();
+ assert(!(await connected.innerText()).includes(sycm));
  assert.deepEqual(errors,[]);
 });

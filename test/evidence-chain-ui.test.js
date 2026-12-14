@@ -20,11 +20,11 @@ const esc=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').re
 const panel=g=>evidencePanel(g,esc,()=>'');
 
 test('evidence links preserve exact dashboards and public item IDs but omit private fields',()=>{
- for(const url of [rank,'https://sycm.taobao.com/portal/home.htm','https://muyajuweiyu.ecbis.cn/workTable/workTableHome','https://detail.1688.com/offer/80099.html'])
+ for(const url of [rank,'https://dmp.taobao.com/index_new.html#!/reports/new-products','https://sale.example.org/#/sales','https://sycm.taobao.com/portal/home.htm','https://muyajuweiyu.ecbis.cn/workTable/workTableHome','https://detail.1688.com/offer/80099.html'])
   assert.equal(safeEvidenceLink(url),url);
  assert.equal(safeEvidenceLink('https://detail.tmall.com/item.htm?id=2040&session=xyz'),'https://detail.tmall.com/item.htm?id=2040');
  for(const value of [undefined,'javascript:alert(1)','https://bob:example@test.example/a','//test.example','https://127.0.0.1/',
-  'https://example.org/file?token=x','https://example.org/file#admin','https://example.org/%74oken/session','https://example.org/file">'])
+  'https://example.org/file?token=x','https://example.org/file#admin','https://example.org/#/private/token','https://example.org/#!/a%3Fb=1','https://example.org/%74oken/session','https://example.org/file">'])
   assert.equal(safeEvidenceLink(value),'');
  assert.equal(safeEvidenceText('2026-12-08 至 2026-12-14 · 90.5% \n支付人数\t1058'),'2026-12-08 至 2026-12-14 · 90.5% \n支付人数\t1058');
 });

@@ -378,8 +378,8 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    browserSessions?.bootPanel?.()||(state.connectors?.previewOnly?'<p>静态预览无法启动浏览器。请打开服务端工作台。</p>':
     '<p>请在服务端运行 <code>npm run start:muyaju</code> 后刷新工作台。</p>');
   const reports=server&&browser?(browserSessions?.reportTools?.()||''):'';
-  const login=server?(!dedicated?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
-   (browser?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
+  const login=server?(!dedicated&&browserSessions?.enabled?.('tmall')!==false?'<button type="button" class="text-button" data-browser-start="tmall">登录天猫</button>':'')+
+   (browser&&browserSessions?.enabled?.('1688')!==false?'<button type="button" class="text-button" data-browser-start="1688">登录 1688</button>':''):'';
   return guide+(server||dedicated||!browser?'<p>'+review+'</p>':'')+model+'<div class="action-buttons">'+login+'<a class="staff-link" href="#ai-config/connectors">管理连接器 →</a></div>'+reports;
  }
  function skillPrompt(skill){
@@ -400,7 +400,8 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   if(!detail)return button(prompt,'使用技能','text-button');
   if(!browser||!state.agentBrowser)return button(prompt,'使用技能','primary');
   const quotes=prompt===quoteExample;
-  return button(prompt,quotes?'查 1688 报价':'查天猫评价','primary')+(quotes?'':button(quoteExample,'查 1688 报价','secondary'));
+  const quick=(site,text,label,kind)=>browserSessions?.enabled?.(site)===false?'':button(text,label,kind).replace('<button ','<button data-market-shortcut="'+site+'" ');
+  return (quotes?'':quick('tmall',prompt,'查天猫评价','primary'))+quick('1688',quoteExample,'查 1688 报价',quotes?'primary':'secondary');
  }
  function skillDetailPage(id){
   const skill=directorySkills().find(item=>item.id===id);

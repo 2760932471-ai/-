@@ -3,8 +3,7 @@
 // lease, browser frames, keystrokes, profile paths or arbitrary browser actions.
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash,randomUUID} from 'node:crypto';
-import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
-import {rm} from 'node:fs/promises';
+import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {createAgentTmall} from './agent-tmall.js';
 import {createAgent1688} from './agent-1688.js';
@@ -12,6 +11,7 @@ import {createTaskBrowser} from './task-browser.js';
 import {createAgentReports} from './agent-reports.js';
 import {createBookmarks} from './bookmarks.js';
 import {reportSites,reportEntries} from './report-sites.js';
+import {presetFor} from './site-presets.js';
 
 const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
 const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
@@ -65,17 +65,19 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
  function forWorkspace(dir){
   const base=path.resolve(dir,'browser-sessions');
   if(workspaces.has(base))return workspaces.get(base);
-  const slots=new Map(),viewer=createTaskBrowser(clock);
+  const slots=new Map(),removed=new Map(),viewer=createTaskBrowser(clock);
   const bookmarks=createBookmarks(base,{lookup});
-  function register(site,bookmark){
+  function register(profile){
+   const {site}=profile;
+   if(profile.removed){slots.delete(site);removed.set(site,profile);return;}
+   removed.delete(site);
    const directory=path.join(base,site);
    const jar=path.join(directory,site+'.bin');
-   slots.set(site,{site,directory,jar,current:null,queue:0,bookmark});
+   slots.set(site,{site,directory,jar,current:null,queue:0,profile,bookmark:profile.custom?profile:undefined});
   }
-  for(const site of Object.keys(labels))register(site);
-  for(const row of bookmarks.list())register(row.site,row);
+  for(const row of bookmarks.profiles())register(row);
   const isReport=site=>Object.hasOwn(reportEntries,site)||!!slots.get(site)?.bookmark;
-  const label=site=>slots.get(site)?.bookmark?.name||labels[site];
+  const label=site=>slots.get(site)?.profile.name||labels[site];
   function saved(slot){
    try{
     if(!lstatSync(base).isDirectory()||!lstatSync(slot.directory).isDirectory()||!lstatSync(slot.jar).isFile())return;
@@ -83,8 +85,10 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    }catch{return;}
   }
   function revision(site){
-   try{return Number(readFileSync(path.join(slots.get(site).directory,'login.revision'),'utf8'));}
-   catch{return 1;}
+   const slot=slots.get(site);
+   const configVersion=slot?.profile.configRevision||removed.get(site)?.configRevision||1;
+   try{return Math.max(configVersion,Number(readFileSync(path.join(slot.directory,'login.revision'),'utf8')));}
+   catch{return configVersion;}
   }
   function reserve(slot,phase,target){
    if(stopping||slot.current)busy();
@@ -100,7 +104,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    privateFolder(base);
    privateFolder(slot.directory);
    const bookmark=slot.bookmark;
-   const custom=bookmark?{bookmark,resolverRules:await bookmarks.resolve(bookmark)}:{};
+   const custom=bookmark?{bookmark,resolverRules:await bookmarks.resolve(bookmark)}:{preset:slot.profile};
    lease.driver=await openSession(slot.site,{directory:slot.directory,...custom});
    if(stopping)busy();
   }
@@ -132,7 +136,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   }
   async function automatic(site){
    const slot=slots.get(site),context=contexts.getStore();
-   if(!slot||slot.queue>=12)busy();
+   if(!slot)bad('本空间已删除该网站，请在常用网站中恢复。',409);
+   if(slot.queue>=12)busy();
    // Parallel candidate reads use the same account one at a time. Never
    // wait for human input in the scheduler or block other workspaces.
    if(slot.current?.phase==='waiting'&&context?.target&&slot.current.target.goalId===context.target.goalId&&
@@ -250,35 +255,45 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      const lease=s.current,savedAt=saved(s);
      const state=!lease?savedAt?'saved':'empty':['manual','waiting'].includes(lease.phase)?lease.phase:'busy';
      const target=state==='waiting'?lease.target:null;
-     return {...s.bookmark,site:s.site,state,savedAt,...(target?{goalId:target.goalId,nodeId:target.nodeId,version:target.version,reason:'等待人工登录或验证'}:{})};
-    })};
+     const defaults=presetFor(s.site);
+     const modified=defaults&&['name','description','endpoint','loginUrl'].some(key=>defaults[key]!==s.profile[key]);
+     return {...s.profile,...(modified&&{modified}),state,savedAt,...(target?{goalId:target.goalId,nodeId:target.nodeId,version:target.version,reason:'等待人工登录或验证'}:{})};
+    }),removedSites:[...removed.values()].map(row=>({...row,name:presetFor(row.site).name}))};
    }
    if(action==='addSite'){
     privateFolder(base);
     const row=await bookmarks.add(msg);
-    register(row.site,row);
+    register(row);
     return {site:row};
    }
    const slot=slots.get(site);
-   if(!slot)bad('不支持此网站。');
+   if(!slot&&action==='restoreSite'&&removed.has(site)){
+    const {next}=await bookmarks.change(msg,removed.get(site),Math.max(clock(),revision(site)+1));
+    register(next);
+    return {ok:true,site:next};
+   }
+   if(!slot)bad(removed.has(site)?'本空间已删除该网站，可在常用网站中恢复。':'不支持此网站。');
    let lease=slot.current;
-   if(action==='clear'||action==='removeSite'){
-    if(action==='removeSite'&&!slot.bookmark)bad('只能移除自己添加的网站。');
-    if(lease&&lease.phase!=='waiting')busy();
+   if(['clear','removeSite','editSite','restoreSite'].includes(action)){
+    if(slot.queue||lease&&lease.phase!=='waiting')busy();
     if(lease)await release(slot,lease);
+    if(slots.get(site)!==slot||slot.queue)busy();
     const clearing=reserve(slot,'clearing');
-    viewer.clear(site);
     try{
-     if(existsSync(base)){
-      privateFolder(base);
-      await rm(slot.directory,{recursive:true,force:true});
-     }
-     if(action==='removeSite'){
-      bookmarks.remove(site);
-      slots.delete(site);
-     }
-     return {ok:true};
-    }catch{bad('无法清除会话，请确认数据目录权限。');}
+     const {next,reset}=await bookmarks.change(msg,slot.profile,Math.max(clock(),revision(site)+1),()=>{
+      if(existsSync(base)){
+       privateFolder(base);
+       rmSync(slot.directory,{recursive:true,force:true});
+      }
+     });
+     viewer.clear(site);
+     if(next)register(next);else slots.delete(site);
+     if(action==='removeSite'||action==='clear')return {ok:true};
+     return {ok:true,site:{...next,state:saved(slot)?'saved':'empty',savedAt:saved(slot)},sessionCleared:reset};
+    }catch(error){
+     if(error?.code==='INVALID_BROWSER_SITE')throw error;
+     bad('无法更改网站，请确认数据目录权限。');
+    }
     finally{await release(slot,clearing);}
    }
    if(action==='start'){
@@ -380,10 +395,12 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(lease.expired)await expire(slot,lease);
    }
   }
+  const supply=createAgent1688({openSession:automatic});
   const scope={exchange,run,checkBrowserStep,
-   supply:createAgent1688({openSession:automatic}),
-   tmall:()=>createAgentTmall({openSession:automatic}),
-   reports:()=>createAgentReports({openSession:automatic,customSites:()=>bookmarks.list(),revision,enabled:site=>slots.has(site),loginRequired:site=>!saved(slots.get(site))}),
+   get supply(){return slots.has('1688')?supply:undefined;},
+   tmall:()=>slots.has('tmall')?createAgentTmall({openSession:automatic}):null,
+   reports:()=>createAgentReports({openSession:automatic,customSites:()=>bookmarks.list(),preset:site=>slots.get(site)?.profile,
+    revision,enabled:site=>slots.has(site),loginRequired:site=>!saved(slots.get(site))}),
    async close(){viewer.clear();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
   workspaces.set(base,scope);

@@ -31,3 +31,18 @@ dialog.browser-bookmark-dialog {width:min(540px,calc(100vw - 24px));overscroll-b
  .bookmark-actions summary,.bookmark-actions button,.browser-bookmarks .bookmark-head button {min-height:40px;line-height:1.5}
  .bookmark-actions summary {padding-block:10px}
 }
+.browser-bookmarks input[data-bookmark-search] {margin:10px 0 2px;max-width:100%;font-size:14px}
+[data-browser-catalog-item][hidden],[data-site-group][hidden],[data-site-joint][hidden],[data-browser-start][hidden],[data-market-shortcut][hidden],.browser-bookmark-dialog label[hidden] {display:none!important}
+.site-url {display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-top:5px;line-height:1.5}
+.browser-report-row[data-browser-catalog-item] {grid-template-columns:minmax(0,1fr) auto;overflow-wrap:anywhere;padding:12px 0}
+.browser-report-row .bookmark-actions,.browser-session-card .action-buttons {flex-wrap:wrap;gap:8px 12px}
+[data-preset-catalog] h3 {margin-top:18px}
+[data-preset-catalog] .bookmark-actions [data-bookmark-remove],[data-browser-card] [data-bookmark-remove] {margin-left:0;color:var(--danger)}
+[data-browser-card-groups] .browser-card-group {margin:10px 0 18px}
+.bookmark-trash {margin:8px 0;background:var(--surface-subtle);padding:10px 12px;border-radius:8px;font-size:13px}
+.bookmark-trash summary {cursor:pointer;color:var(--muted)}
+.bookmark-removed {display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+@media(max-width:780px){
+ .browser-report-row[data-browser-catalog-item] {grid-template-columns:minmax(0,1fr);gap:4px}
+ .browser-report-row .bookmark-actions {gap:8px 16px}
+}

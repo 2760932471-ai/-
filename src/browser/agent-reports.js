@@ -180,16 +180,22 @@ async function readReport(entry,project,canonical,view,allowListings,custom){
  return {tables:[],url:canonical(entry,location.href)};
 }
 
-export function createAgentReports({openSession,enabled,revision=()=>1,loginRequired=()=>false,customSites=()=>[]}){
+export function createAgentReports({openSession,enabled,revision=()=>1,loginRequired=()=>false,customSites=()=>[],preset=()=>null}){
  let session,busy=false;
  // Whitelist the public fields. Login addresses and the SSO allowlist belong
  // to the driver and must not reach the task, planner or evidence record.
  function directory(){
-  return reports.concat(customSites().map(({site,name,description,endpoint})=>
+  const configured=reports.map(row=>{
+   const selected=preset(row.site);
+   if(!selected)return row;
+   const {name,description,endpoint}=selected;
+   return {...row,name,description,endpoint};
+  });
+  return configured.concat(customSites().map(({site,name,description,endpoint})=>
    ({site,id:'agent-browser-'+site,custom:true,name,description,endpoint})));
  }
- function current({site,custom,endpoint},listed=false){
-  if(!enabled(site)||custom&&!listed&&!directory().some(r=>r.site===site&&r.endpoint===endpoint))return null;
+ function current({site,endpoint},listed=false){
+  if(!enabled(site)||!listed&&!directory().some(r=>r.site===site&&r.endpoint===endpoint))return null;
   const value=revision(site);
   return Number.isSafeInteger(value)&&value>0?value:null;
  }
@@ -234,7 +240,10 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
    if(!version||options.revision!==undefined&&options.revision!==version||session&&(session.version!==version||session.report.endpoint!==report.endpoint))throw Error();
    if(snapshot){
     session={id:args.sessionId,report,version,driver:await openSession(report.site),commands:new Set(),
-     view:reportView(report.site,options.reportGoal),entry:report.endpoint,section:''};
+     // A workspace-specific report is already the operator's chosen page.
+     // Never leave it for a built-in menu or tab.
+     view:reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal):undefined,
+     entry:report.endpoint,section:''};
     if(current(report)!==version)throw Error();
     await session.driver.open(report.endpoint);
    }

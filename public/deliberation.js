@@ -123,8 +123,8 @@ export function safeEvidenceLink(value){
    const ids=url.searchParams.getAll('id');
    return ids.length===1&&/^\d{1,22}$/.test(ids[0])?url.origin+'/item.htm?id='+ids[0]:'';
   }
-  if(url.search||url.hash&&url.href!=='https://dmp.taobao.com/index_new.html#!/compete/market-rank')return '';
-  const route=decodeURIComponent(url.pathname);
+  if(url.search||url.hash&&!/^#!?\/[\p{L}\p{N}._\-/]+$/u.test(decodeURIComponent(url.hash)))return '';
+  const route=decodeURIComponent(url.pathname+url.hash.replace(/^#!?/,''));
   if(/[?&#=%<>\\\u0000-\u001f]|(?:token|session|secret|passwd|password|api[-_]?key|cookie|bearer|\bsk-|gh[pousr]_|github_pat_)/i.test(route))return '';
   return url.href;
  }catch{return '';}

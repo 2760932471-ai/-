@@ -8,21 +8,13 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {createAgent1688} from './agent-1688.js';
 import {reportEntries,reportUrl,reportRoute} from './report-sites.js';
+import {presetFor,presetLogin,validatePreset} from './site-presets.js';
 import {createAgentTmall} from './agent-tmall.js';
 
 const exec=promisify(execFile);
 export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_modules/.bin/agent-browser',import.meta.url));
 const config=fileURLToPath(new URL('../../config/browser-policy.agent-browser.json',import.meta.url));
 const fonts=fileURLToPath(new URL('../../config/fonts/fonts.conf',import.meta.url));
-const landing={
- '1688':'https://www.1688.com/',tmall:'https://www.tmall.com/',
- ...reportEntries
-};
-// Manual sign-in should not wait for a heavy app shell to discover an
-// expired account. Keep the original report address for the return trip.
-const taobaoLogin=site=>'https://login.taobao.com/member/login.jhtml?redirectURL='+encodeURIComponent(landing[site]);
-const login={...landing,'1688':'https://login.1688.com/member/signin.htm',
- tmall:taobaoLogin('tmall'),dmp:taobaoLogin('dmp'),sycm:taobaoLogin('sycm')};
 const authHosts=suffix=>['login','passport','sec','aq','captcha','nocaptcha','punish'].map(name=>name+'.'+suffix);
 const taobao=[...authHosts('taobao.com'),'login.m.taobao.com','qrlogin.taobao.com','www.taobao.com','security.taobao.com'];
 // Distinguish permitted top-level documents from network resources (scripts, images, etc.).
@@ -203,12 +195,18 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
  executable=process.env.AGENT_BROWSER_EXECUTABLE_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(path=>existsSync(path)),run=exec}={}){
  let active=0;
  const queue=[],privateDirs=new Set();
- return async function openSession(site,{directory,bookmark,resolverRules}={}){
+ return async function openSession(site,{directory,bookmark,resolverRules,preset=presetFor(site)}={}){
   if(bookmark?!directory||!resolverRules||site!==bookmark.site||!/^custom-[a-f0-9-]{36}$/.test(site):!Object.hasOwn(domains,site))
    throw Error('浏览器未配置该网站');
-  const allowed=bookmark?.domains||pages[site];
-  const allowedDomains=bookmark?.domains||domains[site];
-  const home=bookmark?.endpoint||landing[site],loginPage=bookmark?.loginUrl||login[site];
+  if(!bookmark){
+   if(site!==preset.site)throw Error('网站配置不匹配。');
+   validatePreset(preset);
+  }
+  const home=bookmark?.endpoint||preset.endpoint,loginPage=bookmark?.loginUrl||presetLogin(preset);
+  const allowReport=url=>url===home||home===reportEntries[site]&&reportRoute(site,url);
+  const configured=[new URL(home).hostname,new URL(loginPage).hostname];
+  const allowed=bookmark?.domains||[...new Set([...(site==='bi'?[]:pages[site]),...configured])];
+  const allowedDomains=bookmark?.domains||[...new Set([...domains[site],...configured])];
   const checkUrl=value=>documentUrl(site,value,allowed);
   const report=!!bookmark||Object.hasOwn(reportEntries,site);
   // provision.js already checks the installed version. Avoid a separate
@@ -319,7 +317,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     if(entry){
      const target=checkUrl(entry);
      if(before.result!==false||identity!==false||target.origin!==current.origin||
-        (report?!reportRoute(site,entry)||!reportUrl(entry,current.href):target.pathname!==current.pathname))return null;
+        (report?!allowReport(entry)||!reportUrl(entry,current.href):target.pathname!==current.pathname))return null;
      // A redirected login, another item, or a different query is never a
      // preview of the task. Tracking parameters added by the site are OK.
      for(const key of ['q','keywords','id']){
@@ -338,7 +336,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   return {
    async open(url){
     const u=checkUrl(url);
-    if(bookmark?url!==home:report?!reportRoute(site,url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
+    if(report?!allowReport(url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
     await navigate(url);
    },
    login:()=>navigate(loginPage),landing:()=>navigate(home),save,
