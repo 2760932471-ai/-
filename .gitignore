@@ -6,3 +6,5 @@ browser-policy.local.json
 *.log
 test-results/
 .agent-browser-tools/
+browser-sessions/
+.agent-browser-enabled

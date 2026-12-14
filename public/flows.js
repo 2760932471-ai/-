@@ -132,7 +132,7 @@ export function createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWo
  return {panel,execute,evidence,auto,pairingAttributes};
 }
 
-export function createFlowsUI({tmallBrowser,expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
+export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
  const cdp=createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWorkspace,render,esc});
  const schedulePreview=()=>{
   const waiting=document.querySelector('[data-cdp-wait-until]');
@@ -173,6 +173,26 @@ export function createFlowsUI({tmallBrowser,expandedPanels,readQuotes,previewCdp
   if(n.status==='needs_input'&&n.capability==='product.compare'&&/业务输入/.test(n.error||''))return '比较至少需要两个有来源的候选商品。请核对商品编号和报价。';
   return n.error||'';
  }
+ const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
+ function handoffSite(g,n){
+  const f=g.flow;
+  if(!state.agentBrowser||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
+   !n.runId||f.refreshNodes?.length||f.calls>=f.policy?.maxCalls||n.failureKind==='budget'||n.imageJobId||
+   f.plan?.contract?.decision?.sources==='workspace')return '';
+  if(n.capability==='browser.investigate'&&!f.model)return '';
+  if(n.browserHandoff)return Object.hasOwn(handoffNames,n.browserHandoff)?n.browserHandoff:'';
+  // Older blocked tasks have no retained page. The server can still open
+  // the site's login screen and retry the original step on confirmation.
+  if(n.capability==='sourcing.1688')return '1688';
+  if(n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.siteId)return 'tmall';
+  if(/^(image|copy)\./.test(n.capability)&&n.preparation?.candidate&&
+     (n.detailDeadline||n.error?.includes('所选商品的参考图')))return '1688';
+  return '';
+ }
+ function handoffButton(g,n){
+  const site=handoffSite(g,n);
+  return site?browserSessions.button(site,g,n):'';
+ }
  function intervention(g,n){
   if(g.paused)return '<button class="primary" data-action="pause">恢复后续执行</button>';
   if(n.capability==='cdp.preview'&&n.status==='needs_input'&&!n.question)return cdp.panel(g,n);
@@ -204,10 +224,13 @@ export function createFlowsUI({tmallBrowser,expandedPanels,readQuotes,previewCdp
   if(n.question)return '<button class="primary" data-tab="discussion" data-task-destination="reply">回复问题</button>';
   if(n.status==='needs_input'&&n.capability==='product.compare')return '<button class="primary" data-offer-input="'+id+'" data-goal="'+goal+'">读取或补入候选报价</button><button class="text-button" data-view="ai-config/sources">管理供应商来源</button>'+retry;
   if(n.status==='needs_capability')return '<button class="secondary" data-flow-replan="'+goal+'">换一种方法重新规划</button>';
-  if(n.capability==='sourcing.1688')return n.status==='failed'?retry:'';
+  if(n.capability==='sourcing.1688')return n.status==='failed'||state.agentBrowser?retry:'';
+  if(n.imageJobId)return `<button class="primary" data-flow-retry="${id}" data-goal="${goal}" data-previous-image="${esc(n.imageJobId)}">从生图步骤继续</button><button class="text-button" data-view="ai-config/models">查看图片模型</button>`;
+  if(state.agentBrowser&&(n.detailDeadline||n.error?.includes('所选商品的参考图'))){
+   return retry+(n.capability.startsWith('image.')?'<button class="text-button" data-product-upload="'+goal+'">使用我自己的底图</button>':'');
+  }
   if(n.detailDeadline&&n.error?.includes('正在读取所选商品'))return '<small>工作台正在收集属性，完成后会继续。</small>';
   if(n.error?.includes('所选商品的参考图'))return '<small role="status">'+esc(pickBrowser.photoStatus(g,n)||'正在尝试获取白底图或商品图，取到后会继续生图。')+'</small><button class="secondary" data-flow-retry="'+id+'" data-goal="'+goal+'">立即重新取图</button><button class="text-button" data-product-upload="'+goal+'">使用我自己的底图</button>';
-  if(n.imageJobId)return `<button class="primary" data-flow-retry="${id}" data-goal="${goal}" data-previous-image="${esc(n.imageJobId)}">从生图步骤继续</button><button class="text-button" data-view="ai-config/models">查看图片模型</button>`;
   if(needsResearchSources(g,n))return '<button class="primary" data-view="knowledge">补充比较资料</button>'+retry;
   if(n.capability==='analysis.reason'&&!g.flow.model&&!g.flow.nodes.some(step=>step.capability==='research.compare'&&step.status==='succeeded')){
    if(state.flows?.modelReady)return retry;
@@ -276,13 +299,15 @@ export function createFlowsUI({tmallBrowser,expandedPanels,readQuotes,previewCdp
   }else if(blocked.length){
    current=blocked.map((n,i)=>{
     const location=`data-flow-intervention="${esc(n.id)}" tabindex="-1" ${i===0?'data-current-task-action':''}`;
+    const manual=handoffButton(g,n);
     if(n===pick&&n.status==='needs_input'&&pickBrowser.hasQuery(g)&&!(f.calls>=f.policy?.maxCalls)){
-     return `<div ${location}>${pickBrowser.panel(g)}</div>`;
+     return `<div ${location}>${pickBrowser.panel(g,manual)}</div>`;
     }
-    const actions=intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
+    const actions=manual+intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
     const tmall=n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall;
-    const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':nodeIssue(n);
-    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${tmall?tmallBrowser?.card(true)||'':''}</section>`;
+    const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
+      manual&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
+    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${tmall&&!state.agentBrowser?tmallBrowser?.card(true)||'':''}</section>`;
    }).join('');
   }else if(g.stage==='review'||g.stage==='completed'){
    const delivered=g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').length;
@@ -752,7 +777,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const active=g.flow.modelCalls?.findLast(c=>c.status==='running');
   const canReplan=!g.paused&&g.flow.plan?.dispatch?.requiresTmall&&!g.flow.model&&state.flows?.modelReady&&
    g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status==='needs_input');
-  const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
+  const waiting=!canReplan&&g.flow.nodes.find(n=>handoffSite(g,n));
+  const handoff=waiting&&handoffSite(g,waiting);
+  const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':
+   handoff?handoffNames[handoff]+(waiting.browserHandoff?' 需要登录或验证，请接管浏览器。':' 采集未完成，可登录后继续。'):versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
   const mode=study?.design?.strategy||study?.strategy;
   const sourceStatus=!study?'':mode==='direct'?'按已有条件执行':study.review?.status==='rejected'?'未选定方向':
    study.tentative?'试样方向待验证':sources.size?'已核对 '+sources.size+' 个来源':evidence.marketBrief?'市场资料待核实':'资料待核实';
@@ -760,6 +788,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>深度分析</button>
    <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
+   ${waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
   </div>`;

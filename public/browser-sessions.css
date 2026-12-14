@@ -1,0 +1,79 @@
+.browser-sessions-list {
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));
+ margin:0 26px 24px;gap:14px;
+}
+.browser-sessions-list .browser-session-card {
+ min-width:0;flex-direction:column;align-items:stretch;gap:12px;margin:0;padding:16px 18px;
+ background:var(--surface);border:1px solid #e2e7f0;
+}
+.browser-session-card h3 {flex-wrap:wrap;row-gap:4px}
+.browser-session-card h3 small {margin:0 0 0 auto;font-size:12px}
+.browser-session-card h3 .badge {display:inline-flex;background:#f2f4f8}
+.browser-session-card .badge.needs-attention {color:#86500d;background:#fff1dc}
+.browser-session-card p {margin-top:8px;overflow-wrap:anywhere}
+.browser-session-card .action-buttons {gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.browser-session-card .action-buttons button {font-size:13px;min-height:34px}
+.browser-session-card .action-buttons [data-browser-clear] {margin-right:auto;color:var(--muted)}
+
+#browser-session-dialog {
+ width:min(1180px,calc(100vw - 40px));max-width:none;max-height:calc(100dvh - 28px);
+ padding:0;overscroll-behavior:contain;overflow:auto;
+}
+#browser-session-dialog::backdrop {background:#15253a70}
+#browser-session-dialog :is(header,footer,.session-tools,.session-keyboard) {
+ display:flex;align-items:center;gap:12px;margin:0;padding:14px 22px;
+}
+#browser-session-dialog header {justify-content:space-between;border-bottom:1px solid var(--line)}
+#browser-session-dialog h2 {margin:0 0 4px;font-size:18px;font-weight:600}
+#browser-session-dialog p {margin:0;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
+#browser-session-dialog [data-browser-time] {
+ white-space:nowrap;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;
+}
+#browser-session-dialog button {flex:none;margin:0;min-height:36px;font-size:14px;white-space:nowrap}
+#browser-session-dialog .session-tools {flex-wrap:wrap;row-gap:0;padding-block:4px}
+#browser-session-dialog .session-tools button {font-size:13px;padding-inline:2px}
+#browser-session-dialog [data-browser-host] {
+ margin-right:auto;font-weight:600;font-size:14px;overflow-wrap:anywhere;
+}
+#browser-session-dialog .session-screen {
+ position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr);background:#ebeff5;
+ min-height:168px;max-height:max(205px,calc(100dvh - 311px));overflow:auto;overscroll-behavior:contain;
+}
+#browser-session-dialog .session-screen p {padding:24px;text-align:center}
+#browser-session-dialog [data-browser-frame] {
+ display:block;justify-self:center;max-width:100%;max-height:max(205px,calc(100dvh - 311px));
+ height:auto;width:auto;touch-action:none;user-select:none;cursor:pointer;
+}
+#browser-session-dialog [data-browser-frame]:focus-visible {outline:2px solid var(--primary);outline-offset:-2px}
+#browser-session-dialog [data-browser-frame][aria-busy=true] {cursor:wait}
+#browser-session-dialog.zoom-in [data-browser-frame] {
+ justify-self:start;max-width:none;max-height:none;min-width:135%;touch-action:pan-x pan-y;
+}
+#browser-session-dialog .session-keyboard {gap:8px;flex-wrap:wrap}
+#browser-session-dialog .session-keyboard input {
+ flex:1;min-width:125px;max-width:420px;margin:0;font-size:14px;min-height:36px;padding:7px 10px;
+ border-radius:var(--radius-control);border:1px solid var(--input-line);background:var(--surface);
+}
+#browser-session-dialog .session-keyboard input:focus {border-color:var(--primary)}
+#browser-session-dialog .session-keyboard div {display:flex;gap:6px;margin-left:auto}
+#browser-session-dialog .session-error {color:var(--danger);background:#fff5f3;padding:8px 22px}
+#browser-session-dialog footer {justify-content:flex-end;border-top:1px solid var(--line)}
+#browser-session-dialog footer p {margin-right:auto}
+#browser-session-dialog footer .primary {min-height:40px}
+
+@media(max-width:760px){
+ .browser-sessions-list {margin:0 14px 16px;gap:10px}
+ .browser-sessions-list .browser-session-card {padding:12px;gap:8px}
+ .browser-session-card .action-buttons button {min-height:42px}
+ #browser-session-dialog {width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}
+ #browser-session-dialog :is(header,footer,.session-tools,.session-keyboard) {padding:10px 12px;gap:6px 10px}
+ #browser-session-dialog h2 {font-size:16px}
+ #browser-session-dialog p {font-size:12px}
+ #browser-session-dialog .session-tools {row-gap:0;padding-block:6px}
+ #browser-session-dialog [data-browser-host]:not(:empty) {flex-basis:100%;font-size:13px}
+ #browser-session-dialog .session-keyboard input {font-size:16px;min-height:42px}
+ #browser-session-dialog button {min-height:42px;padding-inline:10px}
+ #browser-session-dialog .session-error {padding:6px 12px}
+ #browser-session-dialog footer {flex-wrap:wrap}
+ #browser-session-dialog footer p {flex-basis:100%}
+}

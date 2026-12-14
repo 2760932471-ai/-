@@ -11,6 +11,7 @@ import { previewGoal } from './agents/builtins.js';
 import { createPlatform } from './platform.js';
 import { createGoal, goalAction, tickGoal } from './goals.js';
 import http from 'node:http';
+import {existsSync} from 'node:fs';
 import { createRoom, sendMessage, tickRoom } from './chat.js';
 import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -46,10 +47,16 @@ let voucherDB;
 const vouchers=()=>(voucherDB??=import('./vouchers.js').then(m=>m.openVouchers(path.join(dataDir,'vouchers.sqlite'))));
 const relay=createTmallRelay();
 const flags=new Set(process.argv.slice(2));
-const agentBrowser=flags.has('--agent-browser')?
+const browserFlag=path.join(dataDir,'.agent-browser-enabled');
+const runtime=!flags.has('--no-agent-browser')&&(flags.has('--agent-browser')||existsSync(browserFlag))?
  await (await import('./browser/agent-browser.js')).startAgentBrowser():null;
+const agentBrowser=runtime?(await import('./browser/browser-sessions.js')).createBrowserService(runtime):null;
+if(agentBrowser&&flags.has('--agent-browser')&&!existsSync(browserFlag)){
+ await writeFile(browserFlag,'enabled\n',{mode:0o600,flag:'wx'});
+}
 const workspaces=await createWorkspaceManager(dataDir,{factory:(dir,ctx)=>createPlatform(dir,{
- ...ctx,agentBrowser,chromeForGoal:goalId=>relay.forWorkspace(ctx.workspace().id,goalId)
+ ...ctx,agentBrowser:agentBrowser?.forWorkspace(dir),
+ chromeForGoal:goalId=>relay.forWorkspace(ctx.workspace().id,goalId)
 })});
 if(process.argv.slice(2).includes('--init-muyaju')){
  try{
@@ -97,6 +104,17 @@ const server = http.createServer(async (req, res) => {
     const workspaceMatch=url.pathname.match(/^\/api\/workspaces\/([^/]+)$/);if(workspaceMatch&&req.method==='PUT')return json(res,200,await workspaces.save(workspaceMatch[1],await body(req)));
     const workspaceId=req.headers['x-workspace-id']||'default';
     const platform=url.pathname.startsWith('/api/')?await workspaces.get(workspaceId):null;
+    if(url.pathname==='/api/browser-sessions'){
+     if(req.method!=='POST'||!req.headers['x-workspace-id']||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||'')||
+        req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')
+      return json(res,403,{error:'请在当前工作台打开浏览器。'});
+     if(!agentBrowser)return json(res,409,{error:'独立浏览器尚未启动，请运行 npm run start:muyaju。'});
+     // Bind the interactive lease to this authenticated login, not just the
+     // account name. Local and private Codespaces each have a single operator.
+     const owner=auth?auth.sessionKey(req.headers.cookie):operator(req).id;
+     const request=await body(req,4096);
+     return json(res,200,await platform.browserSession(request,owner));
+    }
     if(url.pathname==='/api/tmall-browser'&&req.method==='POST'){
      if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'请使用 JSON 提交浏览器回执'});
      const msg=await body(req);
@@ -276,7 +294,7 @@ const server = http.createServer(async (req, res) => {
       await save(); return json(res, 200, task);
     }
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: '接口不存在' });
-    const files = { '/tmall-browser.js':['tmall-browser.js','text/javascript'], '/api-response.js':['api-response.js','text/javascript'], '/deliberation.js':['deliberation.js','text/javascript'], '/initiative.js':['initiative.js','text/javascript'], '/cdp-conditions.js':['cdp-conditions.js','text/javascript'], '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/model-routing.js':['model-routing.js','text/javascript'], '/image-routing.js':['image-routing.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
+    const files = { '/browser-sessions.js':['browser-sessions.js','text/javascript'], '/browser-sessions.css':['browser-sessions.css','text/css'], '/tmall-browser.js':['tmall-browser.js','text/javascript'], '/api-response.js':['api-response.js','text/javascript'], '/deliberation.js':['deliberation.js','text/javascript'], '/initiative.js':['initiative.js','text/javascript'], '/cdp-conditions.js':['cdp-conditions.js','text/javascript'], '/employee-code.js':['employee-code.js','text/javascript'], '/employee-categories.js':['employee-categories.js','text/javascript'], '/favicon.svg':['favicon.svg','image/svg+xml'], '/knowledge-library.js':['knowledge-library.js','text/javascript'], '/connectors.js':['connectors.js','text/javascript'], '/connectors.css':['connectors.css','text/css'], '/artifact-reviews.js':['artifact-reviews.js','text/javascript'], '/task-attachment-ui.js':['task-attachment-ui.js','text/javascript'], '/task-attachment-content.js':['task-attachment-content.js','text/javascript'], '/task-attachment-limits.js':['task-attachment-limits.js','text/javascript'], '/office-export.js':['office-export.js','text/javascript'], '/skill-library.js':['skill-library.js','text/javascript'], '/business-csv.js':['business-csv.js','text/javascript'], '/employees.css':['employees.css','text/css'], '/shell.css':['shell.css','text/css'], '/offer-photos.js':['offer-photos.js','text/javascript'], '/offer-cards.js':['offer-cards.js','text/javascript'], '/model-routing.js':['model-routing.js','text/javascript'], '/image-routing.js':['image-routing.js','text/javascript'], '/goal-language.js':['goal-language.js','text/javascript'], '/sourcing.js':['sourcing.js','text/javascript'], '/market-comparison.js':['market-comparison.js','text/javascript'], '/pick-browser.js':['pick-browser.js','text/javascript'], '/stock-notices.js':['stock-notices.js','text/javascript'], '/vouchers.js':['vouchers.js','text/javascript'], '/cloud-browser.zip':['cloud-browser.zip','application/zip'], '/cloud-browser.js':['cloud-browser.js','text/javascript'], '/product-demo.png':['product-demo.png','image/png'], '/flows.js': ['flows.js','text/javascript'], '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/workforce.js': ['workforce.js', 'text/javascript'], '/employee-experiences.js': ['employee-experiences.js','text/javascript'], '/operations.js': ['operations.js','text/javascript'], '/operation-effects.js': ['operation-effects.js','text/javascript'], '/sources.js': ['sources.js', 'text/javascript'], '/knowledge.js': ['knowledge.js', 'text/javascript'], '/business.js': ['business.js', 'text/javascript'], '/content.js': ['content.js', 'text/javascript'], '/planning.js': ['planning.js', 'text/javascript'], '/discussion.js': ['discussion.js', 'text/javascript'], '/setup.js': ['setup.js', 'text/javascript'], '/store-operations.js': ['store-operations.js', 'text/javascript'], '/images.js': ['images.js','text/javascript'], '/selects.js': ['selects.js','text/javascript'], '/style.css': ['style.css', 'text/css'] };
     const file = files[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
     res.writeHead(200, { 'Content-Type': file[1] + '; charset=utf-8', 'Cache-Control':'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" }); res.end(await readFile(path.join(root, 'public', file[0])));
   } catch (error) { json(res, error.status || 400, { error: error.message }); }
@@ -299,5 +317,5 @@ const timer = setInterval(async () => {
   finally { ticking = false; }
 }, 600);
 server.listen(Number(process.env.PORT || 3000), access.host, () => console.log('AI数字员工协作工作台 · port ' + server.address().port + ' · access: ' + access.mode + ' · 总控 v' + supervisorVersion + (access.mode==='codespaces'?' · Codespaces 端口请保持 Private（私有）':'')));
-function shutdown() { clearInterval(pushTimer);clearInterval(timer); server.close(() => process.exit(0)); }
+function shutdown() { clearInterval(pushTimer);clearInterval(timer); server.close(async()=>{await agentBrowser?.close();process.exit(0);}); }
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

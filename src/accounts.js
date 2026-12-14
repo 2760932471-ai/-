@@ -33,6 +33,7 @@ export async function accounts(dir,env=process.env,{reset=false}={}){
  return {
   ready:()=>!!get(),
   accepts,
+  sessionKey:cookieId,
   operator:header=>accepts(header)?{role:'operator',id:'admin:1',name:get().name}:null,
   async login(input){
    const user=get();if(!user)fail('管理员尚未初始化，请在部署环境设置初始账号密码后重启服务',503);

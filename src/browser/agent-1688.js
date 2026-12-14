@@ -10,10 +10,14 @@ import {publicOfferDetail} from '../taskflows/offer-search.js';
 function inspect(entry,readCards,readDetail,embedded){
  const expected=new URL(entry),here=new URL(location.href);
  const text=document.title+' '+(document.body?.innerText||'').slice(0,2000);
- if(/安全验证|请完成.{0,8}验证|滑动验证|拖动滑块|访问受限|访问异常|Access denied|403 Forbidden/i.test(text))return {blocked:'verification'};
- if(/^(login|passport)\./.test(here.hostname)||/请先登录|登录后(?:可见|查看)|扫码登录/.test(text)||
+ if(/Access denied|403 Forbidden|拒绝访问/i.test(text))return {blocked:'restricted'};
+ if(/^(login|passport)\.(?:1688|taobao|tmall)\.com$/.test(here.hostname))return {blocked:'login'};
+ if(here.origin!==expected.origin)return {blocked:'changed'};
+ if(/安全验证|请完成.{0,8}验证|滑动验证|拖动滑块/.test(text))return {blocked:'verification'};
+ if(/访问受限|访问异常/.test(text))return {blocked:'restricted'};
+ if(/请先登录|登录后(?:可见|查看)|扫码登录/.test(text)||
   [...document.querySelectorAll('input[type=password]')].some(el=>el.getClientRects().length))return {blocked:'login'};
- if(here.origin!==expected.origin||here.pathname!==expected.pathname||here.username||here.password)return {blocked:'changed'};
+ if(here.pathname!==expected.pathname||here.username||here.password)return {blocked:'changed'};
  if(readCards){
   if(here.searchParams.getAll('keywords').length!==1||here.searchParams.get('keywords')!==expected.searchParams.get('keywords'))
    return {blocked:'changed'};
@@ -78,19 +82,24 @@ function detailResult(page,sku){
 }
 
 export function createAgent1688({openSession,delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+ async function challenge(driver){
+  try{return await driver?.blocked?.()===true;}catch{return false;}
+ }
  async function collect(entry,sku){
   const readers=sku?'null,'+readOfferDetail+','+embeddedOfferCandidates:String(readOfferCards);
   const expression='('+inspect+')('+JSON.stringify(entry)+','+readers+')';
-  const session=await openSession('1688');
+  let session,obstacle='';
   try{
+   session=await openSession('1688');
    await session.open(entry);
    let rows=[],best;
    for(let i=0;i<7;i++){
     if(i)await delay(550);
     const page=await session.evaluate(expression);
-    if(page?.blocked==='login')throw Error('1688 要求登录，请在本机 Chrome 登录并授权当前工作空间使用 1688。');
-    if(page?.blocked==='verification')throw Error('1688 要求验证或限制访问，请在本机 Chrome 的 1688 页面处理后重试。');
-    if(page?.entry!==entry)throw Error('1688 页面与本次商品或搜索词不一致，未使用该页。');
+    if(page?.blocked||page?.entry!==entry){
+     obstacle=page?.blocked||'changed';
+     throw Error();
+    }
     if(sku){
      const current=detailResult(page,sku);
      best=best?{...best,...(current.quote?{quote:current.quote}:{}),facts:offerFacts([...best.facts,...current.facts]),
@@ -102,8 +111,28 @@ export function createAgent1688({openSession,delay=ms=>new Promise(resolve=>setT
      if(i>=1&&i<5)await session.scroll('down');
     }
    }
+   // A login iframe may overlay otherwise valid-looking offers. Don't deliver
+   // the obscured background to the task even if it contains usable prices.
+   if(await session.blocked?.()){
+    obstacle='challenge';
+    throw Error();
+   }
    return sku?best:rows;
-  }finally{await session.close();}
+  }catch(error){
+   if(error?.code==='BROWSER_BUSY')throw Error('1688 浏览器正在使用中，请完成当前操作后重试。');
+   if(['login','verification','challenge'].includes(obstacle)||await challenge(session)){
+    const reason=obstacle==='login'?'登录':obstacle==='verification'?'验证':'登录或验证';
+    const prompt='1688 需要'+reason+'，请点击「接管浏览器」处理后继续任务。';
+    try{await session.handoff?.(prompt);}
+    catch{throw Error('1688 页面暂时无法接管，请在工作台的「连接器」中重新打开 1688。');}
+    throw Error(prompt);
+   }
+   if(obstacle==='restricted')throw Error('1688 限制访问当前页面，请检查访问范围。');
+   if(obstacle==='changed')throw Error('1688 页面与本次商品或搜索词不一致，未使用该页。');
+   throw Error(/超时/.test(error?.message)?'1688 页面读取超时，请稍后重试。':'agent-browser 未能读取 1688 页面，请检查网络或页面状态。');
+  }finally{
+   try{await session?.close();}catch{throw Error('1688 浏览器会话未正常结束，请稍后重试。');}
+  }
  }
  return {
   async search(query){

@@ -18,18 +18,18 @@ export function createTmallBrowser({state,api,esc,currentWorkspace}){
   });
  }
  function card(inTask=false){
-  const service=state.agentBrowser;
-  const stateText=ready?'Chrome 已授权':service?'agent-browser 已启动':!checked?'检测中':'待连接';
+  if(state.agentBrowser)return '';
+  const stateText=ready?'Chrome 已授权':!checked?'检测中':'待连接';
   const text=ready?'保留任务页，智能体会在本机 Chrome 搜索商品、打开评价并读取可见样本。':
-   service?'服务器使用 agent-browser 读取天猫和 1688 公开页。需要天猫登录时，可授权本机 Chrome。':
    '连接当前空间后，智能体可打开天猫搜索和商品评价页。请用已登录天猫的 Chrome。';
   const button=installed?'<button type="button" class="'+(ready?'text-button':'secondary')+'" data-tmall-action="'+(ready?'revoke':'authorize')+'" '+(authorizing?'disabled':'')+'>'+(ready?'断开天猫':'授权天猫评价')+'</button>':
    checked?'<a class="secondary" href="/cloud-browser.zip" download="chrome-connector-1.10.0.zip">下载连接器 v1.10.0</a>':'';
   const hint=note||(!installed&&checked?'已装旧版可覆盖原目录，在 chrome://extensions 重新加载后刷新工作台。':'');
-  return '<div data-tmall-card="'+(inTask?'task':'list')+'" class="workspace-search'+(inTask?'':' compact')+'"><div><h3>天猫评价 <span class="badge '+(ready||service?'green':'')+'">'+stateText+'</span></h3><p>'+text+'</p>'+
+  return '<div data-tmall-card="'+(inTask?'task':'list')+'" class="workspace-search'+(inTask?'':' compact')+'"><div><h3>天猫评价 <span class="badge '+(ready?'green':'')+'">'+stateText+'</span></h3><p>'+text+'</p>'+
     (hint?'<p role="status">'+esc(hint)+'</p>':'')+'</div><div class="action-buttons">'+button+'</div></div>';
  }
  function paint(){
+  if(state.agentBrowser)return;
   for(const el of document.querySelectorAll('[data-tmall-card]'))el.outerHTML=card(el.dataset.tmallCard==='task');
  }
  const activeGoal=()=>{
@@ -66,6 +66,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace}){
   if(answer?.confirmationRequired)nextStatus=0;
  }
  async function tick(){
+  if(state.agentBrowser){if(client)disconnect();return;}
   if(busy||authorizing||workspace!==currentWorkspace())return;
   const goalId=activeGoal();
   if(client&&client.goalId!==goalId)disconnect();
@@ -73,11 +74,11 @@ export function createTmallBrowser({state,api,esc,currentWorkspace}){
   busy=true;
   try{
    if(Date.now()>=nextStatus)await status();
-   if(!ready||!goalId||goalId!==activeGoal())return;
+   if(state.agentBrowser||!ready||!goalId||goalId!==activeGoal())return;
    const tab=client??={goalId,clientId:crypto.randomUUID(),version:extensionVersion};
    const {request}=await exchange(tab,'poll');
    if(note.startsWith('未能与工作台同步')){note='';paint();}
-   if(!request||tab!==client||goalId!==activeGoal())return;
+   if(state.agentBrowser||!request||tab!==client||goalId!==activeGoal())return;
    const result=await message('call',{goalId,tool:request.tool,args:request.args});
    if(tab!==client||goalId!==activeGoal())return;
    const reply=result?.value?{value:result.value}:{error:result?.error||'扩展未返回结果'};
@@ -88,7 +89,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace}){
  }
  document.addEventListener('click',async e=>{
   const button=e.target.closest('[data-tmall-action]');
-  if(!button||authorizing)return;
+  if(state.agentBrowser||!button||authorizing)return;
   await status(button.dataset.tmallAction);
   void tick();
  });

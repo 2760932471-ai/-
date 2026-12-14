@@ -2,6 +2,7 @@ import {supervisorVersion} from './deliberation.js';
 import {requestAPI} from './api-response.js';
 import {createTaskAttachmentUI} from './task-attachment-ui.js';
 import {createOfficeExport} from './office-export.js';
+import {createBrowserSessions} from './browser-sessions.js';
 import {createTmallBrowser} from './tmall-browser.js';
 import {createPickBrowser} from './pick-browser.js';
 import {businessBrief,sourcingReport,sourcingIntent} from './sourcing.js';
@@ -519,7 +520,7 @@ function capture(){
  }
  const form=$('#chat-form'),input=$('#chat-input'),log=$('.chat-log');if(!form)return null;
  const id=form.dataset.goal,s={id,focus:document.activeElement===input,start:input?.selectionStart,end:input?.selectionEnd,scroll:log?.scrollTop||0,bottom:!log||log.scrollHeight-log.scrollTop-log.clientHeight<70};positions[id]=s;return s;}
-function render(force=false){syncCreationPage();queueMicrotask(tmallBrowser.tick);const next=JSON.stringify(state);if(!force&&next===fingerprint)return;if(!force&&(document.querySelector('#mention-menu')?.hidden===false||document.querySelector('#discussion-dialog')?.open))return;if(!force&&document.querySelector('.select-trigger[aria-expanded=true]'))return;if(!force&&!busy&&document.activeElement?.matches('#main input,#main textarea:not(#chat-input),#main select'))return;if(!force&&!busy&&document.activeElement?.closest('[data-pick-estimate],[data-cloud-receipt],[data-voucher-form],#market-search,#market-results,#flow-settings-form,#flow-data-form,[data-biz-input],#image-config-form,#facts-form,#ledger-form,#skill-data-form,#reference-form,#source-search,#kb-search,#kb-goal-form,#business-data-form,#copy-data-form,#search-config-form,#search-query-form,#employee-search'))return;const search=document.activeElement?.id==='history-search'?document.activeElement:null;const focusedRow=document.activeElement?.closest('.inbox-row')?.dataset.open;const restoreTab=document.activeElement?.matches('.goal-tabs [role=tab]');capture();discussionUI.hide();fingerprint=next;$('#main').classList.toggle('conversation-page',state.view==='overview'&&!state.home&&!state.creating&&!!current());workforceUI.detachEditor();$('#main').innerHTML=({overview:workspace,employees:workforceUI.employeesPage,operations:workforceUI.operations.page,flows:flowsUI.page,tasks:globalTasks,artifacts:globalArtifacts,knowledge:workforceUI.knowledgePage,'ai-config':workforceUI.capabilityPage,runs:runsView}[state.view])();workforceUI.attachEditor();flowsUI.attachEditor();if(search&&$('#history-search')){const input=$('#history-search');input.focus({preventScroll:true});input.setSelectionRange(search.selectionStart,search.selectionEnd);}
+function render(force=false){syncCreationPage();queueMicrotask(browserSessions.tick);if(!state.agentBrowser)queueMicrotask(tmallBrowser.tick);const next=JSON.stringify(state);if(!force&&next===fingerprint)return;if(!force&&(document.querySelector('#mention-menu')?.hidden===false||document.querySelector('#discussion-dialog')?.open))return;if(!force&&document.querySelector('.select-trigger[aria-expanded=true]'))return;if(!force&&!busy&&document.activeElement?.matches('#main input,#main textarea:not(#chat-input),#main select'))return;if(!force&&!busy&&document.activeElement?.closest('[data-pick-estimate],[data-cloud-receipt],[data-voucher-form],#market-search,#market-results,#flow-settings-form,#flow-data-form,[data-biz-input],#image-config-form,#facts-form,#ledger-form,#skill-data-form,#reference-form,#source-search,#kb-search,#kb-goal-form,#business-data-form,#copy-data-form,#search-config-form,#search-query-form,#employee-search'))return;const search=document.activeElement?.id==='history-search'?document.activeElement:null;const focusedRow=document.activeElement?.closest('.inbox-row')?.dataset.open;const restoreTab=document.activeElement?.matches('.goal-tabs [role=tab]');capture();discussionUI.hide();fingerprint=next;$('#main').classList.toggle('conversation-page',state.view==='overview'&&!state.home&&!state.creating&&!!current());workforceUI.detachEditor();$('#main').innerHTML=({overview:workspace,employees:workforceUI.employeesPage,operations:workforceUI.operations.page,flows:flowsUI.page,tasks:globalTasks,artifacts:globalArtifacts,knowledge:workforceUI.knowledgePage,'ai-config':workforceUI.capabilityPage,runs:runsView}[state.view])();workforceUI.attachEditor();flowsUI.attachEditor();if(search&&$('#history-search')){const input=$('#history-search');input.focus({preventScroll:true});input.setSelectionRange(search.selectionStart,search.selectionEnd);}
  if($('.task-history')&&(historyReturn||focusedRow)){
   const id=historyReturn?.id||focusedRow;
   const row=Array.from(document.querySelectorAll('.inbox-row')).find(button=>button.dataset.open===id);
@@ -1099,15 +1100,24 @@ const imagesUI=createImagesUI({state,api,esc,toast,refresh,render});
 const attachmentUI=createTaskAttachmentUI({api,esc,icon,toast});
 const createFiles=attachmentUI.picker($('#task-attachments-picker'));
 const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attachmentUI});
-const setupUI=createSetupUI({state,api,esc,badge,toast,refresh,render,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default',switchWorkspace:async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();}});
-const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
-const connectorsUI=createConnectorsUI({searchConnection:()=>setupUI.searchConnection()+tmallBrowser.card(),state,api,esc,badge,toast,refresh,render,icon});
+const browserWorkspace=()=>sessionStorage.getItem('workspaceId')||'default';
+const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast});
+const browserCards=()=>'<section class="browser-sessions-list" aria-label="工作台浏览器">'+
+ ['tmall','1688','bi','dmp'].map(site=>browserSessions.card(site)).join('')+'</section>';
+const setupUI=createSetupUI({browserCards,state,api,esc,badge,toast,refresh,render,currentWorkspace:browserWorkspace,switchWorkspace:async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();}});
+const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:browserWorkspace});
+function browserConnections(){
+ if(state.agentBrowser)return browserCards();
+ const guide='<p class="field-hint">独立浏览器未启动。可用 <code>npm run start:muyaju</code> 启动工作台，直接在这里扫码登录和接管网页。</p>';
+ return guide+setupUI.searchConnection()+tmallBrowser.card();
+}
+const connectorsUI=createConnectorsUI({searchConnection:browserConnections,state,api,esc,badge,toast,refresh,render,icon});
 connectorsUI.mount();
 const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentName,officeFormat,thumbnail:imagesUI.thumbnail,
  linkedText(text){const node=document.createElement('span');setArtifactText(node,text);return node.innerHTML;}});
 const workforceUI=createWorkforceUI({connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
-const flowsUI=createFlowsUI({tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
+const flowsUI=createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
 const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);

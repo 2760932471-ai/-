@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createPickBrowser} from '../public/pick-browser.js';
+import {createTmallBrowser} from '../public/tmall-browser.js';
+import {createCloudBrowser} from '../public/cloud-browser.js';
 import {createFlowsUI} from '../public/flows.js';
 import {sourcingSearch} from '../public/sourcing.js';
 
@@ -25,7 +27,7 @@ function browser(t,sendMessage){
 }
 
 function pickGoal(){
- const node={id:'pick',capability:'sourcing.1688',status:'needs_input',dependsOn:[],title:'获取报价',objective:'核对检索结果',acceptance:'取得同规格报价'};
+ const node={id:'pick',runId:'r1',capability:'sourcing.1688',status:'needs_input',dependsOn:[],title:'获取报价',objective:'核对检索结果',acceptance:'取得同规格报价'};
  const action={nodeId:node.id,capability:node.capability,purpose:'核对通勤需求',query:'防漏保温杯',directionIds:['commute'],completion:'查到对应规格'};
  return {id:'goal-1',mode:'flow',version:2,text:'在1688选冬季杯子',artifacts:[],flow:{
   status:'blocked',nodes:[node],calls:0,policy:{maxCalls:12},
@@ -98,14 +100,86 @@ test('planning never opens a tab and only visible approved collection dispatches
  assert.deepEqual(bg.opened,[]);
 });
 
-test('insufficient server quotes distinguish agent-browser from the optional local grant',t=>{
- const bg=browser(t,(_cmd,reply)=>reply({requiresGrant:true}));
- const goal=pickGoal(),state={agentBrowser:true,goal:goal.id,goals:[goal]};
- const ui=createPickBrowser({state,esc:String,render(){},act(){}});
- bg.tick();
- assert.match(ui.panel(goal),/公开报价不足，等待本机 Chrome 补采/);
- assert.match(ui.panel(goal),/agent-browser 未取得足够报价/);
- assert.doesNotMatch(ui.panel(goal),/浏览器尚未连接|请重新连接当前工作空间/);
+function supervisedUI(state){
+ const pickBrowser=createPickBrowser({state,esc:String,render(){},act(){}});
+ const browserSessions={button:(site,g,n)=>`<button data-browser-start="${site}" data-browser-goal="${g.id}" data-browser-node="${n.id}"></button>`};
+ const discussionUI={composer:()=>'',uploadButton:()=>'',modelPicker:()=>''};
+ const ui=createFlowsUI({browserSessions,discussionUI,pickBrowser,state,expandedPanels:new Set(),drafts:{},esc:String,badge:String});
+ return {ui,pickBrowser};
+}
+
+test('insufficient server quotes can be resumed in the workbench without sending extension messages',t=>{
+ const messages=[],bg=browser(t,m=>messages.push(m));
+ const goal=pickGoal(),node=goal.flow.nodes[0],state={agentBrowser:true,goal:goal.id,goals:[goal],flows:{capabilities:[]}};
+ goal.messages=[];
+ node.sourceAttempts=['agent-browser · 1688 搜索页取得 0 条有效报价'];
+ const {ui,pickBrowser}=supervisedUI(state);
+ pickBrowser.arm(goal);
+ bg.tick();bg.ready();bg.clickOpen(goal.id);
+ const html=ui.panel(goal);
+ assert.match(html,/agent-browser · 1688 搜索页取得 0 条有效报价/);
+ assert.match(html,/data-flow-retry="pick"/);
+ assert.match(html,/data-browser-start="1688" data-browser-goal="goal-1" data-browser-node="pick"/);
+ assert.match(html,/data-pick-paste=/);
+ assert.doesNotMatch(html,/Chrome|浏览器尚未连接|扩展|data-pick-open|data-cloud-workspace/);
+ assert.equal(pickBrowser.pairingAttributes(goal),'');
+ node.browserHandoff='1688';
+ assert.match(ui.discussion(goal),/1688 需要登录或验证/);
+ assert.match(ui.discussion(goal),/data-browser-start="1688"/);
+ assert.doesNotMatch(ui.discussion(goal),/等待连接器自动打开/);
+ assert.deepEqual(bg.opened,[]);assert.deepEqual(messages,[]);
+ goal.paused=true;
+ assert.doesNotMatch(ui.discussion(goal),/data-browser-start/);
+ goal.paused=false;goal.flow.calls=12;
+ assert.doesNotMatch(ui.panel(goal),/data-browser-start/);
+ goal.flow.calls=0;goal.flow.refreshNodes=[node.id];
+ assert.doesNotMatch(ui.discussion(goal),/data-browser-start/);
+ goal.flow.refreshNodes=[];goal.flow.plan.contract.decision.sources='workspace';
+ assert.doesNotMatch(ui.panel(goal),/data-browser-start/);
+ assert.doesNotMatch(ui.discussion(goal),/data-browser-start/);
+});
+
+test('the blocked step chooses its site, respects model setup and cannot retry submitted image jobs',t=>{
+ const messages=[],bg=browser(t,m=>messages.push(m));
+ const goal=pickGoal(),node=goal.flow.nodes[0],state={agentBrowser:true,goal:goal.id,goals:[goal],flows:{capabilities:[],modelReady:true}};
+ goal.messages=[];
+ Object.assign(node,{capability:'browser.investigate',id:'review',error:'请安装 Chrome 扩展'});
+ goal.flow.plan.dispatch={requiresTmall:true,skills:[]};
+ const {ui}=supervisedUI(state);
+ assert.match(ui.discussion(goal),/使用已连接模型重新规划/);
+ assert.doesNotMatch(ui.discussion(goal),/data-browser-start/);
+ goal.flow.model={id:'m1'};
+ assert.match(ui.panel(goal),/data-browser-start="tmall" data-browser-goal="goal-1" data-browser-node="review"/);
+ assert.match(ui.discussion(goal),/data-browser-start="tmall"/);
+ goal.flow.plan.dispatch.siteId='registered-mcp';
+ assert.doesNotMatch(ui.panel(goal),/data-browser-start/);
+ for(const site of ['bi','dmp']){
+  node.browserHandoff=site;
+  assert.match(ui.panel(goal),new RegExp('data-browser-start="'+site+'"'));
+  assert.match(ui.discussion(goal),new RegExp('data-browser-start="'+site+'"'));
+ }
+ delete goal.flow.plan.dispatch;
+ delete node.browserHandoff;
+ Object.assign(node,{capability:'image.main',error:'所选商品的参考图',preparation:{candidate:{sku:'123'}}});
+ bg.tick();bg.ready();
+ assert.match(ui.panel(goal),/data-browser-start="1688"/);
+ assert.deepEqual(messages,[]);
+ node.imageJobId='existing';
+ assert.doesNotMatch(ui.discussion(goal),/data-browser-start/);
+ assert.match(ui.panel(goal),/data-previous-image="existing"/);
+ assert.doesNotMatch(ui.panel(goal),/data-browser-start|立即重新取图/);
+});
+
+test('legacy marketplace clients leave agent-browser cards untouched when dashboard polling runs',async t=>{
+ const messages=[],bg=browser(t,m=>messages.push(m));
+ const deps={state:{agentBrowser:true},esc:String,currentWorkspace:()=>'default'};
+ const legacyTmall=createTmallBrowser(deps);
+ const legacy1688=createCloudBrowser({...deps,serverBrowser:()=>true});
+ document.querySelector=selector=>selector.startsWith('[data-search-connection]')?{classList:{contains:()=>true}}:null;
+ assert.equal(legacyTmall.card(),'');
+ assert.equal(legacy1688.searchConnection(),'');
+ bg.tick();bg.ready();await legacyTmall.tick();
+ assert.deepEqual(messages,[]);
 });
 
 test('reconnecting resumes a failed automatic open instead of keeping the old one-shot failure',t=>{

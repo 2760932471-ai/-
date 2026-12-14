@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
+import {testFrame} from './helpers/main-image-png.js';
+
+// Stub just the CLI driver in the child server. All workspace storage,
+// session ownership, task scheduling, HTTP requests and UI logic are real.
+async function startAgentBrowser(){
+ const {existsSync,writeFileSync}=await import('node:fs');
+ const image='data:image/png;base64,'+testFrame(1280,720);
+ return {async openSession(site,{directory}){
+  const file=directory+'/'+site+'.bin';
+  let verified=existsSync(file),entry='',manual=false;
+  function save(){
+   if(!verified)throw Error('Unverified session');
+   writeFileSync(file,'synthetic login',{mode:0o600});
+  }
+  return {
+   async login(){manual=true;verified=false;},
+   async open(url){entry=url;},
+   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':'s.1688.com'};},
+   async blocked(){return !verified;},
+   async input(value){if(value.kind==='drag'||!manual&&value.kind==='click')verified=true;},
+   async save(){save();},
+   async close({discard}){if(!discard)save();},
+   async scroll(){},
+   async evaluate(){
+    if(!verified)return {blocked:'verification'};
+    return {entry,rows:Array.from({length:12},(_,i)=>({
+     title:'保温杯 '+i,price:20+i,url:'https://detail.1688.com/offer/'+(10000+i)+'.html'
+    }))};
+   }
+  };
+ }};
+}
+
+test('without extensions the workbench logs in, scales input, clears sessions and resumes the blocked 1688 step',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to test browser takeover');
+ const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
+ const dir=await mkdtemp('/tmp/browser-handoff-ui-');
+ let child,browser;
+ t.after(async()=>{
+  await browser?.close();
+  if(child&&child.exitCode===null){child.kill();await once(child,'exit');}
+  await rm(dir,{recursive:true,force:true});
+ });
+ await writeFile(dir+'/driver.mjs',`import {testFrame} from '${new URL('./helpers/main-image-png.js',import.meta.url)}';\nexport ${startAgentBrowser}`);
+ await writeFile(dir+'/hook.mjs',`export function resolve(name,context,next){
+  if(name==='./browser/agent-browser.js'&&context.parentURL?.endsWith('/src/server.js'))
+   return {shortCircuit:true,url:new URL('./driver.mjs',import.meta.url).href};
+  return next(name,context);
+ }`);
+ await writeFile(dir+'/preload.mjs',`import {register} from 'node:module';register('./hook.mjs',import.meta.url);
+  globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
+ child=spawn(process.execPath,['--import',dir+'/preload.mjs','src/server.js','--agent-browser'],{
+  cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
+  env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:dir,PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
+ });
+ let base;
+ for await(const line of createInterface({input:child.stdout})){
+  const port=line.match(/port (\d+)/);
+  if(port){base='http://127.0.0.1:'+port[1];break;}
+ }
+ assert(base);
+ browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox','--disable-extensions']});
+ const page=await browser.newPage({viewport:{width:1100,height:820}});
+ const errors=[];
+ page.setDefaultTimeout(12000);
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(base+'/#ai-config/connectors');
+ for(const site of ['1688','tmall','bi','dmp'])await page.locator('[data-browser-card="'+site+'"]').waitFor();
+ const screen=page.locator('img[data-browser-frame]'),dialog=page.locator('#browser-session-dialog');
+ const finish=dialog.locator('[data-browser-finish]');
+ const next=action=>page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action===action);
+ const send=async gesture=>{
+  const response=next('input');
+  await gesture();
+  const reply=await response;
+  assert.equal(reply.status(),200);
+  await page.locator('[data-browser-frame][aria-busy=false]').waitFor();
+  return reply.request().postDataJSON().input;
+ };
+ await page.locator('[data-browser-start=tmall]').click();
+ await screen.waitFor();
+ await dialog.locator('[data-browser-host]').filter({hasText:'login.taobao.com'}).waitFor();
+ await finish.click();
+ await dialog.locator('[role=alert]').filter({hasText:'验证'}).waitFor();
+ const move=async(x,y)=>{
+  const box=await screen.boundingBox();
+  assert(box.width>320&&box.width<1280);
+  await page.mouse.move(box.x+box.width*x,box.y+box.height*y);
+ };
+ const click=await send(async()=>{await move(.25,.5);await page.mouse.down();await page.mouse.up();});
+ assert.equal(click.kind,'click');
+ assert(Math.abs(click.x-320)<=3&&Math.abs(click.y-360)<=3);
+ const drag=await send(async()=>{await move(.125,.25);await page.mouse.down();await move(.75,.75);await page.mouse.up();});
+ assert.equal(drag.kind,'drag');
+ assert(Math.abs(drag.x-160)<=3&&Math.abs(drag.y-180)<=3);
+ assert(Math.abs(drag.toX-960)<=3&&Math.abs(drag.toY-540)<=3);
+ const input=dialog.locator('[data-browser-text]');
+ await input.fill('sample-input-only');
+ assert(await finish.isDisabled());
+ assert.deepEqual(await send(()=>dialog.locator('[data-browser-send]').click()),{kind:'text',text:'sample-input-only'});
+ assert.equal(await input.inputValue(),'');
+ await finish.click();
+ await dialog.waitFor({state:'detached'});
+ await page.reload();
+ const clear=page.locator('[data-browser-clear=tmall]');
+ await clear.waitFor();
+ page.once('dialog',d=>d.accept());
+ await clear.click();
+ await clear.waitFor({state:'detached'});
+ assert.equal(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]).includes('sample-input-only')),false);
+
+ await page.setViewportSize({width:375,height:800});
+ await page.locator('[data-browser-start=tmall]').click();
+ await screen.waitFor();
+ assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+ const cancel=next('cancel');
+ await dialog.locator('[data-browser-cancel]').click();
+ assert.equal((await cancel).status(),200);
+ await dialog.waitFor({state:'detached'});
+ await page.setViewportSize({width:1100,height:820});
+
+ // No new order or client-side retry. Finish must target this exact run.
+ const created=await page.request.post(base+'/api/goals',{data:{requestId:randomUUID(),executionMode:'flow',text:'在1688找保温杯，只查报价'}});
+ assert.equal(created.status(),201);
+ const goal=await created.json();
+ await page.goto(base+'/#overview/goal/'+goal.id);
+ const button=page.locator('[data-browser-start="1688"][data-browser-goal="'+goal.id+'"]').first();
+ await button.waitFor();
+ const nodeId=await button.getAttribute('data-browser-node');
+ const start=next('start');
+ await button.click();
+ const request=(await start).request().postDataJSON();
+ assert.deepEqual({goalId:request.goalId,nodeId:request.nodeId,version:request.version},{goalId:goal.id,nodeId,version:goal.version});
+ // The original challenge page must survive the handoff.
+ await dialog.locator('[data-browser-host]').filter({hasText:'s.1688.com'}).waitFor();
+ await send(()=>screen.click());
+ const finished=next('finish');
+ await finish.click();
+ assert.equal((await (await finished).json()).resumed,true);
+ await dialog.waitFor({state:'detached'});
+ const deadline=Date.now()+18000;
+ let tasks;
+ do{
+  await delay(250);
+  tasks=await (await page.request.get(base+'/api/goals')).json();
+ }while(tasks[0]?.stage!=='review'&&Date.now()<deadline);
+ assert.equal(tasks[0]?.stage,'review',JSON.stringify(tasks[0]?.flow.nodes.map(n=>[n.id,n.status,n.error])));
+ assert.equal(tasks.length,1);
+ const node=tasks[0].flow.nodes.find(n=>n.id===nodeId);
+ assert.equal(node.status,'succeeded');
+ assert.equal(node.offers.length,12);
+ assert.equal(tasks[0].version,goal.version);
+ assert.doesNotMatch(JSON.stringify(tasks),/sample-input-only|data:image\/png;base64|synthetic login/);
+ assert.deepEqual(errors,[]);
+});

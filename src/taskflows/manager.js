@@ -65,7 +65,7 @@ function readyDeliverables(goal){
  return goal.flow.nodes.filter(n=>n.capability!=='evidence.collect')
   .flatMap(n=>deliveryFiles(goal,n).filter(file=>n.status==='succeeded'||file.partial)).slice(-4);
 }
-export function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites=()=>[],agentSupply,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
+export function createTaskflowManager({workspace=()=>null,getData,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites=()=>[],agentSupply,browserRun,skillCall=executeSkill,offerSearch=searchPublicOffers,offerDetail=fetchOfferDetail,capabilityDefinitions=()=>[]}){
  let pumping=false;
  const chatSkills=createDiscussionSkills({inputs,enqueue});
  const settings=()=>({...flowDefaults(),...getData().flowSettings,capabilityDefinitions:capabilityDefinitions()});
@@ -1105,7 +1105,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     catch(error){
      check();
      reason=!agentSupply?'服务端未能读取公开搜索页。':
-      /登录|验证/.test(error.message)?'agent-browser 访问 1688 需要登录或验证，请在已授权的 Chrome 继续。':
+      error.code==='BROWSER_BUSY'?'1688 浏览器正在处理其他任务或等待人工接管，请完成后重试。':
+      /登录|验证/.test(error.message)?'agent-browser 访问 1688 需要登录或验证，请点「接管浏览器」继续。':
       'agent-browser 未能读取匹配的 1688 搜索页，请检查页面、网络或登录状态。';
     }
     if(reason)attempts.add(reason);
@@ -1513,6 +1514,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
  function runnable(g,n){
   if(n.imageChangePending)return false;
   if(n.status==='pending')return true;
+  if(n.status==='needs_input'&&n.browserHandoff)return false;
   if(n.status==='needs_input'&&n.capability.startsWith('image.')&&!n.imageJobId&&n.error?.includes('所选商品的参考图')&&(n.photoAttempts||0)<3&&Date.now()>=(n.nextPhotoTry||0))return true;
   if(n.status==='needs_input'&&n.detailDeadline&&n.error?.includes('正在读取所选商品')&&Date.now()>=n.detailDeadline)return true;
   if(n.status==='needs_input'&&n.capability.startsWith('copy.')&&!n.preparation&&n.missing?.some(msg=>msg.includes('商品名称'))&&g.flow.nodes.some(p=>p.capability==='sourcing.1688'&&p.status==='succeeded'&&p.offers?.length))return true;
@@ -1675,7 +1677,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const review=currentDecisionReview(g);
    const stamp=review && {basisNodeId:review.basisNodeId,basisRunId:review.basisRunId,runId:review.runId,directionId:review.directionId};
-   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;
+   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;
    n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment,...(stamp?{decision:stamp}:{})}});sync(g);return {g,n};});if(!snapshot)return;
   let result,error,failureKind;try{const live=find(getData(),id);if(live.version!==snapshot.g.version||live.paused)throw new Error('目标暂停或已更新');sources.resolve(live);let goal=snapshot.g;
    if(['analysis.reason','research.compare'].includes(snapshot.n.capability)&&goal.flow.model){
@@ -1685,7 +1687,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      goal={...goal,flow:{...goal.flow,model:null}};
     }
    }
-   result=await perform(goal,snapshot.n);if(!result||!['succeeded','needs_input','needs_capability','waiting_external'].includes(result.status)||!Array.isArray(result.artifacts))throw Object.assign(new Error('能力返回格式不正确'),{failureKind:'invalid_result'});
+   result=await (browserRun?browserRun(goal,snapshot.n,()=>perform(goal,snapshot.n)):perform(goal,snapshot.n));
+   if(!result||!['succeeded','needs_input','needs_capability','waiting_external'].includes(result.status)||!Array.isArray(result.artifacts))throw Object.assign(new Error('能力返回格式不正确'),{failureKind:'invalid_result'});
    if(result.status==='succeeded'&&snapshot.n.artifactFeedback?.length&&!snapshot.n.capability.startsWith('image.')){
     const feedback=snapshot.n.artifactFeedback.at(-1),rejected=goal.artifacts.find(file=>file.id===feedback.artifactId);
     const slot=Number(rejected?.deliveryKey?.split(':').at(-1)||0);
@@ -1761,7 +1764,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      n.decisionFinding={summary:summary.trim().slice(0,400),citations:citations.slice(0,8)};
     }
    }
-   if(result)for(const key of ['appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['browserHandoff','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    for(const [slot,a] of (result?.artifacts||[]).entries()){
     const artifact={...a,...(result.continueAnalysis?{origin:'analysis_tool'}:{}),id:randomUUID(),goalId:id,taskId:nodeId,version:g.version,status:'draft',agent:'taskflow',agentName:n.title,runId:n.runId};
     registerArtifact(g,artifact,{producerId:nodeId,slot:result.continueAnalysis?'tool-'+n.attempts+'-'+slot:slot});n.artifactIds.push(artifact.id);

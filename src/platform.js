@@ -143,16 +143,19 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  const storeOperations=createStoreOperations({getData:()=>data,transaction,nativeStoreCall});
  const research=createResearchManager({getData:()=>data,transaction,sources,event,integrations});
  const production=createProductionManager({getData:()=>data,transaction,images,event});
- // Only the review skill can see these task-scoped tools. A saved, tested
- // browser site keeps its account binding. Otherwise prefer a live Chrome
- // grant over a new anonymous agent-browser session.
+ // An explicitly bound website keeps its account. A configured server
+ // browser always takes precedence over any old extension tab.
  function reviewBrowser(goalId){
   if(!goalId||connectors.browserSites().some(s=>s.ready&&new URL(s.endpoint).origin==='https://detail.tmall.com'))return null;
+  if(agentBrowser)return agentBrowser.tmall();
   const chrome=chromeForGoal?.(goalId);
-  return chrome?.sites().length?chrome:agentBrowser?.tmall();
+  return chrome?.sites().length?chrome:null;
  }
- function reviewSites(browser){
+ function reviewSites(browser,reports=agentBrowser?.reports?.()){
   const sites=connectors.browserSites();
+  for(const site of reports?.sites()||[]){
+   if(!sites.some(s=>s.ready&&new URL(s.endpoint).origin===new URL(site.endpoint).origin))sites.push(site);
+  }
   return browser?[...sites.filter(s=>!['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(s.endpoint).origin)),...browser.sites()]:sites;
  }
  function workspaceSkill(id,input,options={}){
@@ -167,9 +170,11 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    try{model=requireChatModel(data,modelId,options.model?.revision);}catch{}
    const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
    const browser=id==='browser.investigate'&&options.reviewMode==='tmall'?reviewBrowser(options.goalId):null;
+   const reports=!browser&&id==='browser.investigate'?agentBrowser?.reports?.():null;
    return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,
-    definitions:()=>browser?browser.definitions():connectors.definitions(),
-    invoke:browser?browser.invoke:connectors.invoke,sites:()=>reviewSites(browser)});
+    definitions:()=>browser?browser.definitions():[...connectors.definitions(),...(reports?.definitions()||[])],
+    invoke:browser?browser.invoke:reports?(tool,...args)=>reports.owns(tool)?reports.invoke(tool,...args):connectors.invoke(tool,...args):connectors.invoke,
+    sites:()=>reviewSites(browser,reports)});
   }
   if(id.startsWith('connector_tool_')||id.startsWith('external_'))return connectors.invoke(id,input,options);
   if(id==='web.search'||id==='web.read'){
@@ -210,7 +215,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  });
  const methodSearch=createMethodSearch({getData:()=>data,transaction,skillWeb,embed,embeddingConfig});
  const flows=createTaskflowManager({workspace,getData:()=>data,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,
-  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:goalId=>reviewSites(reviewBrowser(goalId)),agentSupply:agentBrowser?.supply,skillCall:flowSkillCall||workspaceSkill,
+  knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:goalId=>reviewSites(reviewBrowser(goalId)),agentSupply:agentBrowser?.supply,browserRun:agentBrowser?.run,skillCall:flowSkillCall||workspaceSkill,
   capabilityDefinitions,offerSearch,offerDetail});
  await transaction(d=>{
   for(const g of d.goals.filter(g=>g.mode==='flow')){
@@ -534,6 +539,26 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   }finally{pumping=false;}
  }
  return {
+  browserSession:(request,owner)=>agentBrowser.exchange(request,{
+   owner,getGoal:id=>data.goals.find(g=>g.id===id),
+   resume:(site,target)=>transaction(async d=>{
+    const g=findGoal(d,target.goalId);
+    agentBrowser.checkBrowserStep(g,site,target);
+    // An explicit handback can renew this run's report authorization.
+    // Previously collected evidence in other tasks stays bound to its version.
+    const dispatch=g.flow.plan?.dispatch;
+    if(dispatch&&(site==='bi'||site==='dmp')){
+     const current=reviewSites(null).find(s=>s.id==='agent-browser-'+site);
+     if(!current)throw Error('报表授权已变更。');
+     if(dispatch.siteId===current.id)dispatch.siteRevision=current.revision;
+     if(dispatch.reportSite?.id===current.id)Object.assign(dispatch.reportSite,{
+      revision:current.revision,executorRevision:current.executorRevision
+     });
+    }
+    await flows.action(d,g,{kind:'retry',nodeId:target.nodeId,expectedVersion:target.version});
+    event(g,'已交还浏览器，将继续「'+g.flow.nodes.find(n=>n.id===target.nodeId).title+'」。');
+   })
+  }),
   hasFlowGoal:id=>data.goals.some(g=>g.id===id&&g.mode==='flow'),
   goals:()=>{
    let currentEvidence;

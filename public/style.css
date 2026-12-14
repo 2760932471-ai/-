@@ -1321,8 +1321,8 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
  .analysis-bar {padding:0 10px;min-height:42px;gap:8px}
  .analysis-bar .text-button {font-size:12px;min-height:42px}
  .analysis-bar span {font-size:12px}
- .analysis-bar:has([data-flow-replan]) {flex-wrap:wrap;row-gap:0}
- .analysis-bar [data-flow-replan] {order:1;flex-basis:100%;justify-content:center}
+ .analysis-bar:has([data-flow-replan],[data-browser-start]) {flex-wrap:wrap;row-gap:0}
+ .analysis-bar [data-flow-replan],.analysis-bar [data-browser-start] {order:1;flex-basis:100%;justify-content:center}
 }
 .selection-dispatch{border-block:1px solid var(--line);padding:16px 0;margin:14px 0}
 .selection-dispatch h3,.selection-data h3,.selection-data summary{font-size:16px;line-height:1.6;font-weight:600;margin:0}

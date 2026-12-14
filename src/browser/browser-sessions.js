@@ -1,0 +1,312 @@
+// Trusted server boundary. Each workspace gets its own jar for each site. Only
+// the operator can acquire an interactive lease. Tasks never receive that
+// lease, browser frames, keystrokes, profile paths or arbitrary browser actions.
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {randomUUID} from 'node:crypto';
+import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
+import path from 'node:path';
+import {createAgentTmall} from './agent-tmall.js';
+import {createAgent1688} from './agent-1688.js';
+import {createAgentReports} from './agent-reports.js';
+
+const labels={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘'};
+const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
+const busy=()=>bad('此网站正在使用中，请先完成当前接管或稍后重试。',409,'BROWSER_BUSY');
+const expired=()=>bad('接管已结束或过期，请重新打开浏览器。',409);
+const changed=()=>bad('当前任务或步骤已变化，请回到任务查看最新进度。',409);
+const sameStep=(a,b)=>a&&b&&['goalId','version','nodeId','runId'].every(k=>a[k]===b[k]);
+const iso=ts=>new Date(ts).toISOString();
+
+function privateFolder(folder){
+ mkdirSync(folder,{recursive:true,mode:0o700});
+ if(!lstatSync(folder).isDirectory())bad('浏览器会话目录无效。');
+ chmodSync(folder,0o700);
+}
+
+// Pin the exact run as well as goal version. A retry may have the same node
+// ID and goal version. Never resume a new attempt or replay an image request.
+export function checkBrowserStep(goal,site,target){
+ if(!goal||goal.id!==target.goalId||goal.mode!=='flow'||goal.paused||['completed','review'].includes(goal.stage)||!goal.flow||
+    goal.version!==target.version||goal.flow.refreshNodes?.length||goal.flow.plan?.contract?.decision?.sources==='workspace')changed();
+ const step=goal.flow.nodes.find(n=>n.id===target.nodeId);
+ if(!step||step.status!=='needs_input'||step.failureKind==='budget'||step.imageJobId||!step.runId||
+    goal.flow.calls>=goal.flow.policy?.maxCalls||target.runId&&step.runId!==target.runId)changed();
+ const dispatch=goal.flow.plan?.dispatch;
+ const allowed=step.browserHandoff?step.browserHandoff===site:
+  site==='1688'?(step.capability==='sourcing.1688'||
+   /^(image|copy)\./.test(step.capability)&&step.preparation?.candidate&&(step.detailDeadline||step.error?.includes('所选商品的参考图'))):
+  site==='tmall'&&step.capability==='browser.investigate'&&dispatch?.requiresTmall&&!dispatch.siteId&&goal.flow.model;
+ if(!allowed)changed();
+ return {goalId:goal.id,nodeId:step.id,version:goal.version,runId:step.runId};
+}
+
+function inputFor(frame,raw){
+ if(!frame||!raw||typeof raw.kind!=='string')bad('请先查看浏览器画面。');
+ const {kind,x,y,toX,toY,dy,key,text}=raw;
+ const point=(a,b)=>Number.isInteger(a)&&Number.isInteger(b)&&a>=0&&b>=0&&a<frame.width&&b<frame.height;
+ if(kind==='click'&&point(x,y))return {kind,x,y};
+ if(kind==='drag'&&point(x,y)&&point(toX,toY))return {kind,x,y,toX,toY};
+ if(kind==='scroll'&&Number.isInteger(dy)&&dy&&Math.abs(dy)<=1200){
+  if(point(x,y))return {kind,x,y,dy};
+  if(x===undefined&&y===undefined)return {kind,dy};
+ }
+ if(kind==='key'&&['Enter','Tab','Backspace','Delete','Escape','ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(key))return {kind,key};
+ if(kind==='text'&&typeof text==='string'&&text.length&&text.length<=128&&!/[\u0000-\u001f\u007f]/.test(text))return {kind,text};
+ bad('不支持此浏览器操作。');
+}
+
+export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,maxHeld=2}){
+ const contexts=new AsyncLocalStorage(),workspaces=new Map(),held=new Set();
+ let stopping=false;
+ function forWorkspace(dir){
+  const base=path.resolve(dir,'browser-sessions');
+  if(workspaces.has(base))return workspaces.get(base);
+  const slots=new Map();
+  for(const site of Object.keys(labels)){
+   const directory=path.join(base,site);
+   const jar=path.join(directory,site+'.bin');
+   slots.set(site,{site,directory,jar,current:null,queue:0});
+  }
+  function saved(slot){
+   try{
+    if(!lstatSync(base).isDirectory()||!lstatSync(slot.directory).isDirectory()||!lstatSync(slot.jar).isFile())return;
+    return iso(statSync(slot.jar).mtimeMs);
+   }catch{return;}
+  }
+  function revision(site){
+   try{return Number(readFileSync(path.join(slots.get(site).directory,'login.revision'),'utf8'));}
+   catch{return 1;}
+  }
+  function reserve(slot,phase,target){
+   if(stopping||slot.current)busy();
+   let resolve;
+   const done=new Promise(r=>{resolve=r;});
+   let signal;
+   const interrupted=new Promise(r=>{signal=r;});
+   const lease={phase,target,done,resolve,signal,interrupted};
+   slot.current=lease;
+   return lease;
+  }
+  async function launch(slot,lease){
+   privateFolder(base);
+   privateFolder(slot.directory);
+   lease.driver=await openSession(slot.site,{directory:slot.directory});
+   if(stopping)busy();
+  }
+  async function release(slot,lease,discard=true){
+   if(slot.current!==lease||lease.phase==='closing')return lease.done;
+   clearTimeout(lease.timer);
+   lease.phase='closing';
+   try{await lease.driver?.close({discard});}
+   finally{
+    held.delete(lease);
+    slot.current=null;
+    lease.resolve();
+   }
+  }
+  function expire(slot,lease){
+   if(slot.current!==lease||!['manual','waiting'].includes(lease.phase))return;
+   if(lease.inFlight){lease.expired=true;return;}
+   return release(slot,lease).catch(()=>{});
+  }
+  function hold(slot,lease,phase){
+   if(!held.has(lease)&&held.size>=maxHeld)busy();
+   held.add(lease);
+   lease.phase=phase;
+   lease.signal();
+   lease.until=clock()+ttlMs;
+   clearTimeout(lease.timer);
+   lease.timer=setTimeout(()=>expire(slot,lease),ttlMs);
+   lease.timer.unref?.();
+  }
+  async function automatic(site){
+   const slot=slots.get(site),context=contexts.getStore();
+   if(!slot||slot.queue>=12)busy();
+   // Parallel candidate reads use the same account one at a time. Never
+   // wait for human input in the scheduler or block other workspaces.
+   if(slot.current?.phase==='waiting'&&context?.target&&slot.current.target.goalId===context.target.goalId&&
+      slot.current.target.nodeId===context.target.nodeId&&!sameStep(slot.current.target,context.target))
+    await release(slot,slot.current);
+   while(slot.current){
+    if(!['automatic','closing'].includes(slot.current.phase))busy();
+    slot.queue++;
+    const prior=slot.current;
+    try{await (prior.phase==='closing'?prior.done:Promise.race([prior.done,prior.interrupted]));}
+    finally{slot.queue--;}
+   }
+   const lease=reserve(slot,'automatic',context?.target);
+   try{await launch(slot,lease);}
+   catch(e){await release(slot,lease);throw e;}
+   const driver=lease.driver;
+   let closed=false;
+   return {
+    open:url=>driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
+    blocked:()=>driver.blocked(),
+    async handoff(){
+     if(!context||context.challenge||closed||stopping)return;
+     context.challenge={site,slot,lease};
+    },
+    async close(){
+     if(closed)return;
+     closed=true;
+     if(context?.challenge?.lease===lease&&held.size<maxHeld&&!stopping){
+      hold(slot,lease,'waiting');
+      return;
+     }
+     // Guest state is never promoted to a saved account by a task.
+     await release(slot,lease,!saved(slot)||context?.challenge?.lease===lease);
+    }
+   };
+  }
+  async function run(goal,node,perform){
+   const context={target:{goalId:goal.id,nodeId:node.id,version:goal.version,runId:node.runId}};
+   let result;
+   try{
+    result=await contexts.run(context,perform);
+    const {challenge}=context;
+    if(!challenge||result.imageJobId)return result;
+    const required=['browser.investigate','sourcing.1688'].includes(node.capability)||
+     node.capability==='evidence.collect'&&!result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length;
+    if(!required&&result.status!=='needs_input')return result;
+    const {site}=challenge;
+    const message=labels[site]+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
+    // No control tokens, page data or cookies in the node or audit log.
+    result={status:'needs_input',summary:message,missing:[message],failureKind:'missing_input',browserHandoff:site,artifacts:[],
+     offers:result.offers,offerSource:result.offerSource,sourceAttempts:result.sourceAttempts,preparation:result.preparation};
+    return result;
+   }finally{
+    const c=context.challenge;
+    if(c&&!result?.browserHandoff&&c.lease.phase==='waiting')await release(c.slot,c.lease).catch(()=>{});
+   }
+  }
+
+  async function exchange(msg,{owner,getGoal,resume}){
+   if(!owner||stopping)bad('工作台不可用。',403);
+   if(!msg||typeof msg!=='object'||Array.isArray(msg))bad('浏览器请求无效。');
+   const {action,site,sessionId}=msg;
+   for(const s of slots.values()){
+    const l=s.current;
+    if(l?.until&&clock()>=l.until)await expire(s,l);
+   }
+   if(action==='status'){
+    return {sites:[...slots.values()].map(s=>{
+     const lease=s.current,savedAt=saved(s);
+     const state=!lease?savedAt?'saved':'empty':['manual','waiting'].includes(lease.phase)?lease.phase:'busy';
+     const target=state==='waiting'?lease.target:null;
+     return {site:s.site,state,savedAt,...(target?{goalId:target.goalId,nodeId:target.nodeId,version:target.version,reason:'等待人工登录或验证'}:{})};
+    })};
+   }
+   const slot=slots.get(site);
+   if(!slot)bad('不支持此网站。');
+   let lease=slot.current;
+   if(action==='clear'){
+    if(lease&&lease.phase!=='waiting')busy();
+    if(lease)await release(slot,lease);
+    const clearing=reserve(slot,'clearing');
+    try{
+     if(existsSync(base)){
+      privateFolder(base);
+      await rm(slot.directory,{recursive:true,force:true});
+     }
+     return {ok:true};
+    }catch{bad('无法清除会话，请确认数据目录权限。');}
+    finally{await release(slot,clearing);}
+   }
+   if(action==='start'){
+    const target=msg.goalId!==undefined?checkBrowserStep(getGoal(msg.goalId),site,msg):null;
+    if(lease?.phase==='waiting'){
+     const old=lease.target;
+     const stale=getGoal(old.goalId)?.flow?.nodes?.find(n=>n.id===old.nodeId);
+     if(!stale||stale.runId!==old.runId||!['running','needs_input'].includes(stale.status)){
+      await release(slot,lease);
+      lease=null;
+     }
+    }
+    if(lease){
+     if(lease.phase!=='waiting'||!sameStep(lease.target,target))busy();
+    }else{
+     if(held.size>=maxHeld)busy();
+     lease=reserve(slot,'opening',target);
+     held.add(lease);
+     try{
+      await launch(slot,lease);
+      await lease.driver.login();
+     }catch{
+      await release(slot,lease).catch(()=>{});
+      bad('无法打开登录页，请检查服务器网络和浏览器状态后重试。',409);
+     }
+    }
+    lease.sessionId=randomUUID();
+    lease.owner=owner;
+    hold(slot,lease,'manual');
+    return {sessionId:lease.sessionId,expiresAt:iso(lease.until),ttlMs};
+   }
+   if(!lease||lease.phase!=='manual'||lease.owner!==owner||lease.sessionId!==sessionId||lease.expired)expired();
+   if(action==='cancel'&&lease.inFlight){
+    lease.expired=true;
+    return {ok:true};
+   }
+   if(lease.inFlight)busy();
+   lease.inFlight=true;
+   try{
+    if(action==='cancel'){
+     await release(slot,lease);
+     return {ok:true};
+    }
+    if(lease.target&&!sameStep(lease.target,checkBrowserStep(getGoal(lease.target.goalId),site,lease.target)))changed();
+    const driver=lease.driver;
+    if(action==='frame'){
+     const {width,height,image,host}=await driver.frame();
+     if(lease.expired)expired();
+     lease.frame={width,height};
+     return {image,width,height,host};
+    }
+    if(action==='input'){
+     await driver.input(inputFor(lease.frame,msg.input));
+     return {ok:true};
+    }
+    if(action==='login'||action==='landing'){
+     lease.frame=null;
+     await driver[action]();
+     return {ok:true};
+    }
+    if(action!=='finish')bad('未知的浏览器操作。');
+    if(!lease.frame||await driver.blocked())bad('页面仍在登录或验证中，请完成操作并等待页面跳转。',409);
+    if(lease.expired)expired();
+    if(await driver.save()===false)bad('未检测到可保存的网站会话，请先登录。',409);
+    if(site==='bi'||site==='dmp'){
+     const next=Math.max(clock(),revision(site)+1);
+     writeFileSync(path.join(slot.directory,'login.revision'),String(next),{mode:0o600});
+    }
+    await release(slot,lease);
+    if(!saved(slot))bad('会话没有保存成功，请检查浏览器登录状态。',409);
+    if(!lease.target)return {saved:true,resumed:false,message:'会话已保存。网站访问权限将在任务读取时核对。'};
+    try{
+     await resume(site,lease.target);
+     return {saved:true,resumed:true,message:'会话已保存，原任务将从刚才的步骤继续。'};
+    }catch{
+     return {saved:true,resumed:false,message:'会话已保存。原任务状态发生变化，请回到任务确认进度。'};
+    }
+   }catch(e){
+    if(['INVALID_HANDOFF','BROWSER_BUSY'].includes(e?.code))throw e;
+    bad('浏览器未完成操作，请检查网站访问、登录状态或重新打开。',409);
+   }finally{
+    lease.inFlight=false;
+    if(lease.expired)await expire(slot,lease);
+   }
+  }
+  const scope={exchange,run,checkBrowserStep,
+   supply:createAgent1688({openSession:automatic}),
+   tmall:()=>createAgentTmall({openSession:automatic}),
+   reports:()=>createAgentReports({openSession:automatic,revision,enabled:site=>!!saved(slots.get(site))}),
+   async close(){await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
+  };
+  workspaces.set(base,scope);
+  return scope;
+ }
+ return {forWorkspace,async close(){
+  stopping=true;
+  await Promise.allSettled([...workspaces.values()].map(scope=>scope.close()));
+ }};
+}

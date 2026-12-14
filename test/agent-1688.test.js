@@ -7,14 +7,14 @@ import {sourcingURL} from '../public/sourcing.js';
 
 const merchandise='https://detail.1688.com/offer/22334455.html',query='冬季 保温杯';
 const photo='https://cbu01.alicdn.com/img/ibank/O1CN01Example.jpg';
-function harness({open=async()=>{},evaluate}={}){
+function harness({open=async()=>{},evaluate,blocked,handoff}={}){
  const calls=[];
  let entry;
  const agent=createAgent1688({
   delay:async()=>{},
   openSession:async site=>{
    calls.push(site);
-   return {open:async url=>{calls.push(url);entry=url;await open(url);},evaluate:async expression=>{
+   return {blocked,handoff,open:async url=>{calls.push(url);entry=url;await open(url);},evaluate:async expression=>{
     calls.push('read');return evaluate(expression,entry);
    },scroll:async direction=>{calls.push(direction);},close:async()=>{calls.push('close');}};
   }
@@ -60,6 +60,43 @@ test('1688 challenge and transport errors stop collection and close the session'
  assert.equal(calls.at(-1),'close');
 });
 
+test('1688 retains authentication pages before release, including iframe and navigation challenges',async()=>{
+ for(const fixture of [
+  {evaluate:()=>({blocked:'login',text:'token=secret'})},
+  {evaluate:()=>({blocked:'verification'})},
+  {evaluate:()=>({blocked:'changed'}),blocked:async()=>true},
+  {evaluate:(_,entry)=>({entry,rows:[]}),blocked:async()=>true},
+  {evaluate:(_,entry)=>({entry,rows:[{title:'遮罩下的保温杯',url:merchandise,price:99}]}),blocked:async()=>true},
+  {open:async()=>{throw Error('redirect with token=secret');},blocked:async()=>true}
+ ]){
+  const {search,calls}=harness({...fixture,handoff:async reason=>calls.push(reason)});
+  await assert.rejects(search(query),/请点击「接管浏览器」/);
+  assert.match(calls.at(-2),/接管浏览器/);
+  assert.doesNotMatch(calls.at(-2),/secret|Chrome/);
+  assert.equal(calls.at(-1),'close');
+  assert.equal(calls.filter(c=>c.includes('接管浏览器')).length,1);
+ }
+});
+
+test('1688 empty results, network failures, untrusted redirects and hard access denials do not invoke handoff',async()=>{
+ for(const fixture of [
+  {evaluate:()=>({blocked:'changed'})},
+  {open:async()=>{throw Error('network with token=secret');}},
+  {evaluate:()=>({blocked:'restricted'})},
+  {evaluate:(_,entry)=>({entry,rows:[{title:'保温杯',url:merchandise,price:99}]})},
+  {evaluate:(_,entry)=>({entry,rows:[]}),empty:true}
+ ]){
+  const {search,calls}=harness({...fixture,blocked:async()=>{if(fixture.empty)return false;throw Error('token=secret');},handoff:async()=>calls.push('handoff')});
+  if(fixture.empty)assert.deepEqual(await search(query),[]);
+  else await assert.rejects(search(query),e=>!/secret|接管浏览器|登录|验证/.test(e.message));
+  assert.equal(calls.includes('handoff'),false);
+  assert.equal(calls.at(-1),'close');
+ }
+ const busy=Object.assign(Error('secret'),{code:'BROWSER_BUSY'});
+ const api=createAgent1688({openSession:async()=>{throw busy;}});
+ await assert.rejects(api.detail('22334455'),/^Error: 1688 浏览器正在使用中，[^a-z]+。$/);
+});
+
 test('1688 in-page readers see real search cards, gallery and CNY quote and reject redirects',async t=>{
  if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to run Chromium');
  const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
@@ -89,6 +126,8 @@ test('1688 in-page readers see real search cards, gallery and CNY quote and reje
  await assert.rejects(agent.search(query),/不一致/);
  html='<h1>请完成滑动验证</h1>';
  await assert.rejects(agent.search(query),/验证/);
+ html='<h1>403 Forbidden</h1>';
+ await assert.rejects(agent.search(query),/限制访问/);
 });
 
 async function supplyTask(t,text){

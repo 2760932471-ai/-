@@ -5,8 +5,15 @@ root=Path(__file__).resolve().parents[1]
 version=json.loads((root/'package.json').read_text())['version']
 output=root/f'deliverables/ai-platform-{version}.zip'
 files=[root/x for x in ['package.json','render.yaml','README.md','PROJECT_CONTEXT.md','.env.example','.gitignore','start-platform.sh','start-platform.cmd']]
+private={'__pycache__','.data','.agent-browser-tools','browser-sessions','.agent-browser-enabled','.env','node_modules'}
 for folder in ['src','public','test','scripts','docs','design-system','browser-connector']:
-    files.extend(p for p in (root/folder).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
+    for p in (root/folder).rglob('*'):
+        if private.intersection(p.relative_to(root).parts) or not p.is_file():
+            continue
+        # The connector shares JavaScript with public/. Only follow links to
+        # an already included file. The archive must also run without symlinks.
+        if not p.is_symlink() or p.resolve() in files:
+            files.append(p)
 files.extend((root/'config').glob('browser-policy*.example.json'))
 files.append(root/'config/browser-policy.agent-browser.json')
 files.append(root/'deliverables/历史交互原型_V1.html')

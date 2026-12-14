@@ -1,0 +1,329 @@
+// A manual view is scoped to this window and workspace. Frames, input and
+// control tokens stay out of application state, drafts and task transcripts.
+const sites={
+ '1688':{name:'1688',use:'搜索货源、读取报价与商品图'},
+ tmall:{name:'天猫',use:'搜索商品、查看买家评价'},
+ bi:{name:'边界 BI',use:'读取当前账号可见的业务报表'},
+ dmp:{name:'达摩盘',use:'查看市场排行榜的可见表格'}
+};
+const keys=['Enter','Tab','Backspace','Delete','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'];
+const labels={empty:'未保存会话',saved:'会话已保存',busy:'正在执行',waiting:'等待接管',manual:'人工操作中'};
+const isSite=site=>Object.hasOwn(sites,site);
+
+export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,toast}){
+ const workspace=currentWorkspace();
+ const active=()=>currentWorkspace()===workspace;
+ let view=null,checking=false,checkAfter=0,clearing='',failed=false;
+ const records=new Map();
+ const request=(action,fields={},timeout=20000)=>api('browser-sessions',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),
+  keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
+ });
+
+ function button(site,g,n){
+  if(!isSite(site)||!state.agentBrowser||!g||!n)return '';
+  return '<button type="button" class="primary" data-browser-start="'+site+'" data-browser-goal="'+esc(g.id)+'" data-browser-node="'+esc(n.id)+'" data-browser-version="'+esc(String(g.version))+'" data-browser-run="'+esc(n.runId||'')+'">接管浏览器</button>';
+ }
+ function card(site){
+  if(!isSite(site))return '';
+  const {name,use}=sites[site],row=records.get(site);
+  const enabled=state.agentBrowser&&active(),waiting=row?.state==='waiting';
+  const saved=row?.savedAt&&Number.isFinite(Date.parse(row.savedAt));
+  const stamp=saved?new Date(row.savedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+  const status=!enabled?'未启动':failed?'状态暂不可用':labels[row?.state]||'正在检测';
+  const hint=!enabled?'在服务端运行 npm run start:muyaju 后刷新工作台。':
+   failed?'连接暂时中断，正在重试。':
+   waiting?'请在原页面完成登录或验证，再继续任务。':
+   row?.state==='manual'?'请在已打开的接管窗口中操作。':
+   row?.state==='busy'?'当前空间有任务正在使用此浏览器。':
+   row?.state==='saved'?'上次保存 '+stamp+'。登录是否有效以网站返回为准。':
+   use+(['bi','dmp'].includes(site)?'。保存即授权本空间任务读取。':'。登录后，后续任务可复用本空间的会话。');
+  const unavailable=clearing===site||row?.state==='busy'||row?.state==='manual';
+  const target=waiting&&state.goals?.find(g=>g.id===row.goalId&&(!row.version||g.version===row.version));
+  const node=target?.flow?.nodes.find(n=>row.nodeId?n.id===row.nodeId:
+   n.status==='needs_input'&&n.capability===(site==='1688'?'sourcing.1688':'browser.investigate'));
+  const start=target&&node?button(site,target,node):
+   '<button type="button" class="secondary" data-browser-start="'+site+'" '+(unavailable?'disabled':'')+'>'+
+   (waiting?'接管浏览器':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
+  const clear=saved||row?.state==='saved'?'<button type="button" class="text-button" data-browser-clear="'+site+'" '+(unavailable?'disabled':'')+'>'+(clearing===site?'正在清除':'清除会话')+'</button>':'';
+  const alias=site==='1688'?'data-search-connection':site==='tmall'?'data-tmall-card="list"':'';
+  return '<div class="workspace-search compact browser-session-card" data-browser-card="'+site+'" '+alias+'><div><h3>'+name+
+   '<span class="badge '+(enabled&&!failed&&row?.state==='saved'?'green':waiting?'needs-attention':'')+'">'+esc(status)+'</span>'+
+   (enabled?'<small>agent-browser 已启动</small>':'')+'</h3><p>'+esc(hint)+'</p></div>'+
+   (enabled?'<div class="action-buttons">'+clear+start+'</div>':'')+'</div>';
+ }
+ function paint(){
+  if(!active())return;
+  for(const el of document.querySelectorAll('[data-browser-card]')){
+   const site=el.dataset.browserCard;
+   if(isSite(site))el.outerHTML=card(site);
+  }
+ }
+ async function tick(){
+  if(!active()||!state.agentBrowser){if(view)close(view);return;}
+  if(checking||view||clearing||Date.now()<checkAfter||document.hidden||!document.querySelector('[data-browser-card]'))return;
+  checking=true;
+  const before=JSON.stringify([failed,...records]);
+  try{
+   const result=await request('status',{},10000);
+   if(!active())return;
+   records.clear();
+   for(const row of result.sites)if(isSite(row.site))records.set(row.site,row);
+   failed=false;
+  }catch{failed=true;}
+  finally{
+   checking=false;
+   checkAfter=Date.now()+5000;
+   if(before!==JSON.stringify([failed,...records]))paint();
+  }
+ }
+ function update(){
+  checkAfter=0;
+  void tick();
+  void refresh();
+ }
+ async function clear(site){
+  if(clearing||view||!active()||!confirm('清除本空间保存的'+sites[site].name+'浏览器会话？下次访问受限页面时需重新登录。'))return;
+  clearing=site;paint();
+  try{
+   await request('clear',{site});
+   if(active())toast('已清除本空间的'+sites[site].name+'会话。');
+  }catch(err){if(active())toast(err.message);}
+  finally{clearing='';if(active()){paint();update();}}
+ }
+
+ function live(v){return active()&&view===v;}
+ function session(v,action,extra={}){
+  if(!live(v)||!v.sessionId)throw Error('接管窗口已关闭。');
+  return request(action,{site:v.site,sessionId:v.sessionId,...extra},action==='frame'?20000:60000);
+ }
+ function cancel(v){
+  if(!v.sessionId)return;
+  const fields={site:v.site,sessionId:v.sessionId};
+  v.sessionId=null;
+  if(active())void request('cancel',fields).catch(()=>{});
+  // The workspace switcher sets the new workspace ID before unloading the
+  // current document. A late cancellation still belongs to the original one.
+  else void fetch('/api/browser-sessions',{method:'POST',credentials:'same-origin',keepalive:true,
+   headers:{'Content-Type':'application/json','X-Workspace-ID':workspace},body:JSON.stringify({action:'cancel',...fields})}).catch(()=>{});
+ }
+ function clearFrame(v){
+  v.image.removeAttribute('src');v.image.hidden=true;v.frame=null;
+  v.text.value='';v.pointer=null;v.host.textContent='';
+ }
+ function close(v,finished=false){
+  if(view!==v)return;
+  view=null;
+  clearTimeout(v.timer);clearInterval(v.clock);
+  clearFrame(v);
+  v.dialog.close();v.dialog.remove();
+  if(!finished&&!v.finishing)cancel(v);
+  checkAfter=0;
+ }
+ function controls(v){
+  const blocked=v.acting||!v.sessionId;
+  for(const el of v.dialog.querySelectorAll('[data-browser-control]'))el.disabled=blocked||!v.frame;
+  v.finish.disabled=blocked||!v.frame||!!v.text.value;
+  v.login.disabled=v.landing.disabled=blocked;
+  v.stop.disabled=v.finishing;
+  v.reload.disabled=blocked;
+  v.image.setAttribute('aria-busy',String(v.acting));
+ }
+ function schedule(v,delay=1600){
+  if(!live(v))return;
+  clearTimeout(v.timer);
+  if(!document.hidden&&!v.acting&&v.sessionId)v.timer=setTimeout(()=>loadFrame(v),delay);
+ }
+ // Only one frame or manual command at a time. Commands are never replayed.
+ async function loadFrame(v){
+  if(!live(v)||v.reading||v.acting||v.pointer||document.hidden)return;
+  v.reading=session(v,'frame');
+  try{
+   const frame=await v.reading;
+   if(!live(v)||v.acting||v.pointer||document.hidden)return;
+   if(!/^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(frame.image)||
+      !Number.isInteger(frame.width)||!Number.isInteger(frame.height)||frame.width<1||frame.height<1)throw Error();
+   if(v.host.textContent!==frame.host)v.text.value='';
+   v.frame={width:frame.width,height:frame.height};
+   v.host.textContent=frame.host;
+   v.image.src=frame.image;
+   v.image.hidden=false;v.placeholder.hidden=true;v.failures=0;
+
+  }catch{
+   if(!live(v)||v.acting)return;
+   clearFrame(v);v.failures++;
+   v.placeholder.hidden=false;
+   v.placeholder.textContent='画面暂时无法读取。可以刷新画面或关闭后重新打开。';
+  }finally{
+   v.reading=null;
+   if(live(v)){
+    controls(v);
+    if(!v.pointer&&v.failures<3)schedule(v,v.failures?3000:1600);
+   }
+  }
+ }
+ async function perform(v,action,input){
+  if(!live(v)||v.acting||!v.sessionId||document.hidden)return;
+  clearTimeout(v.timer);
+  v.acting=true;v.finishing=action==='finish';v.error.hidden=true;
+  v.text.value='';v.pointer=null;
+  if(action==='login'||action==='landing'){
+   clearFrame(v);v.placeholder.hidden=false;v.placeholder.textContent='正在切换页面…';
+  }
+  if(v.finishing)v.finish.textContent='正在保存…';
+  controls(v);
+  try{
+   if(v.reading)await v.reading.catch(()=>{});
+   if(!live(v))return;
+   const result=await session(v,action,input?{input}:{});
+   if(!live(v))return;
+   if(action==='finish'){
+    close(v,true);
+    toast(result.message||(result.resumed?'已交还浏览器，原任务继续执行。':'已保存会话，请以网站实际返回为准。'));
+    update();
+   }
+  }catch(err){
+   if(!live(v))return;
+   v.error.hidden=false;
+   v.error.textContent=action==='input'?'操作未确认，请核对页面后再试。':err.message;
+  }finally{
+   v.acting=false;v.finishing=false;
+   if(live(v)){
+    v.finish.textContent=v.finishLabel;
+    controls(v);
+    schedule(v,160);
+   }
+  }
+ }
+
+ function wireControls(v){
+  const img=v.image;
+  const send=input=>{if(v.frame&&!v.acting)void perform(v,'input',input);};
+  function point(event){
+   const bounds=img.getBoundingClientRect();
+   const pixel=(value,length,extent)=>Math.max(0,Math.min(extent-1,Math.floor(value/length*extent)));
+   return {x:pixel(event.clientX-bounds.left,bounds.width,v.frame.width),y:pixel(event.clientY-bounds.top,bounds.height,v.frame.height)};
+  }
+  img.onpointerdown=e=>{
+   if(!v.frame||v.acting||!e.isPrimary||e.button!==0)return;
+   img.focus({preventScroll:true});
+   img.setPointerCapture(e.pointerId);
+   v.pointer={id:e.pointerId,point:point(e),x:e.clientX,y:e.clientY};
+   clearTimeout(v.timer);
+  };
+  img.onpointerup=e=>{
+   const p=v.pointer;
+   if(!v.frame||!p||p.id!==e.pointerId)return;
+   v.pointer=null;
+   const end=point(e);
+   send(Math.hypot(e.clientX-p.x,e.clientY-p.y)>4?
+    {kind:'drag',...p.point,toX:end.x,toY:end.y}:{kind:'click',...end});
+  };
+  img.onlostpointercapture=img.onpointercancel=()=>{v.pointer=null;schedule(v);};
+  img.addEventListener('wheel',e=>{
+   if(!v.frame||e.ctrlKey||!e.deltaY)return;
+   e.preventDefault();
+   const dy=Math.sign(e.deltaY)*Math.max(80,Math.min(700,Math.round(Math.abs(e.deltaY)*(e.deltaMode?35:1))));
+   send({kind:'scroll',...point(e),dy});
+  },{passive:false});
+  img.onkeydown=e=>{
+   if(e.ctrlKey||e.altKey||e.metaKey||!keys.includes(e.key)||e.key==='Tab'||e.key==='Escape')return;
+   e.preventDefault();send({kind:'key',key:e.key});
+  };
+  v.dialog.querySelectorAll('[data-remote-key]').forEach(el=>el.onclick=()=>send({kind:'key',key:el.dataset.remoteKey}));
+  const submit=()=>{
+   const text=v.text.value;v.text.value='';
+   if(text)send({kind:'text',text});
+   controls(v);
+  };
+  v.text.oninput=()=>controls(v);
+  v.text.onkeydown=e=>{
+   if(e.key==='Enter'&&!e.isComposing){e.preventDefault();submit();}
+  };
+  v.dialog.querySelector('[data-browser-send]').onclick=submit;
+  v.dialog.querySelector('[data-browser-zoom]').onclick=e=>{
+   const zoom=v.dialog.classList.toggle('zoom-in');
+   e.currentTarget.textContent=zoom?'适应窗口':'放大画面';
+  };
+  v.login.onclick=()=>perform(v,'login');
+  v.landing.onclick=()=>perform(v,'landing');
+  v.reload.onclick=()=>{v.failures=0;void loadFrame(v);};
+  v.finish.onclick=()=>perform(v,'finish');
+  v.stop.onclick=()=>close(v);
+  v.dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
+ }
+ async function open(site,g,n){
+  if(!isSite(site)||!active()||view||clearing||!state.agentBrowser)return;
+  const dialog=document.createElement('dialog');
+  dialog.id='browser-session-dialog';dialog.setAttribute('aria-labelledby','browser-session-title');
+  const name=sites[site].name;
+  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':'独立登录'}</h2>
+   <p>请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。</p></div>
+   <span data-browser-time></span></header>
+   <div class="session-tools"><strong data-browser-host dir="ltr"></strong>
+    <button type="button" class="text-button" data-browser-login>前往登录页</button>
+    <button type="button" class="text-button" data-browser-landing>返回网站</button>
+    <button type="button" class="text-button" data-browser-zoom data-browser-control>放大画面</button>
+    <button type="button" class="text-button" data-browser-reload>刷新画面</button></div>
+   <div class="session-screen"><p role="status">正在打开${name}，请稍候…</p>
+    <img data-browser-frame hidden draggable="false" tabindex="0" alt="${name}远程浏览器画面，可点击和拖动"></div>
+   <div class="session-keyboard">
+    <input type="password" maxlength="128" data-browser-control data-browser-text autocomplete="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" aria-label="向已选中的远程输入框发送文字" placeholder="先点画面中的输入框，再在此输入">
+    <button type="button" class="secondary" data-browser-control data-browser-send>发送到网页</button>
+    <div>${[['Tab','下一项'],['Backspace','退格'],['Enter','回车']].map(([key,label])=>'<button type="button" class="secondary" data-browser-control data-remote-key="'+key+'">'+label+'</button>').join('')}</div>
+   </div>
+   <p class="session-error" role="alert" hidden></p>
+   <footer><p>请仅在可信环境登录。Codespaces 端口应保持私有。输入经服务转发，保存即授权本空间任务使用此会话读取网页。</p>
+    <button type="button" class="text-button" data-browser-cancel>取消</button>
+    <button type="button" class="primary" data-browser-finish>${g?'保存并继续任务':'保存会话'}</button></footer>`;
+  const find=sel=>dialog.querySelector(sel);
+  const v=view={dialog,site,image:find('img'),placeholder:find('[role=status]'),host:find('[data-browser-host]'),
+   error:find('[role=alert]'),time:find('[data-browser-time]'),text:find('input'),stop:find('[data-browser-cancel]'),
+   finish:find('[data-browser-finish]'),reload:find('[data-browser-reload]'),login:find('[data-browser-login]'),landing:find('[data-browser-landing]'),
+   failures:0,acting:false,finishing:false};
+  v.finishLabel=v.finish.textContent;
+  wireControls(v);controls(v);
+  document.body.append(dialog);dialog.showModal();
+  try{
+   const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
+   const start=await request('start',{site,...task},70000);
+   v.sessionId=start.sessionId;
+   if(!live(v)){cancel(v);return;}
+   // Prefer a relative lease; the operator's wall clock may differ from the server's.
+   const ttl=Number.isFinite(start.ttlMs)?start.ttlMs:Date.parse(start.expiresAt)-Date.now();
+   const end=performance.now()+(Number.isFinite(ttl)?ttl:300000);
+   const countdown=()=>{
+    if(!live(v)){close(v);return;}
+    const remaining=Math.ceil((end-performance.now())/1000);
+    if(remaining<=0){if(v.finishing)return;close(v);toast('接管时间已到，请重新打开浏览器。');return;}
+    v.time.textContent='剩余 '+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0');
+   };
+   v.clock=setInterval(countdown,1000);countdown();
+   if(live(v)){controls(v);void loadFrame(v);}
+  }catch(err){
+   if(!live(v))return;
+   v.placeholder.textContent='浏览器启动失败，请关闭后重试。';
+   v.error.textContent=err.message;v.error.hidden=false;
+  }
+ }
+ document.addEventListener('click',event=>{
+  const el=event.target.closest('[data-browser-start],[data-browser-clear]');
+  if(!el||el.disabled)return;
+  const site=el.dataset.browserStart||el.dataset.browserClear;
+  if(!isSite(site))return;
+  if(el.dataset.browserClear){void clear(site);return;}
+  if(!el.dataset.browserGoal){void open(site);return;}
+  const g=state.goals.find(goal=>goal.id===el.dataset.browserGoal);
+  const n=g?.flow?.nodes.find(node=>node.id===el.dataset.browserNode);
+  if(!g||!n||String(g.version)!==el.dataset.browserVersion||(n.runId||'')!==el.dataset.browserRun){toast('任务已更新，请重新打开。');return;}
+  void open(site,g,n);
+ });
+ document.addEventListener('visibilitychange',()=>{
+  if(!view)return;
+  if(document.hidden){clearTimeout(view.timer);clearFrame(view);controls(view);}
+  else schedule(view,0);
+ });
+ window.addEventListener('pagehide',()=>{if(view)close(view);});
+ window.addEventListener('hashchange',()=>{if(view)close(view);});
+ return {card,button,tick,open};
+}

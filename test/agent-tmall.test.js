@@ -13,7 +13,7 @@ const projection={tables:[],controls,blocked:''};
 const click={sessionId:'t1',commandId:'c1',action:'click',ref:'r0'};
 const tool=name=>'agent-browser-tmall-workbench_browser_'+name;
 
-function fakeDriver(read){
+function fakeDriver(read,overrides={}){
  const events=[];
  const openSession=async scope=>{
   events.push(['session',scope]);
@@ -21,7 +21,9 @@ function fakeDriver(read){
   return {
    async open(entry){url=entry;events.push(['open',url]);},
    async close(){events.push(['close',url]);},
-   async evaluate(source){events.push(['eval',source]);return read(source,url);}
+   async evaluate(source){events.push(['eval',source]);return read(source,url);},
+   async handoff(reason){events.push(['handoff',reason]);},
+   ...overrides
   };
  };
  const api=createAgentTmall({openSession});
@@ -94,20 +96,47 @@ test('agent-browser forbids arbitrary URLs, action injection, stale refs and con
  assert.equal(api.events.filter(e=>e[0]==='close').length,1);
 });
 
-test('server login, verification and malformed page results are actionable and do not leak driver errors',async()=>{
+test('Tmall retains the active login page on an authentication obstacle, including redirected searches',async()=>{
+ for(const {url=product,read,open,blocked} of [
+  {read:()=>({...projection,blocked:'请登录 13912345678'})},
+  {read:()=>({...projection,blocked:'请完成验证'})},
+  {read:()=>({error:'redirect with token=secret'}),blocked:async()=>true},
+  {read:()=>({blocked:'',tables:[],controls:[]}),blocked:async()=>true},
+  {read:()=>({blocked:'',controls:[],tables:[[['评价内容','SKU','日期'],['遮罩下的评价','','']]]}),blocked:async()=>true},
+  {url:search,open:async()=>{throw Error('redirect with token=secret');},blocked:async()=>true}
+ ]){
+  const api=fakeDriver(read,{...(open?{open}:{}),blocked});
+  const goal=url===search?'分析天猫手持花洒评价':'天猫评论 '+product;
+  const result=await runBrowserAgent({goal},{...api,model:{},modelCall:()=>assert.fail('no model call expected'),reviewMode:'tmall',reviewQuery:'手持花洒'});
+  assert.match(result.summary,/接管浏览器/);
+  assert.equal(result.artifacts.length,0);
+  assert.notEqual(result.status,'succeeded');
+  assert.deepEqual(api.events.filter(e=>['handoff','close'].includes(e[0])).map(e=>e[0]),['handoff','close']);
+  assert.doesNotMatch(JSON.stringify([result,api.events.find(e=>e[0]==='handoff')]),/secret|13912345678|Chrome/);
+ }
+});
+
+test('network failure, malformed page, wrong product and hard denial do not trigger a login handoff',async()=>{
  for(const read of [
-  ()=>({...projection,blocked:'请登录 13912345678'}),
-  ()=>({...projection,blocked:'请完成验证'}),
+  ()=>({...projection,blocked:'天猫页面需要验证或访问受限，请在 Chrome 中处理后重试。'}),
   ()=>({error:'redirect to login with token=secret'}),
   ()=>{throw Error('failed source code with token=secret');},
   ()=>({...projection,tables:[[['评价内容','SKU','日期'],['<div>secret</div>','','']]]}),
   ()=>({...projection,controls:[{...controls[0],ref:'unsafe()'}]})
  ]){
-  const api=fakeDriver(read);
+  const api=fakeDriver(read,{blocked:async()=>{throw Error('unsupported origin with token=secret');}});
   const result=await runBrowserAgent({goal:'天猫评论 '+product},{...api,model:{},modelCall:()=>assert.fail('no model call expected'),reviewMode:'tmall'});
-  assert.match(result.summary,/本机 Chrome.*天猫评价/);
+  assert.match(result.summary,/未能核对天猫页面|限制访问/);
+  assert.equal(api.events.some(e=>e[0]==='handoff'),false);
+  assert.doesNotMatch(result.summary,/接管浏览器|Chrome/);
   assert.notEqual(result.status,'succeeded');
   assert(!/secret|13912345678/.test(JSON.stringify(result)));
   assert.equal(api.events.filter(e=>e[0]==='close').length,1);
  }
+});
+
+test('manual control pauses Tmall collection without exposing the driver error',async()=>{
+ const busy=Object.assign(Error('secret'),{code:'BROWSER_BUSY'});
+ const api=createAgentTmall({openSession:async()=>{throw busy;}});
+ await assert.rejects(api.invoke(tool('snapshot'),start),/^Error: 天猫浏览器正在使用中，[^a-z]+。$/);
 });

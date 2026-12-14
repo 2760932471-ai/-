@@ -1,6 +1,9 @@
 import {execFile} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
+import {lstat,mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {createAgent1688} from './agent-1688.js';
@@ -9,10 +12,30 @@ import {createAgentTmall} from './agent-tmall.js';
 const exec=promisify(execFile);
 export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_modules/.bin/agent-browser',import.meta.url));
 const config=fileURLToPath(new URL('../../config/browser-policy.agent-browser.json',import.meta.url));
-const domains={
- '1688':['s.1688.com','detail.1688.com','*.alicdn.com','*.1688.com'],
- tmall:['list.tmall.com','detail.tmall.com','*.alicdn.com','h5api.m.tmall.com','h5api.m.taobao.com']
+const landing={
+ '1688':'https://www.1688.com/',tmall:'https://www.tmall.com/',
+ bi:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
+ dmp:'https://dmp.taobao.com/index_new.html#!/compete/market-rank'
 };
+const login={...landing,'1688':'https://login.1688.com/member/signin.htm',
+ tmall:'https://login.taobao.com/member/login.jhtml?redirectURL='+encodeURIComponent(landing.tmall)};
+const authHosts=suffix=>['login','passport','sec','aq','captcha','nocaptcha','punish'].map(name=>name+'.'+suffix);
+const taobao=[...authHosts('taobao.com'),'login.m.taobao.com','qrlogin.taobao.com','www.taobao.com','security.taobao.com'];
+// Distinguish permitted top-level documents from network resources (scripts, images, etc.).
+const pages={
+ '1688':['s.1688.com','detail.1688.com','www.1688.com',...authHosts('1688.com'),'login.alibaba.com','passport.alibaba.com',...taobao],
+ tmall:['list.tmall.com','detail.tmall.com','www.tmall.com',...authHosts('tmall.com'),...taobao],
+ dmp:['dmp.taobao.com',...taobao],bi:['muyajuweiyu.ecbis.cn']
+};
+const assets=['*.alicdn.com','*.tbcdn.cn','h5api.m.tmall.com','h5api.m.taobao.com','mtop.taobao.com',
+ 'fourier.taobao.com','ynuf.alipay.com','nocaptcha.aliyun.com','nocaptcha.alibaba.com',
+ 'cf.aliyun.com','captcha.aliyun.com','captcha.cn-shanghai.aliyuncs.com'];
+const domains={
+ '1688':[...pages['1688'],...assets,'air.1688.com','h5api.m.1688.com','gw.open.1688.com','cbu01.1688.com'],tmall:[...pages.tmall,...assets],
+ bi:[...pages.bi,'*.ecbis.cn','*.alicdn.com'],dmp:[...pages.dmp,...assets,'dmp.alimama.com']
+};
+const failed='agent-browser 暂时无法执行，请检查浏览器安装、网络或登录要求。';
+
 // The CLI, daemon and Chromium do not need any of the platform's secrets.
 export function browserEnv(){
  return Object.fromEntries(['PATH','HOME','TMPDIR','LANG','XDG_CACHE_HOME','XDG_RUNTIME_DIR','SystemRoot','USERPROFILE',
@@ -21,36 +44,242 @@ export function browserEnv(){
   .filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
 }
 
+function documentUrl(site,value){
+ let u;
+ try{u=new URL(value);}catch{}
+ if(!u||u.protocol!=='https:'||u.port||u.username||u.password||!pages[site].includes(u.hostname))
+  throw Error('浏览器已离开允许的网站，请重新打开登录页。');
+ return u;
+}
+
+// The CLI only writes captures to a file. Prefer RAM and remove the private
+// staging directory on every exit path, including when a command times out.
+async function temporary(name,action){
+ const folder=await mkdtemp(join(existsSync('/dev/shm')?'/dev/shm':tmpdir(),'muyaju-'));
+ try{return await action(join(folder,name));}
+ finally{await rm(folder,{recursive:true,force:true});}
+}
+
+// agent-browser rejects --profile, --restore and state load with --allowed-domains.
+// Keep the network boundary and restore only first-party cookies and HTTPS
+// localStorage. Never revisit arbitrary origins from a browser state export.
+function stateStore(directory,site){
+ const keyPath=join(directory,site+'.key'),path=join(directory,site+'.bin');
+ const aad=Buffer.from('workspace-browser-v1:'+site);
+ let key,storage=[];
+ async function load(){
+  try{
+   const dir=await lstat(directory);
+   if(!dir.isDirectory()||(process.platform!=='win32'&&(dir.mode&0o077)))throw Error();
+   try{key=await readFile(keyPath);}
+   catch(error){
+    if(error.code!=='ENOENT'||existsSync(path))throw error;
+    key=randomBytes(32);
+    await writeFile(keyPath,key,{flag:'wx',mode:0o600});
+   }
+   if(key.length!==32)throw Error();
+   if(!existsSync(path))return [];
+   const blob=await readFile(path);
+   const cipher=createDecipheriv('aes-256-gcm',key,blob.subarray(0,12));
+   cipher.setAAD(aad);
+   cipher.setAuthTag(blob.subarray(12,28));
+   const state=JSON.parse(Buffer.concat([cipher.update(blob.subarray(28)),cipher.final()]).toString());
+   storage=state.origins;
+   return state.cookies;
+  }catch{throw Error('浏览器登录资料无法读取，请检查目录权限或清除该站点会话后重新登录。');}
+ }
+ function validOrigin(row){
+  try{return documentUrl(site,row.origin).origin===row.origin;}catch{return false;}
+ }
+ function cookieCommand(c){
+  if(c.partitionKey||!c.name||c.name.startsWith('-')||c.value.startsWith('--')||!c.path.startsWith('/')||
+    c.expires>0&&c.expires<=Date.now()/1000)return null;
+  const parent=c.domain.startsWith('.');
+  if(!pages[site].some(host=>parent?host.endsWith(c.domain):host===c.domain))return null;
+  return ['cookies','set',c.name,c.value,...(parent?['--domain',c.domain]:['--url','https://'+c.domain+'/']),
+   '--path',c.path,...(c.secure?['--secure']:[]),...(c.httpOnly?['--http-only']:[]),
+   ...(c.sameSite?['--same-site',c.sameSite]:[]),...(c.expires>0?['--expires',String(Math.floor(c.expires))]:[])];
+ }
+ async function restore(command,batch){
+  const cookies=(await load()).map(cookieCommand).filter(Boolean);
+  if(storage.length)await temporary('origin.js',async file=>{
+   // Run before site JavaScript. Only seed an empty origin once in a fresh
+   // tab so clearing storage during a normal sign-out remains effective.
+   const cases=storage.filter(validOrigin).map(({origin,localStorage})=>
+    'case '+JSON.stringify(origin)+':rows='+JSON.stringify(localStorage.map(({name,value})=>[name,value]))+';break;');
+   const script='(()=>{if(window!==top||sessionStorage.getItem("__workspaceSeed"))return;'+
+    'let rows;switch(location.origin){'+cases.join('')+'default:return;}'+
+    'sessionStorage.setItem("__workspaceSeed","1");for(const [name,value] of rows)localStorage.setItem(name,value)})()';
+   await writeFile(file,script,{flag:'wx',mode:0o600});
+   await command('--init-script',file,'eval','1');
+  });
+  for(let i=0;i<cookies.length;i+=100)await batch(cookies.slice(i,i+100));
+ }
+ async function save(command,required){
+  try{
+   const state=await temporary('state.json',async file=>{
+    await command('state','save',file);
+    return JSON.parse(await readFile(file,'utf8'));
+   });
+   const cookies=state.cookies.filter(cookieCommand);
+   const origins=new Map(storage.map(row=>[row.origin,row]));
+   for(const row of state.origins.filter(validOrigin))origins.set(row.origin,{origin:row.origin,localStorage:row.localStorage});
+   storage=[...origins.values()].filter(row=>row.localStorage.length);
+   if(!cookies.length&&!storage.length){
+    if(required)throw Error();
+    return;
+   }
+   const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
+   cipher.setAAD(aad);
+   const body=cipher.update(JSON.stringify({cookies,origins:storage}));
+   const end=cipher.final();
+   const next=path+'.'+randomUUID();
+   try{
+    await writeFile(next,Buffer.concat([iv,cipher.getAuthTag(),body,end]),{flag:'wx',mode:0o600});
+    await rename(next,path);
+   }finally{await rm(next,{force:true});}
+  }catch{throw Error('浏览器登录状态保存失败，请检查存储空间后重试。');}
+ }
+ return {restore,save};
+}
+
+function pageBlocker(){
+ const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden';
+ const text=(document.title+' '+(document.body?.innerText||'').slice(0,6000));
+ if(/403 Forbidden|Access Denied|拒绝访问|该网页无法正常运作|ERR_(?:CONNECTION|PROXY|TUNNEL|NAME|TIMED)/i.test(text))return 'network';
+ return /^(?:login|passport|qrlogin|captcha|nocaptcha|punish)\./.test(location.hostname)||
+  /_+tmd_+\/(?:punish|verify)|\/nocaptcha\//.test(location.pathname)||
+  /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(location.pathname+location.hash)||
+  /请先登录|登录后(?:才可|可见|查看)|扫码登录|请完成.{0,8}验证|请拖动滑块|滑动验证|安全验证/.test(text)||
+  [...document.querySelectorAll('input[type=password],iframe[src*="login."],iframe[src*="captcha"],iframe[src*="_tmd_"],#nocaptcha')].some(visible);
+}
+
+function gesture(op,size){
+ const {x,y,toX,toY,dy,key,text,kind}=op||{};
+ const point=(x,y)=>Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<size.width&&y<size.height;
+ const move=(x,y)=>['mouse','move',String(x),String(y)];
+ if(kind==='click'&&point(x,y))return [move(x,y),['mouse','down'],['mouse','up']];
+ if(kind==='drag'&&point(x,y)&&point(toX,toY)){
+  const steps=Array.from({length:12},(_,i)=>move(Math.round(x+(toX-x)*(i+1)/12),Math.round(y+(toY-y)*(i+1)/12)));
+  return [move(x,y),['mouse','down'],...steps,['mouse','up']];
+ }
+ if(kind==='scroll'&&Number.isInteger(dy)&&dy!==0&&Math.abs(dy)<=1200&&(point(x,y)||x===undefined&&y===undefined))
+  return [...(x===undefined?[]:[move(x,y)]),['mouse','wheel',String(dy)]];
+ if(kind==='key'&&['Enter','Tab','Backspace','Delete','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))
+  return [['press',key]];
+ if(kind==='text'&&typeof text==='string'&&text.length>0&&text.length<=128&&!/[\u0000-\u001f\u007f]/.test(text))
+  return [['keyboard','inserttext','--',text]];
+ throw Error('浏览器操作无效。');
+}
+
 export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
  executable=process.env.AGENT_BROWSER_EXECUTABLE_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(path=>existsSync(path)),run=exec}={}){
  let active=0;
- const queue=[];
- // Bound the number of Chromium processes when several candidate SKUs need checking.
- return async function openSession(site){
+ const queue=[],privateDirs=new Set();
+ return async function openSession(site,{directory}={}){
   if(!Object.hasOwn(domains,site))throw Error('浏览器未配置该网站');
-  if(active>=2){
+  const persistent=directory!==undefined;
+  const scope=persistent&&isAbsolute(directory)&&join(directory,site);
+  if(persistent){
+   if(!scope||privateDirs.has(scope)||privateDirs.size>=5)throw Object.assign(Error('浏览器忙，请稍后重试'),{code:'BROWSER_BUSY'});
+   privateDirs.add(scope);
+  }else if(active>=2){
    if(queue.length>=12)throw Error('浏览器忙，请稍后重试');
    await new Promise(resolve=>queue.push(resolve));
   }else active++;
-  const flags=['--config',config,'--session','muyaju-'+randomUUID(),'--json','--idle-timeout','180s',
-   '--allowed-domains',domains[site].join(','),...(executable?['--executable-path',executable]:[])];
-  let closed=false;
-  async function command(...args){
+  const store=persistent?stateStore(directory,site):null;
+  // Never reuse a daemon by client token. A logical login survives daemon
+  // replacement through its workspace/site store, not a guessable session ID.
+  const flags=['--config',config,'--session','muyaju-'+randomUUID(),'--json','--idle-timeout',persistent?'10m':'180s',
+   '--allowed-domains',domains[site].join(','),'--screenshot-format','jpeg','--screenshot-quality','85',
+   ...(executable?['--executable-path',executable]:[])];
+  let closed=false,started=false,visited=false,prepared=false,screen;
+  async function request(args,commands){
    if(closed)throw Error('浏览器会话已结束');
+   started=true;
    try{
-    const {stdout}=await run(bin,[...flags,...args],{env:browserEnv(),timeout:args[0]==='close'?6000:30000,maxBuffer:512*1024,windowsHide:true});
-    const reply=JSON.parse(stdout);
-    if(reply.success===true)return reply.data;
+    const proc=run(bin,[...flags,...args],{env:browserEnv(),timeout:args[0]==='close'?6000:30000,maxBuffer:512*1024,windowsHide:true});
+    if(commands){
+     // In particular, no login text or cookie values in argv or event logs.
+     proc.child.stdin.on('error',()=>{});
+     proc.child.stdin.end(JSON.stringify(commands));
+    }
+    const reply=JSON.parse((await proc).stdout);
+    if(commands){
+     if(reply.length===commands.length&&reply.every(row=>row.success))return reply.map(row=>row.result);
+    }else if(reply.success===true)return reply.data;
    }catch{}
-   throw Error('agent-browser 暂时无法执行，请检查浏览器安装、网络或登录要求。');
+   throw Error(failed);
+  }
+  const command=(...args)=>request(args);
+  const batch=commands=>request(['batch','--bail','--omit-command'],commands);
+  const current=async()=>documentUrl(site,(await command('get','url')).url);
+  async function navigate(url){
+   if(!prepared&&store)await store.restore(command,batch);
+   // A slow login redirect can interrupt open() while leaving a usable
+   // challenge on screen. The final URL is checked again before saving.
+   prepared=true;screen=null;visited=true;
+   await command('open',url);
+  }
+  async function blocked(){
+   const value=await command('eval','('+pageBlocker+')()');
+   documentUrl(site,value.origin);
+   if(typeof value.result!=='boolean')throw Error('网站访问受限，请检查浏览器网络。');
+   return value.result;
+  }
+  async function save(required=true){
+   if(!store||!visited){
+    if(required)throw Error('请先完成浏览器登录。');
+    return;
+   }
+   // On automatic cleanup a failed navigation must preserve both the last
+   // good session and the original read error. Manual saves fail explicitly.
+   if(await blocked().catch(error=>{if(required)throw error;return true;})){
+    if(required)throw Error('请先完成网页登录或验证。');
+    return;
+   }
+   await store.save(command,required);
   }
   return {
    async open(url){
-    const u=new URL(url);
-    if(u.protocol!=='https:'||u.username||u.password||u.port||!domains[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
-    await command('open',url);
+    const u=documentUrl(site,url);
+    if((site==='bi'||site==='dmp')?url!==landing[site]:!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
+    await navigate(url);
    },
-   // Only fixed, bundled readers in agent-1688 and agent-tmall call this.
+   login:()=>navigate(login[site]),landing:()=>navigate(landing[site]),save,
+   blocked,
+   async frame(){
+    return temporary('screen.jpg',async file=>{
+     const [before,,after]=await batch([['get','url'],['screenshot',file],['eval','[innerWidth,innerHeight]']]);
+     const {hostname}=documentUrl(site,before.url);
+     if(after.origin!==before.url)throw Error('页面正在切换，请刷新画面。');
+     const [width,height]=after.result;
+     if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=4096))throw Error(failed);
+     const data=await readFile(file);
+     if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
+     screen={width,height,url:before.url};
+     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:hostname};
+    });
+   },
+   async input(op){
+    if(!screen)throw Error('请先刷新浏览器画面。');
+    const commands=gesture(op,screen);
+    if((await current()).href!==screen.url)throw Error('页面已切换，请刷新画面。');
+    if(op.kind==='text'){
+     // Third-party frames can load CDN assets but may not receive typed secrets.
+     // Only inspect focus and origin. Never read form fields back into Node.
+     const field=await command('eval',`(()=>{
+      const el=document.activeElement;
+      if(el?.matches('input,textarea,[contenteditable=true]'))return location.origin;
+      if(el?.matches('iframe[src]'))return new URL(el.src).origin;
+      return null;
+     })()`);
+     if(field.origin!==screen.url||!field.result)throw Error('请在当前画面选择输入框。');
+     documentUrl(site,field.result);
+    }
+    await batch(commands);
+   },
+   // Only fixed, bundled readers call this. Never expose eval as an HTTP operation.
    async evaluate(expression){
     return (await command('eval','-b',Buffer.from(expression).toString('base64'))).result;
    },
@@ -58,11 +287,17 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     if(direction!=='down'&&direction!=='up')throw Error('滚动方向无效');
     await command('scroll',direction,'650');
    },
-   async close(){
+   async close({discard=false}={}){
     if(closed)return;
-    const stopping=command('close');closed=true;
-    await stopping.catch(()=>{});
-    if(queue.length)queue.shift()();else active--;
+    try{
+     if(!discard)await save(false);
+    }finally{
+     const stopping=started&&command('close');
+     closed=true;
+     if(stopping)await stopping.catch(()=>{});
+     if(persistent)privateDirs.delete(scope);
+     else if(queue.length)queue.shift()();else active--;
+    }
    }
   };
  };
@@ -74,9 +309,9 @@ export async function startAgentBrowser(options={}){
  try{
   if(await probe.evaluate('1+1')!==2)throw Error();
  }catch{
-  console.warn('agent-browser 启动检查未通过。请检查 Chromium 及系统依赖。工作台仍可使用已授权的 Chrome 连接器。');
+  console.warn('agent-browser 启动检查未通过。请检查 Chromium 及系统依赖。');
   return null;
  }finally{await probe.close();}
- console.log('agent-browser 已启动并通过空白页检查，可按需访问天猫与 1688 公开页面。');
- return {supply:createAgent1688({openSession}),tmall:()=>createAgentTmall({openSession})};
+ console.log('agent-browser 已启动并通过空白页检查，可按需访问天猫与 1688。');
+ return {openSession,supply:createAgent1688({openSession}),tmall:()=>createAgentTmall({openSession})};
 }
