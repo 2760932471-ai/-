@@ -659,6 +659,8 @@ export function sourcingReport(g){
  const compositions={'白底商品展示':'白底居中，突出完整商品轮廓','卖点特写主图':'右侧展示商品，左侧呈现特点与局部细节','淘宝商品封面':'大幅商品实拍搭配短标题与底部信息栏','活动价格主图':'上方展示商品，下方信息带突出已确认的促销文案'};
  const conflicts=rows.filter(r=>r.quoteNotes?.length);
  if(conflicts.length)lines.push('询价后再决策：'+conflicts.map(r=>'「'+r.title+'」记录到不同报价或单位（'+r.quoteNotes.join(' / ')+'），收益待核算。').join(' '));
- if(pictures.length)lines.push('图片交付：'+pictures.map(a=>a.title+(a.layoutName?' · '+(compositions[a.layoutName]||a.layoutName):'')).join('、')+'。'+(pictures.some(a=>a.title.includes('概念'))?'上架前请核对图中外观、颜色与实际发货配件。':'请核对实物与最终版面后上架。'));
- return {text:lines.join('\n\n'),paragraphs:lines,selection:selected,verdict,periodGoal:priority==='periodMargin',candidateCount:rows.length,imageIds:pictures.map(a=>a.id),source:selected.url};
+ const mainReports=pictures.filter(a=>a.imageReport).map(a=>(a.sku?'SKU '+a.sku+' · ':'')+a.imageReport);
+ if(pictures.length)lines.push('图片交付：'+pictures.map(a=>a.title+(a.layoutName&&!a.imageReport?' · '+(compositions[a.layoutName]||a.layoutName):'')).join('、')+'。'+(pictures.some(a=>a.title.includes('概念'))?'上架前请核对图中外观、颜色与实际发货配件。':'请核对实物与最终版面后上架。'));
+ lines.push(...mainReports);
+ return {text:lines.join('\n\n'),paragraphs:lines,mainReports,selection:selected,verdict,periodGoal:priority==='periodMargin',candidateCount:rows.length,imageIds:pictures.map(a=>a.id),source:selected.url};
 }

@@ -90,3 +90,16 @@ test('novel product nouns from verified public catalog titles or explicit public
     assert.deepEqual(calls,['product photography SKILL.md']);
   }
 });
+
+test('a template request looks up layout guidance without leaking customer copy or the selected SKU',async()=>{
+ const {services,calls}=publicSkill('electronics','Use visual hierarchy for headline placement. Arbitrary raw copy.');
+ const input={brief:'参考别的主图模板，标题：想听见雨声',productName:'蓝牙耳机 B123',kind:'main'};
+ const method=await selectImageSkill(input,services);
+ assert.equal(calls.length,1);
+ assert.match(calls[0],/layout typography/);
+ assert.doesNotMatch(calls[0],/雨声|B123/);
+ assert.match(method.guidance,/标题与主体/);
+ assert.doesNotMatch(method.guidance,/Arbitrary/);
+ await selectImageSkill({...input,allowWeb:false},services);
+ assert.equal(calls.length,1);
+});

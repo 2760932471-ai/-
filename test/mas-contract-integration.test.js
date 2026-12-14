@@ -61,10 +61,13 @@ test('a weak planner cannot draw before selection or drop profit and selling poi
   ]};
   const research = [], images = [], queries = [];
   let plans = 0;
+  const coverDesigns = [];
   const p = await platform(t, {
     modelCall:async (_model, messages) => {
       if (messages.length === 1) return {message:{content:'连接正常'}};
-      plans++;
+      const request=JSON.parse(messages.at(-1).content);
+      if(request.phase==='main_image_design')coverDesigns.push(request);
+      else plans++;
       return {message:{content:JSON.stringify(weakPlan)}};
     },
     offerSearch:async query => {queries.push(query); return offers;},
@@ -88,6 +91,10 @@ test('a weak planner cannot draw before selection or drop profit and selling poi
     text:'在1688找猫粮，新店小批量测款，最多进10袋。比较利润，售价30元，其他成本2元。给首选款制作淘宝主图和卖点文案。'});
   const goal = await exercise(p, id, g => g.stage === 'review');
   assert.equal(plans, 1);
+  assert.deepEqual(coverDesigns.map(item=>item.productName),['猫粮 B']);
+  const design=p.run(step(goal,'image.main').runId).input.composition;
+  assert.equal(design.source,'template');
+  assert.match(design.fallback,/未通过字段检查/);
   assert.deepEqual(queries, ['猫粮']);
   assert.deepEqual(new Set(research), new Set(['101', '102']));
   const finance = step(goal, 'sourcing.profit');

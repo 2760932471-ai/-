@@ -761,9 +761,9 @@ export function createTaskflowManager({getData,transaction,readGoalAttachment,in
    if(live.version!==g.version||live.paused||live.flow.refreshNodes?.length||node?.runId!==n.runId||node.status!=='running')throw Error('任务或步骤已变化，停止本轮执行');
   };
   let firstCall=true;
-  const reserveCall=()=>transaction(d=>{
+  const reserveCall=(extra=false)=>transaction(d=>{
    check();const live=find(d,g.id);
-   if(firstCall){firstCall=false;return true;}
+   if(firstCall&&extra!==true){firstCall=false;return true;}
    const remaining=live.flow.nodes.filter(row=>row.id!==n.id&&['pending','needs_input'].includes(row.status)).length;
    if(live.flow.calls+remaining>=live.flow.policy.maxCalls)return false;
    live.flow.calls++;return true;
@@ -1262,7 +1262,7 @@ export function createTaskflowManager({getData,transaction,readGoalAttachment,in
    const choice=taskImageReference(g.attachments,referenceRequest,target?.sku||'');
    if(choice.issue)return {...blocked(choice.issue),question:choice.issue};
    const scoped=choice.file&&!ranked.length&&!g.scope?.product?{...g,scope:{...g.scope,product:'附件所示商品'}}:g;
-   const prep=prepareContent(d,{...scoped,text:brief,research:discovery},ranked.length?{rankedCandidates,selectionReason}:undefined);
+   const prep=prepareContent(d,{...scoped,text:brief,research:discovery},{...(ranked.length?{rankedCandidates,selectionReason}:{}),imageEdits:n.imageEdits});
    if(choice.file)prep.attachmentId=choice.file.id;
    if(prep.missing.length)return blocked(prep.missing.join('；'));
    if(/找|搜|选品/.test(brief)&&!prep.candidate)return blocked('尚未找到有来源的候选商品记录，不能虚构在售商品图片。');
@@ -1308,11 +1308,18 @@ export function createTaskflowManager({getData,transaction,readGoalAttachment,in
    const visualMethods=visual(await resolveExperience(imageScope,rows=>visual(rows).map(method=>method.id)));
    const mode=prep.attachmentId||prep.referenceId||prep.downloadedPhoto||prep.offerPhoto?'reference':'concept';
    const direction=visualDirection(review,target?.sku,kind);
-   const designObjective=[n.objective,action&&'构图与表现方向：'+action.purpose,direction].filter(Boolean).join('\n');
+   // A planning guess (e.g. a generic square cover) is not an instruction
+   // from the merchant. Decide the actual cover once the SKU is known.
+   const designObjective=kind==='main'?direction:[n.objective,action&&'构图与表现方向：'+action.purpose,direction].filter(Boolean).join('\n');
+   const designMain=kind==='main'&&g.flow.model?async messages=>{
+    if(!await reserveCall(true))return null;
+    const reply=await trackedCall(g,'设计商品主图',n.runId,'reasoning')(g.flow.model,messages,[],{maxOutputTokens:1400});
+    check();return reply;
+   }:null;
    if(direction)prep.visualDirection=direction;
    const description=kind==='main'?mainImageDescription(prep,brief,designObjective):[designObjective,'商品：'+prep.productName,prep.candidate?'商品来源：'+prep.candidate.source:'','渠道：'+prep.channel,'来源事实：'+prep.facts.join('；'),prep.boundary,'用户画面要求：'+brief].filter(Boolean).join('\n').slice(0,2400);
-   const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description,mode,referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep,visualMethods,flowRun:{nodeId:n.id,runId:n.runId,version:g.version}});
-   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',imageJobId:j.id,imageModel:j.model,imageRoute:j.imageRoute,preparation:prep,artifacts:[],
+   const j=await images.create({editNotes:n.imageEdits,requestId:n.imageRetryId||'flow-image-'+g.id+'-'+g.version+'-'+n.id,goalId:g.id,outputKind:kind,description,mode,referenceId:prep.referenceId,size:kind==='main'?'auto':'1024x1536',confirmed:true},{preparation:prep,visualMethods,designMain,mainBrief:brief,flowRun:{nodeId:n.id,runId:n.runId,version:g.version}});
+   return {status:'waiting_external',summary:'图片请求已提交，等待真实图片结果',composition:j.composition,imageJobId:j.id,imageModel:j.model,imageRoute:j.imageRoute,preparation:prep,artifacts:[],
     ...(j.suppliedExperienceIds?.length?{trace:[{phase:'experience',status:'supplied',employeeExperienceIds:j.suppliedExperienceIds}]}:{})};
   }
   if(n.capability==='content.review'){
@@ -1345,7 +1352,7 @@ export function createTaskflowManager({getData,transaction,readGoalAttachment,in
    const sections=delivered.map(a=>{
     if(a.reading)return a.title+' · 已取得 '+a.reading.characters+' 字符\n'+a.reading.requestedUrl;
     if(a.readingSources)return a.title+'\n'+a.body.trim();
-    return a.imageJobId?a.title:a.title+'\n'+a.body.trim().slice(0,analysisIds.has(a.taskId)?3500:300);
+    return a.imageJobId?[a.title,a.imageReport].filter(Boolean).join('\n'):a.title+'\n'+a.body.trim().slice(0,analysisIds.has(a.taskId)?3500:300);
    });
    if(/附件|图片|照片/.test(brief)&&g.attachments?.some(file=>file.kind==='image')&&steps.some(n=>['document.outline','table.profile'].includes(n.capability))&&!steps.some(n=>n.capability.startsWith('image.'))){
     sections.push('图片附件已保留原件，本次只分析了文档和表格中的可读内容。');
@@ -1560,6 +1567,12 @@ export function createTaskflowManager({getData,transaction,readGoalAttachment,in
    const n=g.flow.nodes.find(n=>n.id===nodeId);
    if(g.version!==snapshot.g.version||n?.runId!==snapshot.n.runId||n.status!=='running'){r.status='discarded';r.error='目标或步骤已变更，旧结果不应用';r.finishedAt=now();return;}
    if(discardStaleDecision(d,g,n,r,result?.imageJobId))return;
+   if(result?.composition){
+    const design=result.composition;
+    r.input.composition=design;
+    r.input.objective=n.objective=['制作商品主图',design.channel||'销售渠道未指定',design.use,design.ratio,design.layout,
+     design.noText?'无字版':[design.headline,design.subtitle].filter(Boolean).join(' / '),design.reason].filter(Boolean).join(' · ');
+   }
    if(g.flow.exploration && result){
     try{assertExplorationEvidence(g,knowledge,capabilities(),d);}
     catch(e){error=e.message;failureKind='missing_input';result=null;}

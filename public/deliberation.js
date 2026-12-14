@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.41.0';
+export const supervisorVersion='0.42.0';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -199,6 +199,11 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
   if(n.capability?.startsWith('image.')){
    const job=(images?.jobs||[]).find(j=>j.id===n.imageJobId&&j.goalId===g.id);
    row(n.imageJobId?'已提交':'未提交',job?.model||n.imageModel,job?.status,(job?.imageRoute||n.imageRoute)?.reason,n.preparation?.candidate?.sku,n.preparation?.visualDirection);
+   if(job?.composition){
+    const c=job.composition;
+    row('主图设计',c.source==='model'?'模型方案':'模板方案',c.fallback,c.channel||'销售渠道未指定',c.use,c.layout,c.ratio,c.reason);
+    row('图片交付',job.width&&job.height?job.width+'×'+job.height:'待出图',job.croppedFrom?'已居中裁切':'',c.noText?'无字版':'拟用文案',c.headline,c.subtitle,c.conflict?'需核对冲突的主图要求':'');
+   }
   }
  }
  title('分析模型调用');

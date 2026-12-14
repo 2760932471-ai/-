@@ -25,7 +25,7 @@ export function createProductionManager({getData,transaction,images,event}){
   await transaction(d=>{const g=d.goals.find(x=>x.id===id);if(!g||g.version!==version||g.paused)return;
    const fresh=!g.production||g.production.version!==version;
    g.autoContent=prep;if(prep.productName)g.scope.product=prep.productName;if(prep.selectedSku)g.scope.sku=prep.selectedSku;g.production={...g.production,version,outputs,blocked,phase:blocked?'blocked':'generating',signature:null};
-   if(fresh){g.tasks=[{id:'auto-materials',title:'自动查找商品与整理卖点、人群',status:'active'},...outputs.map(kind=>({id:'image-'+kind,title:kind==='main'?'生成商品主图':'生成详情页图片模块',status:'pending'})),{id:'image-review',title:'验收图片交付',status:'pending'}].map(t=>({...t,goalId:id,owner:'图片制作'}));g.criterion='交付目标要求的 PNG 图片；主图简报属于过程资料，不能替代图片验收。';event(g,'已切换为自动制作：查找来源 → 整理卖点与建议人群 → 生成图片 → 交付。未指定渠道时使用全渠道；无需重复填写制作资料。');}
+   if(fresh){g.tasks=[{id:'auto-materials',title:'自动查找商品与整理卖点、人群',status:'active'},...outputs.map(kind=>({id:'image-'+kind,title:kind==='main'?'生成商品主图':'生成详情页图片模块',status:'pending'})),{id:'image-review',title:'验收图片交付',status:'pending'}].map(t=>({...t,goalId:id,owner:'图片制作'}));g.criterion='交付目标要求的 PNG 图片；主图简报属于过程资料，不能替代图片验收。';event(g,'已切换为自动制作：查找来源 → 整理卖点与建议人群 → 生成图片 → 交付。未指定销售渠道时，主图会说明建议用途和发布前要核对的条件。');}
    g.stage='draft';g.runtime={status:blocked?'needs_input':'running',completed:[],missing:blocked?[blocked]:[]};
    if(blocked&&g.production.lastNotice!==blocked){event(g,blocked);g.production.lastNotice=blocked;}
   });
@@ -34,7 +34,7 @@ export function createProductionManager({getData,transaction,images,event}){
    const request=requestId(live,kind,jobs);if(jobs.some(j=>j.requestId===request))continue;
    const revision=revisionRequest(live,kind,jobs);
    const description=kind==='main'?mainImageDescription(prep,live.text):['制作 1 张竖版商品详情页图片模块，包含商品展示与有依据的特点；不是整张详情长图。','商品：'+prep.productName,'发布渠道：'+prep.channel+'；采用通用构图，发布前按实际平台裁切。','建议受众：'+prep.audience,'来源陈述：'+prep.facts.join('；'),'来源：'+prep.source,prep.boundary,revision?'本文件验收修改要求：'+revision.reason:''].filter(Boolean).join('\n');
-   try{await images.create({requestId:request,goalId:id,outputKind:kind,description,editNotes:revision?[revision.reason]:undefined,mode:prep.referenceId?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'1024x1024':'1024x1536',confirmed:true},{preparation:prep});}
+   try{await images.create({requestId:request,goalId:id,outputKind:kind,description,editNotes:revision?[revision.reason]:undefined,mode:prep.referenceId?'reference':'concept',referenceId:prep.referenceId,size:kind==='main'?'auto':'1024x1536',confirmed:true},{preparation:prep});}
    catch(error){blocked=String(error.message);break;}
   }
   await transaction(d=>{const g=d.goals.find(x=>x.id===id);if(!g||g.version!==version||g.paused)return;

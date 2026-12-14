@@ -40,6 +40,7 @@ const facets=[
   {id:'fidelity',label:'实物还原',terms:['original color','true color','true-to-life','preserve texture','color accuracy','真实色彩','保留纹理','颜色还原','原有颜色'],guidance:'按参考图核对可见的颜色、轮廓、比例和表面细节。'},
   {id:'reflection',label:'反光控制',terms:['polarizing filter','polarizer','cross polarization','reflection control','control reflections','反光控制','偏振','控反光'],guidance:'调整光源或偏振方向，保留材质所需的高光，避免反光遮住标签和轮廓。'},
   {id:'macro',label:'细节近摄',terms:['focus stacking','macro shot','macro photography','macro lens','微距','焦点堆栈','景深合成'],guidance:'对单一可核实细节做近摄，使辨认商品的关键部位同时清楚。'},
+  {id:'hierarchy',label:'图文层次',terms:['typographic hierarchy','visual hierarchy','headline placement','图文层次','文字层级','标题位置'],guidance:'如允许加字，先在缩略图下检查标题与主体的视觉顺序，副文案弱化一级。无字图只突出商品轮廓。'},
   {id:'framing',label:'构图留白',terms:['negative space','clean background','safe margin','uncluttered background','留白','安全边距','干净背景'],guidance:'为商品边缘与附加文字留出明确空间，检查缩略图中主体仍然完整可辨。'}
 ];
 
@@ -141,7 +142,8 @@ export function classifyImageRequest({productName='', category='', publicCategor
 
   const requestedSpecialty=technique || /特殊(?:布光|摄影|拍法)|摄影技法|特殊场景/.test(text);
   const restricted=allowWeb===false||preference.disabled||workspaceSourcesOnly(requested.requested,requested.excluded)||privateWebSubject(text);
-  const shouldSearch=!restricted&&(preference.requested||!family.method||!!requestedSpecialty);
+  const layoutStudy=kind==='main'&&/(?:参考|借鉴|找|看|研究|调研).{0,10}(?:主图模板|主图版式|封面设计)/.test(requested.requested);
+  const shouldSearch=!restricted&&(preference.requested||layoutStudy||!family.method||!!requestedSpecialty);
   const terms=family.terms.length ? family.terms : (taxonomy ? [taxonomy] : ['product photography','product photo','product mockup','商品摄影','产品摄影','商品主图']);
   const subject=family.terms[0]||taxonomy||'';
   const output=kind==='detail'?'detail':'main';
@@ -152,7 +154,7 @@ export function classifyImageRequest({productName='', category='', publicCategor
     ? ['image-v1',family.id,taxonomy,output,pose?.id||'',white?'white':'',technique?.terms[0]||''].join('|') : '';
   return {family,categoryLabel:(family===generic && taxonomy)||family.label,kind:output,technique,shouldSearch,restricted,matchKey,terms,
     canReuse:!!matchKey&&!restricted&&!preference.requested&&!edits.length,
-    query:[subject,technique?.terms[0],kind==='detail'?'product detail photography':'product photography', 'SKILL.md'].filter(Boolean).join(' '),
+    query:[subject,technique?.terms[0],kind==='detail'?'product detail photography':layoutStudy?'product photography layout typography':'product photography', 'SKILL.md'].filter(Boolean).join(' '),
     white,pose,
     explicitComposition:/俯拍|仰拍|角度|占比|占画面|焦距|镜头|特写|平铺|[0-9]+\s*(?:度|%|mm)/i.test(text)};
 }

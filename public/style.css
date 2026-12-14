@@ -405,6 +405,7 @@ main.conversation-page {padding:0}
 .chat-outcome small {font-size:12px;font-weight:650;color:#35539a}
 .chat-outcome h3 {font-size:clamp(20px,2vw,28px);letter-spacing:-.025em;margin:5px 0;line-height:1.4}
 .chat-outcome p {font-size:14px;color:var(--muted);margin:0 0 14px}
+.image-use-note {white-space:pre-line;overflow-wrap:anywhere;line-height:1.7;font-size:14px;color:var(--muted)}
 .chat-outcome button {display:inline-flex;min-height:44px;align-items:center;gap:10px}
 .chat-outcome svg {width:17px;height:17px}
 .page-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 0 20px;border:0;margin-bottom:24px}

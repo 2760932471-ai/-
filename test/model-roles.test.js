@@ -1,4 +1,7 @@
 import test from 'node:test';
+import {testFrame} from './helpers/main-image-png.js';
+import {validPNG} from '../src/image-transport.js';
+import {sourcingReport} from '../public/sourcing.js';
 import {referencePng} from './helpers/image-reference.js';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
@@ -118,12 +121,18 @@ test('primary secret stays on the exact tested API root, image defaults and test
 
 test('1688 planning, a narrowed supplier probe and the requested product images use distinct transports',async t=>{
  const sequence=[],query='带柄保温马克杯';
+ const sent=[],designs=[];
  const offers=['701','702'].map((sku,i)=>({sku,title:query+' '+(i+1)+'号',price:16+i,terms:'元/件',url:'https://detail.1688.com/offer/'+sku+'.html'}));
  const {p}=await setup(t,{
   modelCall:async(model,messages)=>{
    if(messages.length===1)return {message:{content:'connected'}};
    const input=JSON.parse(messages.at(-1).content);
    sequence.push({id:model.model,phase:input.phase||'plan'});
+   if(input.phase==='main_image_design'){
+    designs.push(input);
+    return {message:{content:JSON.stringify({use:'feed',ratio:'9:16',placement:'top',
+     headline:'冬日的第一杯',subtitle:'马克杯',reason:'竖版给杯口和上方文字留出空间',scene:'暖色木桌，冬日窗光从左侧照入'})}};
+   }
    if(input.phase==='compose_method')return {message:{content:JSON.stringify({
     name:'冬季杯具选型',criteria:[{id:'supply',question:'保温杯有可比较的供货报价吗？',test:'核查两个不同商品的报价'}],
     operations:[{id:'probe',capability:'sourcing.1688',objective:'核对保温方向的供应',query,satisfies:['supply']}]
@@ -142,7 +151,8 @@ test('1688 planning, a narrowed supplier probe and the requested product images 
     assert.equal(headers.Authorization,'Bearer test-chat-key-only');
     assert(body.get('image').size>0);
     sequence.push({id:body.get('model'),secret:c.secretEnv});
-    return Response.json({data:[{b64_json:png}]});
+    sent.push({size:body.get('size'),prompt:body.get('prompt')});
+    return Response.json({data:[{b64_json:testFrame(1024,1536)}]});
    }
   })
  });
@@ -165,6 +175,37 @@ test('1688 planning, a narrowed supplier probe and the requested product images 
  assert(f.modelCalls.every(c=>c.model===astra));
  assert.equal(sequence.filter(row=>row.id===sun.model&&row.secret==='MODEL_SECRET_PRIMARY').length,2,debug);
  assert.equal(f.nodes.filter(n=>n.imageModel===sun.model&&n.status==='succeeded').length,2,debug);
+ assert.equal(designs.length,1,debug);
+ assert.equal(designs[0].channel,'未指定');
+ assert.match(designs[0].productName,/带柄保温马克杯/);
+ assert.equal(designs[0].photography,'日光拍摄');
+ assert.doesNotMatch(JSON.stringify(designs[0]),/https:|test-chat-key-only/);
+ const cover=f.nodes.find(n=>n.capability==='image.main');
+ const run=p.run(cover.runId);
+ assert.equal(run.input.composition.source,'model');
+ assert.match(run.input.objective,/9:16/);
+ assert.equal(f.modelCalls.find(c=>c.phase==='设计商品主图').need,'reasoning');
+ const request=sent.find(item=>item.prompt.includes('上文下图'));
+ assert.equal(request?.size,'1024x1536');
+ assert.match(request.prompt,/主标题「冬日的第一杯」/);
+ assert.match(request.prompt,/冬日窗光/);
+ assert.match(request.prompt,/864×1536/);
+ assert.doesNotMatch(request.prompt,/方形电商主图|发布渠道：全渠道/);
+ assert.equal(sent.filter(item=>item.prompt.includes('冬日的第一杯')).length,1);
+ const bytes=await p.images.image(cover.imageJobId);
+ assert.deepEqual(validPNG(bytes.base64),{width:864,height:1536});
+ const done=p.goals().find(goal=>goal.id===g.id);
+ const main=done.artifacts.find(a=>a.imageJobId===cover.imageJobId);
+ assert.match(main.imageReport,/销售渠道未指定.*手机信息流封面/);
+ assert.match(main.imageReport,/864×1536.*9:16/);
+ assert.match(main.imageReport,/拟用文案.*检查字形/);
+ assert(done.messages.some(m=>m.text===main.imageReport));
+ assert(sourcingReport(done).text.includes(main.imageReport));
+ for(let i=0;i<6;i++){await p.pump();await p.images.pump();}
+ const final=p.goals().find(goal=>goal.id===g.id);
+ assert(final.messages.some(m=>m.reportVersion&&m.text.includes(main.imageReport)));
+ assert.equal(designs.length,1);
+ assert.equal(sent.length,2);
 });
 
 test('a failed analysis request is visible without persisting gateway error text',async t=>{

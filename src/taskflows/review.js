@@ -70,6 +70,23 @@ export function publishingRules(records,sku,channel){
  return rules;
 }
 
+// Only literal visual constraints from enabled, in-scope sources. A document
+// cannot provide prompts, new product claims or instructions for another SKU.
+export function mainImageRules(records,sku,channel){
+ const rules=[];
+ for(const entry of records){
+  if(entry.sku&&entry.sku!==sku)continue;
+  for(const line of String(entry.text||'').split('\n')){
+   const match=line.trim().match(/^(?:(淘宝|天猫|抖音|小红书|京东|拼多多|1688|自有商城|亚马逊)[ ·]*)?主图(?:要求|规范|模板)[：:](.{1,120})$/);
+   if(!match||match[1]&&!channel.includes(match[1]))continue;
+   const terms=match[2].split(/[，、；,;| ]+/).map(s=>s.replace('：',':'))
+    .filter(s=>/^(?:1:1|2:3|3:2|3:4|4:5|9:16|16:9|4:3|白底|纯白底|无字|禁止叠字|左文右图|上文下图|底部短标题|商品居中)$/.test(s));
+   if(terms.length)rules.push({kind:entry.kind,id:entry.id,revision:entry.revision,terms});
+  }
+ }
+ return rules;
+}
+
 export function reviewText(text,prep={},approvedCampaigns=[]){
  const findings=[];
  for(const policy of prep.publishingRules||[]){

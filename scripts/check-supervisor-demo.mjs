@@ -12,7 +12,7 @@ const simulated=process.argv.includes("--simulate-extension-api");
 const temp=await mkdtemp('/tmp/supervisor-demo-'),ext=temp+'/extension';
 const server=spawn(process.execPath,['--import','./scripts/fixtures/supervisor.mjs','src/server.js'],{
  stdio:['ignore','pipe','inherit'],env:{PATH:process.env.PATH,HOST:'127.0.0.1',PORT:'0',DATA_DIR:temp+'/data',
-  CODESPACES:'false',NODE_ENV:'test',FIXTURE_REVISE_STUDY:'1',WORKSPACE_ACCESS:'',AGENT_ALLOWED_HOSTS:'api.openai.com',MODEL_SECRET_DEMO:'fixture-never-export'}
+  CODESPACES:'false',NODE_ENV:'test',FIXTURE_REVISE_STUDY:'1',WORKSPACE_ACCESS:'',AGENT_ALLOWED_HOSTS:'api.openai.com',MODEL_SECRET_DEMO:'fixture-never-export',IMAGE_SECRET_DEMO:'test-image-only'}
 });
 let ctx,page;
 try{
@@ -187,7 +187,26 @@ try{
  await page.goto(base+'/#ai-config/connectors');
  await card.getByRole('button',{name:'断开 1688'}).click();
  await card.getByText('待连接',{exact:true}).waitFor();
+ // Use only a synthetic gradient to verify framing, reporting and the
+ // downloaded bytes. This is not an OCR or visual quality test.
+ await post('images/models',{provider:'openai',enabled:true,model:'gpt-image-2.6-sunburst',endpoint:'https://api.openai.com/v1',secretEnv:'IMAGE_SECRET_DEMO'});
+ await page.goto(base+'/#overview');
+ await page.reload();
+ await page.locator('.sidebar-create').click();
+ await page.locator('#goal').fill('仅用工作空间资料，为冬天的马克杯制作一张商品主图概念稿');
+ await page.locator('#submit-task').click();
+ const report=page.locator('.message-bubble').filter({hasText:'销售渠道未指定'}).filter({hasText:'冬日的窗边'}).first();
+ await report.waitFor();
+ assert.match(await report.innerText(),/864×1536.*9:16/);
+ await page.locator('[data-preview]').filter({hasText:'商品主图'}).first().click();
+ const modal=page.locator('#image-result-dialog[open]');
+ await modal.locator('.image-use-note').filter({hasText:'手机信息流封面'}).waitFor();
+ const saving=page.waitForEvent('download');
+ await modal.locator('.image-download').click();
+ const file=await saving,bytes=await readFile(await file.path());
+ assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[864,1536]);
  assert.deepEqual(errors,[]);
+ console.log('PASS main image design, report, preview and 9:16 PNG download.');
  console.log('PASS real Chromium, packaged connector, one explicit grant, isolated workspaces, two unattended 12-offer runs, decision card and Markdown export. External data simulated.',simulated?'Chrome extension APIs simulated.':'Chrome extension installed.');
 }catch(e){
  if(page)console.error((await page.locator('body').innerText({timeout:2000}).catch(()=>'' )).slice(-1200));

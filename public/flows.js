@@ -639,7 +639,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    const status={queued:'排队中',running:'生成中',succeeded:'出图成功',failed:'出图失败',unknown:'结果待确认'}[job?.status];
    const proposed=imagePlan(state.images,{text:g.text,kind:n.capability.split('.')[1],edits:n.imageEdits,plan});
    const actual=job?.imageRoute||n.imageRoute;
-   return [n.title,...(n.imageJobId?[job?.model||n.imageModel||'模型未记录',actual?.reason,status||'已提交，请查看步骤']
+   const design=job?.composition;
+   const layout=design&&[design.source==='model'?'总控设计':'套用模板',design.fallback,design.channel||'销售渠道未指定',design.use,design.layout,design.ratio,design.noText?'无字版':design.headline].filter(Boolean).join(' · ');
+   return [n.title,...(n.imageJobId?[job?.model||n.imageModel||'模型未记录',actual?.reason,layout,status||'已提交，请查看步骤']
     :['尚未提交',proposed.ready?'计划用 '+proposed.model:proposed.problem,proposed.reason])].filter(Boolean).join(' · ');
   });
   const checks=rules.map(r=>`<li><b>${esc(r.question)}</b><br>${esc(r.test)}</li>`).join('')+options.map(o=>`<li><b>${esc(o.label)}</b> · ${esc(o.rationale)}<br>验证方法 · ${esc(o.test)}</li>`).join('');

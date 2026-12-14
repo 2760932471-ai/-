@@ -13,7 +13,7 @@ const main=node=>node.capability==='image.main';
 const key=target=>target.productOrdinal||0;
 const imageWord=/主图|商品图|做图|出图|制图|画图/;
 const cancellation=/取消|(?:先|暂时)?(?:别|不再|不用|无需|不要|不必|停止|暂停|不)(?:再|继续)?(?:给.{0,8})?(?:生成|制作|做|画|出|改|重做|重画|制图)|(?:主图|制图).{0,5}(?:先别做|先停|取消|不做|不用了|不要了)/;
-const style=/背景|构图|色调|底色|字[体号]|排版|颜色|角标|留白|画面|改亮|调亮|放大|缩小/;
+const style=/背景|构图|色调|底色|字[体号]|排版|颜色|角标|留白|画面|改亮|调亮|放大|缩小|画幅|比例|横版|竖版|方图|标题|加字|文字|无字|\d+\s*[:：]\s*\d+/;
 const leaveImageUnchanged=/(?:别|不必|不用|不要|不再|先不)(?:再|重新)?(?:改|重做|重画|修改|取消)/;
 const modifying=/改|重做|重新|重画|换|调整|调亮|放大|缩小|替换|去掉|移除|加上|写上|添加/;
 const imageTextOnly=/(?:起草|写|准备|整理|需要|给出|给我).{0,20}(?:主图|商品图)(?:设计|制作)?(?:文案|标题|简报|说明|提示词|描述|思路)|(?:主图|商品图)(?:设计|制作)?(?:简报|需求说明|提示词|文案草稿)/;
@@ -54,13 +54,13 @@ export function imageAmendmentRequest(g,text){
    changes.push({type:'profit',text:clause,ordinals});contextOrdinals=[];continue;
   }
   const named=imageWord.test(clause);
-  const contextual=hasMain&&(ordinals.length>0||contextOrdinals.length>0)&&style.test(clause);
+  const contextual=hasMain&&(ordinals.length>0||contextOrdinals.length>0||changes.at(-1)?.type==='edit')&&style.test(clause);
   const type=(named||hasMain&&ordinals.length&&/(?:取消|不做|别做|先停)(?:了|吧)?$/.test(clause))&&cancellation.test(clause)?'cancel':
-   (named||contextual)&&modifying.test(clause)&&(!/换(?:一款|个商品)|重新选品/.test(clause))?'edit':
+   (named||contextual)&&(modifying.test(clause)||contextual&&/^(?:不要文字|无字|主标题|标题|副标题|加字|加一句|配一句)/.test(clause))&&(!/换(?:一款|个商品)|重新选品/.test(clause))?'edit':
    named&&creating.test(clause)&&!/简报|提示词|方案|建议|脚本|描述|文案草稿/.test(clause)?'add':null;
   if(type)changes.push({type,text:clause,ordinals:ordinals.length?ordinals:contextOrdinals,
    oneOf:/第.{1,6}款(?:或|还是)(?:者)?第.{1,6}款/.test(clause),each:/每(?:一)?款|各(?:自)?[做画出制一1]|两款都/.test(clause)});
-  contextOrdinals=ordinals;
+  contextOrdinals=contextual&&!ordinals.length?contextOrdinals:ordinals;
  }
  return changes.length?changes:null;
 }
