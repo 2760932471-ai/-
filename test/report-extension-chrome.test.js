@@ -89,7 +89,7 @@ async function server(cleanup,root){
    const {controls,tables,snapshotId}=c.page;
    const row=tables[0]?.[1];
    if(row?.includes('165'))return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
-   const next=controls.find(item=>['进入后台','行业机会','新品观察榜','热销新品'].includes(item.label));
+   const next=controls.find(item=>['进入后台','货品','新品观察榜','热销新品'].includes(item.label));
    return reply(next?{action:'click',ref:next.ref}:{action:'blocked',reason:'未发现可用入口'});
   }});
  }`);
@@ -167,7 +167,12 @@ async function mockAPI(t,ctx,base){
   },
   storage:{session:store(),local:store()},
   permissions:{async contains({origins}){return origins.every(p=>permitted.has(p));}},
-  scripting:{async executeScript({target:{tabId,documentIds},files,func,args=[]}){
+  scripting:{executeScript(options){
+   // Chrome validates arguments before creating a promise. Serializing them
+   // in Playwright first silently converts undefined array elements to null.
+   if(options.args?.includes(undefined))throw new TypeError('Invalid Chrome script arguments');
+   return this.run(options);
+  },async run({target:{tabId,documentIds},files,func,args=[]}){
    const page=tabs.get(tabId);if(!page)throw Error('tab missing');
    const documentId=docs.get(page);
    if(documentIds&&!documentIds.includes(documentId))throw Error('document mismatch');
@@ -185,6 +190,7 @@ async function mockAPI(t,ctx,base){
  };
  await import(new URL('worker.js?test=report-bridge',extension));
  ctx.on('page',register);
+ let revokeOnCheck=false,failClick=false;
  await ctx.exposeBinding('bridgeMV3',async({page},cmd)=>{
   const tab=info(locate(page)),sender={url:tab.url,tab,documentId:docs.get(page),frameId:0};
   if(cmd.op==='request-permissions'){
@@ -194,6 +200,14 @@ async function mockAPI(t,ctx,base){
     permitted.add(pattern);
    }
    return true;
+  }
+  if(revokeOnCheck&&cmd.command?.op==='check'){
+   revokeOnCheck=false;
+   permitted.delete('https://dmp.taobao.com/*');
+  }
+  if(failClick&&cmd.command?.op==='interact'){
+   failClick=false;
+   return {installed:true,code:'report_unavailable',error:'Chrome 插件暂时无法完成操作。'};
   }
   const ext=sender.url.startsWith(origin);
   return new Promise(resolve=>{
@@ -213,6 +227,7 @@ async function mockAPI(t,ctx,base){
   window.chrome.runtime={id,sendMessage};
   window.chrome.permissions={request:({origins})=>window.bridgeMV3({op:'request-permissions',origins})};
  },{base,origin,id:extId});
+ return {revokeOnCheck(){revokeOnCheck=true;},interrupt(){failClick=true;}};
 }
 
 // On hosts allowing unpacked MV3 extensions, test in a fresh disposable profile.
@@ -267,8 +282,8 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
   }
   unexpected.push(url.origin);return route.abort();
  });
- if(!native)await mockAPI(t,ctx,base);
- else assert((ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker')).url().includes(extId));
+ const mock=native?null:await mockAPI(t,ctx,base);
+ if(native)assert((ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker')).url().includes(extId));
  const page=await ctx.newPage();
  await page.addInitScript(id=>sessionStorage.setItem('workspaceId',id),workspace);
  page.on('pageerror',err=>errors.push(err.message));
@@ -344,7 +359,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  const takeover=page.locator('[data-task-browser] [data-browser-start=dmp][data-browser-goal]').first();
  await takeover.waitFor();
  const originalId=await takeover.getAttribute('data-browser-goal');
- await page.locator('[data-task-browser] .tb-info').filter({hasText:'自动继续原任务'}).waitFor();
+ await page.locator('[data-task-browser] .tb-info').filter({hasText:'自动继续'}).waitFor();
  await takeover.click();
  await dialog.locator('[data-tab-intro]').filter({hasText:'完成登录或验证'}).waitFor();
  await capture(page,'login');
@@ -426,13 +441,30 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  await consent2.locator('#supervised').check();
  await consent2.locator('[data-report-approve]').click();
  await page.getByText(/直接发任务，总控会根据页面/).first().waitFor();
+ // A signed-in merchant may open the site from the connector before a task.
+ // Reauthorization inside that dialog must release the old lease first.
+ mock?.revokeOnCheck();
+ const login=page.locator('[data-report-login=dmp]').first();
+ let portal=await openedBy(login);
+ if(mock){
+  await alert.filter({hasText:'访问权限'}).waitFor();
+  await capture(page,'permission');
+  const reapprove=await openedBy(dialog.locator('[data-extension-connect]'));
+  await reapprove.locator('#supervised').check();
+  await portal.close();
+  portal=await openedBy(reapprove.locator('[data-report-approve]'));
+ }
+ await page.locator('[data-report-checked]').filter({hasText:'已读取网站入口'}).waitFor();
+ assert.deepEqual(await portal.evaluate(()=>window.events),[]);
+ await portal.close();
+ await page.bringToFront();
  // Storefront, two new menus unknown to the fixed DMP navigator, and a
  // delayed refresh. The site itself supplies the tracking parameter.
  merchantMode=`portal(false);
  document.querySelector('#enter').onclick=()=>{
   events.push('enter');
   history.replaceState(null,'','/index_new.html?spm=simulated');
-  mount('<button id="a">行业机会</button><button>品牌分析</button>');
+  mount('<button id="a">货品</button><button>品牌分析</button>');
   document.getElementById('a').onclick=()=>{
    events.push('industry');
    mount('<button id="b">新品观察榜</button>');
@@ -461,13 +493,54 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  assert(!sensitive.test(JSON.stringify(run)));
  assert(run.flow.evidenceChain.items.flatMap(i=>i.sources).some(s=>s.url===reportEntries.dmp&&s.quote.includes('165')));
  const log=run.flow.nodes.find(n=>n.capability==='browser.investigate').browserProgress;
- assert.deepEqual(log.actions.map(a=>a.label),['进入后台','行业机会','新品观察榜','热销新品']);
+ assert.deepEqual(log.actions.map(a=>a.label),['进入后台','货品','新品观察榜','热销新品']);
+ assert.deepEqual(log.actions.map(a=>a.status),Array(4).fill('observed'));
  await page.locator('[data-evidence-jump]').first().click();
  const sourceRow=page.locator('.evidence-finding').filter({hasText:'165'}).first();
  await sourceRow.waitFor();
  if(await sourceRow.getAttribute('open')===null)await sourceRow.locator('summary').click();
  await page.locator('.evidence-finding blockquote').filter({hasText:'165'}).first().waitFor();
  await capture(page,'supervised');
+ if(mock){
+  // The first attempt to click 货品 fails before Chrome sends it to the
+  // document. Inspecting the failure must not replay the action.
+  await guided.close();
+  await page.goto(url);
+  await connected.waitFor();
+  merchantMode=`mount('<button id="goods">货品</button>');
+   document.getElementById('goods').onclick=()=>{events.push('goods');showBoard();};`;
+  mock.interrupt();
+  await row.locator('[data-seed]').click();
+  const retryGoal='用浏览器读取达摩盘花洒热销新品榜的商品和销量';
+  await page.locator('#goal').fill(retryGoal);
+  const goods=await openedBy(page.locator('#submit-task'));
+  await page.locator('.tb-steps li').filter({hasText:'未确认结果'}).waitFor();
+  const getTask=async()=>(await api('goals')).find(g=>g.text===retryGoal);
+  const blocked=await getTask();
+  const step=blocked.flow.nodes.find(n=>n.capability==='browser.investigate');
+  assert.equal(step.browserHandoffIssue,'unavailable');
+  assert.equal(step.browserProgress.actions.at(-1).label,'货品');
+  assert.equal(step.browserProgress.actions.at(-1).status,'blocked');
+  assert(!blocked.artifacts.some(a=>a.browserObservation));
+  await capture(page,'interrupted');
+  const say=async text=>{
+   await page.locator('#chat-input').fill(text);
+   await page.locator('#chat-input').press('Enter');
+  };
+  await say('卡在哪里？');
+  await page.locator('.chat-log').getByText(/「货品」的操作结果未确认/).first().waitFor();
+  assert.deepEqual(await goods.evaluate(()=>window.events),[]);
+  await say('继续');
+  await page.locator('[data-evidence-jump]').first().waitFor({timeout:22000});
+  const done=await getTask(),updated=done.flow.nodes.find(n=>n.id===step.id);
+  assert.equal(done.id,blocked.id);
+  assert.notEqual(updated.runId,step.runId);
+  assert.equal(updated.status,'succeeded');
+  assert.equal(updated.browserHandoffIssue,undefined);
+  assert.deepEqual(await goods.evaluate(()=>window.events),['goods','hot','fresh']);
+  assert(done.artifacts.some(a=>a.browserObservation?.supervised&&a.body.includes('165')));
+  await capture(page,'resumed');
+ }
  assert.deepEqual(errors,[]);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(unexpected,[]);

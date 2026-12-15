@@ -262,7 +262,7 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  await hosted.locator('[data-report-extension-connected]').waitFor();
  await hosted.locator('[data-report-checked]').waitFor();
  await hosted.locator('.report-extension-dialog').waitFor({state:'detached'});
- await hosted.locator('[data-report-login=dmp]').filter({hasText:'登录'}).waitFor();
+ await hosted.locator('[data-report-login=dmp]').filter({hasText:/^检查网站$/}).waitFor();
  assert.equal(await hosted.locator('[data-browser-frame]').count(),0);
  assert.deepEqual(errors,[]);
 });

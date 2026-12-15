@@ -1,4 +1,5 @@
 import {reportMessage} from './report-worker.js';
+import {reportFailure} from './report-errors.js';
 import {reportApproval} from './report-grant.js';
 import {readOfferCards} from './offer-cards.js';
 import {openOfferDetail,downloadSelectedPhoto} from './offer-detail.js';
@@ -227,7 +228,7 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
  if(page.origin==='https://2760932471-ai.github.io'&&!page.pathname.startsWith('/-/'))return;
  if(cmd.op==='reportBrowser'){
   if(!grantOrigin(page)||sender.frameId!==0||sender.tab.incognito)return;
-  reportMessage(cmd,sender).then(value=>reply({installed:true,value}),()=>reply({installed:true,error:'插件无法确认授权或报表，请核对当前空间、网站权限和标签页。'}));
+  reportMessage(cmd,sender).then(value=>reply({installed:true,value}),error=>reply(reportFailure(error)));
   return true;
  }
  if(cmd.op==='tmallBrowser'){

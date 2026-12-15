@@ -4,6 +4,7 @@ import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
 import {browserTools} from './protocol.js';
 import {reportSites as reports,reportUrl,reportView} from './report-sites.js';
 import {readReport,reportTables} from './report-page.js';
+import {pluginIssues} from './report-link.js';
 
 const toolsFor=report=>browserTools.map(tool=>({
  id:report.id+'-'+tool.name,toolName:tool.name,name:tool.name,description:tool.name==='workbench_browser_action'?'在最新页面按编号点击已授权的只读导航项或滚动查看。':tool.description,
@@ -93,8 +94,9 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
     const page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value,...(session.supervised?{supervised:true,ref:args.ref}:{})});
     if(current(report)!==version)throw Error();
     if(!snapshot)session.commands.add(args.commandId);
-    extensionIssue=page.extensionIssue;
-    if(page.condition==='ok'&&session.supervised){
+    if(page.condition==='handoff'&&Object.hasOwn(pluginIssues,page.extensionIssue)){
+     extensionIssue=page.extensionIssue;
+    }else if(page.condition==='ok'&&session.supervised){
      url=navigationUrl(report.endpoint,page.url);
      if(!url||!supervised(report.site)||loginRequired(report.site)||!Array.isArray(page.controls)||page.controls.length>60)throw Error();
      session.refs.clear();
@@ -157,7 +159,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
    }
    if(current(report)!==version)throw Error();
    if(!blocked&&!tables.length&&!controls.length){
-    blocked=report.name+' 需要登录或验证，请接管浏览器后继续。';
+    blocked=report.name+' '+(extensionIssue?pluginIssues[extensionIssue]:'需要登录或验证，请接管浏览器后继续。');
     await driver.handoff(blocked,extensionIssue);
    }
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
@@ -169,7 +171,10 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
   }catch(error){
    // Some login redirects interrupt the initial navigation before the snapshot.
    let reason=report.name+' 入口或会话不可用，请检查当前空间的浏览器登录状态和报表页面。';
-   if(error?.code==='COMPUTER_LINK')reason=report.name+' 本机浏览器连接中断，请连接后重试。';
+   if(!release&&session&&error?.code==='COMPUTER_LINK'&&Object.hasOwn(pluginIssues,error.browserHandoffIssue)){
+    reason=report.name+' '+pluginIssues[error.browserHandoffIssue];
+    await session.driver.handoff(reason,error.browserHandoffIssue);
+   }else if(error?.code==='COMPUTER_LINK')reason=report.name+' 本机浏览器连接中断，请连接后重试。';
    else if(error?.code==='BROWSER_BUSY')reason=report.name+' 浏览器正在使用中，请完成当前操作后重试。';
    else if(!release&&session&&session.version===current(report)){
     try{

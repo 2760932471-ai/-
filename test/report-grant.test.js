@@ -138,6 +138,42 @@ test('the report permission dialog rejects unsupported origins, frame requests a
  assert.deepEqual(await call('status',{}, {...sender,url:'https://bad.invalid/'}),{sites:[]});
  assert.equal(tabs.size,0);
 });
+test('external report messages distinguish missing grants, Chrome access, expired leases and tab changes without leaking errors',async t=>{
+ const {workspace,sender,plan,request,permissions,live}=fixture(t);
+ let listener;
+ chrome.runtime.onMessage={addListener(){}};
+ chrome.runtime.onMessageExternal={addListener(fn){listener=fn;}};
+ chrome.runtime.getManifest=()=>manifest;
+ await import('../browser-connector/worker.js?reportErrors');
+ const {approval,send}=await request('dmp');
+ const invoke=(action,extras={})=>new Promise(resolve=>{
+  const cmd={op:'reportBrowser',action,workspace,plan,site:'dmp',approval,...extras};
+  assert.equal(listener(cmd,sender,resolve),true);
+ });
+ assert.equal((await invoke('open')).code,'report_grant');
+ const review=await send('review');
+ allow(permissions,review);
+ await send('approve',['dmp']);
+ assert.equal((await invoke('status')).value.pluginVersion,manifest.version);
+ assert.equal((await invoke('open',{approval:crypto.randomUUID()})).code,'report_grant');
+ for(const origin of [review.origin,'https://dmp.taobao.com/*']){
+  permissions.delete(origin);
+  assert.equal((await invoke('open')).code,'report_permission');
+  assert.deepEqual((await invoke('status')).value.sites,[]);
+  permissions.add(origin);
+ }
+ live.workspace='other';
+ assert.equal((await invoke('open')).code,'report_workspace');
+ live.workspace=workspace;
+ assert.equal((await invoke('command',{command:{site:'dmp',op:'confirm'}})).code,'report_lease');
+ assert.equal((await invoke('command',{command:{site:'bi',op:'check'}})).code,'report_request');
+ chrome.storage.local.get=async()=>{throw Error('https://example.org/?secret=private');};
+ const result=await invoke('status');
+ assert.equal(result.installed,true);
+ assert.equal(result.code,'report_unavailable');
+ assert.doesNotMatch(JSON.stringify(result),/example|secret|private/);
+});
+
 test('the permission request is made from the approval click and includes only the selected exact origins',async t=>{
  const {request}=fixture(t),{approval,send}=await request('dmp');
  const source=await readFile(new URL('../browser-connector/report-authorize.js',import.meta.url),'utf8');

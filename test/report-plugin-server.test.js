@@ -10,6 +10,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createBrowserService} from '../src/browser/browser-sessions.js';
 import {reportEntries} from '../src/browser/report-sites.js';
+import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 
 test('the plugin pairs and confirms a Chrome report without starting Chromium, unless browser access was explicitly disabled',async t=>{
  const root=await mkdtemp(join(tmpdir(),'report-plugin-'));
@@ -56,7 +57,9 @@ test('the plugin pairs and confirms a Chrome report without starting Chromium, u
  assert.equal((await ask('status')).reportExecution.connected,true);
  await ask('start',{site},409);
  for(const id of ['tmall','1688','custom-fake'])await ask('start',{site:id,link},409);
- assert.match((await ask('start',{site:'bi',link},409)).error,/授权/);
+ const denied=await ask('start',{site:'bi',link},409);
+ assert.match(denied.error,/授权/);
+ assert.equal(denied.browserHandoffIssue,'grant');
  const lease=await ask('start',{site,link,includeFrame:true});
  assert.equal(lease.computer,true);
  assert(!lease.frame);
@@ -72,6 +75,7 @@ test('the plugin pairs and confirms a Chrome report without starting Chromium, u
  const saved=await pending;
  assert(saved.saved);
  assert.match(saved.message,/Chrome 插件/);
+ assert.equal((await ask('finish',{site,sessionId,receipt},409)).browserHandoffIssue,'lease');
  // Exercise the actual task engine using only simulated Chrome responses.
  const created=await fetch(base+'/api/goals',{method:'POST',headers:{'Content-Type':'application/json','X-Workspace-Id':'default'},
   body:JSON.stringify({requestId:randomUUID(),executionMode:'flow',text:'读取达摩盘报表'})});
@@ -102,7 +106,7 @@ test('the plugin pairs and confirms a Chrome report without starting Chromium, u
  const next=await ask('start',{site:'sycm',link});
  await ask('cancel',{site:'sycm',sessionId:next.sessionId});
  await ask('computerDisconnect',{link});
- await ask('start',{site,link},409);
+ assert.equal((await ask('start',{site,link},409)).browserHandoffIssue,'disconnected');
  assert.equal((await health()).agentBrowser,false);
  await stop();
  base=await launch('--no-agent-browser');
@@ -160,4 +164,76 @@ test('the plugin-only task runtime exposes report reads with workspace grants an
  assert.equal(ws.extensionBrowser,undefined);
  assert.deepEqual(reports.sites(),[]);
  assert.equal(serverOpens,0);
+});
+
+test('a guided DMP handoff preserves the exact Chrome problem through the task viewer and permits a fresh confirmation',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'report-handoff-'));
+ const service=createBrowserService({computer:{pollMs:400,timeoutMs:1500}});
+ t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
+ const ws=service.forWorkspace(root);
+ const site='dmp',device=randomUUID();
+ const node={id:randomUUID(),runId:randomUUID(),capability:'browser.investigate'};
+ const goal={id:randomUUID(),version:1,mode:'flow',flow:{nodes:[node],calls:1,policy:{maxCalls:24}}};
+ const resumes=[];
+ const ask=(action,params={})=>ws.exchange({action,...params},{
+  owner:'operator',getGoal:()=>goal,resume:async(site,target)=>resumes.push({site,target})
+ });
+ const run=()=>ws.run(goal,node,()=>runBrowserAgent({goal:'在达摩盘查花洒新品',browserSiteId:'agent-browser-dmp'},
+  {...ws.reports(),model:{},modelCall:async()=>assert.fail('An error cannot be used as an observation')}));
+ const connect=async()=>{
+  const {plan,revision}=await ask('computerInfo');
+  return (await ask('computerJoin',{device,key:plan.key,revision,extension:true,
+   sites:[{site,supervised:true,savedAt:new Date().toISOString()}]})).link;
+ };
+ let link=await connect();
+ for(const [condition,pattern] of [
+  ['pluginPermission',/插件缺少访问权限/],['workspace',/工作台标签页/],['grant',/尚未授权/],
+  ['unapproved',/路径/],['busy',/其他请求/],['permission',/当前账号/],['timeout',/超时/],
+  ['unexpected-private-data',/暂时无法读取/],['login',/登录或验证/]
+ ]){
+  const pending=run();
+  const {command}=await ask('computerNext',{link});
+  assert.equal(command.op,'observe');
+  await ask('computerReply',{link,id:command.id,result:{condition,message:'unexpected-private-data'}});
+  const result=await pending;
+  assert.equal(result.browserHandoff,site);
+  assert.equal(result.browserHandoffIssue,condition.startsWith('unexpected')?'unavailable':condition);
+  assert.match(result.summary,pattern);
+  assert.deepEqual(result.artifacts,[]);
+  const row=(await ask('status')).sites.find(row=>row.site===site);
+  assert.equal(row.browserHandoffIssue,result.browserHandoffIssue);
+  assert.match(row.reason,pattern);
+  assert.doesNotMatch(JSON.stringify([row,result]),/unexpected-private-data/);
+  await ask('computerDisconnect',{link});
+  link=await connect();
+ }
+
+ // A Workbench tab can go away while Chrome is delivering the first page.
+ // The interrupted run must be resumable with a new link, never replayed.
+ const interrupted=run();
+ const {command}=await ask('computerNext',{link});
+ await ask('computerDisconnect',{link});
+ const blocked=await interrupted;
+ assert.equal(blocked.browserHandoffIssue,'disconnected');
+ assert.match(blocked.summary,/连接已断开/);
+ assert.equal(blocked.browserHandoff,site);
+ Object.assign(node,blocked);
+ await assert.rejects(ask('computerReply',{link,id:command.id,result:{condition:'ok'}}),
+  {browserHandoffIssue:'disconnected'});
+ link=await connect();
+ const target={goalId:goal.id,version:goal.version,nodeId:node.id,runId:node.runId};
+ const {sessionId}=await ask('start',{site,link,...target});
+ async function confirm(result){
+  const pending=ask('finish',{site,sessionId,receipt:randomUUID()});
+  const {command}=await ask('computerNext',{link});
+  assert.equal(command.op,'confirm');
+  assert.equal(command.lease,sessionId);
+  await ask('computerReply',{link,id:command.id,result});
+  return pending;
+ }
+ await assert.rejects(confirm({failed:true,condition:'lease'}),{status:409,browserHandoffIssue:'lease'});
+ await assert.rejects(confirm({failed:true,condition:'unexpected-private-data'}),{browserHandoffIssue:'unavailable'});
+ assert.deepEqual(resumes,[]);
+ assert.equal((await confirm({savedAt:new Date().toISOString()})).resumed,true);
+ assert.deepEqual(resumes,[{site,target}]);
 });

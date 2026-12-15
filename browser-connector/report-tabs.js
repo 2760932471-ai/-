@@ -2,12 +2,13 @@
 // DMP landing pages have their own navigation-only state checks.
 import {routeToMarket} from './dmp-route.js';
 import {explore,releaseScreen} from './report-explore.js';
+import {reportError} from './report-errors.js';
 import {reportEntries,reportUrl,reportView,reportSelectors,dmpLocation,reportLoginUrl} from './report-sites.js';
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=new Set();
-const invalid=()=>{throw Error('未授权的报表或无效的操作，请重新连接当前工作空间。');};
+const invalid=()=>{throw reportError('report_request');};
 const conditions=['login','empty','unavailable','loading','permission','region','portal','changed','ambiguous','unapproved'];
 
 export function reportOrigin(site,endpoint){
@@ -34,7 +35,7 @@ function context(grant,site){
 }
 async function locked(ctx,work){
  const {key,identity}=ctx;
- if(busy.has(key))throw Error('正在读取该报表，请稍后重试。');
+ if(busy.has(key))throw reportError('report_busy');
  busy.add(key);
  try{
   const old=(await chrome.storage.session.get(key))[key];

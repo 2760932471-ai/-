@@ -7,6 +7,7 @@ import {createBrowserService} from '../src/browser/browser-sessions.js';
 import {createPlatform} from '../src/platform.js';
 import {selectionOwnerId} from '../public/employee-categories.js';
 import {basicFlow} from '../src/taskflows/planner.js';
+import {createTaskflowManager} from '../src/taskflows/manager.js';
 import {investigateMarket} from '../src/taskflows/market-study.js';
 import {reportSites} from '../src/browser/report-sites.js';
 import {biExportTask} from '../public/report-computer.js';
@@ -17,6 +18,36 @@ const samples={
  bi:[['商品','价格(元)'],['恒温花洒','129']]
 };
 const all='结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争';
+
+test('a v0.53.0 interrupted selection can retry the same granted Chrome step without replaying an old click',async()=>{
+ const site={id:'agent-browser-dmp',executorId:'agent-browser-dmp',revision:3,executorRevision:3,name:'达摩盘'};
+ const node={id:'gather',runId:'old',title:'按选品方向分渠道取证',capability:'browser.investigate',status:'needs_input',
+  browserProgress:{runId:'old',actions:[{label:'货品',site:'达摩盘'}]},error:'达摩盘 本机浏览器连接中断，请连接后重试。'};
+ const g={id:'test',stage:'draft',mode:'flow',version:1,messages:[],artifacts:[],audit:[],text:'去达摩盘调研花洒新品',
+  flow:{plan:{dispatch:{reportSites:[{...site}]}},nodes:[node],status:'blocked',calls:4,policy:{maxCalls:24}}};
+ const active={...site,ready:true,supervised:true,loginRequired:false};
+ const manager=createTaskflowManager({browserSites:()=>[active],event:(g,text)=>g.messages.push({text})});
+ const say=async text=>{
+  await manager.action({},g,{kind:'message',intent:'blockedStatus',text,routedVersion:1});
+  return g.messages.at(-1).text;
+ };
+ assert.match(await say('卡在哪里？'),/货品.*未确认/);
+ assert.equal(node.status,'needs_input');
+ active.supervised=false;
+ assert.match(await say('继续'),/授权总控/);
+ active.supervised=true;
+ active.revision++;
+ assert.match(await say('继续'),/重新规划/);
+ active.revision--;
+ Object.assign(node,{browserHandoff:'dmp',browserHandoffIssue:'login'});
+ await say('继续');
+ assert.equal(node.status,'needs_input');
+ delete node.browserHandoff;delete node.browserHandoffIssue;
+ assert.match(await say('继续'),/正在重试/);
+ assert.equal(node.status,'pending');
+ assert.equal(g.version,1);
+ assert.equal(g.flow.calls,4);
+});
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
 async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];

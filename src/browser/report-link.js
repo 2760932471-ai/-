@@ -13,6 +13,36 @@ const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3
 const asDate=v=>typeof v==='string'&&v.length<=30&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():undefined;
 export const computerActions=['computerInfo','computerJoin','computerNext','computerReply','computerDisconnect','computerServer'];
 
+// Only these fixed descriptions may leave the relay. The extension or an
+// interrupted tab can return arbitrary data, including account information.
+export const pluginIssues=Object.freeze({
+ disconnected:'Chrome 插件连接已断开。请在当前工作空间重新连接插件。',
+ grant:'尚未授权。请在 Chrome 插件中勾选该网站。',
+ workspace:'工作台标签页或空间已切换。请回到原工作空间重新连接插件。',
+ pluginPermission:'Chrome 插件缺少访问权限。请允许插件访问工作台和所选网站。',
+ pluginMissing:'未检测到 Chrome 插件。请启用或重新加载插件并刷新工作台。',
+ busy:'插件正在处理该网站的其他请求，请稍后重试。',
+ timeout:'等待 Chrome 插件响应超时，请保持工作台和网站标签页打开后重试。',
+ lease:'本次接管已过期，请重新接管浏览器。',
+ login:'请在 Chrome 完成网站登录或验证。',
+ portal:'进入后台后仍停在首页，请确认店铺及市场排行入口。',
+ ambiguous:'页面有多个候选入口，请手动选择正确的店铺或榜单。',
+ unapproved:'入口不在已授权的报表路径内，请核对报表地址。',
+ changed:'报表标签页已关闭或地址已变化，请重新打开。',
+ loading:'报表还在加载，请等表格显示后再试。',
+ region:'当前网络受网站地区限制，请使用网站允许的网络或授权导出表。',
+ permission:'当前账号无权查看此报表，请核对店铺与权限。',
+ empty:'未找到可核对的表格，请检查筛选条件、表头和入口。',
+ unavailable:'暂时无法读取，请检查插件权限和报表地址。'
+});
+function issueCode(condition){
+ return typeof condition==='string'&&Object.hasOwn(pluginIssues,condition)?condition:'unavailable';
+}
+export function pluginFailure(condition){
+ const browserHandoffIssue=issueCode(condition);
+ return Object.assign(Error(pluginIssues[browserHandoffIssue]),{status:409,code:'COMPUTER_LINK',browserHandoffIssue});
+}
+
 export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,pollMs=10000,timeoutMs=50000,hosted=false}){
  const file=join(base,'report-location.json');
  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -30,7 +60,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   }catch{fail('报表执行位置无法读取，请检查本空间浏览器目录。');}
  }
  let config=load(),link=null,updating=false;
- const offline=()=>config.extension?'Chrome 插件未连接。请在当前工作空间重新连接插件，再继续任务。':desktopOffline;
+ const offline=()=>config.extension?pluginIssues.disconnected:desktopOffline;
  // A location change must supersede even a login saved in this same millisecond.
  function move(mode,device,extension=false){
   const prior=revisions();
@@ -67,7 +97,10 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   return link;
  }
  function check(owner,token){
-  if(!active()||link.owner!==owner||token!==link.token)fail(offline());
+  if(!active()||link.owner!==owner||token!==link.token){
+   if(config.extension)throw pluginFailure(link?'workspace':'disconnected');
+   fail(offline());
+  }
   return link;
  }
  function state(){
@@ -82,22 +115,27 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
  function receiveStatus(connection,sites){
   if(link!==connection||!Array.isArray(sites))fail(offline());
   connection.grants=new Set(sites.map(row=>row?.site).filter(site=>reportIds.includes(site)));
-  connection.supervised=new Set(sites.filter(row=>config.extension&&row.supervised===true).map(row=>row.site));
+  connection.supervised=new Set(sites.filter(row=>config.extension&&row?.supervised===true).map(row=>row.site));
   connection.saved.clear();
   for(const row of sites)if(reportIds.includes(row?.site)&&asDate(row.savedAt))markSaved(row.site,row.savedAt);
  }
  function send(command,timeout=timeoutMs){
   const target=active();
-  if(!target||target.requests.size>=10)fail(offline());
+  if(!target||target.requests.size>=10){
+   if(config.extension)throw pluginFailure(target?'busy':'disconnected');
+   fail(offline());
+  }
   return new Promise((resolve,reject)=>{
    const id=randomUUID();
-   const timer=setTimeout(()=>end(null),timeout);
+   const timer=setTimeout(()=>end(null,'timeout'),timeout);
    timer.unref?.();
-   function end(result){
+   function end(result,issue){
     clearTimeout(timer);
     target.requests.delete(id);
-    if(!result||typeof result!=='object'||Array.isArray(result)||result.failed)reject(Object.assign(Error(offline()),{code:'COMPUTER_LINK'}));
-    else resolve(result);
+    if(!result||typeof result!=='object'||Array.isArray(result)||result.failed){
+     if(target.extension)reject(pluginFailure(link!==target?'disconnected':issue||result?.condition));
+     else reject(Object.assign(Error(desktopOffline),{code:'COMPUTER_LINK'}));
+    }else resolve(result);
    }
    target.requests.set(id,{command:{id,...command},end,issued:false});
    dispatch(target);
@@ -131,7 +169,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    if(active()&&link.owner!==owner)fail('另一位操作人已连接本机浏览器，请先断开原连接。');
    if(switching)move('computer',msg.device,extension);
    offlineLink();
-   link={owner,token:randomUUID(),seen:clock(),saved:new Map(),requests:new Map()};
+   link={owner,extension,token:randomUUID(),seen:clock(),saved:new Map(),requests:new Map()};
    receiveStatus(link,msg.sites);
    return {...state(),link:link.token};
   }
@@ -182,23 +220,33 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   const connection=active(),session=randomUUID();
   let started=false,authorized=!!connection?.saved.has(site);
   const bound=()=>connection&&active()===connection&&config.mode==='computer';
+  function requireAccess(){
+   if(!bound()){
+    if(connection?.extension)throw pluginFailure('disconnected');
+    fail(offline());
+   }
+   if(!authorized){
+    if(connection.extension)throw pluginFailure(connection.grants.has(site)?'login':'grant');
+    fail(offline());
+   }
+  }
   return {
    computer:true,
    async open(){},
    async blocked(){return !bound()||!authorized;},
    async localSnapshot({goal,scroll,supervised,ref}){
-    if(!bound()||!authorized)fail(offline());
-    if(supervised&&!connection.supervised.has(site))fail(offline());
+    requireAccess();
+    if(supervised&&!connection.supervised.has(site))throw pluginFailure('grant');
     const op=supervised?(started?'interact':'observe'):scroll?'scroll':'read';
     started=true;
     const response=await send({op,site,session,selector:reportSelector(site,goal),...(ref?{ref}:{}),...(scroll?{scroll}:{})});
-    if(!bound())fail(offline());
-    // Keep the task resumable even when only a portal or a blank dashboard loaded.
-    if(config.extension&&['portal','ambiguous','unapproved','changed','loading','region','permission','empty','unavailable'].includes(response.condition))
-     return {condition:'login',extensionIssue:response.condition};
+    requireAccess();
     if(response.condition==='login'){
      authorized=false;
      connection.saved.delete(site);
+    }
+    if(connection.extension&&response.condition!=='ok'){
+     return {condition:'handoff',extensionIssue:issueCode(response.condition)};
     }
     return response;
    },
@@ -217,9 +265,15 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   },
   async confirm(site,owner,token,receipt,lease){
    const target=check(owner,token);
-   if(!uuid(receipt))fail('请先在本机浏览器保存登录。');
+   if(!uuid(receipt)){
+    if(target.extension)throw pluginFailure('lease');
+    fail('请先在本机浏览器保存登录。');
+   }
    const reply=await send({op:'confirm',site,receipt,lease},10000);
-   if(link!==target||!reply.savedAt)fail('本机登录尚未确认。');
+   if(link!==target||!asDate(reply.savedAt)){
+    if(target.extension)throw pluginFailure(link!==target?'disconnected':'lease');
+    fail('本机登录尚未确认。');
+   }
    markSaved(site,reply.savedAt);
   }};
 }

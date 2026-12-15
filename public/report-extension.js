@@ -1,12 +1,20 @@
 // Only the installed Chrome extension can handle these messages. Each request
 // is rechecked against its workbench tab, workspace and approved endpoints.
 const id='mbbgfpiakdofbpceibocmbbnenocfdeb';
-const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.13.0，再点「重新检测」。';
+const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.13.1，再点「重新检测」。';
 const titles={dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'};
 export const siteLabels=sites=>sites.map(row=>titles[row.site]).filter(Boolean).join('、');
 export const reportIssues={
  login:'请在 Chrome 标签页完成登录或验证。',
- portal:'仍在达摩盘首页，未找到可用的市场排行入口。请核对店铺和权限，或手动进入市场排行后重试。',
+ portal:'当前是达摩盘首页，暂未识别到可操作的入口。请确认当前店铺和可用菜单。',
+ grant:'本空间尚未授权此网站或授权已变更，请在插件中勾选该网站。',
+ pluginPermission:'Chrome 没有授予插件所需的网站访问权限。请重新连接并允许访问。',
+ workspace:'工作台标签页或工作空间已切换，请从原工作空间重新连接。',
+ disconnected:'报表插件与本工作台的连接已断开，请在当前空间重新连接。',
+ pluginMissing:missing,
+ busy:'插件正在处理该网站，请稍后重试。',
+ timeout:'等待插件回复超时，请确认网页加载完成后重试。',
+ lease:'本次接管已结束，请重新打开网站。',
  ambiguous:'无法确定唯一的店铺、后台或榜单。请在 Chrome 里选好目标报表，再重试。',
  unapproved:'入口超出了已授权的报表路径。请核对网址，如有变更请在常用网站编辑入口并重新授权。',
  changed:'页面地址已变化或标签页已关闭。请重试。若入口已更新，请在常用网站编辑网址。',
@@ -16,21 +24,34 @@ export const reportIssues={
  empty:'未找到可核对的表格。请检查报表地址、筛选条件与表头。只有图表时可改用授权导出表。',
  unavailable:'暂时无法读取。请检查插件的网站访问权限，再重试。'
 };
+const pluginIssue={
+ report_grant:'grant',report_permission:'pluginPermission',report_workspace:'workspace',
+ report_busy:'busy',report_lease:'lease',report_request:'grant',report_unavailable:'unavailable'
+};
+function pluginProblem(issue,message){
+ return Object.assign(Error(message||reportIssues[issue]),{browserHandoffIssue:issue});
+}
 export function pluginCall(p,action,fields={},timeout=6000){
  return new Promise((resolve,reject)=>{
   const runtime=globalThis.chrome?.runtime;
-  if(!runtime?.sendMessage)return reject(Error(missing));
-  const timer=setTimeout(()=>reject(Error(action==='command'?'读取超时，请确认报表已加载。':missing)),timeout);
+  if(!runtime?.sendMessage)return reject(pluginProblem('pluginMissing'));
+  const timer=setTimeout(()=>reject(pluginProblem('timeout')),timeout);
   const {workspace,plan,approval}=p;
   const sites=plan.sites.map(({site,endpoint,epoch})=>({site,endpoint,epoch}));
   try{
    runtime.sendMessage(id,{op:'reportBrowser',action,workspace,plan:{id:plan.id,sites},approval,...fields},reply=>{
     clearTimeout(timer);
-    if(runtime.lastError||!reply?.installed)return reject(Error(missing));
-    if(!reply.value)return reject(Error(reply.error||'插件未能确认该操作。'));
+    if(runtime.lastError||!reply?.installed)return reject(pluginProblem('pluginMissing'));
+    if(!reply.value){
+     const issue=Object.hasOwn(pluginIssue,reply.code)?pluginIssue[reply.code]:'unavailable';
+     if(!reply.code&&p.sites?.some(row=>row.supervised)){
+      return reject(pluginProblem('pluginMissing','请更新 Chrome 插件到 v1.13.1，重新加载插件后刷新工作台。'));
+     }
+     return reject(pluginProblem(issue,reply.error));
+    }
     resolve(reply.value);
    });
-  }catch{clearTimeout(timer);reject(Error(missing));}
+  }catch{clearTimeout(timer);reject(pluginProblem('pluginMissing'));}
  });
 }
 export async function pluginInfo(p,pending){
@@ -59,7 +80,7 @@ export function pluginConsent({workspace,workspaceName,site,request,join,active,
  dialog.innerHTML=`<h2 id="plugin-title">连接 Chrome 插件</h2>
   <p>在平时登录商家网站的 Chrome 里操作。授权后，总控可以查看所选网站的菜单和业务表格，选择只读入口。登录信息留在 Chrome。</p>
   <p role="status"></p>
-  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.13.0.zip">下载插件 v1.13.0 ↓</a> 并解压。</li>
+  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.13.1.zip">下载插件 v1.13.1 ↓</a> 并解压。</li>
   <li>打开 <code>chrome://extensions</code>，开启开发者模式，选择「加载已解压的扩展程序」。已有旧版可覆盖原文件夹并重新加载。</li>
   <li>选择包含 manifest.json 的目录，回到这里重新检测。</li></ol></div>
   <footer><button type="button" class="secondary" data-dismiss>取消</button><button type="button" class="primary" data-retry hidden>重新检测</button></footer>`;

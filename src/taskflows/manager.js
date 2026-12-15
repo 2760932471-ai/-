@@ -11,7 +11,7 @@ import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts} from '../../public/goal-language.js';
-import {supervisorVersion,currentDecisionReview,selectedPlanAction} from '../../public/deliberation.js';
+import {supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport} from '../../public/deliberation.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
 import {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
 import {searchPublicOffers,fetchOfferDetail} from './offer-search.js';
@@ -366,7 +366,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   if(auto&&!discussingImage&&g.flow.status==='awaiting_context')return {...input,intent:'scenario',routedVersion:g.version};
   if(auto&&!discussingImage&&!g.paused&&g.flow.status==='blocked'){
    const blockedNodes=g.flow.nodes.filter(n=>['needs_input','needs_capability','failed'].includes(n.status));
-   if(blockedNodes.length&&/^(?:请|那就)?(?:继续|接着做|继续执行|继续吧|为什么卡住了?|卡在哪里|怎么卡住了)[啊呀啦吧呢。？?！!\s]*$/.test(text)){
+   if(blockedNodes.length&&/^(?:请|那就)?(?:继续|接着做|继续执行|继续吧|重试|为什么卡住了?|卡在哪里|怎么卡住了)[啊呀啦吧呢。？?！!\s]*$/.test(text)){
     return {...input,intent:'blockedStatus',routedVersion:g.version};
    }
    const questions=blockedNodes.filter(n=>n.question);
@@ -471,7 +471,26 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     chatSkills.resume(d,g,run,extra);
    }else if(m.intent==='blockedStatus'){
     const steps=g.flow.nodes.filter(n=>['needs_input','needs_capability','failed'].includes(n.status));
-    const resume=/^(?:请|那就)?(?:继续(?:执行)?|接着做)[吧啊呀啦。！!\s]*$/.test(m.text);
+    const resume=/^(?:请|那就)?(?:继续(?:执行)?|接着做|重试)[吧啊呀啦。！!\s]*$/.test(m.text);
+    const report=steps.length===1&&interruptedReport(g,steps[0]);
+    if(report){
+     const step=steps[0],dispatch=g.flow.plan.dispatch,sites=browserSites(g.id);
+     const site=sites.find(s=>s.id==='agent-browser-'+report);
+     const bindings=dispatch?.reportSites||(dispatch?.reportSite?[dispatch.reportSite]:[]);
+     const last=step.browserProgress?.actions?.at(-1);
+     const where=last&&!['observed','unchanged'].includes(last.status)?'「'+last.label+'」的操作结果未确认。':'';
+     if(!site?.supervised||site.loginRequired){
+      event(g,where+'请在当前工作空间连接 Chrome 插件并确认已授权总控浏览该网站，然后回复「继续」。');
+     }else if(!studySourcesCurrent({bindings},sites)||dispatch?.siteId===site.id&&dispatch.siteRevision!==site.revision){
+      event(g,where+'报表网站或执行浏览器配置已变化，请重新规划后再取数。');
+     }else if(resume){
+      await action(d,g,{kind:'retry',expectedVersion:g.version,nodeId:step.id});
+      event(g,where+'正在重试「'+step.title+'」，总控会重新读取页面并选择下一步。');
+     }else{
+      event(g,where+(step.browserHandoffIssue?step.error:'上次读取报表时连接中断。')+'现在可以回复「继续」重试。');
+     }
+     return g;
+    }
     const analysis=steps.find(n=>n.capability==='analysis.reason'&&n.status==='needs_input'&&n.error?.includes('连接总控模型'));
     if(resume&&analysis&&!g.paused&&g.stage!=='completed'&&!g.flow.model&&g.flow.calls<g.flow.policy.maxCalls&&currentGoalModel(g)){
      await action(d,g,{kind:'retry',expectedVersion:g.version,nodeId:analysis.id});
@@ -859,9 +878,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(entry.navigation&&['browser_action','browser_observation'].includes(entry.phase)){
     const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
     const actions=current.browserProgress?.runId===n.runId?current.browserProgress.actions:[];
-    if(entry.label)actions.push({label:entry.label,site:entry.siteName});
+    if(entry.label)actions.push({label:entry.label,site:entry.siteName,status:'pending'});
+    const last=actions.at(-1);
+    if(entry.outcome&&last?.site===entry.siteName&&last.status==='pending')last.status=entry.outcome;
     current.browserProgress={runId:n.runId,site:entry.siteName,actions:actions.slice(-12),message:entry.label?
-     '总控选择了「'+entry.label+'」':('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};
+     '准备操作「'+entry.label+'」，等待读取页面':entry.outcome==='blocked'?'尚未读到操作结果':
+     ('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};
    }
    // Only projected study receipts go to the live discussion. Browser
    // snapshots, action inputs, model replies and the raw run trace stay out.
@@ -1717,7 +1739,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const review=currentDecisionReview(g);
    const stamp=review && {basisNodeId:review.basisNodeId,basisRunId:review.basisRunId,runId:review.runId,directionId:review.directionId};
-   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;delete n.browserVisits;
+   delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;delete n.browserHandoffIssue;delete n.browserVisits;
    n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment,...(stamp?{decision:stamp}:{})}});sync(g);return {g,n};});if(!snapshot)return;
   let result,error,failureKind;try{const live=find(getData(),id);if(live.version!==snapshot.g.version||live.paused)throw new Error('目标暂停或已更新');sources.resolve(live);let goal=snapshot.g;
    if(['analysis.reason','research.compare'].includes(snapshot.n.capability)&&goal.flow.model){
@@ -1804,7 +1826,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      n.decisionFinding={summary:summary.trim().slice(0,400),citations:citations.slice(0,8)};
     }
    }
-   if(result)for(const key of ['browserHandoff','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
+   if(result)for(const key of ['browserHandoff','browserHandoffIssue','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    if(dispatch?.muyajuProcess&&n.capability==='browser.investigate'&&n.status==='succeeded'){
     dispatch.muyajuProcess.gaps=[...new Set([...dispatch.muyajuProcess.gaps,...(result.reportGaps||[])])];
    }

@@ -1,9 +1,10 @@
 import {reportEntries,reportSelectors} from './report-sites.js';
 import {reportGrant} from './report-grant.js';
 import {openReportTab,reportTabCommand} from './report-tabs.js';
+import {reportError} from './report-errors.js';
 
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
-const denied=()=>{throw Error('请在当前工作空间连接 Chrome 插件，并勾选该报表网站。');};
+const denied=()=>{throw reportError('report_grant');};
 const valid=(grant,site)=>grant.sites.some(row=>row.site===site);
 const confirming=new Set();
 const opening=new Map();
@@ -31,6 +32,7 @@ export async function reportMessage(cmd,sender){
  const grant=await reportGrant(cmd,sender);
  if(['authorize','revoke'].includes(cmd.action))return grant;
  if(cmd.action==='status')return {
+  pluginVersion:chrome.runtime.getManifest?.().version,
   dmpNavigation:true,pending:grant.pending,device:grant.device,approval:grant.approval,
   sites:grant.sites.map(({site})=>({site,savedAt:grant.authorizedAt,...(grant.supervised?{supervised:true}:{})}))
  };
@@ -53,36 +55,36 @@ export async function reportMessage(cmd,sender){
   begin(grant,{site,op:'check',lease:uuid(cmd.lease)?cmd.lease:undefined,selector},key,verify);
   return {...answer,automatic:true};
  }
- if(cmd.action!=='command'||!command||command.site!==site)denied();
+ if(cmd.action!=='command'||!command||command.site!==site)throw reportError('report_request');
  const receiptKey='reportReceipt:'+JSON.stringify([grant.scope,grant.workspace,grant.tabId,site]);
  const {op,lease}=command;
  if(dmp&&['progress','cancelCheck'].includes(op)){
-  if(!uuid(lease))denied();
+  if(!uuid(lease))throw reportError('report_lease');
   const job=opening.get(key);
   if(!job||job.lease!==lease)return {phase:'idle'};
   if(op==='cancelCheck'){job.controller.abort();opening.delete(key);}
   return {phase:job.phase};
  }
  if(op==='confirm'){
-  if(!uuid(lease)||!uuid(command.receipt)||confirming.has(receiptKey))denied();
+  if(!uuid(lease)||!uuid(command.receipt)||confirming.has(receiptKey))throw reportError('report_lease');
   confirming.add(receiptKey);
   try{
    const record=(await chrome.storage.session.get(receiptKey))[receiptKey];
    if(!record||record.approval!==grant.approval||record.doc!==grant.documentId||
-      record.lease!==lease||record.receipt!==command.receipt||record.until<=Date.now())denied();
+      record.lease!==lease||record.receipt!==command.receipt||record.until<=Date.now())throw reportError('report_lease');
    await chrome.storage.session.remove(receiptKey);
    return {savedAt:record.savedAt};
   }finally{confirming.delete(receiptKey);}
  }
- if(op==='check'&&!uuid(lease))denied();
+ if(op==='check'&&!uuid(lease))throw reportError('report_lease');
  let result;
  if(op==='check'&&command.supervised===true&&grant.supervised){
   result=await reportTabCommand(grant,{op:'signInCheck',site,session:lease},{authorize:verify});
  }else if(dmp&&op==='check'){
   const job=opening.get(key)||begin(grant,command,key,verify);
-  if(job.lease&&job.lease!==lease)denied();
+  if(job.lease&&job.lease!==lease)throw reportError('report_lease');
   result=await job.done;
-  if(job.controller.signal.aborted)denied();
+  if(job.controller.signal.aborted)throw reportError('report_lease');
  }else{
   result=await reportTabCommand(grant,command,{authorize:verify});
  }

@@ -1,10 +1,11 @@
 import {reportOrigin} from './report-tabs.js';
 import {reportSites} from './report-sites.js';
+import {reportError} from './report-errors.js';
 
 // Chrome host permission is shared by the extension. A separate grant limits
 // it to a workbench scope, a workspace instance and the approved report URLs.
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
-const invalid=()=>{throw Error('报表连接请求无效，请在当前工作空间重新连接。');};
+const invalid=()=>{throw reportError('report_request');};
 const expired=()=>{throw Error('确认请求已失效，请返回工作台重新连接。');};
 function reportSite(row){
  const {site,endpoint,epoch}=row||{};
@@ -44,7 +45,7 @@ function currentWorkbench(){
 async function verify({tabId,documentId,scope,workspace}){
  const [current]=await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},func:currentWorkbench}).catch(()=>[]);
  if(current?.result?.scope!==scope||current.result.workspace!==workspace)
-  throw Error('工作台标签页或工作空间已切换，请从原工作空间重新连接。');
+  throw reportError('report_workspace');
 }
 const pendingKey=grant=>'current:'+key(grant);
 const requestKey=id=>'reportRequest:'+id;
@@ -105,11 +106,16 @@ export async function reportGrant(cmd,sender){
  if(!['status','open','command'].includes(cmd.action))invalid();
  const review=cmd.action==='status'&&cmd.pending?{pending:await reviewing(grant,cmd.pending)}:{};
  const record=(await chrome.storage.local.get(name))[name];
- if(!record?.sites?.length||!await chrome.permissions.contains({origins:[pattern(grant.scope)]}))return {sites:[],...review};
+ if(!record?.sites?.length)return {sites:[],...review};
+ if(!await chrome.permissions.contains({origins:[pattern(grant.scope)]})){
+  if(cmd.action!=='status')throw reportError('report_permission');
+  return {sites:[],...review};
+ }
  const sites=[];
  for(const row of grant.sites){
-  if(granted(record,row)&&
-     await chrome.permissions.contains({origins:[pattern(row.endpoint)]}))sites.push(row);
+  if(!granted(record,row))continue;
+  if(await chrome.permissions.contains({origins:[pattern(row.endpoint)]}))sites.push(row);
+  else if(cmd.action!=='status'&&row.site===cmd.site)throw reportError('report_permission');
  }
  if(!sites.length)return {sites:[],...review};
  await verify(grant);

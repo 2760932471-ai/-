@@ -12,7 +12,11 @@ async function jsonBody(response){
   if(!response.ok)throw problem(statusMessage(response.status),response.status,'http_error',response.status>=500);
   throw problem(text.trim()?'服务返回的内容不是完整 JSON，请检查工作台连接后重试。':'服务返回了空内容，请检查工作台连接后重试。',response.status,text.trim()?'invalid_json':'empty_response',true);
  }
- if(!response.ok)throw problem(typeof value?.error==='string'?value.error:statusMessage(response.status),response.status,'http_error',response.status>=500);
+ if(!response.ok){
+  const error=problem(typeof value?.error==='string'?value.error:statusMessage(response.status),response.status,'http_error',response.status>=500);
+  if(typeof value?.browserHandoffIssue==='string')error.browserHandoffIssue=value.browserHandoffIssue;
+  throw error;
+ }
  return value;
 }
 async function imageBody(response){

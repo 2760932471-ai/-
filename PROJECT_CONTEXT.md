@@ -1,5 +1,9 @@
 # 项目交接：AI数字员工协作工作台
 
+## V0.53.1 达摩盘检查与取数恢复
+
+Chrome 插件 v1.13.1 修复网站检查和页面操作将 `undefined` 传给 `chrome.scripting.executeScript` 的问题。严格模拟 Chrome 扩展接口时，旧版能记录选中「货品」，但页面未接到点击。分别测试连接器的入口检查和任务的点击后观察，确认错误按插件连接、网站权限、登录验证和页面读取等情况显示。连接器检查成功只代表入口可读，任务结果需核对证据行。对授权仍有效、仅卡在可重试报表连接故障的任务，原讨论回复「继续」会重试取数。升级包使用独立下载分支，见 [README](README.md#1-更新工作台)。
+
 ## V0.53.0 总控按页面查找资料
 
 Chrome 插件 v1.13.0 新授权可选择总控浏览。旧授权和自定义书签范围不变。任务通常从浏览器执行智能体进入，工作台经 report-link 转发单步观察和点击，插件只执行当前可见控件编号。总控逐步决策，数据行、来源和采集时间进入证据链。测试包括 test/report-supervisor.test.js、test/report-extension-reader.test.js 和 test/report-extension-chrome.test.js。修改页面脚本后执行 npm run pack:browser。

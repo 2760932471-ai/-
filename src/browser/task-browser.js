@@ -73,9 +73,9 @@ export function createTaskBrowser(clock){
     await driver.scroll(direction);
     await update();
    },
-   async handoff(){
+   async handoff(reason,extensionIssue){
     remove(row);
-    await driver.handoff();
+    await driver.handoff(reason,extensionIssue);
    },
    async close(){
     try{await driver.close();}

@@ -17,7 +17,12 @@ export async function releaseScreen(ctx,prior,authorize){
 }
 function interact(...args){return globalThis.muyajuInteract(...args);}
 async function execute(tabId,documentId,func,args){
- const [result]=await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},func,args,injectImmediately:true}).catch(()=>[]);
+ // Chrome validates args before returning a Promise. A login check has no
+ // selector, and a click or scroll has only one of the two action fields.
+ const parameters=args.map(value=>value===undefined?null:value);
+ const [result]=await chrome.scripting.executeScript({
+  target:{tabId,documentIds:[documentId]},func,args:parameters,injectImmediately:true
+ }).catch(()=>[]);
  return result?.documentId===documentId?result.result:undefined;
 }
 
@@ -74,7 +79,7 @@ export async function explore(ctx,state,cmd,authorize){
    if(opened.length===1){id=opened[0].id;previous=null;doc=null;state.manual=id;}
   }
   const tab=await get(id);
-  if(tab&&(tab.pendingUrl||tab.url==='about:blank'))continue;
+  if(tab&&(tab.pendingUrl||tab.url==='about:blank'||!tab.url&&tab.status==='loading'))continue;
   const issue=access(ctx,tab);
   if(issue)return {condition:issue};
   if(!doc){
@@ -98,7 +103,7 @@ export async function explore(ctx,state,cmd,authorize){
   if(access(ctx,live)||live.pendingUrl||navigationUrl(ctx.entry,live.url)!==screen.url)return {condition:'changed'};
   await authorize();
   if(op==='signInCheck'){
-   if(screen.portal&&!screen.controls.some(c=>c.label==='进入后台'))return {condition:'login'};
+   if(screen.portal&&!screen.controls.length)return {condition:'portal'};
    return {condition:screen.controls.length||screen.tables.length?'ok':'empty'};
   }
   await execute(id,doc,feedback,[session,false]);

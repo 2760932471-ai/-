@@ -156,7 +156,14 @@ const server = http.createServer(async (req, res) => {
      // Bind the interactive lease to this authenticated login, not just the
      // account name. Local and private Codespaces each have a single operator.
      const owner=auth?auth.sessionKey(req.headers.cookie):operator(req).id;
-     return json(res,200,await platform.browserSession(request,owner));
+     try{
+      return json(res,200,await platform.browserSession(request,owner));
+     }catch(error){
+      if(error.browserHandoffIssue||error.code==='BROWSER_BUSY'){
+       return json(res,error.status||409,{error:error.message,browserHandoffIssue:error.browserHandoffIssue||'busy'});
+      }
+      throw error;
+     }
     }
     if(url.pathname==='/api/tmall-browser'&&req.method==='POST'){
      if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'请使用 JSON 提交浏览器回执'});

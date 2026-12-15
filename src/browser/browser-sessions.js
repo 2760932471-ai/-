@@ -13,7 +13,7 @@ import {createBookmarks} from './bookmarks.js';
 import {reportSites,reportEntries,reportSelector} from './report-sites.js';
 import {presetFor} from './site-presets.js';
 import {reportIds} from './report-access.js';
-import {computerActions,reportLink} from './report-link.js';
+import {computerActions,pluginFailure,pluginIssues,reportLink} from './report-link.js';
 
 const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
 const directoryActions=new Set(['status','addSite','editSite','removeSite','restoreSite','clear']);
@@ -197,7 +197,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     blocked:()=>deferLogin||driver.blocked({forRead:true}),
     async handoff(reason,extensionIssue){
      if(!context||context.challenge||closed||stopping)return;
-     context.challenge={site,slot,lease,extensionIssue};
+     lease.browserHandoffIssue=handoffIssue(site,extensionIssue);
+     context.challenge={site,slot,lease};
     },
     async close(){
      if(closed)return;
@@ -211,25 +212,16 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
    });
   }
+  function handoffIssue(site,issue){
+   if(!viaExtension(site))return;
+   if(!link.state().connected)return 'disconnected';
+   if(!link.granted(site))return 'grant';
+   if(!issue)return 'login';
+   return typeof issue==='string'&&Object.hasOwn(pluginIssues,issue)?issue:'unavailable';
+  }
   function handoffMessage(site,issue){
    const name=label(site);
-   if(viaExtension(site)){
-    if(!link.state().connected)return name+' 已选择 Chrome 插件。请先在本空间连接插件，再接管并继续任务。';
-    if(!link.granted(site))return name+' 尚未授权。请点「接管浏览器」，在 Chrome 插件中勾选该网站。';
-    const message=new Map([
-     ['portal','进入后台后仍停在首页，请确认店铺及市场排行入口。'],
-     ['ambiguous','页面有多个候选入口或无法确认唯一选项，请手动选择正确的店铺或榜单。'],
-     ['unapproved','入口不在已授权的报表路径内，请核对报表地址。'],
-     ['changed','报表标签页已关闭或地址已变化，请重新打开。'],
-     ['loading','报表还在加载，请等表格显示后再核对。'],
-     ['region','当前网络受网站地区限制，请使用网站允许的网络或授权导出表。'],
-     ['permission','当前账号无权查看此报表，请核对店铺与权限。'],
-     ['empty','未找到可核对的表格，请检查筛选条件、表头和入口。'],
-     ['unavailable','暂时无法读取，请检查插件权限和报表地址。']
-    ]).get(issue);
-    if(message)return name+' '+message+'点「接管浏览器」处理后自动继续。';
-    return name+' 需要你登录或验证。请点「接管浏览器」，在 Chrome 完成后自动继续。';
-   }
+   if(issue)return name+' '+pluginIssues[issue]+'点「接管浏览器」处理后自动继续。';
    if(hostedBI(site))return '边界 BI 需要登录。请点「接管浏览器」，在能打开报表的电脑上连接 Chrome 插件或本机助手。';
    if(viaComputer(site)&&!link.state().connected)return name+' 已选择本机执行。请先连接本机浏览器，再接管并继续任务。';
    return name+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
@@ -245,10 +237,12 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      node.capability==='evidence.collect'&&(isReport(challenge.site)&&!saved(challenge.slot)||
        !result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length);
     if(!required&&result.status!=='needs_input')return result;
-    const {site}=challenge;
-    const message=handoffMessage(site,challenge.extensionIssue);
+    const {site,lease}=challenge;
+    const browserHandoffIssue=handoffIssue(site,lease.browserHandoffIssue);
+    const message=handoffMessage(site,browserHandoffIssue);
     // No control tokens, page data or cookies in the node or audit log.
     result={status:'needs_input',summary:message,missing:[message],failureKind:'missing_input',browserHandoff:site,artifacts:[],
+     ...(browserHandoffIssue?{browserHandoffIssue}:{}),
      marketBrief:result.marketBrief,decisionBrief:result.decisionBrief,
      offers:result.offers,offerSource:result.offerSource,sourceAttempts:result.sourceAttempts,preparation:result.preparation};
     return result;
@@ -355,9 +349,13 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      const lease=s.current,savedAt=saved(s);
      const state=!lease?savedAt?'saved':'empty':['manual','waiting'].includes(lease.phase)?lease.phase:'busy';
      const target=state==='waiting'?lease.target:null;
+     const browserHandoffIssue=target&&handoffIssue(s.site,lease.browserHandoffIssue);
+     const reason=browserHandoffIssue?pluginIssues[browserHandoffIssue]:'等待人工登录或验证';
      const defaults=presetFor(s.site);
      const modified=defaults&&['name','description','endpoint','loginUrl'].some(key=>defaults[key]!==s.profile[key]);
-     return {...s.profile,...(modified&&{modified}),state,savedAt,...(target?{goalId:target.goalId,nodeId:target.nodeId,version:target.version,reason:'等待人工登录或验证'}:{})};
+     return {...s.profile,...(modified&&{modified}),state,savedAt,
+      ...(target?{goalId:target.goalId,nodeId:target.nodeId,version:target.version,reason}:{}),
+      ...(browserHandoffIssue?{browserHandoffIssue}:{})};
     }),removedSites:[...removed.values()].map(row=>({...row,name:presetFor(row.site).name}))};
    }
    if(action==='addSite'){
@@ -402,7 +400,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(hostedBI(site)&&msg.reportLocation!=='server')bad('请先选择边界 BI 的登录位置。刷新工作台后重试。',409);
     if(viaComputer(site)){
      link.check(owner,msg.link);
-     if(viaExtension(site)&&!link.granted(site))bad('请先在 Chrome 插件中授权'+label(site)+'，再发起任务。',409);
+     if(viaExtension(site)&&!link.granted(site))throw pluginFailure('grant');
     }else if(msg.link)bad('报表执行位置已改变，请刷新后重试。',409);
     const target=msg.goalId!==undefined?checkBrowserStep(getGoal(msg.goalId),site,msg):null;
     if(lease?.phase==='waiting'){
@@ -448,7 +446,10 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(!lease.fast)return response;
     return {...response,fastFrames:true,...await inlinePicture(lease,msg)};
    }
-   if(!lease||lease.phase!=='manual'||lease.owner!==owner||lease.sessionId!==sessionId||lease.expired)expired();
+   if(!lease||lease.phase!=='manual'||lease.owner!==owner||lease.sessionId!==sessionId||lease.expired){
+    if(action==='finish'&&viaExtension(site))throw pluginFailure(link.state().connected?'lease':'disconnected');
+    expired();
+   }
    if(action==='cancel'&&lease.inFlight){
     lease.expired=true;
     return {ok:true};

@@ -1,3 +1,5 @@
+import {interruptedReport} from './deliberation.js';
+import {reportIssues} from './report-extension.js';
 // This panel follows only the task on screen. Browser pixels live outside the
 // application state, discussion history, draft capture and diagnostic export.
 const names={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋'};
@@ -67,8 +69,10 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   if(!state.agentBrowser&&!planned&&!choose)return '';
   const canConnect=reportSites.includes(planned)&&state.agentBrowserStatus?.reportExtension;
   const ready=!!state.agentBrowser||extension(planned)||!!handoff&&canConnect;
-  const retry=ready&&!waiting&&!g.paused&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')&&
-   !(g.flow.calls>=g.flow.policy?.maxCalls)&&g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget');
+  const retry=ready&&!g.paused&&!(g.flow.calls>=g.flow.policy?.maxCalls)&&
+   g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget'&&
+    (!waiting&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')||
+     (!waiting||waiting===n)&&canConnect&&interruptedReport(g,n)));
   const launch=site=>!enabled(site)||extension(site)&&g.flow.nodes.some(n=>n.browserProgress?.runId&&n.browserProgress.runId===n.runId)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
   const connect=canConnect?'<button type="button" class="secondary" data-report-extension-connect>连接 Chrome 插件</button>':'';
   const quick=!ready?connect+startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
@@ -82,12 +86,12 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    '<div class="tb-info"><strong></strong><p></p></div><ol class="tb-steps" aria-label="本轮总控浏览记录" hidden></ol>'+
    (waiting&&handoff?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
    '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>':'')+quick+
-   '<a href="#ai-config/connectors">'+(ready?'管理登录':'查看启动方式')+'</a></div></div></aside>';
+   '<a href="#ai-config/connectors">'+(ready?extension(planned)?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div></div></aside>';
  }
  function connected(v){return v===current&&active()&&v.el.isConnected&&!document.hidden;}
  function paint(v){
   const {el,g,record}=v;
-  const site=record?.site||el.dataset.site;
+  const site=el.dataset.handoff||record?.site||el.dataset.site;
   const name=siteName(g,site),list=visits(g);
   const counted=list.map(([key,n])=>siteName(g,key)+' '+n+' 次').join('、');
   const blocked=g.flow.nodes.find(n=>['failed','needs_input','needs_capability'].includes(n.status));
@@ -98,7 +102,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   let badge,title,hint,tone='';
   const progress=g.flow.nodes.filter(n=>n.browserProgress&&n.browserProgress.runId===n.runId);
   const latest=progress.find(n=>n.status==='running')?.browserProgress;
-  const plugin=extension(site)||!state.agentBrowser&&handoff&&reportSites.includes(site)&&state.agentBrowserStatus?.reportExtension;
+  const plugin=extension(site)||reportSites.includes(site)&&(!!blocked?.browserHandoffIssue||!state.agentBrowser&&handoff&&state.agentBrowserStatus?.reportExtension);
   if(!state.agentBrowser&&!plugin){
    ({title,hint}=startup());
    badge=title.replace('工作台浏览器','');tone='attention';
@@ -109,8 +113,13 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    title=blocked?.browserHandoff?'需要你完成登录或验证':'网页采集尚未完成';
    hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
    if(plugin){
-    title='请在 Chrome 中处理'+name+'登录或访问问题';
-    hint='点「接管浏览器」，完成登录或验证后，工作台会自动继续原任务。';
+    const issue=blocked?.browserHandoffIssue;
+    title=issue==='login'?'请在 Chrome 中完成'+name+'登录或验证':name+' · 需要处理网站访问';
+    hint=blocked?.error||'请点「接管浏览器」检查该网站。完成后工作台会自动继续原任务。';
+    if(el.querySelector('[data-flow-retry]')){
+     title=name+' · 未能读取页面';
+     hint=(reportIssues[issue]||hint)+'可点「从此步继续」或回复「继续」重试。';
+    }
    }
   }else if(plugin&&latest&&!blocked&&!final){
    badge=latest.site+' · Chrome 插件';tone='live';title='总控正在浏览网页';
@@ -119,7 +128,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    badge=name+' · Chrome 插件';title='正在访问网站';
    hint='请保持工作台与 Chrome 标签页打开。遇到登录或验证时会提醒你。';
   }else if(el.querySelector('[data-flow-retry]')){
-   badge='已启动';title='可以继续读取报表';hint='点击「从此步继续」重试。遇到登录或验证时，请接管浏览器。';
+   badge=name+' · 读取中断';tone='attention';title='可以继续读取报表';hint=interruptedReport(g,blocked)?
+    '点击「从此步继续」或回复「继续」，总控会重新读取页面。':'点击「从此步继续」重试。遇到登录或验证时，请接管浏览器。';
   }else if(v.error){
    badge='连接中断';title='暂时无法读取画面';hint='正在重新连接。可在执行步骤中查看任务进度。';tone='attention';
   }else if(running){
@@ -140,7 +150,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    badge=name+' · 待执行';title=g.flow.nodes.length?'等待浏览器步骤':'总控正在规划任务';
    hint=custom(site)?'如需登录，请接管浏览器。常用网站的页面仅在接管时可见。':'访问'+name+'时会自动显示画面。'+(reportSites.includes(site)?'如需登录或验证，请按提示接管浏览器。':'公开页面可直接浏览，无需提前登录。');
   }
-  const open=v.open??(!!record||!!handoff||!final&&!counted&&!g.paused);
+  const open=v.open??(!!record||!!handoff||!!el.querySelector('[data-flow-retry]')||!final&&!counted&&!g.paused);
   el.dataset.open=String(open);
   el.dataset.tone=tone;
   const toggle=el.querySelector('[data-task-browser-toggle]');
@@ -161,7 +171,11 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   el.querySelector('.tb-info p').textContent=hint;
   const steps=el.querySelector('.tb-steps'),moves=progress.flatMap(n=>n.browserProgress.actions||[]).slice(-12);
   steps.hidden=!moves.length;
-  if(moves.length)steps.innerHTML=moves.map((m,i)=>'<li><span>'+(i+1)+'</span><b>'+esc(m.label)+'</b><small>'+esc(m.site)+'</small></li>').join('');
+  if(moves.length)steps.innerHTML=moves.map((m,i)=>{
+   const status=m.status==='observed'?'已读取更新':m.status==='unchanged'?'页面未变':
+    m.status==='pending'&&latest?.actions.includes(m)?'等待读取':'未确认结果';
+   return '<li><span>'+(i+1)+'</span><b>'+esc(m.label)+'</b><small>'+esc(m.site)+' · '+status+'</small></li>';
+  }).join('');
   for(const link of el.querySelectorAll('[data-browser-entry]'))link.hidden=running||g.paused||!!latest;
   if(zoom){
    if(!show||!open)zoom.close();

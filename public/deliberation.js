@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.53.0';
+export const supervisorVersion='0.53.1';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -52,6 +52,26 @@ export function modelCallDetail(call,{verbose=false}={}){
   t.requestId?'x-request-id '+t.requestId:'',t.clientRequestId?'X-Client-Request-Id '+t.clientRequestId:'');
  return labels.filter(Boolean).join(' · ');
 }
+// A direct browser task may have no selection dispatch. Use the recorded
+// handoff, or the exact old transport error together with a matching visit.
+export function interruptedReport(g,n){
+ const {flow}=g;
+ if(n?.capability!=='browser.investigate'||n.status!=='needs_input'||n.failureKind==='budget'||n.question||
+    g.paused||g.stage==='completed'||flow.status!=='blocked'||flow.refreshNodes?.length||
+    flow.calls>=flow.policy?.maxCalls||flow.plan?.contract?.decision?.sources==='workspace')return;
+ const dispatch=flow.plan?.dispatch;
+ const bindings=dispatch?.reportSites||(dispatch?.reportSite?[dispatch.reportSite]:[]);
+ const transient=['timeout','busy','unavailable','loading','changed','disconnected'];
+ for(const [site,name] of Object.entries({dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'})){
+  const id='agent-browser-'+site;
+  const binding=bindings.find(row=>row.id===id&&row.executorId===id);
+  if(dispatch&&!binding&&dispatch.siteId!==id)continue;
+  if(n.browserHandoff===site&&transient.includes(n.browserHandoffIssue))return site;
+  if(!n.browserHandoff&&!n.browserHandoffIssue&&(binding||n.browserVisits?.[site])&&
+     n.error===(binding?.name||name)+' 本机浏览器连接中断，请连接后重试。')return site;
+ }
+}
+
 export function analysisStatus(g,serverVersion){
  const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
  const legacy=!f.supervisorVersion&&!route&&!calls.length;
@@ -67,7 +87,7 @@ export function analysisStatus(g,serverVersion){
   route?.reason||(route?.model&&plan?.planner==='rules'&&!planning?'本次使用明确的执行步骤，未向规划模型发起请求':'');
  const versionNote=serverVersion!==supervisorVersion?
   '页面与服务版本不一致。请在运行工作台的终端更新并重启服务，再刷新页面。':
-  f.supervisorVersion!==serverVersion?'此任务由旧版规划。仅展示已有记录，新建任务可使用新版调查与复核。':'';
+  f.supervisorVersion!==serverVersion?'此任务由旧版规划，沿用原任务的步骤和调查范围。':'';
  const returned=calls.filter(c=>c.status==='returned').length;
  const failed=calls.filter(c=>c.status==='failed'||c.status==='interrupted').length;
  const count=calls.length?calls.length+' 次请求，'+returned+' 次返回'+(failed?'，'+failed+' 次未完成':''):

@@ -76,7 +76,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const row=records.get(site),name=esc(siteInfo(site)?.name||reports[site].name);
   if(failed||['waiting','manual','busy'].includes(row?.state))
    return '<a class="text-button" href="#ai-config/connectors" data-report-login="'+site+'">'+(failed?'查看状态':labels[row.state])+' →</a>';
-  const label=computer.extension(site)?computer.granted(site)?'登录':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'登录';
+  const label=computer.extension(site)?computer.granted(site)?'检查网站':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'登录';
   return '<button type="button" class="text-button" data-browser-start="'+site+'" data-report-login="'+site+'" aria-label="'+label+name+'">'+label+'</button>';
  }
  function presetRows(){
@@ -87,7 +87,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    const prompt=model?task:'用浏览器读取'+name+(site==='bi'?' 报表':'报表');
    return '<div class="browser-report-row" data-browser-catalog-item="'+site+'"><div><strong>'+esc(item?.name||name)+'</strong><small>'+esc(item?.modified?((name!==item.name?name+' · ':'')+(item.description||use)):use)+'</small>'+
     (item?.endpoint?'<span class="site-url" dir="ltr">'+esc(item.endpoint)+'</span>':'')+
-    (check?'<small class="report-verified" data-report-checked>已核对'+esc(check.section)+' · '+esc(check.time)+'</small>':'')+'</div>'+
+    (check?'<small class="report-verified" data-report-checked>'+(check.section?'已核对'+esc(check.section):'已读取网站入口')+' · '+esc(check.time)+'</small>':'')+'</div>'+
     '<div class="bookmark-actions">'+reportLogin(site)+bookmarks.management(site)+
     (state.agentBrowser||computer.extension(site)?'<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
     (model?'发起分析':'读取报表')+'</button>':'')+'</div></div>';
@@ -129,12 +129,17 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const enabled=canOpen(site)&&active(),waiting=row?.state==='waiting',plugin=computer.extension(site);
   const saved=row?.savedAt&&Number.isFinite(Date.parse(row.savedAt));
   const stamp=saved?new Date(row.savedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
-  const status=!enabled?'未启动':failed?'状态暂不可用':plugin&&row?.state==='saved'?'插件已授权':labels[row?.state]||'正在检测';
+  const checked=computer.checked(site);
+  const status=!enabled?'未启动':failed?'状态暂不可用':plugin&&row?.state==='saved'?'插件已授权':
+   plugin&&row?.state==='empty'?computer.granted(site)?'待检查网站':computer.connected()?'待授权':'插件待连接':labels[row?.state]||'正在检测';
   const hint=!enabled?use:
    failed?'连接暂时中断，正在重试。':
+   waiting&&plugin?reportIssues[row.browserHandoffIssue]||'请回到原任务处理网站访问问题。':
    waiting?'请在原页面完成登录或验证，再继续任务。':
    row?.state==='manual'?'请在已打开的接管窗口中操作。':
    row?.state==='busy'?'当前空间有任务正在使用此浏览器。':
+   plugin&&checked&&row?.state==='saved'?'已读取网站入口 · '+checked.time+'。可以直接发任务。':
+   plugin&&!computer.granted(site)?'请在当前空间连接插件并勾选此网站。':
    plugin?'直接发任务即可。需要登录或验证时，工作台会提醒你。':
    row?.state==='saved'?'上次保存 '+stamp+'。登录是否有效以网站返回为准。':
    (reports[site]?.scope||use+'。登录后，后续任务可复用本空间的会话。');
@@ -144,7 +149,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    n.status==='needs_input'&&n.capability===(site==='1688'?'sourcing.1688':'browser.investigate'));
   const start=target&&node?button(site,target,node):
    '<button type="button" class="secondary" data-browser-start="'+site+'" '+(unavailable?'disabled':'')+'>'+
-   (waiting?'接管浏览器':plugin?computer.granted(site)?'登录':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
+   (waiting?'接管浏览器':plugin?computer.granted(site)?'检查网站':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
   const clear=saved||row?.state==='saved'?'<button type="button" class="text-button" data-browser-clear="'+site+'" '+(unavailable?'disabled':'')+'>'+(clearing===site?'正在清除':plugin?'撤销网站授权':'清除会话')+'</button>':'';
   const alias=!enabled?'':site==='1688'?'data-search-connection':site==='tmall'?'data-tmall-card="list"':'';
   return '<div class="workspace-search compact browser-session-card" data-browser-card="'+site+'" data-browser-catalog-item="'+site+'" '+alias+'><div><h3>'+name+
@@ -493,16 +498,34 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    <p data-tab-note>请保持 Chrome 和工作台标签页打开。</p>
    <p role="alert" hidden></p><footer>
    <button type="button" class="text-button" data-browser-cancel>取消</button>
+   <button type="button" class="secondary" data-extension-connect hidden>重新连接插件</button>
    <button type="button" class="primary" data-extension-retry hidden>重试</button></footer>`;
   const find=s=>dialog.querySelector(s);
   const v=view={dialog,site,plugin:true,error:find('[role=alert]')};
   const retry=find('[data-extension-retry]'),stop=find('[data-browser-cancel]');
-  find('h2').textContent=info.name+' · '+(g?'接管浏览器':'登录');
+  const connect=find('[data-extension-connect]');
+  find('h2').textContent=info.name+' · '+(g?'接管浏览器':'检查网站');
   find('.site-url').textContent=new URL(info.endpoint).hostname;
   const intro=find('[data-tab-intro]');
   intro.textContent='正在连接 Chrome…';
   dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
   stop.onclick=()=>close(v);
+  function showIssue(error){
+   const issue=error.browserHandoffIssue;
+   const reconnect=['grant','pluginPermission','workspace','disconnected','pluginMissing'].includes(issue)||!computer.granted(site);
+   intro.textContent=reconnect?'请检查当前空间的插件连接。':'未能读取'+info.name+'页面。';
+   v.error.textContent=error.message;
+   v.error.hidden=false;
+   connect.hidden=!reconnect;
+   retry.hidden=reconnect;
+   if(issue==='lease')v.restart=true;
+  }
+  const reopen=()=>open(site,g,n);
+  connect.onclick=async()=>{
+   if(!live(v)||v.acting)return;
+   await close(v);
+   if(active())computer.connectPlugin(site,reopen);
+  };
   async function resume(reopen=false){
    if(!live(v)||v.acting)return;
    clearTimeout(v.follow);
@@ -529,13 +552,17 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
     paint();toast(answer.message||'已连接。');update();
    }catch(err){
     if(!live(v))return;
-    intro.textContent='暂时无法继续。';
-    v.error.textContent=err.message;retry.hidden=v.error.hidden=false;
+    showIssue(err);
    }finally{
     v.acting=v.finishing=stop.disabled=false;
    }
   }
-  retry.onclick=()=>resume(true);
+  retry.onclick=async()=>{
+   if(!live(v)||v.acting)return;
+   if(v.sessionId&&!v.restart)return resume(true);
+   await close(v);
+   if(active())await reopen();
+  };
   document.body.append(dialog);dialog.showModal();
   try{
    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
@@ -547,8 +574,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    return resume();
   }catch(err){
    if(!live(v))return;
-   find('[data-tab-intro]').textContent='未能连接网站。';
-   v.error.textContent=err.message;v.error.hidden=false;
+   showIssue(err);
   }
  }
  async function open(site,g,n,entry='login',server=false){

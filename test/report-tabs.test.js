@@ -78,6 +78,46 @@ test('the report extension accepts only HTTPS report hosts and canonical operato
  assert.equal(reportOrigin('bi','https://other.ecbis.cn.evil/'),'');
 });
 
+test('supervised sign-in checks, clicks and scrolls pass only JSON values to Chrome and work on a custom portal',async t=>{
+ const site='dmp',url='https://dmp.taobao.com/';
+ const f=fixture(t,site,url);
+ f.grant.supervised=true;
+ const session=randomUUID(),ref=randomUUID();
+ const run=(op,extras={})=>reportTabCommand(f.grant,{site,session,op,...extras},{authorize:async()=>{}});
+ const opening=run('signIn');
+ await assert.rejects(run('signIn'),{code:'report_busy'});
+ assert.deepEqual(await opening,{opened:true,supervised:true});
+ const [tab]=f.tabs.values();
+ const getTab=chrome.tabs.get;
+ let loading=true;
+ chrome.tabs.get=async id=>{
+  if(!loading)return getTab(id);
+  loading=false;
+  return {...tab,url:undefined,status:'loading'};
+ };
+ const actions=[];
+ let controls=[{label:'货品',ref,actions:['click']}];
+ chrome.scripting.executeScript=({target,files,func,args})=>{
+  assert.equal(target.tabId,tab.id);
+  if(files)return Promise.resolve([{documentId:tab.doc}]);
+  // The real MV3 API validates args synchronously before returning a promise.
+  assert.deepEqual(args,JSON.parse(JSON.stringify(args)));
+  assert.deepEqual(target.documentIds,[tab.doc]);
+  const screen={condition:'ok',portal:true,controls,tables:[],url};
+  if(func.name==='interact')actions.push(args.slice(3));
+  const result=func.name==='observe'?screen:'acted';
+  return Promise.resolve([{documentId:tab.doc,result}]);
+ };
+ assert.deepEqual(await run('signInCheck'),{condition:'ok'});
+ const selector='热销新品';
+ assert.deepEqual((await run('observe',{selector})).controls,controls);
+ assert.equal((await run('interact',{selector,ref})).condition,'ok');
+ assert.equal((await run('interact',{selector,scroll:'down'})).condition,'ok');
+ assert.deepEqual(actions,[[ref,null],[null,'down']]);
+ controls=[];
+ assert.deepEqual(await run('signInCheck'),{condition:'portal'});
+});
+
 test('manual check reuses the matching tab in this window and shares no table or login data',async t=>{
  const f=fixture(t),site='dmp',url=reportEntries.dmp;
  f.create({url,windowId:7,active:true});

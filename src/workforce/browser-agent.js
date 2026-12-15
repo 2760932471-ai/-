@@ -24,6 +24,10 @@ export function requestsTmallReviews(requested){
  return /(?:天猫|detail\.tmall\.com)/i.test(requested)&&/评价|评论|消费者洞察/.test(requested);
 }
 
+// A fresh snapshot id is allocated even if the visible page didn't change.
+// Ignore regenerated control refs when comparing the two observations.
+const visibleState=page=>JSON.stringify([page.url,page.title,page.controls.map(c=>c.label),page.text]);
+
 export async function runBrowserAgent(input,options={}){
  const {requested,excluded}=requestParts(input.goal);
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
@@ -233,6 +237,10 @@ async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[]
     const entry={phase:'browser_observation',connectorId:chosen.connectorId,revision:chosen.revision,
       toolName:tool.toolName,url:page.url,snapshotId:page.snapshotId,at:page.observedAt,
       ...(supervised?{navigation:true,siteName:site.name,items:page.controls.length,rows:page.tables.reduce((n,t)=>n+t.length-1,0)}:{})};
+    if(supervised&&tool===actionTool){
+     const prior=pages.find(p=>p.snapshotId===args.snapshotId);
+     entry.outcome=page.blocked?'blocked':prior&&visibleState(prior)===visibleState(page)?'unchanged':'observed';
+    }
     trace.push(entry);await record(entry);
     if(!pages.some(old=>old.snapshotId===page.snapshotId))pages.push(page);
     return page;
@@ -351,7 +359,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,sites=()=>[]
        }else if(decision.action==='click'&&decision.value===undefined){
         label=page.controls.find(c=>c.ref===decision.ref).label;
        }else throw Error('只支持点击当前只读菜单和上下滚动。');
-       const key=JSON.stringify([page.url,page.title,page.controls.map(c=>c.label),page.text,label]);
+       const key=JSON.stringify([visibleState(page),label]);
        if(attempted.has(key))throw Error('页面没有变化，总控已停止重复操作「'+label+'」。请检查入口或登录状态。');
        attempted.add(key);
        moves.push({snapshotId:page.snapshotId,label});
