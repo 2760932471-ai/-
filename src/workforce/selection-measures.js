@@ -3,8 +3,8 @@ import {readBusinessTable} from '../../public/business-csv.js';
 // Only values recoverable from the cited row may establish agreement.
 // A sale measured in units is not an order count. Retrieval time is not
 // a reporting window. SKU labels can be reused on different item pages.
-export const measured=/搜索人数|搜索量|搜索指数|搜索人气|搜索热度|点击人气|搜索次数|搜索涨幅|销量|销售量|成交量|成交金额|支付人数|支付金额|访客数|转化率|销售额|买家数|客单价/;
-export const transactionMetric=name=>/销量|销售量|成交量|成交金额|支付人数|支付金额|销售额|买家数/.test(name)&&
+export const measured=/搜索人数|搜索量|搜索指数|搜索人气|搜索热度|点击人气|搜索次数|搜索涨幅|销量|销售量|成交件数|销售件数|成交量|成交金额|支付人数|支付金额|访客数|转化率|销售额|买家数|客单价/;
+export const transactionMetric=name=>/销量|销售量|成交件数|销售件数|成交量|成交金额|支付人数|支付金额|销售额|买家数/.test(name)&&
  !/排名|排位|排行|名次|预估|估算|预计|预测|指数|区间|增速|增长|同比|环比|涨幅|降幅|占比|比率|变化|趋势|退货|退款|目标/.test(name);
 export const cleanCell=value=>{
  const text=String(value??'').trim().normalize('NFKC').replace(/\s+/g,'');

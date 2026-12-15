@@ -33,9 +33,14 @@ const informative=s=>!!s&&!/^(?:[-—–_/.\s*＊]+|暂无(?:数据)?|无数据|
 const identifierOrTime=/(?:编号|编码|名称|标题|型号|日期|时间|周期|id)$|^(?:商品|宝贝|产品|搜索词|关键词|类目|店铺|规格|sku)$/i;
 const canonical=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/\((?:元|件|天|人|次|%)\)$/,'').toLowerCase();
 const unwindowed=name=>name.replace(/^(?:近?\d+[日天]|本周|上周|本期|上期|昨日|今日|累计)/,'');
+// A general sales-volume question can be answered by an explicit item
+// count. Keep the original field for comparisons, and never broaden a
+// request for a specific metric to orders, buyers, rank or revenue.
+const signalChoices=signal=>canonical(signal).split('|').filter(Boolean).flatMap(name=>
+ name==='销量'||name==='销售量'?['销量','销售量','成交件数','销售件数']:[name]);
 function questionCheck({mission,category,goal,days=[],site}){
  const {question,signals,enoughWhen:criterion}=mission;
- const terms=signals.map(s=>canonical(s).split('|').filter(Boolean));
+ const terms=signals.map(signalChoices);
  const trend=mission.comparison?mission.comparison==='periods':/趋势|增速|同比|环比|增长|多期|变化/.test(question+criterion);
  const compare=mission.comparison==='peers';
  const count=mission.subject==='product'?requestedCount(goal):1;

@@ -1,11 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createResearchCheck,researchMode} from '../src/workforce/report-research.js';
+import {referenceCheck} from '../src/workforce/research-review.js';
+import {measure,transactionMetric} from '../src/workforce/selection-measures.js';
 
 const days=['2026-12-14','2026-12-13','2026-12-12','2026-12-11','2026-12-10'];
 const page=(header,...rows)=>({tables:[[header,...rows]],monitor:{rows:rows.length}});
 const control=(goal,site='dmp')=>createResearchCheck({goal,category:'花洒',mode:researchMode(goal),site,days});
 const id=['商品名称','统计日期','销量'];
+
+test('sales volume accepts a dated piece count while review preserves the literal metric and comparison basis',()=>{
+ const row=(metric,i=0)=>({ref:'r'+i,fields:[['宝贝名称','可调花洒'],['统计日期',days[i]],[metric,'54']]});
+ const supports=(rows,signal='销量',comparison='single')=>referenceCheck(rows,{
+  mission:{question:'核对销售表现',subject:'product',signals:[signal],comparison,enoughWhen:'同款原始记录'},
+  goal:'判断花洒是否值得跟进',category:'花洒',days
+ })(rows.map(r=>r.ref));
+ assert(supports([row('成交件数')]));
+ assert(supports([row('销售件数（件）')]));
+ for(const field of ['成交金额','浏览量','订单数','支付买家数','销量排名','成交件数环比'])
+  assert(!supports([row(field)]),field);
+ assert(!supports([row('销量')],'成交件数'));
+ assert(!supports([row('成交件数'),row('销量',1)],'销量','periods'));
+ assert(supports([row('成交件数'),row('成交件数',1)],'销量','periods'));
+ assert.equal(measure({fields:['成交件数'],cells:['54']}).name,'成交件数');
+ assert(transactionMetric('成交件数'));
+ assert(!transactionMetric('成交件数环比'));
+});
 
 test('comparison requires the requested count plus a distinct comparator within one reporting period',()=>{
  const check=control('按慕雅居流程调研花洒，推荐3款');

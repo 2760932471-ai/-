@@ -1214,7 +1214,12 @@ test('five-day gaps on DMP and SYCM still allow collection of authorized BI rows
  assert.equal(run.stage,'review',status);
  assert(run.flow.nodes.every(n=>n.status==='succeeded'),status);
  assert.deepEqual(run.artifacts.find(a=>a.opportunity)?.opportunity.crossChecks,[]);
- await page.getByText('交付物已就绪').first().waitFor();
+ const review=run.flow.supervision.verdict;
+ assert.equal(review.state,'partial',JSON.stringify(review));
+ assert.match(review.issues.join(' '),/达摩盘/);
+ assert.match(review.issues.join(' '),/生意参谋/);
+ await page.getByText('阶段报告已生成，仍需核实依据').first().waitFor();
+ assert.equal(await page.getByText('交付物已就绪').count(),0);
  const warning=page.locator('.chat-log').getByText(/不能视为跨站验证完成/).first();
  await warning.waitFor();
  await warning.evaluate(el=>el.scrollIntoView({block:'center'}));
@@ -1317,6 +1322,8 @@ test('DMP default sink shop and rolling period are corrected through the Chrome 
  assert.doesNotMatch(JSON.stringify(run.artifacts),/测试门店|水槽样本|2500~5000/);
  const dmp=ctx.pages().find(tab=>tab.url().startsWith('https://dmp.taobao.com/'));
  assert.equal(await dmp.evaluate(()=>writes),0);
+ const review=run.flow.supervision.verdict;
+ assert.equal(review.state,'enough',JSON.stringify(review));
  await page.getByText('交付物已就绪').first().waitFor();
  await capture(page,'dmp-five-days');
  assert.deepEqual(unexpected,[]);
