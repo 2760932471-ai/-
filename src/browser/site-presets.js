@@ -3,11 +3,12 @@ import {reportSites} from './report-sites.js';
 // A role stays tied to its provider. The operator can choose the actual report
 // or BI tenant without allowing a task or a redirect to relabel another site.
 const taobaoLogin='https://login.taobao.com/member/login.jhtml';
+export const independentLogin=endpoint=>taobaoLogin+'?redirectURL='+encodeURIComponent(endpoint);
 const providers={
  '1688':{hosts:['www.1688.com','s.1688.com','detail.1688.com'],login:['login.1688.com','login.taobao.com']},
  tmall:{hosts:['www.tmall.com','list.tmall.com','detail.tmall.com'],login:['login.taobao.com','login.tmall.com']},
- dmp:{hosts:['dmp.taobao.com','dmp.alimama.com'],login:['login.taobao.com']},
- sycm:{hosts:['sycm.taobao.com'],login:['login.taobao.com']},
+ dmp:{hosts:['dmp.taobao.com','dmp.alimama.com'],login:['login.taobao.com','havanalogin.taobao.com','login.alimama.com']},
+ sycm:{hosts:['sycm.taobao.com'],login:['login.taobao.com','havanalogin.taobao.com']},
  bi:{hosts:['*.ecbis.cn'],login:['login.ecbis.cn']}
 };
 export const sitePresets=[
@@ -24,5 +25,5 @@ export function validatePreset({site,endpoint,loginUrl}){
   throw Object.assign(Error('该入口代表'+presetFor(site).name+'，业务域名限 '+hosts.join('、')+'，登录页可使用业务域名或 '+login.join('、')+'。其他服务请使用「添加网站」。'),{status:400,code:'INVALID_BROWSER_SITE'});
 }
 export function presetLogin({endpoint,loginUrl}){
- return loginUrl===taobaoLogin?loginUrl+'?redirectURL='+encodeURIComponent(endpoint):loginUrl;
+ return loginUrl===taobaoLogin?independentLogin(endpoint):loginUrl;
 }

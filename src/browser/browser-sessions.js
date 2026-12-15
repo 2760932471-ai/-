@@ -162,7 +162,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    return viewer.track(deferLogin?null:context,site,{
     preview:slot.bookmark||isReport(site)&&!saved(slot)?undefined:driver.preview?.bind(driver),
     open:url=>deferLogin?undefined:driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
-    blocked:()=>deferLogin||driver.blocked(),
+    blocked:()=>deferLogin||driver.blocked({forRead:true}),
     async handoff(){
      if(!context||context.challenge||closed||stopping)return;
      context.challenge={site,slot,lease};
@@ -210,7 +210,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   async function picture(lease,previousFrameId){
    const shot=await lease.driver.frame();
    if(lease.expired||clock()>=lease.until||lease.phase!=='manual')expired();
-   const {image,width,height,host,documentId,loading,problem}=shot;
+   const {image,width,height,host,documentId,loading,problem,condition,loginRequired}=shot;
    if(!image){
     lease.frame=null;
     return {loading:true,...(problem?{problem}:{})};
@@ -221,12 +221,16 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    const stable=same&&digest===previous.digest;
    const frameId=stable?previous.frameId:randomUUID();
    const prior=same?(stable?previous.prior:previous.frameId):null;
-   lease.frame={width,height,host,documentId,digest,frameId,prior,loading};
-   const flags={...(loading?{loading:true}:{}),...(problem?{problem}:{})};
+   lease.frame={width,height,host,documentId,digest,frameId,prior,loading,problem,loginRequired};
+   const flags={...(loading?{loading:true}:{}),...(problem?{problem}:{}),...(condition?{condition}:{}),...(loginRequired?{loginRequired:true}:{})};
    if(lease.fast&&previousFrameId===frameId)return {unchanged:true,frameId,...flags};
    return {image,width,height,host,...(lease.fast?{frameId,...flags}:{})};
   }
   async function navigate(driver,action,fast){
+   if(action==='taobao'){
+    if(!driver.interactive)bad('当前驱动不支持独立登录。');
+    return driver.interactive('taobao');
+   }
    if(fast&&driver.interactive)return driver.interactive(action);
    return driver[action]();
   }
@@ -341,7 +345,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    }
    // Allow a single gesture to follow an in-flight screenshot immediately.
    // It need not wait for the old image to travel back to the operator.
-   if(lease.fast&&lease.capture&&!lease.waitingInput&&['input','login','landing','finish'].includes(action)){
+   if(lease.fast&&lease.capture&&!lease.waitingInput&&['input','login','taobao','landing','finish'].includes(action)){
     lease.waitingInput=true;
     try{await lease.capture;}finally{lease.waitingInput=false;}
     if(slot.current!==lease||lease.phase!=='manual'||lease.expired||clock()>=lease.until)expired();
@@ -364,13 +368,14 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      await driver.input(inputFor(lease.frame,msg.input));
      return {ok:true,...await inlinePicture(lease,msg)};
     }
-    if(action==='login'||action==='landing'){
+    if(action==='login'||action==='landing'||action==='taobao'&&['sycm','dmp'].includes(site)){
      lease.frame=null;
      await navigate(driver,action,lease.fast);
      return {ok:true,...await inlinePicture(lease,msg)};
     }
     if(action!=='finish')bad('未知的浏览器操作。');
-    if(!lease.frame||(lease.fast&&lease.frame.loading)||await driver.blocked())bad('页面仍在登录或验证中，请完成操作并等待页面跳转。',409);
+    if(lease.frame?.problem)bad(lease.frame.problem,409);
+    if(!lease.frame||lease.frame.loginRequired||lease.frame.loading||await driver.blocked())bad('页面仍在加载、登录或验证中，请完成操作并等待页面跳转。',409);
     if(lease.expired)expired();
     if(await driver.save()===false)bad('未检测到可保存的网站会话，请先登录。',409);
     if(isReport(site)){

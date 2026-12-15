@@ -8,7 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {createAgent1688} from './agent-1688.js';
 import {reportEntries,reportUrl,reportRoute} from './report-sites.js';
-import {presetFor,presetLogin,validatePreset} from './site-presets.js';
+import {presetFor,presetLogin,independentLogin,validatePreset} from './site-presets.js';
+import {dashboardState,dashboardProblems,reportIds} from './report-access.js';
 import {createAgentTmall} from './agent-tmall.js';
 
 const exec=promisify(execFile);
@@ -16,19 +17,22 @@ export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_m
 const config=fileURLToPath(new URL('../../config/browser-policy.agent-browser.json',import.meta.url));
 const fonts=fileURLToPath(new URL('../../config/fonts/fonts.conf',import.meta.url));
 const authHosts=suffix=>['login','passport','sec','aq','captcha','nocaptcha','punish'].map(name=>name+'.'+suffix);
-const taobao=[...authHosts('taobao.com'),'login.m.taobao.com','qrlogin.taobao.com','www.taobao.com','security.taobao.com'];
+const taobao=[...authHosts('taobao.com'),'havanalogin.taobao.com','login.m.taobao.com','qrlogin.taobao.com','www.taobao.com','security.taobao.com'];
 // Distinguish permitted top-level documents from network resources (scripts, images, etc.).
 const pages={
  '1688':['s.1688.com','detail.1688.com','www.1688.com',...authHosts('1688.com'),'login.alibaba.com','passport.alibaba.com',...taobao],
  tmall:['list.tmall.com','detail.tmall.com','www.tmall.com',...authHosts('tmall.com'),...taobao],
- sycm:['sycm.taobao.com',...taobao],dmp:['dmp.taobao.com',...taobao],bi:['muyajuweiyu.ecbis.cn']
+ sycm:['sycm.taobao.com',...taobao],dmp:['dmp.taobao.com','dmp.alimama.com','login.alimama.com',...taobao],bi:['muyajuweiyu.ecbis.cn']
 };
 const assets=['*.alicdn.com','*.tbcdn.cn','h5api.m.tmall.com','h5api.m.taobao.com','mtop.taobao.com',
  'fourier.taobao.com','ynuf.alipay.com','nocaptcha.aliyun.com','nocaptcha.alibaba.com',
- 'cf.aliyun.com','captcha.aliyun.com','captcha.cn-shanghai.aliyuncs.com'];
+ 'cf.aliyun.com','captcha.aliyun.com','captcha.cn-shanghai.aliyuncs.com','acs.m.taobao.com','g.alicdn.com','*.alipayobjects.com'];
 const domains={
  '1688':[...pages['1688'],...assets,'air.1688.com','h5api.m.1688.com','gw.open.1688.com','cbu01.1688.com'],tmall:[...pages.tmall,...assets],
- sycm:[...pages.sycm,...assets],bi:[...pages.bi,'*.ecbis.cn','*.alicdn.com'],dmp:[...pages.dmp,...assets,'dmp.alimama.com']
+ sycm:[...pages.sycm,...assets,'*.sycm.taobao.com'],bi:['*.ecbis.cn','*.alicdn.com'],
+ // DMP bootstraps from Alimama services. This resource list does not
+ // authorize a new report URL, credential recipient, or saved origin.
+ dmp:[...pages.dmp,...assets,'*.dmp.taobao.com','*.alimama.com']
 };
 const failed='agent-browser 暂时无法执行，请检查浏览器安装、网络或登录要求。';
 
@@ -143,7 +147,7 @@ function pageBlocker(){
  const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden';
  const text=(document.title+' '+(document.body?.innerText||'').slice(0,6000));
  if(/403 Forbidden|Access Denied|拒绝访问|该网页无法正常运作|ERR_(?:CONNECTION|PROXY|TUNNEL|NAME|TIMED)/i.test(text))return 'network';
- return /^(?:login|passport|qrlogin|captcha|nocaptcha|punish)\./.test(location.hostname)||
+ return /^(?:login|havanalogin|passport|qrlogin|captcha|nocaptcha|punish)\./.test(location.hostname)||
   /_+tmd_+\/(?:punish|verify)|\/nocaptcha\//.test(location.pathname)||
   /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(location.pathname+location.hash)||
   /请先登录|登录后(?:才可|可见|查看)|扫码登录|请完成.{0,8}验证|请拖动滑块|滑动验证|安全验证/.test(text)||
@@ -191,11 +195,11 @@ function probeFailure(error){
  return '浏览器空白页检查未通过。请核对 Chromium 的运行环境或配置的浏览器路径。';
 }
 
-export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
+export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,directReports=false,
  executable=process.env.AGENT_BROWSER_EXECUTABLE_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(path=>existsSync(path)),run=exec}={}){
  let active=0;
  const queue=[],privateDirs=new Set();
- return async function openSession(site,{directory,bookmark,resolverRules,preset=presetFor(site)}={}){
+ return async function openSession(site,{directory,bookmark,resolverRules,preset=presetFor(site),headed=false}={}){
   if(bookmark?!directory||!resolverRules||site!==bookmark.site||!/^custom-[a-f0-9-]{36}$/.test(site):!Object.hasOwn(domains,site))
    throw Error('浏览器未配置该网站');
   if(!bookmark){
@@ -209,6 +213,9 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   const allowedDomains=bookmark?.domains||[...new Set([...domains[site],...configured])];
   const checkUrl=value=>documentUrl(site,value,allowed);
   const report=!!bookmark||Object.hasOwn(reportEntries,site);
+  const dashboard=reportIds.includes(site);
+  const stateRead=dashboard?'('+dashboardState+')('+JSON.stringify(site)+')':'('+paintStatus+')()';
+  const inspect=dashboard?'('+stateRead+'!=="ready")':'('+pageBlocker+')()';
   // provision.js already checks the installed version. Avoid a separate
   // update request on the first command of each private browser process.
   const env={...browserEnv(),AGENT_BROWSER_NO_VERSION_CHECK:'1'};
@@ -217,7 +224,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   if(process.platform==='linux')env.FONTCONFIG_FILE=fonts;
   // Only the service creates these rules, after resolving and checking all
   // permitted addresses. A proxy doing its own DNS lookup would bypass them.
-  if(bookmark)for(const key of Object.keys(env))if(/proxy/i.test(key))delete env[key];
+  if(bookmark||directReports&&dashboard)for(const key of Object.keys(env))if(/proxy/i.test(key))delete env[key];
   const persistent=directory!==undefined;
   const scope=persistent&&isAbsolute(directory)&&join(directory,site);
   if(persistent){
@@ -232,7 +239,9 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   // replacement through its workspace/site store, not a guessable session ID.
   const flags=['--config',config,'--session','muyaju-'+randomUUID(),'--json','--idle-timeout',persistent?'10m':'180s',
    '--allowed-domains',allowedDomains.join(','),'--screenshot-format','jpeg','--screenshot-quality','76',
-   ...(bookmark?['--args','--no-proxy-server,--disable-quic,--host-resolver-rules='+resolverRules]:[]),
+   ...(bookmark?['--args','--no-proxy-server,--disable-quic,--host-resolver-rules='+resolverRules]:
+     directReports&&dashboard?['--args','--no-proxy-server']:[]),
+   ...(headed&&dashboard?['--headed']:[]),
    ...(executable?['--executable-path',executable]:[])];
   let closed=false,started=false,visited=false,prepared=false,screen,navigating;
   async function request(args,commands,timeout=30000){
@@ -272,9 +281,15 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    const prior=await request(['eval',source],null,12000);
    navigating={documentId:prior.result,url};
   }
-  async function blocked(){
-   const value=await command('eval','('+pageBlocker+')()');
+  async function blocked({forRead=false}={}){
+   const value=await command('eval',dashboard?stateRead:inspect);
    const u=checkUrl(value.origin);
+   if(dashboard){
+    // The table reader waits for a SPA to settle. An interactive save
+    // cannot use that exemption and requires a fully loaded business page.
+    const ready=value.result==='ready'||forRead&&value.result==='loading';
+    return !!navigating||!ready||u.origin!==new URL(home).origin;
+   }
    if(typeof value.result!=='boolean')throw Error('网站访问受限，请检查浏览器网络。');
    return !!navigating||value.result||report&&u.origin!==new URL(home).origin;
   }
@@ -293,11 +308,10 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
   }
   async function capture(entry){
    return temporary('screen.jpg',async file=>{
-    const inspect='('+pageBlocker+')()';
     const [before,,after]=await batch([
      ['eval',entry?inspect:'performance.timeOrigin'],['screenshot',file],
      ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':
-      '[innerWidth,innerHeight,performance.timeOrigin,('+paintStatus+')()]']
+      '[innerWidth,innerHeight,performance.timeOrigin,'+stateRead+']']
     ],entry?3500:4500);
     const url=before.origin;
     const [width,height,identity,status]=after.result;
@@ -329,8 +343,11 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
     const data=await readFile(file);
     if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
     if(!entry)screen={width,height,url,documentId:identity};
+    const condition=dashboard&&Object.hasOwn(dashboardProblems,status)?status:'';
     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname,
-     ...(entry?{}:{documentId:identity,loading:status==='loading'})};
+     ...(entry?{}:{documentId:identity,loading:status==='loading',
+      ...(dashboard&&status==='login'?{loginRequired:true}:{}),
+      ...(condition?{problem:dashboardProblems[condition],condition}:{})})};
    });
   }
   return {
@@ -341,6 +358,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,
    },
    login:()=>navigate(loginPage),landing:()=>navigate(home),save,
    interactive(action){
+    if(action==='taobao'&&(site==='sycm'||site==='dmp'))return navigate(independentLogin(home),true);
     if(!['login','landing'].includes(action))throw Error('浏览器入口无效');
     return navigate(action==='login'?loginPage:home,true);
    },

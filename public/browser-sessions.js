@@ -213,7 +213,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function clearFrame(v){
   v.image.removeAttribute('src');v.image.hidden=true;v.frame=null;
   v.text.value='';v.pointer=null;v.pendingScroll=null;v.host.textContent='';
-  v.progress.textContent='';v.loadingSince=null;v.problem='';
+  v.progress.textContent='';v.loadingSince=null;v.problem='';v.loginRequired=false;
  }
  function close(v,finished=false){
   if(view!==v)return;
@@ -229,8 +229,9 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function controls(v){
   const blocked=v.acting||!v.sessionId;
   for(const el of v.dialog.querySelectorAll('[data-browser-control]'))el.disabled=blocked||!v.frame;
-  v.finish.disabled=blocked||!v.frame||v.loadingSince!==null||!!v.problem||!!v.text.value;
+  v.finish.disabled=blocked||!v.frame||v.loadingSince!==null||!!v.problem||!!v.loginRequired||!!v.text.value;
   v.login.disabled=v.landing.disabled=blocked;
+  if(v.taobao)v.taobao.disabled=blocked;
   v.stop.disabled=v.finishing;
   v.reload.disabled=blocked;
   v.image.setAttribute('aria-busy',String(v.acting));
@@ -238,8 +239,10 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function progress(v){
   const waiting=v.loadingSince!==null&&performance.now()-v.loadingSince>=8000;
   const message=v.problem||(waiting?(['dmp','sycm'].includes(v.site)&&v.host.textContent==='login.taobao.com'?
-   '若已扫码，可点「返回网站」。未显示二维码可重开登录页。':'若仍在转圈，请点「前往登录页」。'):
-   v.loadingSince!==null?'页面加载中…':'');
+   '若已扫码，可点「返回网站」。未显示二维码可重开登录页。':v.taobao?'报表还在加载。可前往登录页，或点「淘宝独立登录」后返回网站。':'若仍在转圈，请点「前往登录页」。'):
+   v.loadingSince!==null?'页面加载中…':v.loginRequired?'等待登录或验证，完成后请返回网站。':'');
+  v.taobao?.classList.toggle('login-alternative',!!(waiting||v.problem));
+  v.progress.classList.toggle('login-warning',!!(waiting||v.problem));
   if(message!==v.progress.textContent)v.progress.textContent=message;
  }
  function schedule(v,delay){
@@ -282,6 +285,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    v.unchanged=0;
   }
   v.problem=typeof frame.problem==='string'?frame.problem.slice(0,120):'';
+  v.loginRequired=frame.loginRequired===true;
   v.failures=0;
   progress(v);
  }
@@ -314,7 +318,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   v.acting=true;v.finishing=action==='finish';v.error.hidden=true;
   const frameId=v.frame?.id;
   v.inputKind=input?.kind;v.pointer=null;
-  if(action==='login'||action==='landing'){
+  if(action==='login'||action==='landing'||action==='taobao'){
    clearFrame(v);v.placeholder.hidden=false;v.placeholder.textContent='正在切换页面…';
    v.loadingSince=performance.now();
   }
@@ -413,6 +417,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    e.currentTarget.textContent=zoom?'适应窗口':'放大画面';
   };
   v.login.onclick=()=>perform(v,'login');
+  if(v.taobao)v.taobao.onclick=()=>perform(v,'taobao');
   v.landing.onclick=()=>perform(v,'landing');
   v.reload.onclick=()=>{clearTimeout(v.timer);v.failures=0;void loadFrame(v,true);};
   v.finish.onclick=()=>perform(v,'finish');
@@ -438,6 +443,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    <span data-browser-time></span></header>
    <div class="session-tools"><div><strong data-browser-host dir="ltr"></strong><span data-browser-progress aria-live="polite"></span></div>
     <button type="button" class="text-button" data-browser-login>前往登录页</button>
+    ${site==='dmp'||site==='sycm'?'<button type="button" class="text-button" data-browser-taobao>淘宝独立登录</button>':''}
     <button type="button" class="text-button" data-browser-landing>返回网站</button>
     <button type="button" class="text-button" data-browser-zoom data-browser-control>放大画面</button>
     <button type="button" class="text-button" data-browser-reload>刷新画面</button></div>
@@ -455,7 +461,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const find=sel=>dialog.querySelector(sel);
   const v=view={dialog,site,image:find('img'),placeholder:find('[role=status]'),host:find('[data-browser-host]'),
    error:find('[role=alert]'),time:find('[data-browser-time]'),text:find('input'),stop:find('[data-browser-cancel]'),
-   finish:find('[data-browser-finish]'),reload:find('[data-browser-reload]'),login:find('[data-browser-login]'),landing:find('[data-browser-landing]'),
+   finish:find('[data-browser-finish]'),reload:find('[data-browser-reload]'),login:find('[data-browser-login]'),taobao:find('[data-browser-taobao]'),landing:find('[data-browser-landing]'),
    progress:find('[data-browser-progress]'),loadingSince:performance.now(),unchanged:0,failures:0,acting:false,finishing:false};
   v.finishLabel=v.finish.textContent;
   taskBrowser.tick();

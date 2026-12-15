@@ -55,6 +55,8 @@
 }
 #browser-session-dialog [data-browser-host] {font-weight:600;font-size:14px}
 #browser-session-dialog [data-browser-progress] {font-size:13px;color:var(--muted)}
+#browser-session-dialog .session-tools .login-alternative {border-radius:6px;padding-inline:10px;background:#e9f1ff}
+#browser-session-dialog [data-browser-progress].login-warning {color:#934804;font-weight:500;line-height:1.5}
 #browser-session-dialog .session-tools :is([data-browser-progress],[data-browser-host]):empty {display:none}
 #browser-session-dialog .session-screen {
  position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr);background:#ebeff5;
