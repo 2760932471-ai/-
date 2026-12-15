@@ -1,5 +1,11 @@
 # 项目交接：AI数字员工协作工作台
 
+## V0.51.0 三站报表登录及本机取数
+
+- `src/browser/agent-browser.js` 和 `report-access.js` 区分报表入口、登录域与静态依赖，检测加载、验证、地区和账号状态。页面提示不包含网址参数或请求头。生意参谋允许淘宝 Havana 登录框，达摩盘可单独打开首页。
+- `src/browser/report-link.js` 记录本空间的执行位置并管理短期连接。`public/report-computer.js` 将本机交互直接发往回环地址。`computer-server.js` 和 `computer-reports.js` 限定来源、工作空间、站点和允许操作。登录画面和本机密钥留在电脑。工作台重新校验来源和列，再交给已有取证流程。断开本机后不自动切回服务器。
+- `npm run pack:computer` 生成助手。`npm run pack` 同时打包工作台与助手。在干净目录解压后检查首次启动。运行 `test/dashboard-login.test.js`、`test/report-computer*.test.js`、`test/dashboard-computer-browser.test.js` 时可设置 `BROWSER_TEST_PLAYWRIGHT`、`BROWSER_TEST_EXECUTABLE` 和 `AGENT_BROWSER_TEST_BIN`。Linux 隔离虚拟显示器内可设置 `BROWSER_TEST_VIRTUAL_WINDOW=1` 验证独立窗口。测试仅使用模拟商家内容，业务授权与访问地区需在实际场地复核。
+
 ## V0.50.0 网站、记录与选品验收
 
 - 网站目录在浏览器未就绪时也可维护。`src/browser/site-presets.js` 定义五个渠道的身份和域名，浏览器会话、权限修订及网站数据按空间隔离。Linux 运行时随包提供 `config/fonts`，使用真实 Chromium 检测中文。

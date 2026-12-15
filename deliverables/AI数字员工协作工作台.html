@@ -2538,6 +2538,8 @@ dialog.connector-editor{position:fixed;inset:0 0 0 auto;margin:0;width:min(640px
 }
 #browser-session-dialog [data-browser-host] {font-weight:600;font-size:14px}
 #browser-session-dialog [data-browser-progress] {font-size:13px;color:var(--muted)}
+#browser-session-dialog .session-tools .login-alternative {border-radius:6px;padding-inline:10px;background:#e9f1ff}
+#browser-session-dialog [data-browser-progress].login-warning {color:#934804;font-weight:500;line-height:1.5}
 #browser-session-dialog .session-tools :is([data-browser-progress],[data-browser-host]):empty {display:none}
 #browser-session-dialog .session-screen {
  position:relative;display:grid;align-items:center;grid-template-columns:minmax(0,1fr);background:#ebeff5;
@@ -2656,6 +2658,39 @@ dialog.connector-editor{position:fixed;inset:0 0 0 auto;margin:0;width:min(640px
  .tb-screen img {max-height:14dvh}
  .conversation-page .chat-area:has(.task-browser[data-open=true]) {overflow-y:auto}
  .chat-area:has(.task-browser[data-open=true])>.chat-log {min-height:95px}
+}
+
+[data-computer-panel]:empty {display:none}
+.ability-detail [data-computer-panel]:not(:empty) {margin:18px 0}
+.report-location {display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 16px;background:#f5f8ff;border:1px solid #dae4fa;border-radius:10px}
+.report-location>div:first-child {flex:1 1 300px}
+.report-location strong {font-size:14px;font-weight:600;margin-right:10px}
+.report-location .badge {background:#e4ecfc;color:#284d8b}
+.report-location .badge.green {background:#def5e9;color:#0d7050}
+.report-location .badge.pending {background:#fcead7;color:#864500}
+.report-location p,.ability-detail .report-location p {font-size:13px;color:#53647c;line-height:1.65;margin:5px 0 0}
+.report-location-actions {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap}
+.report-location-actions button {margin:0;font-size:13px;min-height:36px}
+.report-location-actions .secondary {color:var(--primary);border-color:#c7d8fa}
+#report-computer-dialog {width:min(510px,calc(100vw - 30px));max-height:calc(100dvh - 30px);padding:0;overscroll-behavior:contain}
+#report-computer-dialog form {display:block;padding:24px}
+#report-computer-dialog header,#report-computer-dialog footer {padding:0;margin:0;display:block}
+#report-computer-dialog h2 {font-size:19px;margin:0 0 6px}
+#report-computer-dialog ol {padding:0;list-style:none;counter-reset:step;margin:16px 0}
+#report-computer-dialog li {position:relative;counter-increment:step;padding-left:32px;margin:18px 0}
+#report-computer-dialog li:before {content:counter(step);position:absolute;inset:0 auto auto 0;background:#eaf1ff;color:#1050d9;border-radius:50%;text-align:center;line-height:22px;width:22px;font-size:13px;font-weight:600}
+#report-computer-dialog :is(label,strong) {font-size:14px;line-height:22px;font-weight:600;margin:0 14px 0 0}
+#report-computer-dialog a {display:inline-block;font-size:14px;font-weight:500;color:var(--primary)}
+#report-computer-dialog input {margin:9px 0 1px;width:100%;min-height:42px;display:block;font-size:15px}
+#report-computer-dialog p {font-size:13px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere;margin:6px 0 0}
+#report-computer-dialog .report-privacy {background:#f5f7fb;padding:11px 13px;border-radius:8px}
+#report-computer-dialog [role=alert] {color:#ab3906;margin-top:12px}
+#report-computer-dialog footer {margin-top:20px;display:flex;justify-content:flex-end;align-items:center;gap:18px}
+#report-computer-dialog footer button {margin:0;min-height:38px}
+@media(max-width:540px) {
+ #report-computer-dialog form {padding:18px}
+ .report-location {padding:12px}
+ #browser-session-dialog footer {flex-wrap:wrap;justify-content:flex-end}
 }
 
 .browser-bookmarks {min-width:0;margin:6px 0 10px}
@@ -2881,7 +2916,7 @@ function knowledgeMediaFiles(root){
  return {put:(id,v)=>access(id,'put',v),get:id=>access(id,'get'),remove:id=>access(id,'delete'),removeMany:ids=>access(ids,'deleteMany')};
 }
 const previewBar=document.querySelector('#preview-status');
-previewBar.textContent=previewPersistent?'V0.50.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.50.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
+previewBar.textContent=previewPersistent?'V0.51.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.51.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
 document.querySelector('#preview-reset').onclick=async event=>{
  if(!confirm('清空当前工作空间的目标、附件、消息和配置？其他工作空间和完整后端不受影响。'))return;
  const button=event.currentTarget;
@@ -10676,7 +10711,7 @@ async function connectMcp(config,{request=requestIntegration}={}) {
   if(result.value?.jsonrpc!=='2.0'||result.value?.id!==id||result.value.error||!result.value.result)throw new Error('MCP '+method+' 未返回匹配的有效结果');
   return result;
  };
- const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.50.0'}});
+ const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.51.0'}});
  const version=initialized.value.result.protocolVersion;
  if(!protocols.has(version))throw new Error('MCP 服务返回不支持的协议版本');
  if(!initialized.value.result.capabilities?.tools)throw new Error('MCP 服务未声明工具能力');
@@ -17539,7 +17574,7 @@ const previewDeliberationSelection=(()=>{
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-const supervisorVersion='0.50.0';
+const supervisorVersion='0.51.0';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
