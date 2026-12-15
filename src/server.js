@@ -1,3 +1,4 @@
+import {createMuyajuSync} from './muyaju-sync.js';
 import {supervisorVersion} from '../public/deliberation.js';
 import {attachmentLimits} from '../public/task-attachment-limits.js';
 import './environment.js';
@@ -82,9 +83,17 @@ const workspaces=await createWorkspaceManager(dataDir,{factory:(dir,ctx)=>create
  getSiteDirectory:()=>siteDirectory.forWorkspace(dir),
  chromeForGoal:goalId=>relay.forWorkspace(ctx.workspace().id,goalId)
 })});
+let requestInitialSync;
 if(process.argv.slice(2).includes('--init-muyaju')){
  try{
   const initialized=await ensureMuyajuWorkspace(workspaces);
+  if(initialized&&flags.has('--sync-five-days')){
+   if(auth)console.log('多用户部署请在慕雅居空间内发起同步。');
+   else{
+    requestInitialSync=createMuyajuSync(initialized.id);
+    console.log('已安排一次花洒近 5 天同步。请打开慕雅居工作台并连接已授权三站的 Chrome 插件，任务将按实际模型用量计费。');
+   }
+  }
   console.log(initialized?'慕雅居工作空间已就绪，已绑定慕雅居选品负责人。请在左下角切换空间。':'慕雅居工作空间已在回收站，可在空间列表中恢复。');
  }catch(error){
   console.error('慕雅居空间初始化未完成，工作台将继续启动。',error.code||error.message);
@@ -163,7 +172,12 @@ const server = http.createServer(async (req, res) => {
      // account name. Local and private Codespaces each have a single operator.
      const owner=auth?auth.sessionKey(req.headers.cookie):operator(req).id;
      try{
-      return json(res,200,await platform.browserSession(request,owner));
+      const response=await platform.browserSession(request,owner);
+      if(requestInitialSync&&request.action==='computerJoin'&&response?.connected&&response.extension){
+       // Dispatch through the same task path only after an authenticated join.
+       void requestInitialSync(workspaces.list().find(w=>w.id===workspaceId),platform);
+      }
+      return json(res,200,response);
      }catch(error){
       if(error.browserHandoffIssue||error.code==='BROWSER_BUSY'){
        return json(res,error.status||409,{error:error.message,browserHandoffIssue:error.browserHandoffIssue||'busy'});

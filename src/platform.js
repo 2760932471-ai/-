@@ -574,6 +574,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    return op;
   },
   closeBrowser:()=>getBrowser()?.close?.(),
+  reportSyncSources:()=>getBrowser()?.reports?.().sites()||[],
   browserSession:(request,owner)=>(requireActive(),getSiteDirectory()).exchange(request,{
    owner,getGoal:id=>data.goals.find(g=>g.id===id),
    resume:(site,target,transition)=>transaction(async d=>{

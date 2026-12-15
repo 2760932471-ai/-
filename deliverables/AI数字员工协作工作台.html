@@ -18100,6 +18100,7 @@ const previewDeliberationSelection=(()=>{
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
 const supervisorVersion='0.53.4';
+const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -18371,7 +18372,7 @@ function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new Date().
  return lines.join('\n')+'\n';
 }
 
-return {supervisorVersion,currentDecisionReview,selectedPlanAction,analysisStates,modelCallDetail,legacyMenuStop,recoverableReportStep,interruptedReport,analysisStatus,liveStudy,offerComparison,safeEvidenceText,safeEvidenceLink,decisionMarkdown};
+return {supervisorVersion,initialReportGoal,currentDecisionReview,selectedPlanAction,analysisStates,modelCallDetail,legacyMenuStop,recoverableReportStep,interruptedReport,analysisStatus,liveStudy,offerComparison,safeEvidenceText,safeEvidenceLink,decisionMarkdown};
 })();
 const previewSourcing=(()=>{
 
@@ -31805,7 +31806,7 @@ function createRecordUI({state,api,esc,refresh,toast,go,currentWorkspace,switchW
 return {createRecordUI};
 })();
 const previewPlatform=(()=>{
-const {createRecordManagement}=previewRecords;const readGithubSkillIndex=async()=>null;const searchGithubSkillManifests=async()=>[];const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createMethodSearch}=preview_method_search;const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees,codeDraftBlocker}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel,analysisRoute,modelTimeout}=previewModel;const diagnoseModel=async()=>{throw new Error('静态预览不调用模型，请在完整服务版中联调')};const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;
+const {createRecordManagement}=previewRecords;const createReportStore=()=>undefined;const readGithubSkillIndex=async()=>null;const searchGithubSkillManifests=async()=>[];const readPdfAttachment=undefined;const {requestParts,webSkillInput,workspaceSourcesOnly}=previewGoalLanguage;const runWebSkill=async()=>{const message='免安装预览无法访问外部网页。请在完整服务版中使用网页搜索和读取。';return {status:'needs_input',summary:message,missing:[message],artifacts:[],metrics:{}};};const {createMethodSearch}=preview_method_search;const {createTaskflowManager}=previewFlowManager;const {prepareContent,imageOutputs,assertContentEvidence}=previewContentPreparation;const {createProductionManager}=previewProduction;const {createImages}=previewImages;const imageFiles=()=>({save:async()=>{},read:async()=>{throw new Error('预览没有生成图片');}});const {createStoreOperations}=previewStoreOperations;const {createIntegrations}=previewIntegrations;const {createResearchManager,researchInputs,assertResearch,collectResearch,isResearchGoal}=previewResearch;const {contentPacks,validateCopyBrief}=previewContent;const randomUUID=previewUUID;const {readFile,mkdir,writeFile,rename}=previewFS;const path={join:(...parts)=>parts.join('/')};const {createGoal,goalAction,tickGoal}=previewGoals;const {defaultConfigs,publicConfig,validateConfig,invokeAgent}=previewRegistry;const {financeFields,testSample}=previewBuiltins;const {defaultEmployees,codeDraftBlocker}=previewEmployees;const {createTeamManager}=previewTeam;const {createPlanningManager,assertPlanCurrent}=previewPlanning;const {discussionMembers,contextSettings,selectConversation}=previewConversation;const {runEmployee}=previewEmployeeRuntime;const {callModel,requireChatModel,analysisRoute,modelTimeout}=previewModel;const diagnoseModel=async()=>{throw new Error('静态预览不调用模型，请在完整服务版中联调')};const {executeSkill,skillDefinitions}=previewSkills;const {externalDefinitions,externalBlockers,publicExternal}=previewExternal;const invokeExternal=async()=>{throw new Error('静态预览不能调用外部 Agent，请启动完整后端');};const {initialSources,createSourceManager}=previewSources;const {initialKnowledge,createKnowledgeManager}=previewKnowledge;
 const {analysisMethodDefinitions}=preview_analysis_methods;
 const {createConnectorManager}=previewConnectors;
 const {createInitiativeManager}=previewInitiativeManager;
@@ -32344,6 +32345,7 @@ async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBro
    return op;
   },
   closeBrowser:()=>getBrowser()?.close?.(),
+  reportSyncSources:()=>getBrowser()?.reports?.().sites()||[],
   browserSession:(request,owner)=>(requireActive(),getSiteDirectory()).exchange(request,{
    owner,getGoal:id=>data.goals.find(g=>g.id===id),
    resume:(site,target,transition)=>transaction(async d=>{

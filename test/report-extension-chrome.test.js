@@ -70,7 +70,7 @@ const merchant=mode=>'<!doctype html><meta charset="utf-8"><body><script>(()=>{'
 const reportParameters=/spm=test|dateType=|dateRange=|parentCateId=|cateId=|recent30|58903412/;
 const sensitive=new RegExp('模拟旗舰店|过期搜索数据|13812345678|secret-field|data:image/|'+reportParameters.source);
 
-async function server(cleanup,root){
+async function server(cleanup,root,sync){
  // No merchant traffic or agent-browser daemon is needed. Opening a remote window would fail this run.
  await writeFile(root+'/driver.mjs',`import {writeFile} from 'node:fs/promises';
  export async function startAgentBrowser(){return {async openSession(){
@@ -133,7 +133,7 @@ async function server(cleanup,root){
   return next(name,context);
  }`);
  await writeFile(root+'/preload.mjs',`import {register} from 'node:module';register('./hook.mjs',import.meta.url);globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
- const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY?[]:['--agent-browser']),'--init-muyaju'],{
+ const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY?[]:['--agent-browser']),'--init-muyaju',...(sync?['--sync-five-days']:[])],{
   cwd:source,stdio:['ignore','pipe','inherit'],
   env:{PATH:process.env.PATH,HOME:root,DATA_DIR:root+'/data',PORT:'0',CODESPACES:'true',NODE_ENV:'test',WORKSPACE_ACCESS:'',MODEL_SECRET_GUIDED:'stub'}
  });
@@ -277,7 +277,7 @@ async function realExtension(chromium,root,executablePath,origins){
 
 // REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT=/path/to/playwright/index.mjs
 // REPORT_CHROME_ONLY=1 omits the server browser. All merchant pages are test fixtures.
-async function workbench(t,sites,render){
+async function workbench(t,sites,render,sync=false){
  const origins=testOrigins(sites);
  const mode=process.env.REPORT_CHROME_E2E;
  if(!['mock','native'].includes(mode)||!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT');
@@ -286,7 +286,7 @@ async function workbench(t,sites,render){
  const cleanup=[()=>rm(root,{force:true,recursive:true})];
  // Close the UI before stopping the server, so pending requests can complete.
  t.after(async()=>{for(const close of cleanup.reverse())await close();});
- const base=await server(cleanup,root);
+ const base=await server(cleanup,root,sync);
  const spaces=await (await fetch(base+'/api/workspaces')).json();
  const workspace=spaces.find(row=>row.name==='慕雅居')?.id;assert(workspace);
  const executablePath=process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium';
@@ -725,7 +725,7 @@ async function checkDailyReport(t,tab,artifact){
 
 async function connectedDashboards(t,withPortal=false,variant){
  const sites=Object.keys(dashboards);
- const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant));
+ const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant),variant?.sync);
  if(!setup)return;
  const {page,openedBy,installModel}=setup;
  // The joint task must use the unchanged workspace execution policy.
@@ -1034,4 +1034,27 @@ test('five-day sync seed persists three reports, then uses dated evidence with n
  assert.deepEqual(leaks,[]);
  assert.deepEqual(unexpected,[]);
  await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
+});
+
+test('startup sync waits for the MuyaJu Chrome grant and submits the five-day task once without manual input',async t=>{
+ const now=Date.now();
+ const days=Array.from({length:5},(_,i)=>new Date(now+8*3600000-(i+1)*86400000).toISOString().slice(0,10));
+ const setup=await connectedDashboards(t,true,{days,sync:true});
+ if(!setup)return;
+ const {page,api,errors,leaks,unexpected}=setup;
+ let goal;
+ for(let i=0;i<225;i++){
+  [goal]=await api('goals');
+  if(goal?.stage==='review'||goal?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+  await delay(250);
+ }
+ assert.equal(goal?.stage,'review',JSON.stringify(goal?.flow?.nodes.map(n=>[n.status,n.error])));
+ assert.equal(goal.text,await page.locator('[data-site-initial]').getAttribute('data-seed'));
+ const coverage=goal.flow.nodes.find(n=>n.capability==='browser.investigate').reportCoverage;
+ assert.equal(coverage.summaries.length,3);
+ assert(coverage.summaries.every(s=>s.includes('近 5 日已核实 5 天')&&days.every(d=>s.includes(d))));
+ await page.reload();
+ await page.locator('[data-report-extension-connected]').first().waitFor();
+ assert.equal((await api('goals')).length,1);
+ for(const list of [errors,leaks,unexpected])assert.deepEqual(list,[]);
 });
