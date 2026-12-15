@@ -91,7 +91,14 @@ test('without extensions the workbench recovers failed setup, scales input and r
  await offline.locator('[name=name]').fill('新品周榜');
  await offline.locator('[value=save]').click();
  await page.locator('[data-browser-catalog-item=dmp]').filter({hasText:'新品周榜'}).waitFor();
- assert.equal(await page.locator('[data-browser-start=dmp]').count(),0);
+ // In an idle workspace only the extension path may be offered for reports.
+ const connect=page.locator('[data-browser-start=dmp]');
+ assert.equal(await connect.innerText(),'连接插件');
+ await connect.click();
+ await page.locator('[data-plugin-setup] a[href="/cloud-browser.zip"]').waitFor();
+ assert.equal(await page.locator('#browser-session-dialog').count(),0);
+ await page.locator('.report-extension-dialog [data-dismiss]').click();
+ assert.equal(await page.locator('[data-browser-start=tmall]').count(),0);
  const startBrowser=async()=>{
   const response=page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action==='boot');
   await boot.click();

@@ -162,7 +162,8 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  // browser always takes precedence over any old extension tab.
  function reviewBrowser(goalId){
   if(!goalId||connectors.browserSites().some(s=>s.ready&&new URL(s.endpoint).origin==='https://detail.tmall.com'))return null;
-  if(getBrowser())return getBrowser().tmall();
+  const runtime=getBrowser();
+  if(runtime?.tmall)return runtime.tmall();
   const chrome=chromeForGoal?.(goalId);
   return chrome?.sites().length?chrome:null;
  }
@@ -590,7 +591,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
      });
      // A challenged multi-report read discards its partial results and starts
      // again at the first dashboard. Only renew siblings whose sole change
-     // was this move from the server to the newly paired computer.
+     // was the move to the newly connected report browser.
      const step=g.flow.nodes.find(n=>n.id===target.nodeId);
      if(transition&&step?.capability==='browser.investigate'&&step.browserHandoff===site&&
         dispatch.reportSites?.includes(report)&&!step.artifactIds?.length&&

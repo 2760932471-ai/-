@@ -31,7 +31,9 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
  });
  const bookmarks=createBrowserBookmarks({state,request,esc,open,toast,update,active});
- const computer=createReportComputer({workspace,workspaceName,request,active,update,toast,canUse:()=>state.agentBrowser&&!state.connectors?.previewOnly});
+ const canReport=()=>!!(state.agentBrowser||state.agentBrowserStatus?.reportExtension)&&!state.connectors?.previewOnly;
+ const computer=createReportComputer({workspace,workspaceName,request,active,update,toast,canUse:canReport,serverReady:()=>!!state.agentBrowser});
+ const canOpen=site=>state.agentBrowser||reports[site]&&canReport();
  const enabled=id=>!removed.has(id);
  const siteInfo=id=>!enabled(id)?null:builtin(id)?records.get(id)?.preset?records.get(id):sites[id]:custom(id)?bookmarks.get(id):null;
  const validId=id=>builtin(id)||custom(id);
@@ -46,6 +48,9 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const canStart=!preview&&['idle','failed','starting'].includes(status);
   const action=canStart?'<button type="button" class="primary" data-browser-boot '+(pending?'disabled':'')+'>'+
    (pending?'正在启动…':status==='failed'?'重试启动':'启动浏览器')+'</button>':'';
+  if(!preview&&state.agentBrowserStatus?.reportExtension)return {
+   title:title.replace('工作台浏览器','服务器浏览器'),action,
+   hint:'三站报表可直接连接 Chrome 插件，无需启动服务器浏览器。'+(status==='idle'?'':hint)};
   return {title,hint,action};
  }
  function bootPanel(){
@@ -66,22 +71,22 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   }
  }
  function reportLogin(site){
-  if(!state.agentBrowser)return '';
+  if(!canReport())return '';
   const row=records.get(site),name=esc(siteInfo(site)?.name||reports[site].name);
   if(failed||['waiting','manual','busy'].includes(row?.state))
    return '<a class="text-button" href="#ai-config/connectors" data-report-login="'+site+'">'+(failed?'查看状态':labels[row.state])+' →</a>';
-  const label=row?.state==='saved'?'重新登录':'登录';
+  const label=computer.extension(site)?computer.granted(site)?'打开报表':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'登录';
   return '<button type="button" class="text-button" data-browser-start="'+site+'" data-report-login="'+site+'" aria-label="'+label+name+'">'+label+'</button>';
  }
  function presetRows(){
-  const model=state.agentBrowser&&state.flows?.modelReady;
+  const model=(state.agentBrowser||Object.keys(reports).some(computer.extension))&&state.flows?.modelReady;
   const rows=Object.keys(reports).filter(enabled).map(site=>{
    const {name,use,task}=reports[site],item=records.get(site);
    const prompt=model?task:'用浏览器读取'+name+(site==='bi'?' 报表':'报表');
    return '<div class="browser-report-row" data-browser-catalog-item="'+site+'"><div><strong>'+esc(item?.name||name)+'</strong><small>'+esc(item?.modified?((name!==item.name?name+' · ':'')+(item.description||use)):use)+'</small>'+
     (item?.endpoint?'<span class="site-url" dir="ltr">'+esc(item.endpoint)+'</span>':'')+'</div>'+
     '<div class="bookmark-actions">'+reportLogin(site)+bookmarks.management(site)+
-    (state.agentBrowser?'<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
+    (state.agentBrowser||computer.extension(site)?'<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
     (model?'发起分析':'读取报表')+'</button>':'')+'</div></div>';
   }).join('');
   const shops=['tmall','1688'].filter(site=>enabled(site)&&records.get(site)?.preset).map(site=>{
@@ -111,22 +116,23 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    '<div data-browser-card-groups>'+cardGroups()+'</div></section>';
  }
  function button(site,g,n){
-  if(!validId(site)||!state.agentBrowser||!g||!n)return '';
+  if(!validId(site)||!canOpen(site)||!g||!n)return '';
   if(!enabled(site))return '<a href="#ai-config/connectors">网站已删除，去恢复入口 →</a>';
   return '<button type="button" class="primary" data-browser-start="'+site+'" data-browser-goal="'+esc(g.id)+'" data-browser-node="'+esc(n.id)+'" data-browser-version="'+esc(String(g.version))+'" data-browser-run="'+esc(n.runId||'')+'">接管浏览器</button>';
  }
  function card(site){
   if(!builtin(site))return '';
   const row=records.get(site),name=esc(row?.name||sites[site].name),use=row?.description||sites[site].use;
-  const enabled=state.agentBrowser&&active(),waiting=row?.state==='waiting';
+  const enabled=canOpen(site)&&active(),waiting=row?.state==='waiting',plugin=computer.extension(site);
   const saved=row?.savedAt&&Number.isFinite(Date.parse(row.savedAt));
   const stamp=saved?new Date(row.savedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
-  const status=!enabled?'未启动':failed?'状态暂不可用':labels[row?.state]||'正在检测';
+  const status=!enabled?'未启动':failed?'状态暂不可用':plugin&&row?.state==='saved'?'插件已授权':labels[row?.state]||'正在检测';
   const hint=!enabled?use:
    failed?'连接暂时中断，正在重试。':
    waiting?'请在原页面完成登录或验证，再继续任务。':
    row?.state==='manual'?'请在已打开的接管窗口中操作。':
    row?.state==='busy'?'当前空间有任务正在使用此浏览器。':
+   plugin?'在当前 Chrome 登录。授权后只读取已配置报表的可见字段。':
    row?.state==='saved'?'上次保存 '+stamp+'。登录是否有效以网站返回为准。':
    (reports[site]?.scope||use+'。登录后，后续任务可复用本空间的会话。');
   const unavailable=clearing===site||row?.state==='busy'||row?.state==='manual';
@@ -135,12 +141,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    n.status==='needs_input'&&n.capability===(site==='1688'?'sourcing.1688':'browser.investigate'));
   const start=target&&node?button(site,target,node):
    '<button type="button" class="secondary" data-browser-start="'+site+'" '+(unavailable?'disabled':'')+'>'+
-   (waiting?'接管浏览器':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
-  const clear=saved||row?.state==='saved'?'<button type="button" class="text-button" data-browser-clear="'+site+'" '+(unavailable?'disabled':'')+'>'+(clearing===site?'正在清除':'清除会话')+'</button>':'';
+   (waiting?'接管浏览器':plugin?computer.granted(site)?'打开报表':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
+  const clear=saved||row?.state==='saved'?'<button type="button" class="text-button" data-browser-clear="'+site+'" '+(unavailable?'disabled':'')+'>'+(clearing===site?'正在清除':plugin?'撤销网站授权':'清除会话')+'</button>':'';
   const alias=!enabled?'':site==='1688'?'data-search-connection':site==='tmall'?'data-tmall-card="list"':'';
   return '<div class="workspace-search compact browser-session-card" data-browser-card="'+site+'" data-browser-catalog-item="'+site+'" '+alias+'><div><h3>'+name+
    '<span class="badge '+(enabled&&!failed&&row?.state==='saved'?'green':waiting?'needs-attention':'')+'">'+esc(status)+'</span>'+
-   (enabled?'<small>agent-browser 已启动</small>':'')+'</h3>'+(row?.endpoint?'<span class="site-url" dir="ltr">'+esc(row.endpoint)+'</span>':'')+'<p>'+esc(hint)+'</p></div>'+
+   (plugin?'<small>Chrome 插件</small>':state.agentBrowser?'<small>agent-browser 已启动</small>':'')+'</h3>'+(row?.endpoint?'<span class="site-url" dir="ltr">'+esc(row.endpoint)+'</span>':'')+'<p>'+esc(hint)+'</p></div>'+
    (bookmarks.available()?'<div class="action-buttons">'+bookmarks.management(site)+clear+(enabled?start:'')+'</div>':'')+'</div>';
  }
  function paint(){
@@ -152,13 +158,14 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   for(const el of document.querySelectorAll('[data-market-shortcut]'))el.hidden=!enabled(el.dataset.marketShortcut);
   bookmarks.filter();
  }
- const taskBrowser=createTaskBrowserPanel({state,request,esc,active,button,startup,enabled,manual:()=>!!view});
+ const taskBrowser=createTaskBrowserPanel({state,request,esc,active,button,startup,enabled,manual:()=>!!view,
+  extension:computer.extension});
  const queryPage=()=>document.querySelector('[data-browser-bookmarks]');
  async function tick(){
   taskBrowser.tick();
   void computer.restore();
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
-  if(!active()||!state.agentBrowser){if(view)close(view);if(!bookmarks.available())return;}
+  if(!active()||!state.agentBrowser){if(view&&(!active()||!view.plugin))close(view);if(!bookmarks.available())return;}
   if(checking||view||clearing||Date.now()<checkAfter||document.hidden)return;
   if(!document.querySelector('[data-browser-card],[data-report-login],[data-browser-bookmarks],[data-browser-start],[data-task-browser]'))return;
   return checkSites();
@@ -191,11 +198,13 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  }
  async function clear(site){
   const name=siteInfo(site)?.name;
-  if(!name||clearing||view||!active()||!confirm('清除本空间保存的'+name+'浏览器会话？下次访问受限页面时需重新登录。'))return;
+  const plugin=computer.extension(site);
+  if(!name||clearing||view||!active()||!confirm(plugin?'撤销本空间对'+name+'的报表授权？Chrome 中的登录状态保留。':
+   '清除本空间保存的'+name+'浏览器会话？下次访问受限页面时需重新登录。'))return;
   clearing=site;paint();
   try{
    await request('clear',{site,configRevision:siteInfo(site)?.configRevision||1});
-   if(active())toast('已清除本空间的'+name+'会话。');
+   if(active())toast(plugin?'已撤销本空间对'+name+'的报表授权。':'已清除本空间的'+name+'会话。');
   }catch(err){if(active())toast(err.message);}
   finally{clearing='';if(active()){paint();update();}}
  }
@@ -226,7 +235,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(view!==v)return;
   view=null;
   clearTimeout(v.timer);clearInterval(v.clock);
-  clearFrame(v);
+  if(!v.plugin)clearFrame(v);
   v.dialog.close();v.dialog.remove();
   const released=!finished&&!v.finishing?cancel(v):null;
   checkAfter=0;
@@ -471,14 +480,75 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
       url.protocol==='https:'&&!url.username&&!url.password&&!/[?&=]/.test(url.href))return url.href;
   }catch{}
  }
+ // Chrome handles SSO in an ordinary tab. There is no remote frame, text
+ // relay or screenshot timer while the operator is using the extension.
+ async function openPlugin(site,g,n,info){
+  const dialog=document.createElement('dialog');
+  dialog.className='report-extension-dialog';
+  dialog.setAttribute('aria-labelledby','report-tab-title');
+  dialog.innerHTML=`<h2 id="report-tab-title"></h2><p data-tab-intro></p><p class="site-url" dir="ltr"></p>
+   <p>请在同一 Chrome 窗口核对店铺、筛选条件和表格，表格显示后回到这里。</p>
+   ${site==='dmp'&&dmpReport(info)?'<p>若尚未登录，先到<a href="'+new URL(info.endpoint).origin+'/" target="_blank" rel="noopener noreferrer">达摩盘首页</a>登录，点「进入后台」，再回到这里点「打开报表」。</p>':''}
+   <p role="alert" hidden></p><footer>
+   <button type="button" class="text-button" data-browser-cancel>取消</button>
+   <button type="button" class="secondary" data-extension-open disabled>打开报表</button>
+   <button type="button" class="primary" data-extension-finish disabled></button></footer>`;
+  const find=s=>dialog.querySelector(s);
+  const v=view={dialog,site,plugin:true,error:find('[role=alert]')};
+  const verify=find('[data-extension-finish]'),again=find('[data-extension-open]'),stop=find('[data-browser-cancel]');
+  const label=g?'核对并继续任务':'核对报表';
+  find('h2').textContent=info.name+' · Chrome 插件';
+  find('.site-url').textContent=info.endpoint;
+  find('[data-tab-intro]').textContent='正在打开报表标签页…';
+  verify.textContent=label;
+  dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
+  stop.onclick=()=>close(v);
+  async function submit(finish){
+   if(!live(v)||v.acting)return;
+   v.acting=true;v.finishing=finish;v.error.hidden=true;
+   verify.disabled=again.disabled=true;stop.disabled=finish;
+   if(finish)verify.textContent='正在核对…';
+   try{
+    const answer=await session(v,finish?'finish':'landing');
+    if(!finish||!live(v))return;
+    close(v,true);
+    toast(answer.message||'已核对报表。');update();
+   }catch(err){
+    v.error.textContent=err.message;v.error.hidden=false;
+   }finally{
+    v.acting=false;v.finishing=false;stop.disabled=verify.disabled=again.disabled=false;verify.textContent=label;
+   }
+  }
+  verify.onclick=()=>submit(true);
+  again.onclick=()=>submit(false);
+  document.body.append(dialog);dialog.showModal();
+  try{
+   const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
+   const lease=await computer.start(v,task);
+   v.sessionId=lease.sessionId;
+   if(!live(v)){cancel(v);return;}
+   find('[data-tab-intro]').textContent='已打开报表。登录和验证均在原网站完成。';
+   verify.disabled=again.disabled=false;
+   v.timer=setTimeout(()=>{if(live(v)&&!v.finishing){close(v);toast('核对时间已到，请重新打开报表。');}},lease.ttlMs||300000);
+  }catch(err){
+   if(!live(v))return;
+   find('[data-tab-intro]').textContent='未能打开报表。';
+   v.error.textContent=err.message;v.error.hidden=false;
+  }
+ }
  async function open(site,g,n,entry='login',server=false){
-  if(!validId(site)||!active()||view||clearing||!state.agentBrowser)return;
+  if(!validId(site)||!active()||view||clearing||!canOpen(site))return;
   // A direct task link can be opened before the workspace site list arrives.
   if(site==='bi'||!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
   if(reports[site])await computer.restore();
-  if(!active()||view||clearing||!state.agentBrowser)return;
+  if(!active()||view||clearing||!canOpen(site))return;
   const info=siteInfo(site);
   if(!info){toast(failed?'网站列表暂时无法读取，请重试。':'该网站已移除，请检查常用网站。');return;}
+  const usePlugin=()=>computer.connectPlugin(site,()=>void open(site,g,n,entry));
+  if(reports[site]&&(computer.extension(site)||!state.agentBrowser)){
+   if(!computer.granted(site))return usePlugin();
+   return openPlugin(site,g,n,info);
+  }
   const local=computer.uses(site);
   const bi=site==='bi'&&biAccess(info);
   const reportUrl=site==='dmp'&&dmpReport(info);
@@ -518,6 +588,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    <footer><p>${local?'本机助手直接处理输入和登录画面。保存后，本空间可读取授权报表字段与来源。':'请仅在可信环境登录。Codespaces 端口应保持私有。输入经服务转发，保存即授权本空间任务使用此会话读取网页。'}</p>
     ${bi?'<a href="'+esc(bi.url.href)+'" target="_blank" rel="noopener noreferrer" data-bi-check hidden>本机新标签页打开 ↗</a>':''}
     ${reportUrl?'<a target="_blank" rel="noopener noreferrer" data-dmp-check hidden></a>':''}
+    ${reports[site]&&computer.available()?'<button type="button" class="text-button" data-switch-extension>改用 Chrome 插件</button>':''}
     ${!local&&reports[site]&&computer.available()?'<button type="button" class="text-button" hidden data-switch-local>改用本机</button>':''}
     <button type="button" class="text-button" data-browser-cancel>取消</button>
     <button type="button" class="primary" data-browser-finish>${g?'保存并继续任务':'保存会话'}</button></footer>`;
@@ -530,6 +601,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   v.homepage=find('[data-browser-homepage]');
   v.compare=find('[data-dmp-check]');v.reportUrl=reportUrl;
   v.direct=find('[data-bi-check]');
+  const switchPlugin=find('[data-switch-extension]');
+  if(switchPlugin)switchPlugin.onclick=async()=>{
+   if(v.acting||v.finishing)return;
+   await close(v);
+   if(active()&&!view)usePlugin();
+  };
   v.switchLocal=find('[data-switch-local]');
   if(v.switchLocal)v.switchLocal.onclick=async()=>{
    if(v.acting||v.finishing)return;
@@ -584,7 +661,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   void open(site,g,n);
  });
  document.addEventListener('visibilitychange',()=>{
-  if(!view)return;
+  if(!view||view.plugin)return;
   if(document.hidden){clearTimeout(view.timer);clearFrame(view);controls(view);}
   else schedule(view,0);
  });

@@ -122,8 +122,13 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  await compare.filter({hasText:'核对报表'}).waitFor();
  assert.equal(await compare.getAttribute('href'),reportEntries.dmp);
  assert(await finish.isDisabled());
- await dialog.locator('[data-browser-cancel]').click();
+ // Switching out of a stalled DMP frame releases the manual lease. A missing
+ // plugin offers an install path, and cancelling leaves the desktop connected.
+ await dialog.locator('[data-switch-extension]').click();
  await dialog.waitFor({state:'detached'});
+ await page.locator('[data-plugin-setup] a[href="/cloud-browser.zip"]').waitFor();
+ await page.locator('.report-extension-dialog [data-dismiss]').click();
+ await panel.getByText('本机已连接',{exact:true}).waitFor();
  assert.deepEqual(visited.splice(0),['dmp']);
  await page.locator('[data-report-login=bi]').click();
  await dialog.locator('[data-browser-progress]').filter({hasText:'DOMAIN-SUFFIX,ecbis.cn,DIRECT'}).waitFor();
@@ -234,5 +239,30 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  await hosted.locator('[data-report-login=bi]').filter({hasText:/^登录$/}).waitFor();
  await hosted.locator('[data-computer-stop]').click();
  await hosted.locator('[data-computer-panel]').getByText('本机待连接',{exact:true}).waitFor();
+ // Switch a real paired helper session over to the extension. Stub just
+ // Chrome messaging here. The worker and reader run in the Chrome flow test.
+ await hosted.locator('[data-computer-connect]').click();
+ await hosted.locator('[data-computer-code]').fill(code);
+ await hosted.locator('[data-computer-submit]').click();
+ await hosted.locator('[data-computer-panel]').getByText('本机已连接',{exact:true}).waitFor();
+ await hosted.locator('[data-report-login=dmp]').click();
+ await biDialog.locator('[data-switch-extension]').waitFor();
+ await hosted.evaluate(()=>{
+  const approval=crypto.randomUUID(),device=crypto.randomUUID();
+  window.chrome.runtime={sendMessage(id,msg,reply){
+   const value=msg.action==='authorize'?{approval}:msg.action==='status'?
+    {approval,device,sites:[{site:'dmp',savedAt:new Date().toISOString()}]}:
+    msg.action==='open'&&msg.site==='dmp'?{opened:true}:
+    msg.command?.op==='check'?{receipt:crypto.randomUUID()}:
+    msg.command?.op==='confirm'?{savedAt:new Date().toISOString()}:null;
+   reply({installed:true,value});
+  }};
+ });
+ await biDialog.locator('[data-switch-extension]').click();
+ await hosted.locator('[data-report-extension-connected]').waitFor();
+ await hosted.locator('.report-extension-dialog [data-extension-finish]:enabled').click();
+ await hosted.locator('.report-extension-dialog').waitFor({state:'detached'});
+ await hosted.locator('[data-report-login=dmp]').filter({hasText:'打开报表'}).waitFor();
+ assert.equal(await hosted.locator('[data-browser-frame]').count(),0);
  assert.deepEqual(errors,[]);
 });

@@ -1,3 +1,4 @@
+import {pluginConsent,pluginInfo,pluginCommand,pluginCall,siteLabels,reportIssues} from './report-extension.js';
 // The page joins two separate connections. Only the one-time code and the
 // local key go to loopback. Only the platform's own link goes to its API.
 const base='http://127.0.0.1:17361/v1/';
@@ -19,15 +20,18 @@ async function desktop(peer,path,body={},timeout=60000,keepalive=false){
  return data;
 }
 
-export function createReportComputer({workspace,workspaceName,request,active,update,toast,canUse}){
+export function createReportComputer({workspace,workspaceName,request,active,update,toast,canUse,serverReady=canUse}){
  const slot='reportComputer:'+workspace;
  let state,peer,restoring,modal,busy=false,unloading=false,stopping=false;
  const current=p=>peer===p&&active()&&!unloading;
  const uses=site=>reports.includes(site)&&state?.mode==='computer';
+ const extension=site=>uses(site)&&!!state.extension;
+ const interrupted=site=>extension(site)?'Chrome 插件已断开，请在当前工作空间重新连接。':offline;
+ const granted=site=>!!peer?.extension&&peer.sites.some(row=>row.site===site);
  const read=()=>{try{return JSON.parse(sessionStorage.getItem(slot));}catch{return null;}};
  function remember(p){
   try{
-   if(p)sessionStorage.setItem(slot,JSON.stringify({key:p.key,space:p.space,link:p.link}));
+   if(p)sessionStorage.setItem(slot,JSON.stringify({key:p.key,space:p.space,link:p.link,extension:p.extension}));
    else sessionStorage.removeItem(slot);
   }catch{} // Storage may be disabled. This tab still works until reload.
  }
@@ -35,18 +39,25 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(!state||!canUse())return '';
   const local=state.mode==='computer';
   const connected=local&&state.connected;
-  const label=connected?peer?'本机已连接':'其他标签页已连接':local?'本机待连接':'服务器';
-  const hint=connected?peer?'生意参谋、达摩盘和边界 BI 使用这台电脑登录和取数。请保持助手和本标签页打开。':
+  const plugin=!!state.extension;
+  const label=connected?peer?plugin?'Chrome 插件已连接':'本机已连接':'其他标签页已连接':
+   local?plugin?'Chrome 插件待连接':'本机待连接':serverReady()?'服务器':'未连接';
+  const hint=plugin?connected&&peer?
+    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+'用当前 Chrome 登录，读取时请保持工作台标签页打开。':
+    connected?'请在已连接的标签页操作。':'请在日常登录报表的 Chrome 中重新连接插件。':
+   connected?peer?'生意参谋、达摩盘和边界 BI 使用这台电脑登录和取数。请保持助手和本标签页打开。':
    '请在连接助手的工作台标签页中登录这三个报表网站。':local?
-   '报表取数已暂停。请在有访问权限的电脑上重新连接，服务端不会自动接手。':
-   '生意参谋、达摩盘和边界 BI 使用工作台服务器的网络。若受地区限制，可连接能访问这些网站的电脑。';
+   '报表取数已暂停。可连接 Chrome 插件，用日常浏览器访问报表。':
+   '使用 Chrome 插件可直接读取日常浏览器中的达摩盘、生意参谋和边界 BI，无需本机助手。';
   return `<div class="report-location">
-   <div><strong>报表浏览器</strong><span class="badge ${connected?'green':local?'pending':''}">${label}</span>
+   <div><strong>报表浏览器</strong><span ${plugin&&peer&&connected?'data-report-extension-connected':''} class="badge ${connected?'green':local?'pending':''}">${label}</span>
     <p>${hint}</p></div>
    <div class="report-location-actions">
-    ${connected&&peer?'<button class="secondary" type="button" data-computer-stop>断开本机</button>':
-      '<button class="secondary" type="button" data-computer-connect>'+(connected?'换到本机':'连接本机')+'</button>'}
-    ${local?'<button class="text-button" type="button" data-computer-server>切回服务器</button>':''}
+    <button class="${plugin&&peer?'secondary':'primary'}" type="button" data-report-extension-connect>${plugin&&peer?'管理插件授权':'连接 Chrome 插件'}</button>
+    ${plugin&&peer?'<button class="text-button" type="button" data-plugin-revoke>撤销插件授权</button>':''}
+    ${connected&&peer?'<button class="text-button" type="button" data-computer-stop>'+(plugin?'断开插件':'断开本机')+'</button>':
+      serverReady()?'<button class="secondary" type="button" data-computer-connect>'+(connected?'换到本机':'连接本机')+'</button>':''}
+    ${local&&serverReady()?'<button class="text-button" type="button" data-computer-server>切回服务器</button>':''}
    </div></div>`;
  }
  function panel(){return '<div data-computer-panel>'+content()+'</div>';}
@@ -56,7 +67,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  }
  function status(next){
   if(!next||next.revision<state?.revision)return;
-  const changed=state?.mode!==next.mode||state.connected!==next.connected||state.revision!==next.revision;
+  const changed=state?.mode!==next.mode||state.connected!==next.connected||state.revision!==next.revision||state.extension!==next.extension;
   state=next;
   if(changed)paint();
  }
@@ -70,8 +81,8 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(!current(p)||!['read','scroll','confirm','release','configure'].includes(command.op))return;
   let result;
   try{
-   const local=await desktop(p,'command',command,48000);
-   if(command.op==='configure')result={sites:local.sites};
+   const local=p.extension?await pluginCommand(p,command):await desktop(p,'command',command,48000);
+   if(command.op==='configure'){result={sites:local.sites};if(p.extension)paint();}
    else if(command.op==='confirm')result={savedAt:local.savedAt};
    else if(command.op==='release')result={released:true};
    else result={condition:local.condition,tables:local.tables,url:local.url,section:local.section};
@@ -86,22 +97,28 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
     // The next request must be able to deliver a login confirmation for
     // another site while a business page is still rendering.
     if(next.command)void relay(p,next.command);
-    else await desktop(p,'status',{},5000);
+    else if(p.extension){
+     const info=await pluginInfo(p);
+     if(info.approval!==p.approval||siteLabels(info.sites)!==siteLabels(p.sites))break;
+    }else await desktop(p,'status',{},5000);
    }
   }catch{/* Keep the server in computer mode. Never switch networks on failure. */}
   if(current(p)&&!stopping){
    peer=null;remember(null);leave(p);
    state={...state,connected:false};
-   paint();toast(offline);update();
+   paint();toast(p.extension?'Chrome 插件已断开，请重新连接。':offline);update();
   }
  }
- async function join(p,info,config,resume=false){
+ async function joinPeer(p,info,config,resume=false){
   if(!active()||unloading||info.key!==config.plan.key)throw Error('网站已变更，请重新连接。');
-  const joined=await request('computerJoin',{device:info.device,key:info.key,sites:info.sites,
+  const previous=peer;
+  if(p.extension){p.sites=info.sites;p.approval=info.approval;}
+  const joined=await request('computerJoin',{...(p.extension?{extension:true}:{}),device:info.device,key:info.key,sites:info.sites,
    revision:config.revision,...(resume?{resume:true,link:p.link}:{})});
   p.link=joined.link;p.headed=info.headed;
   if(!active()||unloading){leave(p);return;}
   peer=p;remember(p);
+  if(previous&&!previous.extension)void desktop(previous,'disconnect',{},8000).catch(()=>{});
   const {link,...location}=joined;
   state=location;
   paint();
@@ -110,10 +127,18 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  async function resume(saved){
   try{
    const info=await request('computerInfo');
-   if(info.mode!=='computer'||info.plan.id!==saved.space||!saved.key)throw Error();
+   if(info.mode!=='computer'||info.plan.id!==saved.space||!!info.extension!==!!saved.extension)throw Error();
+   if(saved.extension){
+    const p={...saved,plan:info.plan,workspace};
+    const grant=await pluginInfo(p);
+    if(!grant.sites.length)throw Error();
+    await joinPeer(p,grant,info,true);
+    return;
+   }
+   if(!saved.key)throw Error();
    let local=await desktop(saved,'status',{},6000);
    if(local.key!==info.plan.key)local=await desktop(saved,'command',{op:'configure',plan:info.plan});
-   await join(saved,local,info,true);
+   await joinPeer(saved,local,info,true);
   }catch{remember(null);}
  }
  function restore(){
@@ -127,12 +152,30 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(!active()||unloading)return;
   const {info,key}=await desktop(null,'pair',{code,plan:config.plan},45000);
   const client={space:config.plan.id,key};
-  try{await join(client,info,config);}
+  try{await joinPeer(client,info,config);}
   catch(error){
    void desktop(client,'disconnect').catch(()=>{});
    throw error;
   }
   if(active())update();
+ }
+ function connectPlugin(site,after){
+  if(modal||busy||!active()||!canUse())return;
+  modal=pluginConsent({workspace,workspaceName,site,active,request,
+   async join(p,info,config){
+    await restoring;
+    busy=stopping=true;
+    try{await joinPeer(p,info,config);}finally{busy=stopping=false;}
+   },
+   done(ok){
+    modal=null;
+    if(!ok||!active())return;
+    update();
+    if(site&&!granted(site)){toast('当前网站未勾选，可在「管理插件授权」中添加。');return;}
+    toast('Chrome 插件已连接。请在普通标签页完成网站登录。');
+    after?.();
+   }
+  });
  }
  function prompt(after,{bi,server}={}){
   if(modal||busy||!active()||!canUse())return;
@@ -150,6 +193,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
      <p data-bi-host></p>
      <input type="file" accept=".csv,.xlsx" hidden data-bi-file aria-label="选择边界 BI 导出表">
     </section><h3>让工作台自动取数</h3>`:''}
+   <button class="secondary" type="button" data-pair-plugin>改用 Chrome 插件</button>
    <p>配对后，边界 BI、生意参谋和达摩盘使用本机网络。每个空间需分别配对。</p>
    ${bi?`<details class="bi-network"><summary>在大陆使用代理，页面仍显示新加坡</summary>
     <p>本机助手访问边界 BI 时会跳过系统代理。若使用 Clash，请切到规则模式，在自定义规则最上方添加下方规则并重载，再重开边界 BI。</p>
@@ -181,6 +225,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    dialog.close();dialog.remove();modal=null;
   }
   close.onclick=hide;
+  form.querySelector('[data-pair-plugin]').onclick=()=>{if(!busy){hide();connectPlugin(bi?'bi':undefined,after);}};
   if(bi){
    const link=form.querySelector('[data-bi-direct]'),file=form.querySelector('[data-bi-file]');
    link.href=bi.url.href;
@@ -228,25 +273,29 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   document.body.append(dialog);dialog.showModal();
   if(!bi)input.focus();
  }
- async function stop(server){
+ async function stop(server,revoke=false){
   if(busy||!active()||!state)return;
   if(server&&!confirm('切回服务器后，这三个网站将使用服务器的网络和独立会话。确定切换？'))return;
   if(!server&&!peer)return;
+  if(revoke&&(!peer?.extension||!confirm('撤销此空间全部报表插件授权并断开连接？Chrome 中的网站登录状态保留。')))return;
   busy=stopping=true;
   const old=peer;
   try{
+   if(revoke)await pluginCall(old,'revoke');
    state=server?await request('computerServer',{revision:state.revision}):await request('computerDisconnect',{link:old.link});
    peer=null;
    remember(null);
-   if(old)await desktop(old,'disconnect',{},8000).catch(()=>{});
+   if(old&&!old.extension)await desktop(old,'disconnect',{},8000).catch(()=>{});
    paint();update();
   }catch(err){toast(err.message);}
   finally{busy=stopping=false;}
  }
  document.addEventListener('click',event=>{
-  const el=event.target.closest('[data-computer-connect],[data-computer-server],[data-computer-stop]');
+  const el=event.target.closest('[data-computer-connect],[data-computer-server],[data-computer-stop],[data-report-extension-connect],[data-plugin-revoke]');
   if(!el||el.disabled||!canUse()||!active())return;
-  if(el.hasAttribute('data-computer-connect'))prompt();
+  if(el.hasAttribute('data-report-extension-connect'))connectPlugin();
+  else if(el.hasAttribute('data-plugin-revoke'))void stop(false,true);
+  else if(el.hasAttribute('data-computer-connect'))prompt();
   else void stop(el.hasAttribute('data-computer-server'));
  });
  window.addEventListener('pagehide',()=>{
@@ -257,11 +306,16 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
 
  async function start(v,options){
   const p=uses(v.site)?peer:null;
-  if(uses(v.site)&&!p)throw Error(offline);
+  if(uses(v.site)&&!p)throw Error(interrupted(v.site));
   const lease=await request('start',{site:v.site,includeFrame:true,...options,...(p?{link:p.link}:{})},70000);
   if(!lease.computer)return lease;
   try{
-   if(!p||!current(p))throw Error(offline);
+   if(!p||!current(p))throw Error(interrupted(v.site));
+   if(p.extension){
+    await pluginCall(p,'open',{site:v.site});
+    v.local={peer:p,id:lease.sessionId};
+    return lease;
+   }
    const local=await desktop(p,'manual',{action:'start',site:v.site,includeFrame:true,lease:lease.sessionId,entry:options.entry},70000);
    v.local={peer:p,id:local.sessionId};
    return {...lease,...local,sessionId:lease.sessionId,ttlMs:Math.min(lease.ttlMs,local.ttlMs)};
@@ -272,7 +326,15 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  }
  async function manual(v,action,extra){
   const {peer:p,id}=v.local;
-  if(action!=='cancel'&&!current(p))throw Error(offline);
+  if(action!=='cancel'&&!current(p))throw Error(interrupted(v.site));
+  if(p.extension){
+   if(action==='cancel')return;
+   if(action==='landing')return pluginCall(p,'open',{site:v.site});
+   if(action!=='finish')throw Error('请直接操作 Chrome 中的报表。');
+   const result=await pluginCommand(p,{site:v.site,op:'check',lease:v.sessionId});
+   if(!result.receipt)throw Error(reportIssues[result.condition]||reportIssues.unavailable);
+   return request('finish',{site:v.site,sessionId:v.sessionId,receipt:result.receipt},20000);
+  }
   if(!v.receipt){
    const result=await desktop(p,'manual',{action,site:v.site,lease:v.sessionId,sessionId:id,...extra},60000,action==='cancel');
    if(action!=='finish')return result;
@@ -282,6 +344,6 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(action==='finish'&&current(p))
    return request('finish',{site:v.site,sessionId:v.sessionId,receipt:v.receipt},60000);
  }
- return {panel,status,restore,prompt,start,manual,uses,hosted:()=>!!state?.hosted,
+ return {panel,status,restore,prompt,start,manual,uses,extension,granted,connectPlugin,hosted:()=>!!state?.hosted,
   connected:()=>!!peer,available:()=>!!state,headed:()=>peer?.headed};
 }

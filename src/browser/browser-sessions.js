@@ -16,6 +16,7 @@ import {reportIds} from './report-access.js';
 import {computerActions,reportLink} from './report-link.js';
 
 const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
+const directoryActions=new Set(['status','addSite','editSite','removeSite','restoreSite','clear']);
 const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
 const busy=()=>bad('此网站正在使用中，请先完成当前接管或稍后重试。',409,'BROWSER_BUSY');
 const expired=()=>bad('接管已结束或过期，请重新打开浏览器。',409);
@@ -61,7 +62,7 @@ function inputFor(frame,raw){
  bad('不支持此浏览器操作。');
 }
 
-export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,maxHeld=2,lookup,
+export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,maxHeld=2,lookup,runtimeError=()=>null,
  computer=false,fixedReports,desktopWindow=false}){
  const contexts=new AsyncLocalStorage(),workspaces=new Map(),held=new Set();
  let stopping=false;
@@ -82,6 +83,19 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   const link=computer&&reportLink({...computer,clock,base,profiles:()=>[...slots.values()].map(s=>s.profile),
    revisions:()=>Object.fromEntries(reportIds.filter(id=>slots.has(id)).map(id=>[id,revision(id)]))});
   const viaComputer=site=>link&&link.uses(site);
+  function extensionMode(){
+   const state=link&&link.state();
+   return state?.mode==='computer'&&state.extension===true;
+  }
+  const viaExtension=site=>viaComputer(site)&&extensionMode();
+  function availableOffline({action,site,extension}){
+   if(directoryActions.has(action))return true;
+   if(!link)return false;
+   if(action==='computerInfo')return true;
+   if(action==='computerJoin')return extension===true;
+   if(computerActions.includes(action))return extensionMode();
+   return ['start','finish','cancel'].includes(action)&&viaExtension(site);
+  }
   const hostedBI=site=>site==='bi'&&link?.state?.().hosted&&!viaComputer(site);
   const isReport=site=>Object.hasOwn(reportEntries,site)||!!slots.get(site)?.bookmark;
   const label=site=>slots.get(site)?.profile.name||labels[site];
@@ -181,9 +195,9 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     preview:slot.bookmark||isReport(site)&&!saved(slot)?undefined:driver.preview?.bind(driver),
     open:url=>deferLogin?undefined:driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
     blocked:()=>deferLogin||driver.blocked({forRead:true}),
-    async handoff(){
+    async handoff(reason,extensionIssue){
      if(!context||context.challenge||closed||stopping)return;
-     context.challenge={site,slot,lease};
+     context.challenge={site,slot,lease,extensionIssue};
     },
     async close(){
      if(closed)return;
@@ -197,6 +211,27 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
    });
   }
+  function handoffMessage(site,issue){
+   const name=label(site);
+   if(viaExtension(site)){
+    if(!link.state().connected)return name+' 已选择 Chrome 插件。请先在本空间连接插件，再接管并继续任务。';
+    if(!link.granted(site))return name+' 尚未授权。请点「接管浏览器」，在 Chrome 插件中勾选该网站。';
+    const message=new Map([
+     ['portal','当前只显示网站首页，请进入后台打开指定榜单。'],
+     ['changed','报表标签页已关闭或地址已变化，请重新打开。'],
+     ['loading','报表还在加载，请等表格显示后再核对。'],
+     ['region','当前网络受网站地区限制，请使用网站允许的网络或授权导出表。'],
+     ['permission','当前账号无权查看此报表，请核对店铺与权限。'],
+     ['empty','未找到可核对的表格，请检查筛选条件、表头和入口。'],
+     ['unavailable','暂时无法读取，请检查插件权限和报表地址。']
+    ]).get(issue);
+    if(message)return name+' '+message+'点「接管浏览器」在 Chrome 中核对报表后继续。';
+    return name+' 需要核对登录状态或报表页面。请点「接管浏览器」，在 Chrome 打开报表，回工作台确认后继续。';
+   }
+   if(hostedBI(site))return '边界 BI 需要登录。请点「接管浏览器」，在能打开报表的电脑上连接 Chrome 插件或本机助手。';
+   if(viaComputer(site)&&!link.state().connected)return name+' 已选择本机执行。请先连接本机浏览器，再接管并继续任务。';
+   return name+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
+  }
   async function run(goal,node,perform){
    const context={visits:{},target:{goalId:goal.id,nodeId:node.id,version:goal.version,runId:node.runId}};
    let result;
@@ -209,11 +244,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
        !result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length);
     if(!required&&result.status!=='needs_input')return result;
     const {site}=challenge;
-    const message=hostedBI(site)?
-     '边界 BI 需要登录。请点「接管浏览器」，在能打开报表的电脑上连接本机并保存会话。':
-     viaComputer(site)&&!link.state().connected?
-     label(site)+' 已选择本机执行。请先连接本机浏览器，再接管并继续任务。':
-     label(site)+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
+    const message=handoffMessage(site,challenge.extensionIssue);
     // No control tokens, page data or cookies in the node or audit log.
     result={status:'needs_input',summary:message,missing:[message],failureKind:'missing_input',browserHandoff:site,artifacts:[],
      marketBrief:result.marketBrief,decisionBrief:result.decisionBrief,
@@ -288,6 +319,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   async function exchange(msg,{owner,getGoal,resume}){
    if(!owner||stopping)bad('工作台不可用。',403);
    if(!msg||typeof msg!=='object'||Array.isArray(msg))bad('浏览器请求无效。');
+   const unavailable=runtimeError();
+   if(unavailable&&!availableOffline(msg))bad(unavailable,409);
    const {action,site,sessionId}=msg;
    for(const s of slots.values()){
     const l=s.current;
@@ -365,8 +398,10 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    }
    if(action==='start'){
     if(hostedBI(site)&&msg.reportLocation!=='server')bad('请先选择边界 BI 的登录位置。刷新工作台后重试。',409);
-    if(viaComputer(site))link.check(owner,msg.link);
-    else if(msg.link)bad('报表执行位置已改变，请刷新后重试。',409);
+    if(viaComputer(site)){
+     link.check(owner,msg.link);
+     if(viaExtension(site)&&!link.granted(site))bad('请先在 Chrome 插件中授权'+label(site)+'，再打开报表。',409);
+    }else if(msg.link)bad('报表执行位置已改变，请刷新后重试。',409);
     const target=msg.goalId!==undefined?checkBrowserStep(getGoal(msg.goalId),site,msg):null;
     if(lease?.phase==='waiting'){
      const old=lease.target;
@@ -430,8 +465,9 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
     if(lease.target&&!sameStep(lease.target,checkBrowserStep(getGoal(lease.target.goalId),site,lease.target)))changed();
     const driver=lease.driver;
+    const extension=viaExtension(site);
     if(driver.computer){
-     if(action!=='finish')bad('请在本机完成登录操作。',409);
+     if(action!=='finish')bad(extension?'请在 Chrome 标签页登录并打开报表。':'请在本机完成登录操作。',409);
      await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
     }else{
      if(action==='frame')return await picture(lease,msg.previousFrameId);
@@ -459,13 +495,14 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      writeFileSync(path.join(slot.directory,'login.revision'),String(next),{mode:0o600});
     }
     await release(slot,lease);
-    if(!saved(slot))bad('会话没有保存成功，请检查浏览器登录状态。',409);
-    if(!lease.target)return {saved:true,resumed:false,message:'会话已保存。网站访问权限将在任务读取时核对。'};
+    if(!saved(slot))bad(extension?'插件未能确认报表，请检查 Chrome 连接。':'会话没有保存成功，请检查浏览器登录状态。',409);
+    const confirmed=extension?'Chrome 插件已核对报表。':'会话已保存。';
+    if(!lease.target)return {saved:true,resumed:false,message:extension?confirmed:confirmed+'网站访问权限将在任务读取时核对。'};
     try{
      await resume(site,lease.target,driver.computer?link.serverTransition(owner,lease.link):undefined);
-     return {saved:true,resumed:true,message:'会话已保存，原任务将从刚才的步骤继续。'};
+     return {saved:true,resumed:true,message:confirmed+'原任务将从刚才的步骤继续。'};
     }catch{
-     return {saved:true,resumed:false,message:'会话已保存。原任务状态发生变化，请回到任务确认进度。'};
+     return {saved:true,resumed:false,message:confirmed+'原任务状态发生变化，请回到任务确认进度。'};
     }
    }catch(e){
     if(['INVALID_HANDOFF','BROWSER_BUSY','COMPUTER_LINK'].includes(e?.code))throw e;
@@ -477,11 +514,20 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    }
   }
   const supply=createAgent1688({openSession:automatic});
+  function reports(extensionOnly=false){
+   return createAgentReports({openSession:automatic,customSites:()=>extensionOnly?[]:bookmarks.list(),
+    preset:site=>slots.get(site)?.profile,revision,
+    enabled:site=>slots.has(site)&&(!extensionOnly||viaExtension(site)),loginRequired:site=>!saved(slots.get(site))});
+  }
   const scope={exchange,run,checkBrowserStep,
    get supply(){return slots.has('1688')?supply:undefined;},
    tmall:()=>slots.has('tmall')?createAgentTmall({openSession:automatic}):null,
-   reports:()=>createAgentReports({openSession:automatic,customSites:()=>bookmarks.list(),preset:site=>slots.get(site)?.profile,
-    revision,enabled:site=>slots.has(site),loginRequired:site=>!saved(slots.get(site))}),
+   reports:()=>reports(),
+   // No server browser tools, custom bookmarks or shopping sessions are
+   // implied by permission to read dashboards in a Chrome tab.
+   get extensionBrowser(){
+    return extensionMode()?extensionScope:undefined;
+   },
    async abandon(goalId){
     for(const slot of slots.values()){
      const lease=slot.current;
@@ -493,6 +539,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    },
    async close(){viewer.clear();if(link)link.close();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
+  const extensionScope={run,checkBrowserStep,reports:()=>reports(true),abandon:scope.abandon,close:scope.close};
   workspaces.set(base,scope);
   return scope;
  }

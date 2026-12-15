@@ -1,0 +1,105 @@
+// Only the installed Chrome extension can handle these messages. Each request
+// is rechecked against its workbench tab, workspace and approved endpoints.
+const id='mbbgfpiakdofbpceibocmbbnenocfdeb';
+const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.11.0，再点「重新检测」。';
+const titles={dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'};
+export const siteLabels=sites=>sites.map(row=>titles[row.site]).filter(Boolean).join('、');
+export const reportIssues={
+ login:'请在 Chrome 标签页完成登录或验证，再打开报表。',
+ portal:'当前是达摩盘首页。请先确认店铺，再点「打开报表」进入指定榜单。',
+ changed:'页面地址已变化或标签页已关闭。请点「打开报表」。若入口已更新，请在常用网站编辑网址。',
+ loading:'报表仍在加载。请确认表格已显示后再核对。',
+ permission:'当前账号没有访问权限，请在 Chrome 核对店铺和报表权限。',
+ region:'网站限制当前网络访问。请在符合网站要求的网络下打开，或使用授权导出表。',
+ empty:'未找到可核对的表格。请检查报表地址、筛选条件与表头。只有图表时可改用授权导出表。',
+ unavailable:'暂时无法读取。请检查插件的网站访问权限，再重新打开报表。'
+};
+export function pluginCall(p,action,fields={},timeout=6000){
+ return new Promise((resolve,reject)=>{
+  const runtime=globalThis.chrome?.runtime;
+  if(!runtime?.sendMessage)return reject(Error(missing));
+  const timer=setTimeout(()=>reject(Error(action==='command'?'读取超时，请确认报表已加载。':missing)),timeout);
+  const {workspace,plan,approval}=p;
+  const sites=plan.sites.map(({site,endpoint,epoch})=>({site,endpoint,epoch}));
+  try{
+   runtime.sendMessage(id,{op:'reportBrowser',action,workspace,plan:{id:plan.id,sites},approval,...fields},reply=>{
+    clearTimeout(timer);
+    if(runtime.lastError||!reply?.installed)return reject(Error(missing));
+    if(!reply.value)return reject(Error(reply.error||'插件未能确认该操作。'));
+    resolve(reply.value);
+   });
+  }catch{clearTimeout(timer);reject(Error(missing));}
+ });
+}
+export async function pluginInfo(p,pending){
+ const result=await pluginCall(p,'status',{pending});
+ if(!Array.isArray(result.sites))throw Error(missing);
+ return {...result,key:p.plan.key};
+}
+export async function pluginCommand(p,command){
+ if(command.op==='configure'){
+  if(command.plan.id!==p.plan.id)throw Error('工作空间已切换，请重新连接插件。');
+  p.plan=command.plan;
+  const info=await pluginInfo(p);
+  p.sites=info.sites;
+  return info;
+ }
+ return pluginCall(p,'command',{site:command.site,command},command.op==='check'?15000:38000);
+}
+
+// Consent is displayed by the extension, outside the workbench. Wait for the
+// exact approval nonce; an older grant must not complete a new request.
+export function pluginConsent({workspace,workspaceName,site,request,join,active,done}){
+ const dialog=document.createElement('dialog');
+ dialog.className='report-extension-dialog';
+ dialog.setAttribute('aria-labelledby','plugin-title');
+ dialog.innerHTML=`<h2 id="plugin-title">连接 Chrome 插件</h2>
+  <p>在平时登录商家网站的 Chrome 里操作。插件只读取所选网站的报表字段和来源，登录信息留在 Chrome。</p>
+  <p role="status"></p>
+  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.11.0.zip">下载插件 v1.11.0 ↓</a> 并解压。</li>
+  <li>打开 <code>chrome://extensions</code>，开启开发者模式，选择「加载已解压的扩展程序」。已有旧版可覆盖原文件夹并重新加载。</li>
+  <li>选择包含 manifest.json 的目录，回到这里重新检测。</li></ol></div>
+  <footer><button type="button" class="secondary" data-dismiss>取消</button><button type="button" class="primary" data-retry hidden>重新检测</button></footer>`;
+ const notice=dialog.querySelector('[role=status]'),setup=dialog.querySelector('[data-plugin-setup]');
+ const retry=dialog.querySelector('[data-retry]'),cancel=dialog.querySelector('[data-dismiss]');
+ function close(success){
+  if(!dialog.open)return;
+  dialog.close();dialog.remove();done(success);
+ }
+ async function begin(){
+  retry.hidden=setup.hidden=true;
+  notice.textContent='正在检测 Chrome 插件…';
+  try{
+   const config=await request('computerInfo');
+   if(!dialog.open||!active())return close(false);
+   const p={extension:true,workspace,plan:config.plan,space:config.plan.id};
+   const {approval}=await pluginCall(p,'authorize',{site,workspaceName:workspaceName()});
+   if(!approval)throw Error(missing);
+   notice.textContent='请在插件确认页勾选需要的网站并允许访问。授权完成后会自动连接。';
+   const until=Date.now()+300000;
+   while(dialog.open&&active()&&Date.now()<until){
+    await new Promise(resolve=>setTimeout(resolve,700));
+    if(!dialog.open||!active())return close(false);
+    const info=await pluginInfo(p,approval);
+    if(!dialog.open||!active())return close(false);
+    if(info.approval===approval&&info.sites.length){
+     cancel.disabled=true;
+     notice.textContent='正在连接所选报表…';
+     await join(p,info,config);
+     close(true);return;
+    }
+    if(info.pending===false)throw Error('授权已取消。需要连接时可重新检测。');
+   }
+   if(!active())return close(false);
+   throw Error('授权请求已过期，请重新检测。');
+  }catch(error){
+   cancel.disabled=false;notice.textContent=error.message;
+   retry.hidden=false;setup.hidden=error.message!==missing;
+  }
+ }
+ retry.onclick=begin;
+ cancel.onclick=()=>close(false);
+ dialog.oncancel=e=>{e.preventDefault();if(!cancel.disabled)close(false);};
+ document.body.append(dialog);dialog.showModal();void begin();
+ return dialog;
+}

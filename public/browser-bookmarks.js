@@ -71,7 +71,8 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
   if(!available())return '';
   return '<section class="browser-bookmarks" data-browser-bookmarks aria-label="常用网站">'+
    '<div class="bookmark-head"><h3>常用网站</h3><button type="button" class="secondary" data-bookmark-add>＋ 添加网站</button></div>'+
-   (state.agentBrowser?'<p>登录后回到业务页面，点「保存会话」。本空间的任务可复用登录状态，读取入口页的可见表格。</p>':
+   (state.agentBrowserStatus?.reportExtension?'<p>Chrome 插件使用当前浏览器的登录状态，表格显示后点「核对报表」。使用独立浏览器时，登录后点「保存会话」。</p>':
+    state.agentBrowser?'<p>登录后回到业务页面，点「保存会话」。本空间的任务可复用登录状态，读取入口页的可见表格。</p>':
     '<p>可先添加或管理网址。启动工作台浏览器后，即可登录和读取报表。</p>')+
    '<input type="search" data-bookmark-search aria-label="搜索常用网站" placeholder="搜索网站名称、网址或用途" value="'+esc(query)+'">'+
    '<p hidden data-bookmark-empty role="status">没有匹配的网站，请尝试其他关键词。</p>'+

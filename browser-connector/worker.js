@@ -1,3 +1,5 @@
+import {reportMessage} from './report-worker.js';
+import {reportApproval} from './report-grant.js';
 import {readOfferCards} from './offer-cards.js';
 import {openOfferDetail,downloadSelectedPhoto} from './offer-detail.js';
 import {collectSearch,readSearch,rememberSearch} from './collect-1688.js';
@@ -145,6 +147,7 @@ async function reviewSearchConnection(cmd,sender){
  return {approved:cmd.op==='approveSearch'};
 }
 async function run(cmd,sender,restored=false){
+ if(cmd.op==='reportApproval')return reportApproval(cmd,sender);
  if(['searchGrantReview','approveSearch','cancelSearch'].includes(cmd.op))return reviewSearchConnection(cmd,sender);
  if(cmd.op==='cdpPreview'||cmd.op==='cdpStatus'){
   const {cdpPair}=await chrome.storage.session.get('cdpPair');
@@ -222,6 +225,11 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
  if(!sender.tab||!cmd||sender.frameId>0||!sender.url)return;
  const page=new URL(sender.url);
  if(page.origin==='https://2760932471-ai.github.io'&&!page.pathname.startsWith('/-/'))return;
+ if(cmd.op==='reportBrowser'){
+  if(!grantOrigin(page)||sender.frameId!==0||sender.tab.incognito)return;
+  reportMessage(cmd,sender).then(value=>reply({installed:true,value}),()=>reply({installed:true,error:'插件无法确认授权或报表，请核对当前空间、网站权限和标签页。'}));
+  return true;
+ }
  if(cmd.op==='tmallBrowser'){
   if(!grantOrigin(page))return;
   tmallCommand(cmd,sender,page,grant=>requestSiteConnection(grant,sender,true))

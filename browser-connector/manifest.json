@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "电商工作台 · 云电脑连接器",
-  "version": "1.10.0",
-  "description": "连接工作台，经工作空间授权读取天猫商品评价、收集 1688 报价、识别美团商品与闲鱼发布表单。",
+  "version": "1.11.0",
+  "description": "按工作空间授权读取达摩盘、生意参谋和边界 BI 可见报表、天猫商品评价和 1688 报价，识别美团商品与闲鱼发布表单。",
   "permissions": [
     "activeTab",
     "scripting",
@@ -14,6 +14,10 @@
     "https://detail.1688.com/*",
     "https://list.tmall.com/*",
     "https://detail.tmall.com/*",
+    "https://dmp.taobao.com/*",
+    "https://dmp.alimama.com/*",
+    "https://sycm.taobao.com/*",
+    "https://*.ecbis.cn/*",
     "https://*.app.github.dev/*",
     "https://2760932471-ai.github.io/*",
     "http://localhost/*",

@@ -222,3 +222,19 @@
  .report-location {padding:12px}
  #browser-session-dialog footer {flex-wrap:wrap;justify-content:flex-end}
 }
+
+/* Native Chrome operates in a second tab, with no screen or keyboard relay. */
+.report-extension-dialog {
+ width:min(490px,calc(100vw - 28px));padding:24px;max-height:calc(100dvh - 30px);
+ overflow:auto;overscroll-behavior:contain;border-radius:14px;
+}
+.report-extension-dialog h2 {margin:0 0 14px;font-size:19px;line-height:1.4}
+.report-extension-dialog p,.report-extension-dialog li {font-size:14px;line-height:1.7;color:var(--muted);overflow-wrap:anywhere;margin:8px 0}
+.report-extension-dialog ol {padding-left:20px}
+.report-extension-dialog [role=status],.report-extension-dialog .site-url {
+ background:#f2f6ff;border-radius:8px;color:#1d488d;padding:10px 12px;font-size:13px;
+}
+.report-extension-dialog [role=alert] {color:#924000;background:#fff6e9;padding:8px 12px;border-radius:8px}
+.report-extension-dialog footer {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;margin:22px 0 0;padding:0}
+.report-extension-dialog footer button {margin:0}
+.report-extension-dialog a {color:var(--primary)}

@@ -179,7 +179,8 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
  const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋'};
  function handoffSite(g,n){
   const f=g.flow;
-  if(!state.agentBrowser||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
+  const reportPlugin=state.agentBrowserStatus?.reportExtension&&['dmp','bi','sycm'].includes(n.browserHandoff);
+  if((!state.agentBrowser&&!reportPlugin)||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
    !n.runId||f.refreshNodes?.length||f.calls>=f.policy?.maxCalls||n.failureKind==='budget'||n.imageJobId||
    f.plan?.contract?.decision?.sources==='workspace')return '';
   if(n.browserHandoff)return Object.hasOwn(handoffNames,n.browserHandoff)||/^custom-[a-f0-9-]{36}$/.test(n.browserHandoff)?n.browserHandoff:'';

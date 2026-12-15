@@ -236,6 +236,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   if(s.id==='browser.investigate'&&s.blockers?.length){
    const label={idle:'待启动',disabled:'已停用',starting:'启动中',failed:'启动失败'}[state.agentBrowserStatus?.status];
    if(state.connectors?.previewOnly)return '静态预览';
+   if(state.agentBrowserStatus?.reportExtension)return '可用插件读报表';
    if(label)return label;
   }
   return s.requiresModel&&!state.flows?.modelReady?'待连接模型':s.type==='method'?'可复用':s.blockers?.length?'待配置':s.executor==='browser'?'已配置':'可调用';

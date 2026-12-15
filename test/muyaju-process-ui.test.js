@@ -93,6 +93,7 @@ test('the employee example goes to a real workspace task and separates planned s
   for(const site of ['达摩盘','生意参谋','边界 BI'])assert(summary.includes(site),summary);
   assert.equal(await page.locator('.evidence-chain').count(),0);
   await page.locator('[data-task-browser] [data-browser-boot]').waitFor();
+  await page.locator('[data-task-browser] [data-report-extension-connect]').waitFor();
   await capture('discussion');
   await page.locator('#task-tab-tasks').click();
   const details=page.locator('.selection-dispatch .selection-plan');

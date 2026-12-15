@@ -45,7 +45,7 @@ function visits(g){
  }
  return Object.entries(totals);
 }
-export function createTaskBrowserPanel({state,request,esc,active,button,startup,manual,enabled=()=>true}){
+export function createTaskBrowserPanel({state,request,esc,active,button,startup,manual,enabled=()=>true,extension=()=>false}){
  let current,zoom;
  function reset(){
   clearTimeout(current?.timer);
@@ -65,11 +65,13 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const choose=!planned&&g.flow.status==='awaiting_context'&&/浏览器|agent[- ]?browser/i.test(g.text);
   if(!choose&&!planned&&!g.flow.nodes.some(n=>n.capability==='browser.investigate'&&!g.flow.plan?.dispatch?.siteId&&!g.flow.plan?.dispatch?.reportSites?.length))return '';
   if(!state.agentBrowser&&!planned&&!choose)return '';
-  const ready=!!state.agentBrowser;
+  const canConnect=reportSites.includes(planned)&&state.agentBrowserStatus?.reportExtension;
+  const ready=!!state.agentBrowser||extension(planned)||!!handoff&&canConnect;
   const retry=ready&&!waiting&&!g.paused&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')&&
    !(g.flow.calls>=g.flow.policy?.maxCalls)&&g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget');
   const launch=site=>!enabled(site)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
-  const quick=!ready?startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
+  const connect=canConnect?'<button type="button" class="secondary" data-report-extension-connect>连接 Chrome 插件</button>':'';
+  const quick=!ready?connect+startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
    '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+
    '<div class="tb-head"><strong>'+globe+'任务浏览器</strong><span role="status" class="tb-status"></span>'+
@@ -94,7 +96,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const running=!!record&&!ended;
   const final=['completed','review'].includes(g.stage);
   let badge,title,hint,tone='';
-  if(!state.agentBrowser){
+  const plugin=extension(site)||!state.agentBrowser&&handoff&&reportSites.includes(site)&&state.agentBrowserStatus?.reportExtension;
+  if(!state.agentBrowser&&!plugin){
    ({title,hint}=startup());
    badge=title.replace('工作台浏览器','');tone='attention';
   }else if(g.paused){
@@ -103,6 +106,13 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    badge=name+' · 待处理';tone='attention';
    title=blocked?.browserHandoff?'需要你完成登录或验证':'网页采集尚未完成';
    hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
+   if(plugin){
+    title='请在 Chrome 中核对'+name+'报表';
+    hint='点「接管浏览器」，在同一 Chrome 窗口完成登录并打开表格，再回来点「核对并继续任务」。';
+   }
+  }else if(plugin&&!final&&!blocked&&!counted&&!el.querySelector('[data-flow-retry]')){
+   badge=name+' · Chrome 插件';title='在 Chrome 标签页查看报表';
+   hint='取数期间请保持工作台和报表标签页打开。需要登录或核对时，请按提示接管浏览器。';
   }else if(el.querySelector('[data-flow-retry]')){
    badge='已启动';title='可以继续读取报表';hint='点击「从此步继续」重试。遇到登录或验证时，请接管浏览器。';
   }else if(v.error){
@@ -187,7 +197,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const key=g.id+'/'+g.version;
   if(current?.key!==key){reset();current={key,record:null};}
   const v=current;
-  if(v.el===el)return;
+  if(v.el===el&&v.plugin===extension(el.dataset.site))return;
+  v.plugin=extension(el.dataset.site);
   v.el=el;v.g=g;
   if(!state.agentBrowser||!g.flow.nodes.some(n=>n.id===v.record?.nodeId&&n.runId===v.record?.runId))v.record=null;
   paint(v);

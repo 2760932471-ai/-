@@ -8,7 +8,7 @@ import {reportIds} from './report-access.js';
 import {reportSelector} from './report-sites.js';
 
 const fail=(message,code='COMPUTER_LINK')=>{throw Object.assign(Error(message),{status:409,code});};
-const offline='本机浏览器未连接。请在执行电脑启动助手并连接本空间，再继续任务。';
+const desktopOffline='本机浏览器未连接。请在执行电脑启动助手并连接本空间，再继续任务。';
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const asDate=v=>typeof v==='string'&&v.length<=30&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():undefined;
 export const computerActions=['computerInfo','computerJoin','computerNext','computerReply','computerDisconnect','computerServer'];
@@ -30,12 +30,14 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   }catch{fail('报表执行位置无法读取，请检查本空间浏览器目录。');}
  }
  let config=load(),link=null,updating=false;
+ const offline=()=>config.extension?'Chrome 插件未连接。请在当前工作空间重新连接插件，再继续任务。':desktopOffline;
  // A location change must supersede even a login saved in this same millisecond.
- function move(mode,device){
+ function move(mode,device,extension=false){
   const prior=revisions();
   const revision=Math.max(clock(),Math.max(config.revision,...Object.values(prior))+1);
   if(!Number.isSafeInteger(revision))fail('报表授权版本无效，请检查本空间浏览器目录。');
-  persist({mode,device,revision,previousServer:mode==='computer'&&config.mode==='server'?prior:undefined});
+  persist({mode,device,revision,extension,previousServer:mode==='computer'&&
+   (config.mode==='server'||extension!==!!config.extension)?prior:undefined});
  }
  function persist(change){
   const next={...config,...change};
@@ -65,11 +67,11 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   return link;
  }
  function check(owner,token){
-  if(!active()||link.owner!==owner||token!==link.token)fail(offline);
+  if(!active()||link.owner!==owner||token!==link.token)fail(offline());
   return link;
  }
  function state(){
-  return {mode:config.mode,connected:!!active(),hosted,revision:config.revision};
+  return {mode:config.mode,connected:!!active(),hosted,revision:config.revision,...(config.extension?{extension:true}:{})};
  }
  function savedAt(site){return active()?.saved.get(site);}
  function markSaved(site,value){
@@ -78,13 +80,14 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   link.saved.set(site,stamp);
  }
  function receiveStatus(connection,sites){
-  if(link!==connection||!Array.isArray(sites))fail(offline);
+  if(link!==connection||!Array.isArray(sites))fail(offline());
+  connection.grants=new Set(sites.map(row=>row?.site).filter(site=>reportIds.includes(site)));
   connection.saved.clear();
   for(const row of sites)if(reportIds.includes(row?.site)&&asDate(row.savedAt))markSaved(row.site,row.savedAt);
  }
  function send(command,timeout=timeoutMs){
   const target=active();
-  if(!target||target.requests.size>=10)fail(offline);
+  if(!target||target.requests.size>=10)fail(offline());
   return new Promise((resolve,reject)=>{
    const id=randomUUID();
    const timer=setTimeout(()=>end(null),timeout);
@@ -92,7 +95,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    function end(result){
     clearTimeout(timer);
     target.requests.delete(id);
-    if(!result||typeof result!=='object'||Array.isArray(result)||result.failed)reject(Object.assign(Error(offline),{code:'COMPUTER_LINK'}));
+    if(!result||typeof result!=='object'||Array.isArray(result)||result.failed)reject(Object.assign(Error(offline()),{code:'COMPUTER_LINK'}));
     else resolve(result);
    }
    target.requests.set(id,{command:{id,...command},end,issued:false});
@@ -120,10 +123,12 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   }
   if(msg.action==='computerJoin'){
    if(updating||!uuid(msg.device)||msg.key!==plan().key||msg.revision!==config.revision||!Array.isArray(msg.sites))fail('网站或执行位置已更改，请重新连接。');
-   if(msg.resume&&(config.mode!=='computer'||config.device!==msg.device))fail('执行位置已改变，请重新连接。');
+   const extension=msg.extension===true;
+   const switching=config.mode!=='computer'||config.device!==msg.device||extension!==!!config.extension;
+   if(msg.resume&&switching)fail('执行位置已改变，请重新连接。');
    if(active()&&msg.resume&&link.token!==msg.link)fail('已在其他标签页连接。请回到该标签页。');
    if(active()&&link.owner!==owner)fail('另一位操作人已连接本机浏览器，请先断开原连接。');
-   if(config.mode!=='computer'||config.device!==msg.device)move('computer',msg.device);
+   if(switching)move('computer',msg.device,extension);
    offlineLink();
    link={owner,token:randomUUID(),seen:clock(),saved:new Map(),requests:new Map()};
    receiveStatus(link,msg.sites);
@@ -181,11 +186,14 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    async open(){},
    async blocked(){return !bound()||!authorized;},
    async localSnapshot({goal,scroll}){
-    if(!bound()||!authorized)fail(offline);
+    if(!bound()||!authorized)fail(offline());
     const op=scroll?'scroll':'read';
     started=true;
     const response=await send({op,site,session,selector:reportSelector(site,goal),...(scroll?{scroll}:{})});
-    if(!bound())fail(offline);
+    if(!bound())fail(offline());
+    // Keep the task resumable even when only a portal or a blank dashboard loaded.
+    if(config.extension&&['portal','changed','loading','region','permission','empty','unavailable'].includes(response.condition))
+     return {condition:'login',extensionIssue:response.condition};
     if(response.condition==='login'){
      authorized=false;
      connection.saved.delete(site);
@@ -198,6 +206,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   };
  }
  return {state,savedAt,changed,exchange,check,driver,close:offlineLink,
+  granted:site=>!!active()&&(!config.extension||link.grants.has(site)),
   uses:site=>reportIds.includes(site)&&config.mode==='computer',
   serverTransition(owner,token){
    check(owner,token);
