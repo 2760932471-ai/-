@@ -2,7 +2,8 @@ const string={type:'string',minLength:1,maxLength:200};
 const object=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
 const snapshotSchema=object({sessionId:string,snapshotId:string,url:{type:'string',maxLength:2048},
  title:{type:'string',maxLength:160},text:{type:'string',maxLength:7000},observedAt:string,blocked:{type:'string',maxLength:200},
- scroll:object({up:{type:'boolean'},down:{type:'boolean'},position:{type:'integer',minimum:0,maximum:10000000}},['up','down','position']),
+ scopeHash:{type:'string',minLength:64,maxLength:64},
+ scroll:object({contentHash:{type:'string',minLength:64,maxLength:64},contentRows:{type:'integer',minimum:1},more:{type:'boolean'},report:{type:'boolean'},truncated:{type:'boolean'},up:{type:'boolean'},down:{type:'boolean'},position:{type:'integer',minimum:0,maximum:10000000}},['up','down','position']),
  controls:{type:'array',maxItems:60,items:object({ref:string,label:{type:'string',maxLength:120},actions:{type:'array',items:{type:'string',enum:['click','fill','select']}}},['ref','label','actions'])},
  tables:{type:'array',maxItems:3,items:{type:'array',maxItems:30,items:{type:'array',maxItems:12,items:{type:'string',maxLength:120}}}}
 },['sessionId','snapshotId','url','title','text','observedAt','blocked','controls','tables']);

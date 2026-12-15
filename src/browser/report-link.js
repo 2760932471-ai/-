@@ -29,7 +29,7 @@ export const pluginIssues=Object.freeze({
  ambiguous:'旧版插件或固定报表模式无法区分入口，请更新插件并授权总控浏览。',
  accountChoice:'有多个店铺或账号入口，无法确认唯一的授权店铺。请在 Chrome 中确认店铺。',
  multipleTabs:'操作同时打开了多个网站标签页，无法确认任务对应的页面。请保留本次任务所需的标签页。',
- unapproved:'入口不在已授权的报表路径内，请核对报表地址。',
+ unapproved:'页面地址未通过只读报表校验，已停止读取。请核对插件版本、网站域名和报表路径。',
  changed:'报表标签页已关闭或地址已变化，请重新打开。',
  loading:'报表还在加载，请等表格显示后再试。',
  region:'当前网络受网站地区限制，请使用网站允许的网络或授权导出表。',
@@ -122,6 +122,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   if(link!==connection||!Array.isArray(sites))fail(offline());
   connection.grants=new Set(sites.map(row=>row?.site).filter(site=>reportIds.includes(site)));
   connection.supervised=new Set(sites.filter(row=>config.extension&&row?.supervised===true).map(row=>row.site));
+  connection.extended=new Set(sites.filter(row=>connection.supervised.has(row?.site)&&row.monitored===true).map(row=>row.site));
   connection.saved.clear();
   for(const row of sites)if(reportIds.includes(row?.site)&&asDate(row.savedAt))markSaved(row.site,row.savedAt);
  }
@@ -282,6 +283,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
  }
  return {state,savedAt,changed,exchange,check,validateJoin,driver,close:offlineLink,
   supervised:site=>!!active()?.supervised?.has(site),
+  monitored:site=>!!active()?.extended?.has(site),
   granted:site=>!!active()&&(!config.extension||link.grants.has(site)),
   uses:site=>reportIds.includes(site)&&config.mode==='computer',
   serverTransition(owner,token){

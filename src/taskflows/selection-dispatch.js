@@ -25,7 +25,7 @@ const consumerRequest=/(?:天猫|tmall|商品|用户|消费者|买家|客户|晒
 const analysisSignals=[
  [/市场趋势|销售趋势|市场增速|交易趋势|价格带变化|搜索新品|单榜增长|榜单|上新趋势|新品排行|起量/,'analysis.market_trend'],
  [/竞店|市场竞争|竞品分析|竞品调研|店铺对标|市场份额/,'analysis.market_competition'],
- [/搜索需求|需求词|关键词需求|关键词分析|搜索词|搜索意图/,'analysis.keyword_demand'],
+ [/搜索需求|需求词|关键词需求|关键词分析|搜索词|搜索意图|搜索排行|搜索排名|热搜词|搜索热词|搜索关键[词字]/,'analysis.keyword_demand'],
  [/款式|基础款|组合机会|产品布局|自有款|商品布局|已有款/,'analysis.product_styles'],
  [consumerRequest,insight]
 ];

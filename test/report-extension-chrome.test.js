@@ -67,7 +67,8 @@ const merchantScript=`
  }
 `;
 const merchant=mode=>'<!doctype html><meta charset="utf-8"><body><script>(()=>{'+merchantScript+';'+mode+'})();</script></body>';
-const sensitive=/模拟旗舰店|过期搜索数据|13812345678|secret-field|data:image\//;
+const reportParameters=/spm=test|dateType=|dateRange=|parentCateId=|cateId=|recent30|58903412/;
+const sensitive=new RegExp('模拟旗舰店|过期搜索数据|13812345678|secret-field|data:image/|'+reportParameters.source);
 
 async function server(cleanup,root){
  // No merchant traffic or agent-browser daemon is needed. Opening a remote window would fail this run.
@@ -84,6 +85,7 @@ async function server(cleanup,root){
  export function createPlatform(dir,opts){
   return platform(dir,{...opts,modelCall:async(_,messages)=>{
    if(messages.length===1)return reply('ok');
+   if(${reportParameters}.test(JSON.stringify(messages)))throw Error('报表链接参数泄露给模型');
    const c=JSON.parse(messages[1].content);
    if(c.templates)return reply(basicFlow({text:c.goal}));
    const site=c.page?.url?(/sycm/.test(c.page.url)?'sycm':/ecbis/.test(c.page.url)?'bi':'dmp'):
@@ -103,20 +105,21 @@ async function server(cleanup,root){
     const key={'analysis.market_trend':'dmp','analysis.market_competition':'ecbis','analysis.keyword_demand':'sycm'}[c.phase];
     const tables=c.evidence.filter(r=>r.kind==='table');
     const matching=tables.filter(r=>r.source.includes(key));
-    const findings=(matching.length?matching:tables.slice(0,1)).map(row=>({
+    const findings=(matching.length?matching:tables).slice(0,1).map(row=>({
      conclusion:'样本出现可调花洒。',evidence:[{id:row.id,quote:row.text.split('\\n')[1]}],limitations:['仅限可见行。']}));
     return reply({findings});
    }
    if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
    const {controls,tables,snapshotId}=c.page;
    const row=tables[0]?.[1];
-   if(row?.includes('165')||row?.includes('近7天')&&row.includes('可调花洒')){
+   if(row?.includes('165')||row?.some(cell=>cell==='近7天'||/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(cell))&&row.some(cell=>cell.startsWith('可调花洒'))){
     return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
    }
    const [menu,board]={dmp:['市场','市场排行'],sycm:['市场洞察','搜索排行'],bi:['竞店监控','竞店上新']}[site];
-   const target=controls.find(item=>item.label.startsWith('查看榜单 · '+board))||controls.find(item=>item.label===menu);
+   const target=controls.find(item=>item.label.startsWith('查看榜单 · '+board))||controls.find(item=>item.label===menu||site==='sycm'&&item.label==='市场');
    if(target)return reply({action:'click',ref:target.ref});
    if(c.page.scroll?.down)return reply({action:'scroll',value:'down'});
+   if(controls.length===1&&controls[0].label.startsWith('查看'))return reply({action:'click',ref:controls[0].ref});
    const next=controls.find(item=>['进入后台','货品','新品观察榜','热销新品'].includes(item.label));
    return reply(next?{action:'click',ref:next.ref}:{action:'blocked',reason:'未发现可用入口'});
   }});
@@ -608,11 +611,38 @@ const dashboards={
  bi:{goal:'用浏览器读取边界 BI 花洒竞店上新的商品和价格',menu:'竞店监控',board:'竞店上新',metric:'价格',value:'169'}
 };
 
+// Navigation stays on the authorized origin. Neither the client query
+// nor the nested SPA query belongs in a citation, model request or log.
+const searchPage='/mc/mq/search_rank.htm?spm=test&dateType=recent30&cateId=12345#/search/rank?dateType=recent30';
+const searchSource='/mc/mq/search_rank.htm#/search/rank';
+// The long run uses the merchant's date/category route with synthetic values.
+const dailySource='/mc/free/search_rank';
+const dailyPage=dailySource+'?dateRange=2025-06-13%7C2025-06-13&dateType=day&parentCateId=4186&cateId=58903412';
+const extraSteps=['查看行业排行','查看品类分析','查看商品类目','查看花洒类目','查看商品排名',
+ '查看统计周期','查看分析维度','查看交易指标','查看商品明细','查看市场趋势','查看数据'];
+const dailyRows=Array.from({length:74},(_,i)=>[
+ i?'可调花洒 '+String(i+1).padStart(2,'0'):'可调花洒','2025-06-13',String(481-i)
+]);
+
+function rankingTable(metric,value,daily,days){
+ // Two exact duplicates reappear further down the list, independently of
+ // the overlaps between successive scrolls. The phone column is private.
+ const source=daily?[...dailyRows.slice(0,27),dailyRows[0],...dailyRows.slice(27,66),dailyRows[34],...dailyRows.slice(66)]:
+  days?days.map((day,i)=>['可调花洒',day,String(Number(value)+i)]):[['可调花洒','近7天',value]];
+ const table='<table style="line-height:24px;border-collapse:collapse"><tr><th>商品名称</th><th>'+(days?'统计日期':'统计周期')+'</th><th>'+metric+'</th><th>手机号</th></tr>'+
+  source.map(row=>'<tr><td>'+row.join('</td><td>')+'</td><td>13812345678</td></tr>').join('')+'</table>';
+ return daily?'<div id="rank-list" style="height:460px;width:820px;overflow:auto">'+table+'</div>':table;
+}
+
 // Two identical calls to action on the dashboard are unrelated to the task.
 // Only the nested menu can scroll. Ranking buttons don't exist until it does.
 // The test never clicks, hovers or scrolls on a merchant tab.
-function dashboard(site,withPortal=false){
- const {menu,board,metric,value}=dashboards[site];
+function dashboard(site,withPortal,variant){
+ const {board,metric,value}=dashboards[site];
+ const parameterized=variant&&site==='sycm';
+ const menu=parameterized?'市场':dashboards[site].menu;
+ const daily=parameterized&&variant==='extended';
+ const rank=daily?dailyPage:parameterized?searchPage:'/reports/rank?spm=simulated';
  const content=`
    if(location.hostname==='dmp.taobao.com')history.replaceState(null,'','/index_new.html');
    mount('<nav><button id="menu" aria-haspopup="menu">${menu}</button></nav>'+
@@ -633,13 +663,34 @@ function dashboard(site,withPortal=false){
       const label=button.previousElementSibling.textContent;
       events.push(label);
       if(label!=='${board}')return;
-      history.replaceState(null,'','/reports/rank?spm=simulated');
-      mount('<h2>${board}</h2>正在加载');
-      setTimeout(()=>{
-       mount('<h2>${board}</h2><table><tr><th>商品名称</th><th>统计周期</th><th>${metric}</th><th>手机号</th></tr>'+
-        '<tr><td>可调花洒</td><td>近7天</td><td>${value}</td><td>13812345678</td></tr></table>');
-       events.push('fresh');
-      },450);
+      history.replaceState(null,'','${rank}');
+      const steps=${JSON.stringify(variant==='extended'?extraSteps:[])};
+      function advance(){
+       if(steps.length){
+        const name=steps.shift();
+        mount('<h2>${board}</h2><button>'+name+'</button>');
+        document.querySelector('button').onclick=()=>{events.push(name);advance();};
+        return;
+       }
+       mount('<h2>${board}</h2>正在加载');
+       setTimeout(()=>{
+        mount('<h2>${board}</h2>'+${JSON.stringify(rankingTable(metric,value,daily,variant?.days))});
+        const list=document.querySelector('#rank-list');
+        if(list){
+         const visibleMetrics=()=>{
+          const {top,bottom}=list.getBoundingClientRect();
+          return Array.from(list.querySelectorAll('tr')).slice(1).filter(row=>{
+           const rect=row.getBoundingClientRect();
+           return rect.top<bottom&&rect.bottom>top;
+          }).map(row=>row.cells[2].textContent);
+         };
+         window.rankViews=[visibleMetrics()];
+         list.onscroll=()=>{events.push('table-scroll');window.rankViews.push(visibleMetrics());};
+        }
+        events.push('fresh');
+       },450);
+      }
+      advance();
      };
     };
    };`;
@@ -650,9 +701,31 @@ function dashboard(site,withPortal=false){
  `);
 }
 
-async function connectedDashboards(t,withPortal=false){
+async function checkDailyReport(t,tab,artifact){
+ const {tables,batches,citations}=artifact.browserObservation;
+ const expected=[['商品名称','统计周期','搜索人数'],...dailyRows];
+ assert.deepEqual(tables,[expected]);
+ assert.equal(artifact.body,expected.map(row=>row.join('\t')).join('\n'));
+ assert.match(artifact.scope,/已到底/);
+ const views=await tab.evaluate(()=>window.rankViews);
+ assert(batches.length>1);
+ assert.equal(new Set(batches.map(b=>b.snapshotId)).size,batches.length);
+ assert(batches.every(b=>b.table===1&&b.snapshotId&&b.observedAt));
+ // Each snapshot must map back to the actual visible rows in the nested pane.
+ assert.deepEqual(batches.map(b=>b.rows.map(i=>expected[i][2])),views);
+ assert.equal(new Set(batches.flatMap(b=>b.rows)).size,dailyRows.length);
+ assert(citations.length>0);
+ for(const c of citations){
+  const batch=batches.find(b=>b.snapshotId===c.snapshotId&&b.observedAt===c.observedAt&&b.table===c.sourceTable);
+  assert.equal(c.table,1);
+  assert.equal(batch.rows[c.sourceRow-1],c.row);
+ }
+ t.diagnostic('生意参谋 '+batches.length+' 批，去重后保存 '+(tables[0].length-1)+' 行');
+}
+
+async function connectedDashboards(t,withPortal=false,variant){
  const sites=Object.keys(dashboards);
- const setup=await workbench(t,sites,site=>dashboard(site,withPortal));
+ const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant));
  if(!setup)return;
  const {page,openedBy,installModel}=setup;
  // The joint task must use the unchanged workspace execution policy.
@@ -718,11 +791,38 @@ test('three dashboards navigate duplicate entries, scroll a menu, choose a board
  await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
 });
 
+test('SYCM search ranking strips page and fragment parameters without interrupting a signed-in task',async t=>{
+ const setup=await connectedDashboards(t,false,'parameters');
+ if(!setup)return;
+ const {page,openedBy,api,errors,leaks,unexpected,root}=setup;
+ const {goal,board,value}=dashboards.sycm;
+ await page.locator('[data-browser-catalog-item=sycm] [data-seed]').click();
+ await page.locator('#goal').fill(goal);
+ const tab=await openedBy(page.locator('#submit-task'));
+ let run;
+ for(let i=0;i<125;i++){
+  run=(await api('goals')).find(g=>g.text===goal);
+  if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+  await delay(200);
+ }
+ assert.equal(tab.url(),new URL(searchPage,reportEntries.sycm).href);
+ assert.equal(run.stage,'review',JSON.stringify(run.flow.nodes.map(n=>[n.status,n.error,n.browserHandoffIssue])));
+ assert.deepEqual(await tab.evaluate(()=>window.events),['市场','scroll',board,'fresh']);
+ const expected=new URL(searchSource,reportEntries.sycm).href;
+ assert(run.flow.evidenceChain.items.flatMap(i=>i.sources).some(s=>s.url===expected&&s.quote.includes(value)));
+ assert(!sensitive.test(JSON.stringify(run)));
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(leaks,[]);
+ assert.deepEqual(unexpected,[]);
+ await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
+});
+
 const jointGoal='调研最近有哪些值得跟进的花洒新品。结合达摩盘的市场排行、生意参谋的搜索需求、边界BI的竞店上新情况进行交叉分析，给出推荐方向、判断依据、数据来源和需要采购核实的事项。';
 
-for(const scenario of ['default budget','reconnect','reconnect and website check'])test('one Muyaju task checks three dashboards - '+scenario,async t=>{
- const reconnect=scenario!=='default budget';
- const setup=await connectedDashboards(t,true);
+for(const scenario of ['default budget','reconnect','reconnect and website check','extended navigation'])test('one Muyaju task checks three dashboards - '+scenario,async t=>{
+ const reconnect=scenario.startsWith('reconnect');
+ const extended=scenario==='extended navigation';
+ const setup=await connectedDashboards(t,true,extended?'extended':undefined);
  if(!setup)return;
  const {page,ctx,url,openedBy,capture,root,errors,leaks,unexpected,api}=setup;
  await page.locator('[data-site-joint]').click();
@@ -735,7 +835,7 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  // The browser keeps its workspace, device and plugin consent.
  if(reconnect)await page.reload();
  let run,retried=false;
- for(let i=0;i<200;i++){
+ for(let i=0;i<(extended?640:200);i++){
   run=await getRun();
   if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status))){
    if(reconnect&&!retried&&run?.stage!=='review'){
@@ -766,7 +866,7 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
   }
   await delay(250);
  }
- t.diagnostic('本次调用 '+run.flow.calls+' / '+run.flow.policy.maxCalls);
+ t.diagnostic('本次调用 '+run.flow.calls);
  const status=JSON.stringify({calls:run?.flow?.calls,max:run?.flow?.policy?.maxCalls,nodes:run?.flow?.nodes.map(n=>[n.capability,n.status,n.error,n.browserProgress]),text:run.messages.at(-1).text});
  assert.equal(retried,reconnect,status);
  assert.equal(run.id,first.id);
@@ -779,18 +879,43 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert.equal(run.flow.nodes.find(n=>n.capability==='analysis.opportunity')?.assignment.employeeName,'目标总控');
  assert.equal(run.stage,'review',status);
  assert.equal(run.flow.policy.guidedReports,true,status);
+ assert.equal(run.flow.policy.watchReportProgress,true,status);
+ assert.equal(run.flow.policy.reportActionLimit,undefined,status);
  assert(run.flow.nodes.every(n=>n.status==='succeeded'),status);
- assert(run.flow.calls<=run.flow.policy.maxCalls);
+ if(extended)assert(run.flow.calls>40,status);
  const observations=run.artifacts.filter(a=>a.browserObservation);
  assert.equal(observations.length,3,status);
+ const {trace}=await api('runs/'+gather.runId);
+ assert(!sensitive.test(JSON.stringify(trace)));
  for(const [site,{menu,board,value}] of Object.entries(dashboards)){
   const tabs=ctx.pages().filter(p=>p.url().startsWith(new URL(reportEntries[site]).origin));
-  const visits=await Promise.all(tabs.map(p=>p.evaluate(()=>window.events)));
-  assert.deepEqual(visits.flat(),[...(site==='dmp'?['enter']:[]),menu,'scroll',board,'fresh'],site);
+  const visits=(await Promise.all(tabs.map(p=>p.evaluate(()=>window.events)))).flat();
+  const clicks=visits.filter(v=>!['fresh','scroll','table-scroll'].includes(v)).length;
+  const tableScrolls=visits.filter(v=>v==='table-scroll').length;
+  const scrolls=visits.filter(v=>v==='scroll').length+tableScrolls;
+  const parameterized=site==='sycm'&&extended;
+  if(extended){
+   t.diagnostic(site+' 点击 '+clicks+' 次，滚动 '+scrolls+' 次');
+   assert(clicks>12,site);
+  }
+  if(parameterized){
+   assert.equal(tabs[0].url(),new URL(dailyPage,reportEntries.sycm).href);
+   assert(tableScrolls>1,'必须自动滚动嵌套表格并读取多个视口');
+   assert(await tabs[0].locator('#rank-list').evaluate(el=>window.scrollY===0&&el.scrollTop>0&&el.scrollHeight-el.clientHeight-el.scrollTop<=1));
+  }else assert.equal(tableScrolls,0,site);
+  assert.deepEqual(visits,[...(site==='dmp'?['enter']:[]),parameterized?'市场':menu,'scroll',board,...(extended?extraSteps:[]),'fresh',...Array(tableScrolls).fill('table-scroll')],site);
   const a=observations.find(row=>row.browserObservation.siteId==='agent-browser-'+site);
   assert(a?.browserObservation.supervised&&a.body.includes(value),status);
-  assert(a.browserObservation.quotes.some(q=>q.includes('近7天')&&q.includes('可调花洒')&&q.includes(value)),status);
-  assert.equal(a.evidence,new URL('/reports/rank',reportEntries[site]).href);
+  const monitor=trace.findLast(e=>e.phase==='browser_observation'&&e.siteName===a.browserObservation.siteName)?.monitor;
+  assert.equal(monitor?.clicks,clicks,site);
+  assert.equal(monitor.scrolls,scrolls,site);
+  assert.equal(monitor.rows,parameterized?dailyRows.length:1,site);
+  assert(!monitor.stop,site);
+  assert.equal(monitor.atEnd,true,site);
+  assert.equal(a.browserObservation.sync?.counts?.inserted,monitor.rows,site);
+  if(parameterized)await checkDailyReport(t,tabs[0],a);
+  else assert(a.browserObservation.quotes.some(q=>q.includes('近7天')&&q.includes('可调花洒')&&q.includes(value)),status);
+  assert.equal(a.evidence,new URL(parameterized?dailySource:'/reports/rank',reportEntries[site]).href);
  }
  const report=run.artifacts.find(a=>a.taskId===run.flow.nodes.at(-1).id);
  for(const a of observations)assert(report?.body.includes(a.evidence),status);
@@ -801,6 +926,110 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  await page.getByText('交付物已就绪').first().waitFor();
  await page.locator('[data-evidence-jump]').first().waitFor();
  await capture(page,'joint-'+scenario.replaceAll(' ','-'));
+ if(extended){
+  const daily=observations.find(a=>a.browserObservation.siteId==='agent-browser-sycm');
+  await page.locator('#task-tab-artifacts').click();
+  await page.locator('.delivery-row-actions a[href$="/'+encodeURIComponent(daily.id)+'"]').click();
+  const body=page.locator('.delivery-body');
+  await body.waitFor();
+  assert.equal(await body.textContent(),daily.body);
+  await capture(page,'joint-daily-rows');
+ }
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(leaks,[]);
+ assert.deepEqual(unexpected,[]);
+ await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
+});
+
+test('five-day sync seed persists three reports, then uses dated evidence with no new merchant tabs',async t=>{
+ // The five completed days, independent of the CI host's local timezone.
+ const beijing=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
+ const now=Date.now();
+ const days=Array.from({length:5},(_,i)=>beijing.format(now-(i+1)*86400000));
+ const setup=await connectedDashboards(t,true,{days});
+ if(!setup)return;
+ const {page,ctx,url,api,capture,errors,leaks,unexpected,root}=setup;
+ const first=new Map();
+ let previous;
+ for(const cached of [false,true]){
+  if(cached){
+   const opened=ctx.pages().filter(tab=>reportSites.some(s=>tab.url().startsWith(new URL(s.endpoint).origin)));
+   assert.equal(opened.length,3);
+   for(const tab of opened)await tab.close();
+   await page.goto(url);
+   await page.locator('[data-report-extension-connected]').first().waitFor();
+  }
+  const seed=page.locator('[data-site-initial]');
+  const goal=await seed.getAttribute('data-seed');
+  assert.match(goal,/近5天/);
+  await seed.click();
+  assert.equal(await page.locator('#goal').inputValue(),goal);
+  const opened=[];
+  const register=tab=>opened.push(tab);
+  ctx.on('page',register);
+  await page.locator('#submit-task').click();
+  let run;
+  for(let i=0;i<250;i++){
+   run=(await api('goals')).find(g=>g.text===goal&&g.id!==previous);
+   if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+   await delay(250);
+  }
+  ctx.off('page',register);
+  const status=JSON.stringify({cached,events:run?.messages.slice(-4).map(m=>m.text),nodes:run?.flow?.nodes.map(n=>[n.capability,n.status,n.error])});
+  assert.equal(run?.stage,'review',status);
+  assert.equal(run.flow.plan.dispatch.employeeId,selectionOwnerId,status);
+  assert.equal(run.flow.policy.watchReportProgress,true,status);
+  assert(run.flow.nodes.every(n=>n.status==='succeeded'),status);
+  assert.equal(opened.length,cached?0:3,status);
+  const gather=run.flow.nodes.find(n=>n.capability==='browser.investigate');
+  const {trace}=await api('runs/'+gather.runId);
+  const coverage=trace.filter(e=>e.phase==='report_coverage');
+  assert.equal(coverage.length,3,status);
+  if(cached)assert(!trace.some(e=>['browser_observation','browser_action','report_sync'].includes(e.phase)));
+  for(const [site,{value}] of Object.entries(dashboards)){
+   const {id,name}=reportSites.find(s=>s.site===site);
+   const receipt=coverage.find(e=>e.siteName===name);
+   assert.deepEqual(receipt.days,days);
+   assert.deepEqual(receipt.cachedDays,cached?days:[]);
+   assert.deepEqual(receipt.missingDays,[]);
+   const files=run.artifacts.filter(a=>a.browserObservation?.siteId===id);
+   const data=files.flatMap(a=>a.browserObservation.tables.flatMap(t=>t.slice(1)));
+   assert.deepEqual(data,days.map((day,i)=>['可调花洒',day,String(Number(value)+i)]),site);
+   if(!cached){
+    assert.equal(files.length,1,site);
+    const o=files[0].browserObservation;
+    assert.equal(o.sync.counts.inserted,5,site);
+    assert(o.sync.complete,site);
+    first.set(site,files[0]);
+   }else for(const file of files){
+    const original=first.get(site),o=file.browserObservation;
+    assert.equal(file.evidence,original.evidence);
+    assert.equal(o.snapshotId,original.browserObservation.snapshotId);
+    assert.equal(o.observedAt,original.browserObservation.observedAt);
+    for(const c of o.citations)assert.deepEqual(o.tables[c.table-1][c.row],original.browserObservation.tables[c.sourceTable-1][c.sourceRow]);
+   }
+  }
+  assert(!sensitive.test(JSON.stringify([run,trace])));
+  await page.getByText('交付物已就绪').first().waitFor();
+  for(const c of coverage){
+   assert(c.summary.includes('近 5 日已核实 5 天'));
+   assert(c.summary.includes('复用 '+(cached?5:0)+' 天'));
+   const message=page.locator('.chat-log').getByText(c.siteName+' · '+c.summary,{exact:true});
+   await message.waitFor();
+   await message.scrollIntoViewIfNeeded();
+  }
+  if(cached){
+   await page.locator('.tb-status').filter({hasText:'已复用报表库'}).waitFor();
+   const toggle=page.locator('[data-task-browser-toggle]');
+   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+   const panel=page.locator('.tb-body');
+   await panel.waitFor();
+   for(const c of coverage)assert((await panel.innerText()).includes(c.siteName+' · '+c.summary));
+  }
+  await capture(page,cached?'five-days-cached':'five-days-synced');
+  t.diagnostic('近 5 天任务调用 '+run.flow.calls+'，打开商家标签 '+opened.length+' 个');
+  previous=run.id;
+ }
  assert.deepEqual(errors,[]);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(unexpected,[]);

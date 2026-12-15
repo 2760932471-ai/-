@@ -98,7 +98,8 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
     '<div class="bookmark-actions">'+bookmarks.management(site)+'</div></div>';
   }).join('');
   return (rows?'<section data-site-group><h3>预设报表</h3><div class="browser-report-tools">'+rows+(model&&Object.keys(reports).every(enabled)?
-   '<button type="button" class="text-button" data-site-joint data-seed="结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争">三站联合分析 →</button>':'')+'</div></section>':'')+
+   '<button type="button" class="text-button" data-site-joint data-seed="结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争">三站联合分析 →</button>'+
+   '<button type="button" class="text-button" data-site-initial data-seed="按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。">同步近 5 天数据 →</button>':'')+'</div></section>':'')+
    (shops?'<section data-site-group><h3>商品与评价入口</h3>'+shops+'</section>':'');
  }
  function reportTools(){

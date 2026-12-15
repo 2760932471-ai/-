@@ -244,25 +244,44 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   return bindings.every(ref=>/^agent-browser-(dmp|sycm|bi)$/.test(ref.id)&&ref.executorId===ref.id&&
    sites.some(s=>s.id===ref.id&&s.executorId===ref.id&&s.ready&&s.supervised&&!s.loginRequired));
  }
- // A workspace-saved limit stays authoritative. Only the out-of-box
- // policy can allocate separate, bounded local actions to known sites.
+ // Only a verified, live Chrome grant can opt into progress-based browsing.
+ // Existing manual limits and previous plugin generations stay bounded.
  function configureReportBudget(g,dispatch){
-  const {policy,model}=g.flow,bindings=dispatch?.reportSites;
-  if(!model||!bindings||bindings.length<2||policy?.maxCalls!==24||policy.revision!==1||settings().revision!==1)return;
+  const {policy,model}=g.flow,bindings=dispatch?.reportSites||(dispatch?.reportSite?[dispatch.reportSite]:[]);
+  if(!model||!bindings.length||bindings.length>3||new Set(bindings.map(b=>b.id)).size!==bindings.length||
+     !policy||policy.guidedReports||settings().revision!==policy.revision)return;
+  if(!(policy.monitorReports??(policy.revision===1&&policy.maxCalls===24)))return;
   const sites=browserSites(g.id);
   if(!studySourcesCurrent({bindings},sites)||!supervisedReports(bindings,sites))return;
-  policy.guidedReports=true;
-  policy.maxCalls=bindings.length===2?32:40;
-  return '本轮最多调用 '+policy.maxCalls+' 次，按网站分配浏览决策次数，并为后续分析预留次数。每站最多操作网页 12 次，点击和滚动单独计数。';
+  if(bindings.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
+   policy.guidedReports=true;
+   policy.watchReportProgress=true;
+   delete policy.maxCalls;
+   return '总控会复用已核验的查找步骤，按站更新报表。调用、点击和滚动不设固定次数。独立检查新增数据、表尾和重复操作，无法确认读完时列明缺口。';
+  }
+  if(bindings.length>1){
+   policy.guidedReports=true;
+   policy.maxCalls=bindings.length===3?40:32;
+  }
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.3。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
-  const why=reason==='limit'?'旧版将网页操作和模型决策合并计数，已达到本轮浏览上限。':'报表连接信息已更新。';
+  const why=reason==='route'?'旧版未识别生意参谋搜索排行的筛选地址。':reason==='limit'?'旧版将网页操作和模型决策合并计数，已达到本轮浏览上限。':'报表连接信息已更新。';
   if(!resume){event(g,why+'尚未取得报表证据。回复「继续」后，总控会按当前授权重新规划取数。');return;}
   assertGrant(g);
-  if(!supervisedReports(previous.plan.dispatch.reportSites,browserSites(g.id))){
+  const bindings=previous.plan.dispatch.reportSites,sites=browserSites(g.id);
+  if(!supervisedReports(bindings,sites)){
    event(g,why+'请先在当前工作空间连接 Chrome 插件，并确认已授权总控浏览任务所需的报表网站，再回复「继续」。');
    return;
+  }
+  if(reason==='route'){
+   if(!studySourcesCurrent({bindings},sites)){
+    event(g,why+'报表授权或入口已变化，请核对当前网站和授权后再重新规划。');return;
+   }
+   if(!sites.some(s=>s.id==='agent-browser-sycm'&&s.monitored)){
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.3，刷新工作台后再回复「继续」。');return;
+   }
   }
   reset(g);sync(g);
   event(g,why+'已保留上轮 '+previous.calls+' 次调用记录，正在按当前授权和执行设置重新规划取数。');
@@ -526,7 +545,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      return g;
     }
     const analysis=steps.find(n=>n.capability==='analysis.reason'&&n.status==='needs_input'&&n.error?.includes('连接总控模型'));
-    if(resume&&analysis&&!g.paused&&g.stage!=='completed'&&!g.flow.model&&g.flow.calls<g.flow.policy.maxCalls&&currentGoalModel(g)){
+    if(resume&&analysis&&!g.paused&&g.stage!=='completed'&&!g.flow.model&&g.flow.calls<(g.flow.policy.maxCalls??Infinity)&&currentGoalModel(g)){
      await action(d,g,{kind:'retry',expectedVersion:g.version,nodeId:analysis.id});
      event(g,'分析模型已就绪，正在从原步骤继续。');
      return g;
@@ -667,7 +686,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   }else if(kind==='browserOffers'){
    const node=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
    if(!node||node.status!=='needs_input'||g.stage==='completed')fail('选品步骤状态已更新');
-   if(g.flow.calls>=g.flow.policy.maxCalls)fail('已达到调用上限，请重新规划');
+   if(g.flow.calls>=(g.flow.policy.maxCalls??Infinity))fail('已达到调用上限，请重新规划');
    if(g.flow.plan?.contract?.decision?.sources==='workspace')fail('本次目标限定仅使用工作空间资料。请导入含供应商与报价的内部资料。');
    const criteria=sourcingIntent(businessBrief(g)),search=sourcingSearch(g);
    if(!search||search.query!==input.query||search.directionId!==(input.directionId||''))fail('采购检索方向已经变化，请重新打开搜索页');
@@ -717,7 +736,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   }else if(kind==='supplyOffers'){
    const node=g.flow.nodes.find(n=>n.id===input.nodeId);
    if(g.stage==='completed'||node?.capability!=='product.compare'||node.status!=='needs_input')fail('此比较步骤已更新，请查看当前进度');
-   if(g.flow.calls>=g.flow.policy.maxCalls)fail('已达到调用上限，请重新规划');
+   if(g.flow.calls>=(g.flow.policy.maxCalls??Infinity))fail('已达到调用上限，请重新规划');
    const rows=input.candidates;
    if(!Array.isArray(rows)||rows.length<2||rows.length>50)throw new Error('请提供 2–50 个候选商品');
    const candidates=rows.map(row=>{
@@ -797,7 +816,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const automatic=input.modelId==='@auto';
   if(!automatic&&input.modelId&&!d.models.some(m=>m.id===input.modelId&&!/^gpt-image-/i.test(m.model)))throw new Error('所选模型连接不存在，请刷新后重新选择');
   for(const [key,min,max]of [['parallel',1,4],['maxNodes',2,16],['maxCalls',4,40]])if(!Number.isInteger(input[key])||input[key]<min||input[key]>max)throw new Error(key+' 配置超出允许范围');
-  d.flowSettings={revision:old.revision+1,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
+  if(input.monitorReports!==undefined&&typeof input.monitorReports!=='boolean')throw Error('报表监控设置无效');
+  d.flowSettings={revision:old.revision+1,monitorReports:input.monitorReports===true,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
  });}
  async function saveTemplate(id,input){return transaction(d=>{const g=find(d,id);if(g.version!==input.expectedVersion)fail('目标版本已变化');if(g.stage!=='completed')fail('验收目标后才可沉淀为复用模板');const plan=validateFlow(g.flow.plan,settings());d.flowTemplates??=[];const existing=d.flowTemplates.find(t=>t.sourceGoal===g.id&&t.sourceVersion===g.version);if(existing)return existing;const t={...plan,id:randomUUID(),description:plan.rationale,sourceGoal:g.id,sourceVersion:g.version,createdAt:now()};d.flowTemplates.push(t);return t;});}
  async function plan(id){
@@ -910,7 +930,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    check();const live=find(d,g.id);
    if(firstCall&&extra!==true){firstCall=false;return true;}
    const remaining=pendingCalls(live.flow,n.id);
-   if(live.flow.calls+remaining>=live.flow.policy.maxCalls)return false;
+   if(live.flow.calls+remaining>=(live.flow.policy.maxCalls??Infinity))return false;
    live.flow.calls++;return true;
   });
   const record=entry=>transaction(d=>{
@@ -922,9 +942,20 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     if(entry.label)actions.push({label:entry.label,site:entry.siteName,status:'pending'});
     const last=actions.at(-1);
     if(entry.outcome&&last?.site===entry.siteName&&last.status==='pending')last.status=entry.outcome;
-    current.browserProgress={runId:n.runId,site:entry.siteName,actions:actions.slice(goal.flow.policy.guidedReports?-36:-12),message:entry.label?
+    const previous=current.browserProgress;
+    const sameSite=previous?.runId===n.runId&&previous.site===entry.siteName;
+    const siteActions=(sameSite?previous.siteActions||0:0)+(entry.label?1:0);
+    const monitor=entry.monitor||(sameSite?previous.monitor:undefined);
+    current.browserProgress={runId:n.runId,site:entry.siteName,siteActions,monitor,actions:actions.slice(goal.flow.policy.guidedReports?-36:-12),message:entry.label?
      '准备操作「'+entry.label+'」，等待读取页面':entry.outcome==='blocked'?'尚未读到操作结果':
-     ('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};
+     monitor?.stop||('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};
+   }
+   if(entry.phase==='report_coverage'&&entry.summary){
+    const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
+    if(current.reportCoverage?.runId!==n.runId)current.reportCoverage={runId:n.runId,summaries:[]};
+    const line=entry.siteName+' · '+entry.summary;
+    current.reportCoverage.summaries.push(line);
+    event(goal,line);
    }
    // Only projected study receipts go to the live discussion. Browser
    // snapshots, action inputs, model replies and the raw run trace stay out.
@@ -986,7 +1017,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(reportSites.length){
     // The first reservation was made by execute(). reserveCall still checks
     // the live counters on each decision, including a correction or retry.
-    const guided=g.flow.policy.guidedReports?{guidedReports:true,modelAllowance:Math.max(0,
+    const guided=g.flow.policy.watchReportProgress?{guidedReports:true,watchReportProgress:true}:
+     g.flow.policy.guidedReports?{guidedReports:true,modelAllowance:Math.max(0,
      g.flow.policy.maxCalls-g.flow.calls+1-pendingCalls(g.flow,n.id))}:{};
     report=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,reviewMode:'report',reportSites,...guided,allowReportGaps:!!dispatch.autoReports?.length});
     if(report.status!=='succeeded'||!lookup||fromExport)return report;
@@ -1695,7 +1727,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    const prior=g.flow.decisionReview;
    const reserve=g.flow.nodes.filter(node=>node.status!=='succeeded').length;
    const expired=prior?.status==='reviewing' && prior.basisRunId===basis.runId;
-   if(expired || g.flow.calls+1+reserve>g.flow.policy.maxCalls){
+   if(expired || g.flow.calls+1+reserve>(g.flow.policy.maxCalls??Infinity)){
     const reason=expired?'上次行动复核被中断，继续按已保存的计划执行。':'调用额度已留给后续必需步骤，继续按原计划执行。';
     g.flow.decisionReview={...initial,status:'fallback',reason,evidenceIds:[]};
     event(g,reason,'flow-activity');
@@ -1769,7 +1801,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const note=configureReportBudget(g,g.flow.plan?.dispatch);
     if(note)event(g,note);
    }
-   if(g.flow.calls>=g.flow.policy.maxCalls){
+   if(g.flow.calls>=(g.flow.policy.maxCalls??Infinity)){
     const reason='已达到本轮调用上限（'+g.flow.policy.maxCalls+' 次），请查看已有交付，再决定是否重新规划。';
     if(n.error!==reason)event(g,'「'+n.title+'」暂时无法继续。'+reason);
     n.status='needs_input';n.failureKind='budget';n.error=reason;n.missing=[reason];sync(g);return null;
@@ -1894,7 +1926,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
       process.reportGaps=n.reportGaps;
       process.gaps=[...new Set([...other,...n.reportGaps])];
      }
-     if(n.reportGaps.length)event(g,'部分网站未取得证据，不能视为跨站验证完成。'+n.reportGaps.join(' '));
+     if(n.reportGaps.length)event(g,'部分报表取数或分析有缺口，不能视为跨站验证完成。'+n.reportGaps.join(' '));
     }
    }
    recordFindings(g,n,result);
@@ -2065,7 +2097,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(remaining&&g.flow.nodes.some(n=>n.capability===remaining.after&&n.status==='succeeded'))return false;
    return g.flow.nodes.some(n=>n.status==='needs_capability');
   };
-  const repair=getData().goals.find(g=>g.mode==='flow'&&!g.paused&&g.flow.status==='blocked'&&g.flow.model&&(g.flow.repairAttempts||0)<1&&canReplan(g)&&!g.flow.nodes.some(n=>n.imageJobId||n.status==='running')&&g.flow.calls<g.flow.policy.maxCalls);
+  const repair=getData().goals.find(g=>g.mode==='flow'&&!g.paused&&g.flow.status==='blocked'&&g.flow.model&&(g.flow.repairAttempts||0)<1&&canReplan(g)&&!g.flow.nodes.some(n=>n.imageJobId||n.status==='running')&&g.flow.calls<(g.flow.policy.maxCalls??Infinity));
   if(repair)await transaction(d=>{const g=find(d,repair.id),old=g.flow;const reasons=old.nodes.filter(n=>n.status==='needs_capability').map(n=>({task:n.objective,proposedCapability:n.capability,reason:n.error}));const calls=old.calls;reset(g);g.flow.calls=calls;g.flow.repairAttempts=1;g.flow.repairContext=reasons;event(g,'新能力尚未验证，总控将保留构想并自动尝试另一条执行路径。本轮最多自动修订一次，调用预算继续累计。');});
   const waiting=getData().goals.find(g=>g.mode==='flow'&&!g.paused&&g.flow.status==='planning');if(waiting)await plan(waiting.id);
   if(getData().goals.some(g=>g.flow?.mainImageAdjustment&&g.flow.plan)){

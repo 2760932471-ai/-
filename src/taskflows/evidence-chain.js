@@ -74,11 +74,12 @@ function reportFinding(file){
  const observation=file.browserObservation;
  if(!observation?.snapshotOnly&&!observation?.supervised)return;
  const tables=list(observation.tables);
- const sources=observation.supervised?list(observation.citations).flatMap(({table,row})=>{
+ const sources=observation.supervised?list(observation.citations).flatMap(({table,row,observedAt,sourceTable,sourceRow,sample})=>{
   const data=tables[table-1],cells=data?.[row];
   if(!cells||!Number.isInteger(row)||row<1)return [];
-  return [{title:file.title,url:file.evidence,observedAt:observation.observedAt,
-   location:'取数表 '+table+' · 第 '+(row+1)+' 行（含表头）',
+  return [{title:file.title,url:file.evidence,observedAt:observedAt||observation.observedAt,
+   location:'取数表 '+table+' · 第 '+(row+1)+' 行（含表头）'+
+    (sourceRow?' · 原快照表 '+sourceTable+' 第 '+(sourceRow+1)+' 行':'')+(sample?' · 首行示例':''),
    quote:cells.map((cell,j)=>cell?data[0][j]+' '+cell:'').filter(Boolean).join('，')}];
  }):tables.flatMap((table,i)=>{
   const [header,first]=table;
@@ -88,7 +89,7 @@ function reportFinding(file){
  });
  if(!sources.length)return;
  return {conclusion:'已读取'+file.title+'，共 '+tables.reduce((sum,t)=>sum+t.length-1,0)+' 条数据。',
-  sources,limitations:[observation.supervised?'仅限本轮网页可见数据。引用行号按工作台收到的表格计算。':'仅为本次可见行的取数记录。此处列出各表首行，完整结果见该步交付物。']};
+  sources,limitations:[observation.supervised?(file.scope||'仅限本轮网页可见数据。')+'引用行号按工作台收到的表格计算。':'仅为本次可见行的取数记录。此处列出各表首行，完整结果见该步交付物。']};
 }
 
 // Only successful, current producer runs are used. Replanning/invalidation

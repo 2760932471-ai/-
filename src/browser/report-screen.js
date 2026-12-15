@@ -55,12 +55,66 @@ const viewport=node=>{
  return true;
 };
 
+// A visible next control is evidence that the scroll boundary is not
+// the end of the report. Never expose pager text, URLs or selectors.
+function screenMore(){
+ const pager='[class*="pagination" i],[class*="paginator" i],[class*="pager" i],[aria-label*="分页"],[aria-label*="翻页"],[aria-label*="pagination" i]';
+ const drawn=node=>node.getClientRects().length&&!node.closest('[hidden],[aria-hidden=true]')&&
+  (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
+ const disabled=node=>node.closest('[disabled],[aria-disabled=true],[inert],.disabled,[class$="-disabled"],[class*="-disabled "]');
+ const forward=node=>node.matches('[rel~=next]')||[node.innerText,node.getAttribute('aria-label'),node.title].some(
+  s=>s&&s.length<50&&/^(?:下一页|下页|下一屏|下一批|加载更多|显示更多|查看更多(?:数据|商品|记录)|(?:go to )?next(?: page)?|load more)/i.test(s.trim()));
+ for(const node of document.querySelectorAll('button,a,[role=button],[rel~=next],[aria-label],[title],[mx-click],[onclick],[data-action]')){
+  if(forward(node)&&drawn(node)&&!disabled(node))return true;
+ }
+ const regions=new Set(document.querySelectorAll(pager));
+ for(const current of document.querySelectorAll('[aria-current=page]')){
+  if(!current.closest(pager)&&/^\d{1,6}$/.test(screenLabel(current)))
+   regions.add(current.closest('nav,ul,ol,[role=navigation]')||current.parentElement);
+ }
+ for(const region of regions){
+  if(region.parentElement?.closest(pager)||!drawn(region))continue;
+  let ended=false,active=0,last=0;
+  for(const node of region.querySelectorAll('button,a,[role=button],li,span,[aria-current],[title],[aria-label]')){
+   if(!drawn(node))continue;
+   if(forward(node)||/(?:^|[-_ ])next(?:$|[-_ ])/i.test(node.className)){
+    if(!disabled(node))return true;
+    ended=true;
+   }
+   const n=screenLabel(node).match(/^(?:第)?(\d{1,6})(?:页)?$/);
+   if(!n)continue;
+   if(marked(node))active=Number(n[1]);
+   if(!disabled(node))last=Math.max(last,Number(n[1]));
+  }
+  if(active&&last>active)return true;
+  const total=screenLabel(region).match(/^(?:第)?(\d{1,6})页?(?:\/|of|[,，])共?(\d{1,6})页?$/i);
+  if(total&&Number(total[1])!==Number(total[2]))return true;
+  if(!ended&&!total)return true;
+ }
+ return false;
+}
+
 // Merchant dashboards commonly keep the document fixed and scroll a menu
 // or the content pane. Publish only progress, never a selector or DOM path.
-function screenScroll(){
+function screenScroll(scan){
  const root=document.scrollingElement||document.documentElement;
+ const report=!!scan?.targets.size;
  let node=root,score=root.scrollHeight>root.clientHeight+1?innerWidth*innerHeight:0;
- for(const el of document.querySelectorAll('main,section,article,nav,aside,div,ul,ol,[role=grid],[role=menu],[role=listbox],[role=tree]')){
+ if(report){
+  // When a projected table is visible, its own pane takes priority over
+  // unrelated sidebars. Multiple grids can each have their own scrollbar.
+  const panes=new Set();
+  for(const table of scan.targets){
+   for(let parent=table;parent&&parent!==root;parent=parent.parentElement){
+    if(parent.clientHeight>0&&parent.scrollHeight>parent.clientHeight+1&&
+       /^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)){
+     panes.add(parent);
+     break;
+    }
+   }
+  }
+  node=[...panes].find(el=>el.scrollHeight-el.clientHeight>el.scrollTop+1)||[...panes][0]||root;
+ }else for(const el of document.querySelectorAll('main,section,article,nav,aside,div,ul,ol,[role=grid],[role=menu],[role=listbox],[role=tree]')){
   if(el.clientHeight<60||el.scrollHeight<=el.clientHeight+1||!screenVisible(el)||!viewport(el)||
      !/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY))continue;
   const menu=el.matches('[role=listbox],[role=tree],.menu,.dropdown-menu')||el.closest(menuRegion);
@@ -68,7 +122,14 @@ function screenScroll(){
   if(weight>score){node=el;score=weight;}
  }
  const position=Math.max(0,Math.min(10000000,Math.round(node.scrollTop)));
- return {node,info:{up:position>0,down:node.scrollHeight-node.clientHeight>node.scrollTop+1,position}};
+ const info={up:position>0||!!scan?.offset,down:!!scan?.next||node.scrollHeight-node.clientHeight>node.scrollTop+1,position};
+ if(report)info.report=true;
+ if(scan?.truncated)info.truncated=true;
+ if(report&&node!==root){
+  const rect=node.getBoundingClientRect();
+  if(rect.top<0||rect.bottom>innerHeight)info.truncated=true;
+ }
+ return {node,info};
 }
 
 function menuContext(node){
@@ -139,6 +200,109 @@ function screenGate(site,entry){
  if(!navigationUrl(entry,location.href))return 'unapproved';
 }
 
+// Only a selected full date in a uniquely labelled report filter can
+// supply a missing column. URL filters may veto it, never supply it.
+function selectedReportDate(table,href){
+ if(!table||document.querySelectorAll('table,[role=table],[role=grid]').length!==1)return;
+ const groups=[...document.querySelectorAll('[aria-label="统计日期"],[aria-label="报表统计日期"],[aria-label="榜单日期"]')].filter(screenVisible);
+ if(groups.length!==1||groups[0].closest('table,[role=grid],[role=table],[aria-busy=true]'))return;
+ const selected=[...document.querySelectorAll('button,a,li,[role=button],[role=tab],[role=option],[role=radio],[aria-current=date]')]
+  .filter(n=>screenVisible(n)&&(marked(n)||n.matches('[aria-checked=true],[aria-current=date]')));
+ const matches=selected.filter(n=>groups[0].contains(n));
+ if(matches.length!==1)return;
+ const node=matches[0],label=node.innerText?.trim();
+ if(!navigationLabel(label)||node.matches('[aria-pressed=false],[aria-selected=false],[aria-checked=false]'))return;
+ const parts=label.match(/^(\d{4})(?:-(\d\d)-(\d\d)|年(\d{1,2})月(\d{1,2})日)$/);
+ if(!parts)return;
+ const day=[parts[1],(parts[2]||parts[4]).padStart(2,'0'),(parts[3]||parts[5]).padStart(2,'0')].join('-');
+ for(const control of [node,groups[0]]){
+  const id=control.getAttribute('aria-controls');
+  if(id&&!document.getElementById(id)?.contains(table))return;
+ }
+ const period=/近\d+[天日周月]|最近\d+|过去\d+|本周|上周|本月|上月|昨日|昨天|今日|前天|\d{4}[-年/.]\d/;
+ if(selected.some(n=>n!==node&&period.test(screenLabel(n)))||
+    [...document.querySelectorAll('h1,h2,h3,[role=heading]')].some(n=>screenVisible(n)&&period.test(screenLabel(n))))return;
+ const header=table.querySelector('tr,[role=row]');
+ if(!header||/日期|时间|周期|期间|窗口|月份|季度|统计日|统计周|统计月|上架日|上新日/.test(header.innerText)||period.test(screenLabel(header)))return;
+ const target=new URL(href);
+ for(const params of [target.searchParams,new URLSearchParams(target.hash.split('?')[1])]){
+  if((params.has('startDate')||params.has('beginDate'))!==params.has('endDate'))return;
+  for(const [key,value] of params){
+   if(key==='compareDateRange')return;
+   if(/^(?:dateType|timeType|period|cycle)$/.test(key)&&value!=='day')return;
+   if(/^(?:dateRange|date|statDate|startDate|beginDate|endDate)$/.test(key)&&
+      value.split(/[|~,]/).some(date=>date!==day&&date!==day.replaceAll('-','')))return;
+  }
+ }
+ return day;
+}
+
+function datedRows(rows,day){
+ return rows.map((row,i)=>[...row,i?day:'统计日期']);
+}
+
+// An optional comparison of a fully rendered native table. No extra rows
+// leave the page. If completeness is uncertain the normal scroll scan wins.
+async function staticReportDigest({entry,site,board,requested,scroller,scroll,tables,day}){
+ if(!scroll.report||scroll.up||!scroll.down||scroll.truncated||scroll.more||tables.length!==1||
+    document.readyState!=='complete'||scroller.scrollTop!==0||document.querySelectorAll('table,[role=table],[role=grid],[role=treegrid]').length!==1)return;
+ const table=document.querySelector('table');
+ if(!table||table.matches('[role]')||table.tBodies.length!==1||table.tFoot||table.rows.length<2||table.rows.length>3001||
+    !table.rows[0].matches('tr')||![...table.rows[0].cells].every(c=>c.tagName==='TH')||
+    document.querySelector('[aria-busy=true],[aria-rowcount],[aria-rowindex],[rel~=next],[rel~=prev],[role=progressbar],[data-has-more],[data-virtual],[data-lazy],[aria-label*="分页"],[aria-label*="翻页"],[aria-label*="pagination" i],[class*="paginat" i],[class*="pager" i],[class*="virtual" i],[class*="lazy" i],[class*="infinite" i],[class*="skeleton" i],[class*="load-more" i]')||
+    window.onscroll||document.onscroll)return;
+ for(const el of document.querySelectorAll('button,a,[role=button],[aria-label],[title],[aria-current=page]')){
+  const label=screenLabel(el);
+  if(/^(?:上一页|下一页|上一屏|下一屏|加载更多|prev(?:ious)?|next|loadmore)/i.test(label)||
+     /上一页|下一页|加载更多|prev(?:ious)? page|next page|load more/i.test(el.getAttribute('aria-label')||el.title)||
+     el.matches('[aria-current=page]')&&/^\d+$/.test(label))return;
+ }
+ const root=document.scrollingElement||document.documentElement;
+ for(let el=table;el;el=el.parentElement){
+  const style=getComputedStyle(el);
+  if(el.scrollTop||el.onscroll||el.onwheel||style.transform!=='none'||style.contentVisibility!=='visible'||
+     ['absolute','fixed'].includes(style.position))return;
+ }
+ const box=table.getBoundingClientRect(),style=getComputedStyle(table);
+ const bottom=scroller===root?scroller.scrollHeight-parseFloat(getComputedStyle(document.body).marginBottom):
+   scroller.getBoundingClientRect().top+scroller.clientTop+scroller.scrollHeight;
+ const spacing=style.borderCollapse==='collapse'?0:parseFloat(style.borderSpacing.split(' ').at(-1));
+ if(style.display!=='table'||box.top<0||!Number.isFinite(bottom)||Math.abs(box.bottom-bottom)>2||spacing>10)return;
+ let last=box.top+parseFloat(style.borderTopWidth);
+ for(const row of table.rows){
+  const rect=row.getBoundingClientRect(),css=getComputedStyle(row);
+  if(!screenVisible(row)||css.display!=='table-row'||css.position!=='static'||css.transform!=='none'||
+     rect.height<=0||Math.abs(rect.top-last-spacing)>2||row.cells.length!==table.rows[0].cells.length)return;
+  last=rect.bottom;
+ }
+ if(Math.abs(box.bottom-last-spacing-parseFloat(style.borderBottomWidth))>2)return;
+ const watch=new MutationObserver(()=>{changed=true;});
+ let changed=false;
+ watch.observe(table,{subtree:true,childList:true,attributes:true,characterData:true});
+ try{
+  const scan={digest:[],elements:[],inView:()=>true};
+  await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
+  let rows=scan.digest;
+  if(scan.truncated||rows.length!==table.rows.length)return;
+  if(site==='dmp'&&board.length===1&&rows[0].length<12&&!rows[0].some(h=>/榜单/.test(h)))
+   rows.forEach((r,i)=>r.push(i?board[0]:'榜单'));
+  if(requested?.explicit){
+   const filtered={digest:[]};
+   reportTables([rows],requested,false,false,filtered);
+   if(filtered.truncated||filtered.digest.length!==rows.length)return;
+   rows=filtered.digest;
+  }
+  if(day)rows=datedRows(rows,day);
+  if(JSON.stringify(rows.slice(0,tables[0].length))!==JSON.stringify(tables[0]))return;
+  const unique=new Map(rows.slice(1).map(r=>[JSON.stringify(r),r]));
+  const bytes=new TextEncoder().encode(JSON.stringify([rows[0],...unique.values()]));
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  if(changed||!table.isConnected||scroller.scrollTop||screenGate(site,entry))return;
+  scroll.contentHash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+  scroll.contentRows=unique.size;
+ }finally{watch.disconnect();}
+}
+
 export async function observeScreen(site,entry,session,selector){
  const problem=screenGate(site,entry);
  if(problem)return {condition:problem};
@@ -150,16 +314,23 @@ export async function observeScreen(site,entry,session,selector){
  const active=items.filter(i=>i.selected).map(i=>i.label);
  const board=active.filter(label=>/^(热销新品榜?|搜索热门榜?|搜索榜|销量明星榜?|销量榜|营销明星榜?|营销榜)$/.test(label));
  const section=active.concat(headings).slice(0,5);
+ const previous=globalThis.muyajuScreen;
+ const resume=previous?.session===session&&previous.href===href&&previous.scroller?.scrollTop===previous.top&&
+  previous.scan?.offset&&[...previous.scan.targets].every(table=>table.isConnected);
+ const scan={offset:resume?previous.scan.offset:0,elements:[],targets:new Set(),inView:viewport};
  let tables=[];
  if(!portal){
-  const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true});
+  const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
   tables=page.tables||[];
  }
  if(location.href!==href||screenGate(site,entry))return {condition:'changed'};
- const previous=globalThis.muyajuScreen;
  const signature=JSON.stringify(tables);
  // A tab may be highlighted before its previous rows are replaced.
- const pending=previous?.session===session?previous.pending:null;
+ const target=scan.targets.size===1?[...scan.targets][0]:null;
+ const selectedDay=selectedReportDate(target,href);
+ const same=previous?.session===session;
+ const dayChanged=same&&selectedDay&&selectedDay!==previous.selectedDay;
+ const pending=same&&(previous.pending||(dayChanged?previous.signature:null));
  const stale=pending===signature&&tables.length;
  if(stale)tables=[];
  if(site==='dmp'&&board.length===1&&tables.length===1){
@@ -170,6 +341,15 @@ export async function observeScreen(site,entry,session,selector){
  // click a menu. Suppress other boards before sending data off the tab.
  const requested=reportView(site,selector,true);
  if(requested?.explicit)tables=reportTables(tables,requested,false,false);
+ let day;
+ if(selectedDay&&tables.length===1&&tables[0][0].length<12&&!scan.truncated){
+  const dated=datedRows(tables[0],selectedDay);
+  if(reportTables([dated],null,site==='bi',false)[0]?.length===dated.length){
+   day=selectedDay;
+   tables=[dated];
+   if(!section.includes(day))section.splice(4,1,day);
+  }
+ }
  const controls=[];
  const refs=new Map();
  for(const item of items){
@@ -178,9 +358,24 @@ export async function observeScreen(site,entry,session,selector){
   refs.set(ref,item);
   controls.push({ref,label:item.label,actions:['click']});
  }
- const {node:scroller,info:scroll}=screenScroll();
- globalThis.muyajuScreen={session,refs,href,scroller,signature,pending:stale||signature==='[]'?pending:null};
- return {condition:'ok',url,section,controls,tables,portal,scroll,stale:!!stale};
+ if(stale)scan.targets.clear();
+ const {node:scroller,info:scroll}=screenScroll(scan);
+ if(!portal&&screenMore())scroll.more=true;
+ await staticReportDigest({entry,site,board,requested,scroller,scroll,tables,day}).catch(()=>{});
+ globalThis.muyajuScreen={session,refs,href,selectedDay,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
+ // Scope stored rows by the actual filters without disclosing their values.
+ const scope=new URL(href);
+ const [route,fragmentQuery]=scope.hash.split('?');
+ const filters=new URLSearchParams(fragmentQuery);
+ for(const params of [scope.searchParams,filters]){
+  for(const name of ['spm','scm','page','pageNo','currentPage','_t','timestamp','_'])params.delete(name);
+  params.sort();
+ }
+ scope.hash=route+(filters.size?'?'+filters:'');
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.href,section])));
+ if(location.href!==href||day&&day!==selectedReportDate(target,href))return {condition:'changed'};
+ const scopeHash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+ return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale};
 }
 
 export async function interactScreen(site,entry,session,ref,scroll){
@@ -191,9 +386,16 @@ export async function interactScreen(site,entry,session,ref,scroll){
  const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
-  const {node,info}=screenScroll();
-  if(state.scroller!==node||!info[scroll])return 'changed';
-  const distance=Math.max(1,Math.min(600,Math.floor(node.clientHeight*.8)));
+  // Scrolling a previous day's rows must not masquerade as a data refresh.
+  if(state.selectedDay&&state.pending===state.signature&&state.signature!=='[]')return 'changed';
+  const {node,info}=screenScroll(state.scan);
+  if(state.scroller!==node||!info[scroll]||state.top!==node.scrollTop)return 'changed';
+  // Drain the current viewport first. Repeated observations from the
+  // worker's stability check must never advance a batch on their own.
+  if(scroll==='down'&&state.scan.next){state.scan.offset=state.scan.next;return 'acted';}
+  if(scroll==='up'&&state.scan.offset){state.scan.offset=0;return 'acted';}
+  state.scan.offset=0;
+  const distance=Math.max(1,Math.min(600,Math.floor(Math.min(node.clientHeight,innerHeight)*.8)));
   node.scrollBy({top:scroll==='up'?-distance:distance,behavior:'instant'});
   return 'acted';
  }
@@ -204,6 +406,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
  if(!current)return 'changed';
  screenStatus('总控选择了「'+current.label+'」');
  state.pending=state.pending||state.signature;
+ state.scan.offset=0;
  const {node,link}=current;
  if((node.closest(menuRegion)||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
   // Hover menus often use delegated mouseover or framework mouseenter.

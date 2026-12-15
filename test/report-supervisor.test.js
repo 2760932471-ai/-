@@ -92,10 +92,10 @@ test('the evidence chain cites the row chosen by the supervisor, even when it is
 
 // Each action reveals the next simulated viewport, with fresh handles even
 // when the same menu remains visible on successive screens.
-function dashboards(screens,decide){
+function dashboards(screens,decide,{monitored=false}={}){
  const actions=[],decisions=[],closed=[];
  const api=createAgentReports({
-  enabled:site=>!!screens[site],supervised:()=>true,
+  enabled:site=>!!screens[site],supervised:()=>true,monitored:()=>monitored,
   openSession:async site=>{
    let handles=new Map(),index=0;
    return {
@@ -105,11 +105,12 @@ function dashboards(screens,decide){
       actions.push(scroll||handles.get(ref));
       index++;
      }
-     const {condition='ok',menu=[],section=[],tables=[],position=0,down=false}=screens[site][index];
+     const {condition='ok',url=reportEntries[site],menu=[],section=[],tables=[],position=0,down=false,
+      report=false,more=false,truncated=false,scopeHash}=screens[site][index];
      handles=new Map(menu.map(label=>[randomUUID(),label]));
-     return {condition,url:reportEntries[site],section,tables,
+     return {condition,url,section,tables,scopeHash,
       controls:[...handles].map(([ref,label])=>({ref,label})),
-      scroll:{position,up:position>0,down}};
+      scroll:{position,up:position>0,down,report,more,truncated}};
     }
    };
   }
@@ -398,4 +399,184 @@ test('legacy help links are excluded and a lost supervised grant cannot downgrad
  assert.deepEqual(decisions[0].page.controls.map(c=>c.label),['市场排行']);
  assert.deepEqual(closed,['dmp']);
  assert.equal(result.artifacts[0].partial,true);
+});
+
+const watched={guidedReports:true,watchReportProgress:true};
+const watchedDashboards=(screens,decide)=>dashboards(screens,decide,{monitored:true});
+const lastPage=s=>({...boardPage(s),report:true,down:false});
+const reportScreen=(s,i)=>({
+ section:[s.board],report:true,scopeHash:'a'.repeat(64),
+ tables:[[[s.site==='sycm'?'搜索词':'商品名称',s.metric],['花洒 '+i,String(i+10)]]]
+});
+
+test('the supervised loop reads 121 overlapping batches from 120 scrolls per site and verifies the final row',async()=>{
+ const screens=Object.fromEntries(scenarios.map(s=>[s.site,Array.from({length:121},(_,i)=>{
+  const frame=reportScreen(s,i);
+  frame.tables[0].push(reportScreen(s,i+1).tables[0][1]);
+  // A virtual table can expose new rows without moving its physical scrollbar.
+  return {...frame,position:i?480:0,down:i<120};
+ })]));
+ const {run,actions,decisions,closed}=watchedDashboards(screens,({page})=>({
+  action:'finish',evidence:[{snapshotId:page.snapshotId,table:1,row:2}]
+ }));
+ let charges=0;
+ const result=await run(compare,{...watched,reserveCall:async()=>++charges<=3});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(result.reportGaps,[]);
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.equal(actions.length,360);
+ assert(actions.every(a=>a==='down'));
+ assert.equal(charges,3);
+ assert.equal(result.artifacts.length,3);
+ for(const [i,artifact] of result.artifacts.entries()){
+  const {page}=decisions[i];
+  assert.equal(page.scopeHash,undefined);
+  assert.equal(page.monitor.atEnd,true);
+  assert.equal(page.monitor.rows,122);
+  assert.equal(page.monitor.scrolls,120);
+  const observation=artifact.browserObservation;
+  assert.equal(observation.tables[0].length,123);
+  assert.equal(observation.batches.length,121);
+  assert.deepEqual(observation.batches.at(-1).rows,[121,122]);
+  assert.equal(observation.citations[0].snapshotId,page.snapshotId);
+  assert.equal(observation.citations[0].row,122);
+  assert.equal(observation.citations[0].sourceRow,2);
+  assert.deepEqual(observation.quotes,['花洒 121\t131']);
+  assert.equal(observation.sync.complete,true);
+ }
+});
+
+test('new verified rows on each next page keep the supervisor running past 500 model decisions',async()=>{
+ const pages=Array.from({length:502},(_,i)=>({...reportScreen(scenarios[1],i),
+  menu:i<501?['下一页']:[],more:i<501}));
+ const {run,actions,decisions}=watchedDashboards({sycm:pages},({page})=>
+  page.monitor.atEnd?cite(page):click(page,'下一页'));
+ let charges=0;
+ const result=await run('查看生意参谋花洒搜索需求',{...watched,reserveCall:async()=>{charges++;return true;}});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(charges,502);
+ assert.equal(actions.length,501);
+ assert(actions.every(a=>a==='下一页'));
+ assert.equal(decisions[500].page.monitor.atEnd,false);
+ assert.equal(decisions.at(-1).page.monitor.atEnd,true);
+ assert.equal(decisions.at(-1).page.monitor.clicks,501);
+ assert.equal(decisions.at(-1).page.monitor.rows,502);
+ const observation=result.artifacts[0].browserObservation;
+ assert.equal(observation.tables[0].length,503);
+ assert.equal(observation.batches.length,502);
+ assert.deepEqual(observation.quotes,['花洒 501\t511']);
+});
+
+test('stalled scrolling triggers final verification, marks a partial source and still reads later sites',async()=>{
+ const {run,actions,decisions}=watchedDashboards({
+  dmp:Array.from({length:7},(_,i)=>({...reportScreen(scenarios[0],0),menu:['查看商品 '+i],position:i*450,down:true})),
+  sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]
+ },({page})=>cite(page));
+ const result=await run(compare,watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(actions.length,6);
+ assert.equal(decisions.length,3);
+ assert.equal(decisions[0].remaining,0);
+ assert.match(decisions[0].feedback.message,/核对/);
+ assert.equal(decisions[0].page.monitor.atEnd,false);
+ assert.match(decisions[0].page.monitor.stop,/滚动/);
+ assert.equal(result.artifacts.length,3);
+ assert.equal(result.artifacts[0].browserObservation.tables[0].length,2);
+ assert.equal(result.artifacts[0].browserObservation.sync.complete,false);
+ assert.match(result.reportGaps[0],/达摩盘.*滚动/);
+});
+
+test('empty scroll loops yield no evidence, and truncation or a remaining page prevents completion',async()=>{
+ const {run,actions,decisions}=watchedDashboards({
+  dmp:Array.from({length:7},(_,i)=>({position:i*300,report:true,down:true})),
+  sycm:[{...reportScreen(scenarios[1],0),truncated:true}],
+  bi:[{...reportScreen(scenarios[2],0),more:true}]
+ },({page})=>cite(page));
+ const result=await run(compare,watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(actions.length,6);
+ assert.equal(decisions.length,2);
+ assert.equal(result.artifacts.length,2);
+ assert(result.artifacts.every(a=>a.browserObservation.sync.complete===false));
+ assert.match(result.reportGaps[0],/达摩盘.*滚动/);
+ assert.match(result.reportGaps[1],/生意参谋.*截断/);
+ assert.match(result.reportGaps[2],/边界 BI.*更多/);
+});
+
+test('returning to the same two screens with slight position drift stops the bounce but permits a different entry',async()=>{
+ for(const alternative of [false,true]){
+  const top={menu:['市场排行','销量明星'],position:8,down:true};
+  const {run,actions}=watchedDashboards({
+   dmp:[top,{menu:['市场概览'],position:650},{...top,position:10},lastPage(scenarios[0])],
+   sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]
+  },({page,feedback,moves})=>{
+   if(page.tables.length)return cite(page);
+   if(feedback&&alternative)return click(page,'市场排行');
+   return {action:'scroll',value:moves.length===1?'up':'down'};
+  });
+  const result=await run(compare,watched);
+  assert.equal(result.status,'succeeded',result.summary);
+  assert.deepEqual(actions,alternative?['down','up','市场排行']:['down','up']);
+  assert.equal(result.artifacts.length,alternative?3:2);
+ }
+});
+
+test('a regenerated handle and small scroll change cannot cause a loop of identical empty menu clicks',async()=>{
+ const {run,actions}=watchedDashboards({dmp:[
+  {menu:['市场','市场排行'],position:50},{menu:['市场排行','市场'],position:53},lastPage(scenarios[0])
+ ]},({page,feedback})=>page.tables.length?cite(page):click(page,feedback?'市场排行':'市场'));
+ const result=await run('查达摩盘花洒销量',watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['市场','市场排行']);
+});
+
+test('revoking the grant or monitoring capability during a long scroll stops before further reads',async()=>{
+ for(const flag of ['supervised','monitored']){
+  const {api,run,actions,decisions,closed}=watchedDashboards({
+   dmp:Array.from({length:14},(_,i)=>({...reportScreen(scenarios[0],i),position:i*450,down:true})),
+   sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]
+  },({page})=>cite(page));
+  const result=await run(compare,{...watched,sites:()=>api.sites().map(s=>({...s,[flag]:actions.length<13}))});
+  assert.equal(result.status,'needs_input');
+  assert.match(result.summary,/配置已变化|授权已变化/);
+  assert.deepEqual(closed,['dmp']);
+  assert.equal(actions.length,13);
+  assert.equal(decisions.length,0);
+  assert.deepEqual(result.artifacts,[]);
+ }
+});
+
+test('SYCM keyword ranking and DMP product ranking retain separate observed metrics and dates',async()=>{
+ const {run,actions,decisions}=watchedDashboards({
+  dmp:[{menu:['搜索热门','市场排行']},{section:['市场排行'],report:true,
+   tables:[[['商品名称','统计日期','排名','销量'],['手持花洒','2025-06-13','3','125']]]}],
+  sycm:[{menu:['市场排行','搜索排行']},{section:['搜索排行'],report:true,
+   url:'https://sycm.taobao.com/mc/free/search_rank?dateRange=2025-06-13%7C2025-06-13&dateType=day&parentCateId=4186&cateId=58903412',
+   tables:[[['搜索词','统计日期','排名','搜索人数'],['花洒增压','2025-06-13','2','935']]]}]
+ },({page,siteQuestion})=>page.tables.length?cite(page):click(page,siteQuestion.includes('搜索排行')?'搜索排行':'市场排行'));
+ const result=await run('从生意参谋搜索排行查花洒搜索需求，和达摩盘市场排行交叉核对',watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['市场排行','搜索排行']);
+ assert.deepEqual(result.artifacts.map(a=>a.browserObservation.quotes[0]),['手持花洒\t2025-06-13\t3\t125','花洒增压\t2025-06-13\t2\t935']);
+ assert.equal(result.artifacts[1].evidence,'https://sycm.taobao.com/mc/free/search_rank');
+ assert(!JSON.stringify(decisions).includes('cateId='));
+});
+
+test('monitoring requires an explicitly capable plugin before opening any site',async()=>{
+ const {run,actions,closed}=dashboards({dmp:[lastPage(scenarios[0])]},({page})=>cite(page));
+ const result=await run('读取达摩盘花洒销量',watched);
+ assert.equal(result.status,'needs_input');
+ assert.match(result.summary,/插件版本|授权已变化/);
+ assert.deepEqual(actions,[]);
+ assert.deepEqual(closed,[]);
+});
+
+test('the monitor continues a cited single table when a unique next page is still visible',async()=>{
+ const {run,actions}=watchedDashboards({sycm:[
+  {...reportScreen(scenarios[1],0),menu:['下一页'],more:true},reportScreen(scenarios[1],1)
+ ]},({page})=>cite(page));
+ const result=await run('查看生意参谋花洒搜索需求',watched);
+ assert.deepEqual(actions,['下一页']);
+ assert.deepEqual(result.reportGaps,[]);
+ assert.equal(result.artifacts[0].browserObservation.tables[0].length,3);
 });

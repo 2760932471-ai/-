@@ -59,10 +59,11 @@ test('the three built-in dashboards and joint research prompts reach the corresp
  const detail=page(browser),ids=['dmp','sycm','bi'];
  const sites=createAgentReports({enabled:()=>true,loginRequired:()=>true}).sites();
  const tasks=seeds(detail).slice(2);
- assert.equal(tasks.length,4);
+ assert.equal(tasks.length,5);
+ assert.match(tasks[4],/近5天.*增量入库/);
  for(const [i,text] of tasks.entries()){
   const plan=await proposeSelection({text,flow:{policy:flowDefaults()}},{data:{},sites});
-  const expected=(i===3?ids:[ids[i]]).map(id=>'agent-browser-'+id);
+  const expected=(i>=3?ids:[ids[i]]).map(id=>'agent-browser-'+id);
   assert.deepEqual(plan.dispatch.reportSites.map(site=>site.id),expected,text);
   assert.equal(plan.nodes[0].capability,browser);
  }

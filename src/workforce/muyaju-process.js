@@ -51,7 +51,7 @@ export function selectionProcess({requested,excluded,local,material=[],roles=[],
   if(path!=='opportunity'||/自有|我方|已有|本店|现有|款式|配件|SKU/i.test(requested)||material.length)targetSkills.push(styles);
  }
  if((path==='upgrade'||feedbackOnly)&&!onlySkill)targetSkills.push(feedback);
- if(/搜索词|搜索需求|关键词/.test(requested)&&!onlySkill)targetSkills.push(keyword);
+ if(/搜索词|搜索需求|关键词|搜索排行|搜索排名|热搜词|搜索热词|搜索关键字/.test(requested)&&!onlySkill)targetSkills.push(keyword);
  const skills=new Set([...ids,...targetSkills]);
  let needed=[];
  if(!local&&!limit&&!roles.length&&!feedbackOnly){
@@ -63,7 +63,7 @@ export function selectionProcess({requested,excluded,local,material=[],roles=[],
  }
  const purposes={...section};
  if(/搜索新品|搜索热门|搜索榜/.test(requested))purposes.dmp='从搜索热门发现新品，按同日商品编号核对销量和营销榜。默认阈值仅作候选筛查。';
- if(skills.has(keyword)&&!skills.has(trend))purposes.sycm='查搜索词、搜索人数和支付表现，分清搜索意图和实际成交。';
+ if(skills.has(keyword))purposes.sycm='核对搜索排行中的原词、统计期和指标口径，区分搜索人气、搜索人数、搜索次数和支付表现。'+(skills.has(trend)?section.sycm:'');
  const reports=local?[]:roles.length?roles:reportRoles.filter(r=>needed.includes(r.site)&&!r.named.test(excluded)&&
   !(r.site==='bi'&&noRivals)&&!(r.site==='dmp'&&/榜单/.test(excluded))&&!(r.site==='sycm'&&/市场洞察/.test(excluded)));
  const gaps=[];

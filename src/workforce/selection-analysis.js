@@ -13,7 +13,7 @@ export const selectionAnalyses = [
     method:'先比较同口径的店铺与品牌布局，再落到商品和规格。只有完整市场分母才计算市场份额。竞店样本只表示样本范围。对照我方商品，说明重复布局、弱项和可验证的空白。',
     questions:['哪些店铺值得对标？','具体商品在哪些需求或价带占据优势？','我方布局有哪些依据充分的差异？']},
   {id:'analysis.keyword_demand',name:'关键词需求分析',aliases:['消费者搜索需求分析'],
-    method:'按功能、场景、规格、顾虑组织原始关键词，保留否定词和原词。搜索指数、搜索人数与搜索次数分别处理。将词组解释为购买问题，并列出替代解释与下轮核查词。',
+    method:'按功能、场景、规格、顾虑组织原始关键词，保留否定词和原词。搜索人气、搜索指数、搜索人数与搜索次数分别处理。将词组解释为购买问题，并列出替代解释与下轮核查词。',
     questions:['消费者想解决什么问题？','需求落在哪些功能和场景？','哪些搜索意图还存在歧义？']},
   {id:'analysis.product_styles',name:'品类款式分析',aliases:['款式布局分析'],
     method:'对齐款式、材质、接口、规格、配件与价格带，再比较自有SKU。把已售基础款、可扩展组合与待验证的空白分别说明。图片推测不得当成已确认材质或性能。',
@@ -146,7 +146,7 @@ export function scopedSelectionEvidence(input){
   const original=offsets.get(entry.id);
   if(original?.length===records.length)records.forEach((row,i)=>Object.assign(row,original[i]));
   const names=header.map(s=>s.replace(/\s+/g,''));
-  const subject=names.map((s,i)=>/^(?:类目(?:名称)?|品类|(?:天猫)?(?:商品|宝贝|产品)(?:名|名称|标题|信息)?|品名|搜索词|关键词)$/.test(s)?i:-1).filter(i=>i>=0);
+  const subject=names.map((s,i)=>/^(?:类目(?:名称)?|品类|(?:天猫)?(?:商品|宝贝|产品)(?:名|名称|标题|信息)?|品名|搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/.test(s)?i:-1).filter(i=>i>=0);
   const individual=names.findIndex(s=>/^(?:商品)?(?:售价|零售价|价格|标价|到手价|成交价|单价)(?:[（(]元[）)])?$/.test(s));
   const price=individual>=0?individual:names.findIndex(s=>/^(?:价格带|价带|价格区间)(?:[（(]元[）)])?$/.test(s));
   const feedback=names.some(s=>/评价|评论|问大家|提问|反馈/.test(s));
@@ -278,7 +278,7 @@ function rankingMaterials(evidence){
 }
 
 const reportInstructions=[
- '你是慕雅居选品负责人，负责向总控汇报这项专项调查。按渠道分别列出取得的原始记录、指标、统计期间、样本范围、能说明什么和缺失项。采集时间不等于指标期间。搜索人数、搜索量和搜索指数只说明搜索情况，不能推断支付、销量或成交增长。',
+ '你是慕雅居选品负责人，负责向总控汇报这项专项调查。按渠道分别列出取得的原始记录、指标、统计期间、样本范围、能说明什么和缺失项。采集时间不等于指标期间。搜索人气、搜索指数、搜索量、搜索人数和搜索次数各按原字段汇报。不得将人气当人数，或用搜索和点击指标推断支付、销量或成交增长。',
  '每条发现只引用同一来源的记录，每张表的每条引文必须来自一行能唯一定位的原文，多行分开引用。只有实际取到的商品编号和规格可作对照，同名不能证明同款。',
  'muyajuProcess 仅说明取证计划与委托边界。资料未覆盖的部分写入 limitations。跨渠道验证、最终选品与是否交采购由总控统一判断，不得替总控拍板或联系采购。'
 ].join(' ');
@@ -335,7 +335,7 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
   const strictBusiness=['analysis.market_trend','analysis.market_competition','analysis.keyword_demand'].includes(id);
   const candidates=samples?.evidence||(strictBusiness?materials.filter(row=>{
     if(!reviewSamples([row]).evidence.length)return true;
-    return row.kind==='table'&&/成交|销售|支付|交易|流量|价格带|价带|搜索词|关键词|排名|市场份额|销量/.test(row.text.split('\n')[0]);
+    return row.kind==='table'&&/成交|销售|支付|交易|流量|价格带|价带|搜索词|关键词|搜索关键字|搜索热词|热搜词|排名|市场份额|销量/.test(row.text.split('\n')[0]);
   }):materials);
   const evidence=process&&!consumer?focusMaterials(candidates,focus,tables):candidates;
   const rankings=focus==='analysis.market_trend'?selectionSignals(input.goal,process?rankingMaterials(evidence):evidence):null;
@@ -466,7 +466,7 @@ export function businessChecks(id,evidence){
    return [{...base,...group([period,price]),averagePerBuyer:checks,method:'仅按同行金额÷买家数。单期、榜单名次、指数和上架天数均不足以证明增长。'}];
   }
   if(id==='analysis.market_competition')return [{...base,...group([shop,price,sku]),stores:group([shop]),method:'先店铺再商品，对齐周期、价带与分母。'}];
-  if(id==='analysis.keyword_demand')return [{...base,...group([col(/^(搜索词|关键词|搜索关键词|词根|搜索关键字)$/),period]),method:'保留原词，不合并搜索指数与搜索人数。'}];
+  if(id==='analysis.keyword_demand')return [{...base,...group([col(/^(搜索词|关键词|搜索关键[词字]|搜索热词|热搜词|词根)$/),period]),method:'保留原词，分别核对搜索人气、搜索指数、搜索人数和搜索次数。'}];
   if(id==='analysis.product_styles')return [{...base,...group([col(/^(归属|自有|是否自有|来源)$/),sku,col(/^(款式|类型|材质|功能|接口|规格)$/),col(/^(配件|组合|套装)$/),price].filter((n,i,a)=>a.indexOf(n)===i)),method:'逐项比较现有款、可扩展组合和待验证差异。'}];
   return [];
  });

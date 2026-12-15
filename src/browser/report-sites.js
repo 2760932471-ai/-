@@ -85,7 +85,7 @@ export function reportView(site,goal,supervised=false){
  if(site==='bi')return {tabs:/竞品分析|商品监控/.test(goal)&&!/上新/.test(goal)?
   ['竞品分析','商品监控']:['竞店上新监控','竞店上新','店铺上新','上新监控','近期上新']};
  if(site==='sycm'){
-  const search=/搜索分析|搜索词分析/.test(goal)||!/市场洞察|市场排行|市场排名/.test(goal)&&/搜索词|关键词需求|需求词/.test(goal);
+  const search=/搜索分析|搜索词分析|搜索排行|搜索排名|搜索热词|搜索关键字|搜索关键词|搜索需求|热搜词/.test(goal)||!/市场洞察|市场排行|市场排名/.test(goal)&&/搜索词|关键词需求|需求词/.test(goal);
   const section=search?searchAnalysis:marketRank;
   return {tabs:[...section.labels,...(search?['搜索词','搜索排行']:[]),'市场洞察'],routes:[section,marketHome]};
  }

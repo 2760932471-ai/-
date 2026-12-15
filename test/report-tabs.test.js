@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {reportEntries,reportView} from '../src/browser/report-sites.js';
+import {navigationUrl} from '../src/browser/report-navigation.js';
 import {openReportTab,reportTabCommand,reportOrigin} from '../browser-connector/report-tabs.js';
 
 const tables=[[['商品名称','销量'],['测试花洒','15']]];
@@ -116,6 +117,151 @@ test('supervised sign-in checks, clicks and scrolls pass only JSON values to Chr
  assert.deepEqual(actions,[[ref,null],[null,'down']]);
  controls=[];
  assert.deepEqual(await run('signInCheck'),{condition:'portal'});
+});
+
+// Model the MV3 lifecycle after a click, including a destroyed execution
+// context and a later popup. Advance only this test's polling clock.
+async function guidedTab(t){
+ let clock=0;
+ t.mock.method(Date,'now',()=>clock);
+ t.mock.method(globalThis,'setTimeout',(fn,ms)=>{clock+=ms;queueMicrotask(fn);});
+ const site='sycm',f=fixture(t,site),session=randomUUID();
+ let ref;
+ f.grant.supervised=true;
+ const run=(op,extra={})=>reportTabCommand(f.grant,{op,site,session,selector:'市场排行',...extra},{authorize:async()=>{}});
+ const query=chrome.tabs.query;
+ f.injected=[];f.clicks=0;f.scrolls=0;
+ chrome.tabs.query=async q=>{
+  if(f.clicks)f.poll?.();
+  return query(q);
+ };
+ chrome.scripting.executeScript=async({target,files,func,args})=>{
+  const tab=f.tabs.get(target.tabId),documentId=tab.doc;
+  if(files){f.injected.push(tab.url);return [{documentId}];}
+  assert.deepEqual(target.documentIds,[documentId]);
+  if(func.name==='interact'){
+   if(args[4])f.scrolls++;
+   else f.clicks++;
+   if(!f.reply)return [];
+   return [{documentId,result:'acted'}];
+  }
+  if(func.name==='feedback')return [{documentId}];
+  assert.equal(func.name,'observe');
+  ref=randomUUID();
+  const screen={condition:'ok',url:navigationUrl(reportEntries.sycm,tab.url),section:['市场洞察'],controls:[{label:'市场排行',ref}],tables:tab===f.opener?[]:tables};
+  screen.scroll={up:f.scrolls>0,down:true,position:f.scrolls*600};
+  return [{documentId,result:screen}];
+ };
+ await run('signIn');
+ f.opener=[...f.tabs.values()][0];
+ assert.equal((await run('observe')).condition,'ok');
+ f.injected.length=0;
+ f.click=(target=ref)=>run('interact',{ref:target});
+ f.scroll=()=>run('interact',{scroll:'down'});
+ f.cursor=()=>Object.values(f.state)[0].explore;
+ return f;
+}
+
+test('an interrupted click follows the authorized SYCM daily ranking child and waits outside transient URLs',async t=>{
+ const f=await guidedTab(t),openerTabId=f.opener.id;
+ const url=reportEntries.sycm+'mc/free/search_rank';
+ const daily=url+'?dateRange=2025-01-02%7C2025-01-02&dateType=day&parentCateId=1234&cateId=12345678';
+ f.create({openerTabId,url});
+ let polls=0,child;
+ f.poll=()=>{
+  if(++polls===1){
+   f.create({openerTabId:33,url});
+   f.create({openerTabId,windowId:77,url});
+   f.create({openerTabId,incognito:true,url});
+  }
+  if(polls===7)child=f.create({openerTabId,url:url+'?transient=private',status:'loading'});
+  if(polls===9)Object.assign(child,{url:daily,status:'complete',doc:randomUUID()});
+ };
+ const result=await f.click();
+ assert.equal(result.condition,'ok');
+ assert.equal(result.url,url);
+ assert.deepEqual(result.tables,tables);
+ assert.equal(f.cursor().id,child.id);
+ assert.deepEqual(f.injected,[daily]);
+ assert.doesNotMatch(JSON.stringify([f.state,result]),/private|dateRange|parentCateId|12345678/);
+ assert.equal(f.clicks,1);
+});
+
+test('a confirmed click can open a child after its original page looks stable',async t=>{
+ const f=await guidedTab(t),url=reportEntries.sycm+'mc/mq/search_analyze.htm';
+ f.reply=true;
+ let polls=0;
+ f.poll=()=>{if(++polls===6)f.create({openerTabId:f.opener.id,url});};
+ const result=await f.click();
+ assert.equal(result.url,url);
+ assert.deepEqual(result.tables,tables);
+ assert.equal(f.clicks,1);
+});
+
+test('an interrupted click cannot return the unchanged opener or use the handle twice',async t=>{
+ const f=await guidedTab(t);
+ assert.deepEqual(await f.click(),{condition:'changed'});
+ assert.deepEqual(await f.click(),{condition:'changed'});
+ assert.equal(f.clicks,1);
+ assert.deepEqual(f.injected,[]);
+});
+
+test('multiple new children of one click must not be read',async t=>{
+ const f=await guidedTab(t);
+ f.poll=()=>{for(let i=0;i<2;i++)f.create({openerTabId:f.opener.id,url:reportEntries.sycm});};
+ assert.deepEqual(await f.click(),{condition:'multipleTabs'});
+ assert.deepEqual(f.injected,[]);
+ assert.equal(f.clicks,1);
+});
+
+for(const [route,status,condition] of [
+ ['https://other.example/mc/','loading','unapproved'],
+ ['/account/profile?transient=test','loading','unapproved'],
+ ['/login.htm','loading','login'],
+ ['/mc/index.htm?transient=test','complete','unapproved']
+])test('no injection after a click lands on '+route,async t=>{
+ const f=await guidedTab(t);
+ f.poll=()=>Object.assign(f.opener,{url:new URL(route,reportEntries.sycm).href,status});
+ assert.deepEqual(await f.click(),{condition});
+ assert.deepEqual(f.injected,[]);
+ assert.equal(f.clicks,1);
+});
+
+test('guided clicks and scrolls continue past 100 while still rejecting stale controls',async t=>{
+ const f=await guidedTab(t);
+ const oldRef=f.cursor().refs[0];
+ f.reply=true;
+ for(let i=1;i<=101;i++){
+  assert.equal((await f.click()).condition,'ok');
+  assert.equal((await f.scroll()).scroll.position,i*600);
+ }
+ assert.deepEqual(await f.click(oldRef),{condition:'changed'});
+ assert.equal((await f.click()).condition,'ok');
+ assert.equal((await f.scroll()).condition,'ok');
+ assert.equal(f.clicks,102);
+ assert.equal(f.scrolls,102);
+});
+
+test('a guided scroll cannot reuse an expired or consumed observation',async t=>{
+ const f=await guidedTab(t);
+ f.cursor().until=Date.now();
+ assert.deepEqual(await f.scroll(),{condition:'changed'});
+ assert.equal(f.scrolls,0);
+ f.cursor().until=Date.now()+180000;
+ // Missing result consumes this observation and cannot replay its scroll.
+ assert.deepEqual(await f.scroll(),{condition:'changed'});
+ assert.deepEqual(await f.scroll(),{condition:'changed'});
+ assert.equal(f.scrolls,1);
+});
+
+test('the fixed report reader retains its independent 12-step limit',async t=>{
+ const f=fixture(t,'sycm');
+ const input={site:'sycm',session:randomUUID(),selector:'首页'};
+ assert.equal((await reportTabCommand(f.grant,{...input,op:'read'})).condition,'ok');
+ Object.values(f.state)[0].cursor.steps=12;
+ const next=await reportTabCommand(f.grant,{...input,op:'scroll',scroll:'down'});
+ assert.deepEqual(next,{condition:'changed'});
+ assert.equal(f.calls.length,1);
 });
 
 test('manual check reuses the matching tab in this window and shares no table or login data',async t=>{

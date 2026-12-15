@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.53.3';
+export const supervisorVersion='0.53.4';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -60,11 +60,15 @@ export function legacyMenuStop(node){
 // Never replace a partially delivered task, a user limit or a login challenge.
 export function recoverableReportStep(g,n){
  const f=g.flow,bindings=f?.plan?.dispatch?.reportSites;
- if(!n||n.capability!=='browser.investigate'||n.status!=='needs_input'||n.question||n.browserHandoff||n.browserHandoffIssue||
-    g.paused||g.stage==='completed'||f.status!=='blocked'||f.refreshNodes?.length||f.policy?.guidedReports||
+ const route=f?.supervisorVersion==='0.53.3'&&n?.browserHandoff==='sycm'&&n.browserHandoffIssue==='unapproved'&&
+  bindings?.some(s=>s.id==='agent-browser-sycm')&&n.error?.includes('入口不在已授权的报表路径内');
+ if(!n||n.capability!=='browser.investigate'||n.status!=='needs_input'||n.question||
+    !route&&(n.browserHandoff||n.browserHandoffIssue||f.policy?.guidedReports)||
+    g.paused||g.stage==='completed'||f.status!=='blocked'||f.refreshNodes?.length||
     f.plan?.contract?.decision?.sources==='workspace'||f.nodes.some(other=>other!==n&&other.status!=='pending'||other.artifactIds?.length)||
     g.artifacts?.some(file=>file.version===g.version&&file.status!=='superseded')||
     !bindings?.length||!bindings.every(s=>/^agent-browser-(dmp|sycm|bi)$/.test(s.id)&&s.executorId===s.id))return;
+ if(route)return 'route';
  if(n.error==='报表网站或执行浏览器已变化，请重新规划。')return 'changed';
  if(bindings.length>1&&f.policy?.revision===1&&f.policy.maxCalls===24&&/^本轮浏览器调用预算已用完。?$/.test(n.error))return 'limit';
 }
@@ -190,7 +194,7 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  if(versionNote)row(versionNote);
  row('任务',g.id,'第 '+g.version+' 版',g.createdAt,g.stage,f.status);
  row('目标摘要',g.text);
- row('执行预算',f.calls,'上限',f.policy?.maxCalls);
+ row('执行预算',f.calls,'上限',f.policy?.watchReportProgress?'按数据进展监控':f.policy?.maxCalls);
  title('规划与判断标准');
  row(outcome,routeNames[route?.source],analyst,count,reason);
  const design=market?.design||brief||progress;

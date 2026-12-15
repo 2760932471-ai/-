@@ -85,7 +85,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    '<button type="button" class="tb-screen" data-task-browser-zoom aria-label="放大浏览器画面" hidden>'+
    '<img data-task-browser-frame alt="本次任务的浏览器画面"><span>'+expand+'放大</span></button>'+
    '<div class="tb-info"><strong></strong><p></p></div><ol class="tb-steps" aria-label="本轮总控浏览记录" hidden></ol>'+
-   (waiting&&handoff&&!(retry&&legacyMenuStop(waiting))?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
+   (waiting&&handoff&&!restart&&!(retry&&legacyMenuStop(waiting))?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
    '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">'+(restart?'重新取数并继续':'从此步继续')+'</button>':'')+(restart?(ready?'':connect):quick)+
    '<a href="#ai-config/connectors">'+(restart?'检查插件与网站':ready?extension(planned)?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div></div></aside>';
  }
@@ -102,13 +102,14 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const final=['completed','review'].includes(g.stage);
   let badge,title,hint,tone='';
   const progress=g.flow.nodes.filter(n=>n.browserProgress&&n.browserProgress.runId===n.runId);
+  const coverage=g.flow.nodes.find(n=>n.reportCoverage?.runId&&n.reportCoverage.runId===n.runId&&n.status==='succeeded')?.reportCoverage;
   const latest=progress.find(n=>n.status==='running')?.browserProgress;
   const plugin=extension(site)||reportSites.includes(site)&&(!!blocked?.browserHandoffIssue||!state.agentBrowser&&handoff&&state.agentBrowserStatus?.reportExtension);
   const restart=recoverableReportStep(g,blocked);
   if(restart){
    badge='取数暂停';tone='attention';
-   title=restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
-   hint='尚未取得报表证据。点击「重新取数并继续」或回复「继续」，总控会按当前授权重新规划取数。';
+   title=restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
+   hint=(restart==='route'?'请先更新并重新加载 Chrome 插件 v1.13.3。':'')+'尚未取得报表证据。点击「重新取数并继续」或回复「继续」，总控会按当前授权重新规划取数。';
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
@@ -132,8 +133,14 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    }
   }else if(plugin&&latest&&!blocked&&!final){
    badge=latest.site+' · Chrome 插件';tone='live';title='总控正在浏览网页';
-   const actions=latest.actions?.filter(step=>step.site===latest.site).length||0;
-   hint=latest.message+(g.flow.policy?.guidedReports?'。本站网页操作 '+actions+' / 12 次，本轮调用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次。':'');
+   const actions=latest.siteActions??latest.actions?.filter(step=>step.site===latest.site).length??0;
+   const monitor=latest.monitor;
+   const activity=monitor?'点击 '+monitor.clicks+' 次 · 滚动 '+monitor.scrolls+' 次 · 去重后 '+monitor.rows+' 行（本次新增 '+monitor.added+' 行）':
+    '本站网页操作 '+actions+' / 12 次';
+   hint=latest.message+(g.flow.policy?.guidedReports?'。'+activity+' · 本轮已调用 '+g.flow.calls+' 次。':'');
+  }else if(coverage&&!blocked&&!counted&&!running&&!g.flow.nodes.some(n=>n.reportGaps?.length)){
+   badge='已复用报表库';title='已从报表库读取核实过的数据';
+   hint=coverage.summaries.join(' ');
   }else if(plugin&&!final&&!blocked&&!counted&&!el.querySelector('[data-flow-retry]')){
    badge=name+' · Chrome 插件';title='正在访问网站';
    hint='请保持工作台与 Chrome 标签页打开。遇到登录或验证时会提醒你。';

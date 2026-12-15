@@ -11,7 +11,7 @@ function moduleBundle(name,source,prelude=''){
 // silently become undefined only in the downloadable preview.
 // The offline UI shares the same task and model routes. Bind the current
 // pure planning modules too, without enabling network or paid providers.
-const skillDependencies=['report-routing','muyaju-process','consumer-evidence','selection-signals','selection-measures','selection-analysis','analysis-methods','selection-opportunity','product-planning','browser-agent'].map(name=>'src/workforce/'+name+'.js');
+const skillDependencies=['report-routing','muyaju-process','consumer-evidence','selection-signals','selection-measures','selection-analysis','analysis-methods','selection-opportunity','product-planning','report-monitor','report-collection','browser-agent'].map(name=>'src/workforce/'+name+'.js');
 const methodDependencies=['evidence-chain','method-memory','method-search','derived-method','method-state','pilot-scheduler',
  'capability-contracts','method-planner','method-executor','method-review','exploration-runtime','exploration-delivery']
  .map(name=>'src/taskflows/'+name+'.js');
@@ -131,6 +131,8 @@ const planningModules={
  'src/taskflows/memory.js':'previewFlowMemory',
  'src/taskflows/decision.js':'previewDecision',
  'src/taskflows/manager.js':'previewFlowManager',
+ // The static preview has neither a Chrome grant nor workspace SQLite.
+ 'src/workforce/report-sync.js':'({createReportSync(){throw Error("请在工作台服务中同步报表。")},recentReportDays(){throw Error("请在工作台服务中同步报表。")}})',
  'src/taskflows/offer-search.js':'({searchPublicOffers:async()=>[],fetchOfferDetail:async()=>null})',
  'node:crypto':'({randomUUID:previewUUID,createHash:previewCreateHash})',
 };

@@ -3,7 +3,7 @@ import {readBusinessTable} from '../../public/business-csv.js';
 // Only values recoverable from the cited row may establish agreement.
 // A sale measured in units is not an order count. Retrieval time is not
 // a reporting window. SKU labels can be reused on different item pages.
-export const measured=/搜索人数|搜索量|搜索指数|销量|销售量|成交量|成交金额|支付人数|支付金额|访客数|转化率|销售额|买家数|客单价/;
+export const measured=/搜索人数|搜索量|搜索指数|搜索人气|搜索热度|点击人气|搜索次数|搜索涨幅|销量|销售量|成交量|成交金额|支付人数|支付金额|访客数|转化率|销售额|买家数|客单价/;
 export const transactionMetric=name=>/销量|销售量|成交量|成交金额|支付人数|支付金额|销售额|买家数/.test(name)&&
  !/排名|排位|排行|名次|预估|估算|预计|预测|指数|区间|增速|增长|同比|环比|涨幅|降幅|占比|比率|变化|趋势|退货|退款|目标/.test(name);
 export const cleanCell=value=>{
@@ -53,16 +53,21 @@ export function misquotedMetric(text,refs){
  const table=tableRow(refs[0]);
  if(!table)return;
  const normalized=cleanCell(text);
- for(const claim of normalized.matchAll(/(搜索人数|搜索量|销量|销售量|成交量|成交金额|支付人数|支付金额|销售额|访客数|买家数|售价|价格)(?:字段)?(?:为|达|达到|是|为:|:|=)?([¥￥]?)(\d+(?:,\d{3})*(?:\.\d+)?)(万?(?:件|人次|人|次|元|单|套|台|个|笔))?(?![0-9.万亿%~～至－-])/g)){
+ const key=h=>cleanCell(h).replace(/\([^)]*\)$/,'').replace(/^(近\d+[天日月]|本月|上月|本周|上周)/,'');
+ const score=/^(搜索人气|搜索热度|搜索指数|点击人气)$/;
+ for(const claim of normalized.matchAll(/(搜索人数|搜索量|搜索指数|搜索人气|搜索热度|点击人气|搜索次数|销量|销售量|成交量|成交金额|支付人数|支付金额|销售额|访客数|买家数|售价|价格)(?:字段)?(?:为|达|达到|是|为:|:|=)?([¥￥]?)(\d+(?:,\d{3})*(?:\.\d+)?)(万?(?:件|人次|人|次|元|单|套|台|个|笔))?(?![0-9.万亿%~～至－-])/g)){
   const [,label,currency,digits,unit]=claim;
   if(/目标|预估|估算|假如|假设|若|预计|测算|试算|可能|合计|累计|建议|拟定|均值|计划|推算|假定|预测/.test(normalized.slice(Math.max(0,claim.index-12),claim.index)))continue;
-  const fields=table.fields.filter(h=>cleanCell(h).replace(/\([^)]*\)$/,'').replace(/^(近\d+[天日月]|本月|上月|本周|上周)/,'')===label);
+  const fields=table.fields.filter(h=>key(h)===label);
+  // A popularity score is not a count, even if copied verbatim.
+  if(/^(搜索人数|搜索次数|搜索量)$/.test(label)&&!table.fields.some(h=>cleanCell(h).includes(label))&&table.fields.some(h=>score.test(key(h))))
+   return '引述的「'+label+'」缺少原表同名字段。请保留人气或指数的原始口径。';
   if(fields.length!==1)continue;
   const actual=measure(table,fields[0]);
   if(!actual)continue;
   const a=canonical(actual.value,actual.unit);
   const b=canonical(Number(digits.replaceAll(',','')),unit||(currency?'元':''));
-  if(Math.abs(a.value-b.value)>1e-8||a.unit&&b.unit&&a.unit!==b.unit){
+  if(Math.abs(a.value-b.value)>1e-8||(a.unit||score.test(label))&&b.unit&&a.unit!==b.unit){
    return '引述的「'+label+'」与原表不符。'+(refs[0].title||'原表')+' '+(refs[0].location.split(' · ')[0]||'')+
     ' 的「'+actual.name+'」为 '+actual.value+actual.unit+'。请按原字段核对数值和单位后重做。';
   }

@@ -23,7 +23,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace}){
   const text=ready?'保留任务页，智能体会在本机 Chrome 搜索商品、打开评价并读取可见样本。':
    '连接当前空间后，智能体可打开天猫搜索和商品评价页。请用已登录天猫的 Chrome。';
   const button=installed?'<button type="button" class="'+(ready?'text-button':'secondary')+'" data-tmall-action="'+(ready?'revoke':'authorize')+'" '+(authorizing?'disabled':'')+'>'+(ready?'断开天猫':'授权天猫评价')+'</button>':
-   checked?'<a class="secondary" href="/cloud-browser.zip" download="chrome-connector-1.13.2.zip">下载连接器 v1.13.2</a>':'';
+   checked?'<a class="secondary" href="/cloud-browser.zip" download="chrome-connector-1.13.3.zip">下载连接器 v1.13.3</a>':'';
   const hint=note||(!installed&&checked?'已装旧版可覆盖原目录，在 chrome://extensions 重新加载后刷新工作台。':'');
   return '<div data-tmall-card="'+(inTask?'task':'list')+'" class="workspace-search'+(inTask?'':' compact')+'"><div><h3>天猫评价 <span class="badge '+(ready?'green':'')+'">'+stateText+'</span></h3><p>'+text+'</p>'+
     (hint?'<p role="status">'+esc(hint)+'</p>':'')+'</div><div class="action-buttons">'+button+'</div></div>';

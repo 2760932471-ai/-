@@ -5,16 +5,16 @@ import {validatePreset} from './site-presets.js';
 
 // This projection runs both in-page and on the server. Never expose whole
 // pages, form fields or unknown columns to the planner, even on a known site.
-export function reportTables(raw,view,allowListings,custom){
+export function reportTables(raw,view,allowListings,custom,scan){
  if(!Array.isArray(raw))return [];
  const businessDimension=/^(?:指标(?:名称)?|项目(?:名称)?|渠道名称|部门|区域|地区|月份|季度|周期|统计时间|仓库(?:名称)?|货品(?:名称)?|物料(?:名称)?|产品线|广告计划|Date|Month|Period|Category|Product(?:Name)?|Brand|Channel|Region|Metric|Warehouse|Campaign)$/i;
  const businessMetric=/^(?:数量|数值|指标值|总数|合计|金额|库存(?:量|数量)?|可用库存|在途库存|出库量|入库量|销售收入|营收|成本|支出|预算|花费|消耗|利润|净利润|毛利|广告费|展现量|访问量|订单量|成交笔数|退款金额|投产比|ROI|ROAS|CTR|CPC|CPM|Revenue|Sales|Stock|Inventory|Units|Orders|Quantity|Amount|Price|Cost|Profit|Clicks|Impressions|Views|Value|Count|Total|ConversionRate)$/i;
- const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式|信息)?|类目(?:名称)?|品类|品牌(?:名称)?|店铺(?:名称|名)?|款式|规格|型号|SKU(?:名称|规格)?|渠道|关键词|搜索词|宝贝标题|价格带|价格区间|上架时间|上架日期|上新时间|上新日期|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
- const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量|曝光量|点击量|搜索量|搜索人数|搜索指数|搜索热度|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|到手价|标价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
+ const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式|信息)?|类目(?:名称)?|品类|品牌(?:名称)?|店铺(?:名称|名)?|款式|规格|型号|SKU(?:名称|规格)?|渠道|关键词|搜索词|搜索关键[词字]|搜索热词|热搜词|宝贝标题|价格带|价格区间|上架时间|上架日期|上新时间|上新日期|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
+ const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量|曝光量|点击量|点击人气|点击转化率|搜索量|搜索人数|搜索指数|搜索热度|搜索人气|搜索次数|搜索涨幅|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|到手价|标价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
  const selectedBoards=view?.board&&view.explicit?new Set(view.tabs.map(name=>name.replace(/热门|明星|榜/g,''))):null;
  const output=[];
- let size=0;
- for(const table of raw.slice(0,20)){
+ let size=0,index=0;
+ for(const [tableIndex,table] of raw.slice(0,20).entries()){
   if(!Array.isArray(table)||!Array.isArray(table[0]))continue;
   const columns=[];
   for(const [i,label] of table[0].entries()){
@@ -27,7 +27,8 @@ export function reportTables(raw,view,allowListings,custom){
    const rank=selectedBoards&&numeric&&name.match(/(营销|搜索|销量|热销新品)榜?排名$/)?.[1];
    if(rank&&!selectedBoards.has(rank))continue;
    if(numeric||dimension.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
-   if(columns.length>=12)break;
+   if(columns.length>12){columns.pop();if(scan)scan.truncated=true;break;}
+   if(columns.length===12&&!scan)break;
   }
   // A new listing can be observed before any price or transaction is
   // shown. Require the shop, item and a dated listing in that same row.
@@ -37,11 +38,12 @@ export function reportTables(raw,view,allowListings,custom){
   const board=columns.findIndex(c=>/^(?:来源)?榜单(?:名称|类型)?$/.test(c.header));
   if(selectedBoards&&board<0&&!columns.some(c=>c.rank))continue;
   const rows=[columns.map(c=>c.header)];
-  for(const row of table.slice(1,61)){
+  for(const row of table.slice(1,scan?undefined:61)){
    if(!Array.isArray(row)||row.length!==table[0].length)continue;
    const cells=columns.map(({i,numeric,item,header})=>{
     if(typeof row[i]!=='string')return '';
     const value=row[i].replace(/\s+/g,' ').trim();
+    if(scan&&value.length>120)scan.truncated=true;
     if(!value||value.length>120||/(?:^|\D)1[3-9](?:[ -]?\d){9}(?:\D|$)/.test(value))return '';
     if(custom&&/(?:[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|[a-z0-9_-]{24,}|密钥|口令|姓名|客户编号|身份证|收货|卡号|手机号|api[_ -]?key|session|credential|passwd|access[_ -]?key|^sk-)/i.test(value))return '';
     if(item)return /^\d{1,22}$/.test(value)?value:'';
@@ -53,13 +55,29 @@ export function reportTables(raw,view,allowListings,custom){
    if(selectedBoards&&board<0&&!columns.some((column,i)=>column.rank&&cells[i]))continue;
    const newListing=allowListings&&listing.every(i=>cells[i])&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
    if(!newListing&&!cells.some((v,i)=>v&&columns[i].numeric))continue;
+   // The optional local digest sees exactly the same projected fields.
+   // Its full input is never returned as part of a page snapshot.
+   if(scan?.digest){
+    if(!scan.digest.length)scan.digest.push(rows[0]);
+    scan.digest.push(cells);
+    continue;
+   }
+   // An isolated guided reader can page through a dense viewport without
+   // increasing the per-snapshot payload or returning raw rows to the model.
+   if(scan){
+    scan.targets.add(scan.elements[tableIndex]);
+    if(index++<scan.offset)continue;
+   }
    size+=JSON.stringify(cells).length;
-   if(size>4800)break;
+   if(size>4800||rows.length===30||output.length===3){
+    if(scan)scan.next=index-1;
+    break;
+   }
    rows.push(cells);
-   if(rows.length===30)break;
+   if(!scan&&rows.length===30)break;
   }
   if(rows.length>1)output.push(rows);
-  if(output.length===3||size>4800)break;
+  if(scan?scan.next:output.length===3||size>4800)break;
  }
  return output;
 }
@@ -67,7 +85,8 @@ export function reportTables(raw,view,allowListings,custom){
 // Prefer a linked ARIA panel. The DMP plugin also recognizes a small set
 // of sibling board controls on the exact market-rank page. A menu may
 // only identify a preset route. Never submit forms or run task text.
-export async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board,observeOnly}={}){
+export async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board,observeOnly,viewportScan}={}){
+ const scan=observeOnly&&viewportScan;
  const visible=node=>node&&node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  const label=node=>node.innerText?.replace(/\s+/g,'');
@@ -95,8 +114,12 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
  function readTable(table){
   const rows=[],products=[];
   for(const row of table.querySelectorAll('tr,[role=row]')){
+   // Retain the matching header even once it has scrolled out of view.
+   if(scan&&rows.length&&!scan.inView(row))continue;
    if(!visible(row)||row.closest('table,[role=table],[role=grid]')!==table)continue;
+   if(scan&&rows.length>=(scan.digest?3001:301)){scan.truncated=true;break;}
    const fields=row.querySelectorAll('td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]');
+   if(scan&&fields.length>60)scan.truncated=true;
    if(!fields.length||fields.length>60)continue;
    const values=[],ids=new Set();
    for(const cell of fields){
@@ -114,7 +137,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
     products.push(ids.size===1&&(!values[given]||values[given].trim()===id)?id:'');
     rows.push(values);
    }
-   if(rows.length>=61)break;
+   if(!scan&&rows.length>=61)break;
   }
   const header=rows[0]?.map(name=>name.replace(/\s+/g,''));
   if(!header)return [];
@@ -187,15 +210,24 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   const raw=[];
   for(const table of root.querySelectorAll('table,[role=table],[role=grid]')){
-   if(!visible(table)||table.closest('[aria-busy=true]'))continue;
+   if(!visible(table)||table.closest('[aria-busy=true]')||scan&&!scan.inView(table))continue;
+   if(scan&&raw.length===20){scan.truncated=true;break;}
    const rows=readTable(table);
    if(!rows.length||previous.size&&previous.has(signature(rows)))continue;
    if(tab&&view?.board&&!rows[0].some(h=>/^(?:来源)?榜单(?:名称|类型)?$/.test(h.replace(/\s+/g,''))))
     rows.forEach((row,i)=>row.push(i?tab:'榜单'));
    raw.push(rows);
-   if(raw.length===20)break;
+   if(scan)scan.elements.push(table);
+   if(!scan&&raw.length===20)break;
   }
-  const tables=project(raw,view,allowListings,custom);
+  let tables=project(raw,view,allowListings,custom,scan);
+  if(scan?.offset&&!tables.length){
+   // A virtual grid can redraw between two samples. A vanished cursor
+   // must not be mistaken for the end of a report.
+   scan.offset=0;
+   scan.truncated=true;
+   tables=project(raw,view,allowListings,custom,scan);
+  }
   // Allow delayed navigation controls to appear before using an already
   // populated landing page. Do not attribute a fallback to the desired tab.
   if(observeOnly||tables.length&&(tab||!view||pass>=3)||pass===14)return {tables,url,tab};

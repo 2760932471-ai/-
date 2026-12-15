@@ -14,7 +14,7 @@ const toolsFor=report=>browserTools.map(tool=>({
 const token=/^[a-zA-Z0-9_:-]{1,200}$/;
 const fixedEntry=(entry,href)=>entry===href?entry:'';
 
-export function createAgentReports({openSession,enabled,supervised=()=>false,revision=()=>1,loginRequired=()=>false,customSites=()=>[],preset=()=>null}){
+export function createAgentReports({openSession,enabled,supervised=()=>false,monitored=()=>false,revision=()=>1,loginRequired=()=>false,customSites=()=>[],preset=()=>null}){
  let session,busy=false;
  // Whitelist the public fields. Login addresses and the SSO allowlist belong
  // to the driver and must not reach the task, planner or evidence record.
@@ -36,7 +36,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
  function sites(){
   return directory().flatMap(row=>{
    const {site,...r}=row,version=current(row,true);
-   return version?[{...r,...(supervised(site)?{supervised:true}:{}),executorId:r.id,ready:true,loginRequired:loginRequired(site),scope:'website.read',revision:version,executorRevision:version,blockers:[]}]:[];
+   return version?[{...r,...(supervised(site)?{supervised:true,monitored:monitored(site)}:{}),executorId:r.id,ready:true,loginRequired:loginRequired(site),scope:'website.read',revision:version,executorRevision:version,blockers:[]}]:[];
   });
  }
  function owner(id){
@@ -63,7 +63,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
    if(session||args.reviewMode||args.entryUrl!==report.endpoint)throw Error('仅支持指定的报表入口。');
   }else if(session?.id!==args.sessionId||session.report.id!==report.id)throw Error('报表浏览器会话不匹配。');
   else if(!release&&(session.snapshotId!==args.snapshotId||!token.test(args.commandId)||
-    session.commands.has(args.commandId)||session.commands.size>=12||
+    session.commands.has(args.commandId)||!session.supervised&&session.commands.size>=12||
     !(args.action==='scroll'&&args.ref===undefined&&['up','down'].includes(args.value))&&
     !(session.supervised&&args.action==='click'&&args.value===undefined&&session.refs.has(args.ref))))
     throw Error('只允许按最新报表快照滚动页面。已授权总控时可点击当前导航项。');
@@ -85,7 +85,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash;
    if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
@@ -99,11 +99,14 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
      extensionIssue=page.extensionIssue;
     }else if(page.condition==='ok'&&session.supervised){
      url=navigationUrl(report.endpoint,page.url);
+     if(typeof page.scopeHash==='string'&&/^[a-f0-9]{64}$/.test(page.scopeHash))scopeHash=page.scopeHash;
      if(!url||!supervised(report.site)||loginRequired(report.site)||!Array.isArray(page.controls)||page.controls.length>60)throw Error();
      if(page.scroll!==undefined){
       const {up,down,position}=page.scroll;
       if(typeof up!=='boolean'||typeof down!=='boolean'||!Number.isInteger(position)||position<0||position>10000000)throw Error();
-      scroll={up,down,position};
+      const {contentHash,contentRows}=page.scroll;
+      const digest=typeof contentHash==='string'&&/^[0-9a-f]{64}$/.test(contentHash)&&Number.isSafeInteger(contentRows)&&contentRows>0;
+      scroll={up,down,position,...(digest?{contentHash,contentRows}:{}),...(page.scroll.report===true?{report:true}:{}),...(page.scroll.more===true?{more:true}:{}),...(page.scroll.truncated===true?{truncated:true}:{})};
      }
      session.refs.clear();
      for(const {ref,label} of page.controls){
@@ -171,7 +174,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(scroll?{scroll}:{})});
+    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
    if(blocked)await close();
    return result;
   }catch(error){

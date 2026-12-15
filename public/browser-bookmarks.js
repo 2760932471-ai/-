@@ -98,7 +98,7 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
   }
   for(const el of document.querySelectorAll?.('[data-bookmark-empty]')||[])el.hidden=!word||!!count;
   for(const el of document.querySelectorAll?.('[data-site-group]')||[])el.hidden=!el.querySelector('[data-browser-catalog-item]:not([hidden])');
-  for(const el of document.querySelectorAll?.('[data-site-joint]')||[])el.hidden=!!word;
+  for(const el of document.querySelectorAll?.('[data-site-joint],[data-site-initial]')||[])el.hidden=!!word;
  }
  function paint(rows,error=false,pending='',deleted=[]){
   if(!active())return;

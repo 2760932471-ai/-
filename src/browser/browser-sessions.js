@@ -526,7 +526,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   }
   const supply=createAgent1688({openSession:automatic});
   function reports(extensionOnly=false){
-   return createAgentReports({openSession:automatic,supervised:site=>viaExtension(site)&&link.supervised(site),customSites:()=>extensionOnly?[]:bookmarks.list(),
+   return createAgentReports({openSession:automatic,supervised:site=>viaExtension(site)&&link.supervised(site),
+    monitored:site=>link.monitored(site),customSites:()=>extensionOnly?[]:bookmarks.list(),
     preset:site=>slots.get(site)?.profile,revision,
     enabled:site=>slots.has(site)&&(!extensionOnly||viaExtension(site)),loginRequired:site=>!saved(slots.get(site))});
   }

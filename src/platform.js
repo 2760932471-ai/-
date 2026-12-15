@@ -19,6 +19,7 @@ import {createMethodLibrary} from './workforce/method-library.js';
 import {applyCandidateSourcingMethod} from './workforce/sourcing-skill-routing.js';
 import {searchGithubSkillManifests} from './workforce/github-skill-search.js';
 import {fetchPublicPage,readGithubSkillIndex} from './public-web-transport.js';
+import {createReportStore} from './workforce/report-store.js';
 import {createTaskflowManager} from './taskflows/manager.js';
 import {prepareContent,imageOutputs,assertContentEvidence} from './workforce/content-preparation.js';
 import {createProductionManager} from './workforce/production.js';
@@ -175,6 +176,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   }
   return browser?[...sites.filter(s=>s.custom||!['https://detail.tmall.com','https://list.tmall.com'].includes(new URL(s.endpoint).origin)),...browser.sites()]:sites;
  }
+ const reportStore=createReportStore(path.join(dataDir,'reports.sqlite'));
  function workspaceSkill(id,input,options={}){
   if(id==='browser.investigate'||id.startsWith('analysis.')||id.startsWith('planning.')){
    if(id.startsWith('analysis.custom_')&&!options.analysisMethod){
@@ -188,7 +190,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
    const browser=id==='browser.investigate'&&options.reviewMode==='tmall'?reviewBrowser(options.goalId):null;
    const reports=!browser&&id==='browser.investigate'?getBrowser()?.reports?.():null;
-   return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,
+   return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,reportStore,
     definitions:()=>browser?browser.definitions():[...connectors.definitions(),...(reports?.definitions()||[])],
     invoke:browser?browser.invoke:reports?(tool,...args)=>reports.owns(tool)?reports.invoke(tool,...args):connectors.invoke(tool,...args):connectors.invoke,
     sites:()=>reviewSites(browser,reports)});

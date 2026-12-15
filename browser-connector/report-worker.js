@@ -34,7 +34,7 @@ export async function reportMessage(cmd,sender){
  if(cmd.action==='status')return {
   pluginVersion:chrome.runtime.getManifest?.().version,
   dmpNavigation:true,pending:grant.pending,device:grant.device,approval:grant.approval,
-  sites:grant.sites.map(({site})=>({site,savedAt:grant.authorizedAt,...(grant.supervised?{supervised:true}:{})}))
+  sites:grant.sites.map(({site})=>({site,savedAt:grant.authorizedAt,...(grant.supervised?{supervised:true,monitored:true}:{})}))
  };
  const {site,command}=cmd;
  if(!valid(grant,site)||cmd.approval!==grant.approval)denied();
