@@ -63,20 +63,25 @@ export function reportRoute(site,url){
  return reportEntries[site]===url||site==='sycm'&&[marketHome,marketRank,searchAnalysis].some(link=>link.url===url);
 }
 
-// No free text from a task or planner enters the page. A request only
-// selects a preset. A homepage-only request should stay on the homepage.
-export function reportView(site,goal){
- if(typeof goal!=='string'||!goal||/(?:首页|入口页|工作台首页)/.test(goal))return;
+const dmpBoards=[
+ [/热销新品/,['热销新品','热销新品榜']],
+ [/搜索新品|搜索热门|搜索榜/,['搜索热门','搜索榜','搜索热门榜']],
+ [/销量明星|销量榜/,['销量明星','销量榜','销量明星榜']],
+ [/营销明星|营销榜/,['营销明星','营销榜','营销明星榜']]
+];
+
+// A fixed reader navigates to one preset. Guided browsing uses the same
+// aliases only to filter rows as the controller moves between boards.
+export function reportView(site,goal,supervised=false){
+ if(typeof goal!=='string'||!goal)return;
+ const homepage=/首页|入口页/.test(goal);
  if(site==='dmp'){
-  const boards=[
-   [/热销新品/,['热销新品','热销新品榜']],
-   [/搜索新品|搜索热门|搜索榜/,['搜索热门','搜索榜','搜索热门榜']],
-   [/销量明星|销量榜/,['销量明星','销量榜','销量明星榜']],
-   [/营销明星|营销榜/,['营销明星','营销榜','营销明星榜']]
-  ];
-  const match=boards.find(([pattern])=>pattern.test(goal));
-  return {tabs:(match||boards[0])[1],board:true,explicit:!!match};
+  const matches=dmpBoards.filter(([pattern])=>pattern.test(goal));
+  if(supervised===true&&matches.length)return {tabs:matches.flatMap(([,tabs])=>tabs),board:true,explicit:true};
+  if(homepage)return;
+  return {tabs:[...(matches[0]||dmpBoards[0])[1]],board:true,explicit:!!matches.length};
  }
+ if(homepage)return;
  if(site==='bi')return {tabs:/竞品分析|商品监控/.test(goal)&&!/上新/.test(goal)?
   ['竞品分析','商品监控']:['竞店上新监控','竞店上新','店铺上新','上新监控','近期上新']};
  if(site==='sycm'){
@@ -89,7 +94,15 @@ export function reportView(site,goal){
 // Only these short lookup intents may leave a report task for the paired
 // computer. The operator's goal and model instructions stay at the workbench.
 export const reportSelectors=['首页','默认报表','热销新品','搜索热门','销量明星','营销明星','搜索词','市场排行','竞品分析'];
-export function reportSelector(site,goal){
- const expected=JSON.stringify(reportView(site,goal));
- return reportSelectors.find(key=>JSON.stringify(reportView(site,key))===expected)||'首页';
+// Generate the eleven multi-board keys in canonical order from preset
+// labels alone. Fixed grants retain their original selector allowlist.
+const boardSets=[''];
+for(const [,tabs] of dmpBoards){
+ boardSets.push(...boardSets.map(key=>key?key+'+'+tabs[0]:tabs[0]));
+}
+export const supervisedReportSelectors=[...reportSelectors,...boardSets.filter(key=>key.includes('+'))];
+export function reportSelector(site,goal,supervised=false){
+ const selectors=site==='dmp'&&supervised===true?supervisedReportSelectors:reportSelectors;
+ const expected=JSON.stringify(reportView(site,goal,supervised));
+ return selectors.find(key=>JSON.stringify(reportView(site,key,supervised))===expected)||'首页';
 }

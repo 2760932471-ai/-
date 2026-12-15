@@ -11,6 +11,7 @@ export function reportTables(raw,view,allowListings,custom){
  const businessMetric=/^(?:数量|数值|指标值|总数|合计|金额|库存(?:量|数量)?|可用库存|在途库存|出库量|入库量|销售收入|营收|成本|支出|预算|花费|消耗|利润|净利润|毛利|广告费|展现量|访问量|订单量|成交笔数|退款金额|投产比|ROI|ROAS|CTR|CPC|CPM|Revenue|Sales|Stock|Inventory|Units|Orders|Quantity|Amount|Price|Cost|Profit|Clicks|Impressions|Views|Value|Count|Total|ConversionRate)$/i;
  const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式|信息)?|类目(?:名称)?|品类|品牌(?:名称)?|店铺(?:名称|名)?|款式|规格|型号|SKU(?:名称|规格)?|渠道|关键词|搜索词|宝贝标题|价格带|价格区间|上架时间|上架日期|上新时间|上新日期|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
  const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量|曝光量|点击量|搜索量|搜索人数|搜索指数|搜索热度|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|到手价|标价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
+ const selectedBoards=view?.board&&view.explicit?new Set(view.tabs.map(name=>name.replace(/热门|明星|榜/g,''))):null;
  const output=[];
  let size=0;
  for(const table of raw.slice(0,20)){
@@ -21,7 +22,11 @@ export function reportTables(raw,view,allowListings,custom){
    const header=label.replace(/\s+/g,'');
    const name=header.replace(/[（(](?:元|件|天|人|次|%)[）)]$/,'');
    const numeric=metric.test(name)||custom&&businessMetric.test(name);
-   if(numeric||dimension.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,item:/(?:ID|编号)$/i.test(name)});
+   // A wide table can have one ranking column per board, with or without
+   // a separate board column. Retain generic measures for the selected rows.
+   const rank=selectedBoards&&numeric&&name.match(/(营销|搜索|销量|热销新品)榜?排名$/)?.[1];
+   if(rank&&!selectedBoards.has(rank))continue;
+   if(numeric||dimension.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
    if(columns.length>=12)break;
   }
   // A new listing can be observed before any price or transaction is
@@ -30,8 +35,7 @@ export function reportTables(raw,view,allowListings,custom){
    .map(pattern=>columns.findIndex(c=>pattern.test(c.header))):[];
   if(columns.length<2||!columns.some(c=>c.numeric)&&(!allowListings||listing.includes(-1)))continue;
   const board=columns.findIndex(c=>/^(?:来源)?榜单(?:名称|类型)?$/.test(c.header));
-  if(view?.board&&view.explicit&&board<0&&
-    !columns.some(c=>view.tabs.some(name=>c.header.startsWith(name.replace(/热门|明星|榜/g,''))&&/排名$/.test(c.header))))continue;
+  if(selectedBoards&&board<0&&!columns.some(c=>c.rank))continue;
   const rows=[columns.map(c=>c.header)];
   for(const row of table.slice(1,61)){
    if(!Array.isArray(row)||row.length!==table[0].length)continue;
@@ -45,7 +49,8 @@ export function reportTables(raw,view,allowListings,custom){
     if(numeric)return !/\d{9,}/.test(value)&&/^[\d,.¥￥$%％+−\- 万千亿元人件次↑↓]+$/.test(value)&&/\d/.test(value)?value:'';
     return /(?:[<>@:=：]|https?|www\.|[\d -]{9,}|密码|昵称|地址|账号|电话|微信|收件|订单|令牌|验证码|cookie|password|token|bearer|secret|authoriza)/i.test(value)?'':value;
    });
-   if(view?.board&&view.explicit&&board>=0&&!view.tabs.some(name=>name.replace(/热门|明星|榜/g,'')===cells[board].replace(/热门|明星|榜单|榜/g,'')))continue;
+   if(selectedBoards&&board>=0&&!selectedBoards.has(cells[board].replace(/热门|明星|榜单|榜/g,'')))continue;
+   if(selectedBoards&&board<0&&!columns.some((column,i)=>column.rank&&cells[i]))continue;
    const newListing=allowListings&&listing.every(i=>cells[i])&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
    if(!newListing&&!cells.some((v,i)=>v&&columns[i].numeric))continue;
    size+=JSON.stringify(cells).length;

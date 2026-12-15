@@ -11,7 +11,7 @@ import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts} from '../../public/goal-language.js';
-import {supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport} from '../../public/deliberation.js';
+import {supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop} from '../../public/deliberation.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
 import {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
 import {searchPublicOffers,fetchOfferDetail} from './offer-search.js';
@@ -487,7 +487,9 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
       await action(d,g,{kind:'retry',expectedVersion:g.version,nodeId:step.id});
       event(g,where+'正在重试「'+step.title+'」，总控会重新读取页面并选择下一步。');
      }else{
-      event(g,where+(step.browserHandoffIssue?step.error:'上次读取报表时连接中断。')+'现在可以回复「继续」重试。');
+      const issue=legacyMenuStop(step)?'上次在多个入口处暂停。总控会重新观察页面，按任务选择榜单。':
+       step.browserHandoffIssue?step.error:'上次读取报表时连接中断。';
+      event(g,where+issue+'现在可以回复「继续」重试。');
      }
      return g;
     }

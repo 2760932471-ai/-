@@ -1,4 +1,4 @@
-import {interruptedReport} from './deliberation.js';
+import {interruptedReport,legacyMenuStop} from './deliberation.js';
 import {reportIssues} from './report-extension.js';
 // This panel follows only the task on screen. Browser pixels live outside the
 // application state, discussion history, draft capture and diagnostic export.
@@ -84,7 +84,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    '<button type="button" class="tb-screen" data-task-browser-zoom aria-label="放大浏览器画面" hidden>'+
    '<img data-task-browser-frame alt="本次任务的浏览器画面"><span>'+expand+'放大</span></button>'+
    '<div class="tb-info"><strong></strong><p></p></div><ol class="tb-steps" aria-label="本轮总控浏览记录" hidden></ol>'+
-   (waiting&&handoff?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
+   (waiting&&handoff&&!(retry&&legacyMenuStop(waiting))?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
    '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>':'')+quick+
    '<a href="#ai-config/connectors">'+(ready?extension(planned)?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div></div></aside>';
  }
@@ -117,8 +117,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
     title=issue==='login'?'请在 Chrome 中完成'+name+'登录或验证':name+' · 需要处理网站访问';
     hint=blocked?.error||'请点「接管浏览器」检查该网站。完成后工作台会自动继续原任务。';
     if(el.querySelector('[data-flow-retry]')){
-     title=name+' · 未能读取页面';
-     hint=(reportIssues[issue]||hint)+'可点「从此步继续」或回复「继续」重试。';
+     title=name+(legacyMenuStop(blocked)?' · 可由总控重新选榜':' · 未能读取页面');
+     hint=(legacyMenuStop(blocked)?'总控会重新查看菜单并按任务选择榜单。':reportIssues[issue]||hint)+'可点「从此步继续」或回复「继续」重试。';
     }
    }
   }else if(plugin&&latest&&!blocked&&!final){

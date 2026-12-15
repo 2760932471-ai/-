@@ -6,13 +6,14 @@ import {mkdtemp,rm,writeFile,readFile,cp} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
-import {reportEntries} from '../src/browser/report-sites.js';
+import {reportEntries,reportSites} from '../src/browser/report-sites.js';
 
 const source=new URL('../',import.meta.url);
 const extension=new URL('browser-connector/',source);
 const extId='mbbgfpiakdofbpceibocmbbnenocfdeb';
 const origin='https://extension.test';
-const origins=['http://127.0.0.1/*','https://dmp.taobao.com/*'];
+const testOrigins=sites=>['http://127.0.0.1/*',...sites.map(site=>new URL(reportEntries[site]).origin+'/*')];
+const declaredHost=host=>host==='https://muyajuweiyu.ecbis.cn/*'?'https://*.ecbis.cn/*':host;
 const mockPage=`<!doctype html><meta charset="utf-8"><title>模拟报表</title>
 <h1>达摩盘 · 模拟市场排行</h1><input type="text" value="secret-field">
 <table><tr><th>商品名称</th><th>销量</th><th>手机号</th></tr>
@@ -84,11 +85,22 @@ async function server(cleanup,root){
    if(messages.length===1)return reply('ok');
    const c=JSON.parse(messages[1].content);
    if(c.templates)return reply(basicFlow({text:c.goal}));
-   if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'按需查询',skills:[],siteId:'agent-browser-dmp'});
+   const site=/生意参谋/.test(c.goal)?'sycm':/边界/.test(c.goal)?'bi':'dmp';
+   if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'按需查询',skills:[],siteId:'agent-browser-'+site});
+   if(c.phase?.startsWith('analysis.')){
+    const row=c.evidence.find(r=>r.kind==='table');
+    return reply({findings:[{conclusion:'样本出现可调花洒。',evidence:[{id:row.id,quote:row.text.split('\\n')[1]}],limitations:['仅限可见行。']}]});
+   }
    if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
    const {controls,tables,snapshotId}=c.page;
    const row=tables[0]?.[1];
-   if(row?.includes('165'))return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
+   if(row?.includes('165')||row?.includes('近7天')&&row.includes('可调花洒')){
+    return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
+   }
+   const [menu,board]={dmp:['市场','市场排行'],sycm:['市场洞察','搜索排行'],bi:['竞店监控','竞店上新']}[site];
+   const target=controls.find(item=>item.label.startsWith('查看榜单 · '+board))||controls.find(item=>item.label===menu);
+   if(target)return reply({action:'click',ref:target.ref});
+   if(c.page.scroll?.down)return reply({action:'scroll',value:'down'});
    const next=controls.find(item=>['进入后台','货品','新品观察榜','热销新品'].includes(item.label));
    return reply(next?{action:'click',ref:next.ref}:{action:'blocked',reason:'未发现可用入口'});
   }});
@@ -125,7 +137,7 @@ function store(){
 
 // On managed test hosts that don't allow unpacked extensions, bridge only MV3 APIs.
 // Worker, review UI, report-reader script, workbench, server and task execution are unchanged.
-async function mockAPI(t,ctx,base){
+async function mockAPI(t,ctx,base,origins){
  const manifest=JSON.parse(await readFile(new URL('manifest.json',extension)));
  const permitted=new Set(manifest.host_permissions);
  const tabs=new Map(),docs=new WeakMap();
@@ -188,15 +200,15 @@ async function mockAPI(t,ctx,base){
    return [{documentId,result,frameId:0}];
   }}
  };
- await import(new URL('worker.js?test=report-bridge',extension));
+ await import(new URL('worker.js?test=report-bridge-'+randomUUID(),extension));
  ctx.on('page',register);
  let revokeOnCheck=false,failClick=false;
  await ctx.exposeBinding('bridgeMV3',async({page},cmd)=>{
   const tab=info(locate(page)),sender={url:tab.url,tab,documentId:docs.get(page),frameId:0};
   if(cmd.op==='request-permissions'){
-   assert.deepEqual(cmd.origins,origins);
+   assert.deepEqual(cmd.origins.toSorted(),origins.toSorted());
    for(const pattern of cmd.origins){
-    assert(manifest.optional_host_permissions.includes(pattern),pattern);
+    assert(manifest.optional_host_permissions.includes(declaredHost(pattern)),pattern);
     permitted.add(pattern);
    }
    return true;
@@ -231,13 +243,13 @@ async function mockAPI(t,ctx,base){
 }
 
 // On hosts allowing unpacked MV3 extensions, test in a fresh disposable profile.
-// Predeclare only the two exact test origins so CI needs no native permission click.
-async function realExtension(chromium,root,executablePath){
+// Predeclare only the exact test origins so CI needs no native permission click.
+async function realExtension(chromium,root,executablePath,origins){
  const dir=root+'/extension';
  await cp(extension,dir,{dereference:true,recursive:true});
  const file=dir+'/manifest.json',manifest=JSON.parse(await readFile(file));
- for(const p of origins)assert(manifest.optional_host_permissions.includes(p));
- manifest.optional_host_permissions=manifest.optional_host_permissions.filter(o=>!origins.includes(o));
+ for(const p of origins)assert(manifest.optional_host_permissions.includes(declaredHost(p)));
+ manifest.optional_host_permissions=manifest.optional_host_permissions.filter(o=>!origins.map(declaredHost).includes(o));
  manifest.host_permissions.push(...origins);
  await writeFile(file,JSON.stringify(manifest));
  return chromium.launchPersistentContext(root+'/profile',{executablePath,headless:true,ignoreDefaultArgs:['--disable-extensions'],
@@ -246,7 +258,8 @@ async function realExtension(chromium,root,executablePath){
 
 // REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT=/path/to/playwright/index.mjs
 // REPORT_CHROME_ONLY=1 omits the server browser. All merchant pages are test fixtures.
-test('Chrome report extension approval, DMP merchant tab and task evidence',async t=>{
+async function workbench(t,sites,render){
+ const origins=testOrigins(sites);
  const mode=process.env.REPORT_CHROME_E2E;
  if(!['mock','native'].includes(mode)||!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT');
  const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
@@ -261,9 +274,8 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  const native=mode==='native';
  const browser=native?null:await chromium.launch({executablePath,headless:true});
  if(browser)cleanup.push(()=>browser.close());
- const ctx=browser?await browser.newContext({viewport:{width:1440,height:1000}}):await realExtension(chromium,root,executablePath);
+ const ctx=browser?await browser.newContext({viewport:{width:1440,height:1000}}):await realExtension(chromium,root,executablePath,origins);
  const shots=process.env.BROWSER_TEST_CAPTURE_DIR;
- let merchantMode='portal(false)';
  const unexpected=[],errors=[],leaks=[];
  cleanup.push(()=>ctx.close());
  ctx.setDefaultTimeout(12000);
@@ -273,16 +285,18 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
    if(sensitive.test(request.postData()||''))leaks.push(url.pathname);
    return route.continue();
   }
-  if(url.origin===new URL(reportEntries.dmp).origin&&['/index_new.html','/'].includes(url.pathname)){
-   return route.fulfill({contentType:'text/html;charset=utf-8',body:merchant(merchantMode)});
-  }
+  const match=reportSites.find(({site,endpoint})=>{
+   const entry=new URL(endpoint);
+   return sites.includes(site)&&entry.origin===url.origin&&(entry.pathname===url.pathname||site==='dmp'&&url.pathname==='/');
+  });
+  if(match)return route.fulfill({contentType:'text/html;charset=utf-8',body:render(match.site)});
   if(!native&&url.origin===origin&&/^\/report-authorize\.(js|html)$/.test(url.pathname)){
    const body=await readFile(new URL(url.pathname.slice(1),extension));
    return route.fulfill({contentType:url.pathname.endsWith('.html')?'text/html;charset=utf-8':'text/javascript',body});
   }
   unexpected.push(url.origin);return route.abort();
  });
- const mock=native?null:await mockAPI(t,ctx,base);
+ const mock=native?null:await mockAPI(t,ctx,base,origins);
  if(native)assert((ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker')).url().includes(extId));
  const page=await ctx.newPage();
  await page.addInitScript(id=>sessionStorage.setItem('workspaceId',id),workspace);
@@ -291,11 +305,40 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  await page.goto(url);
  const capture=async(p,name)=>{if(shots)await p.screenshot({path:shots+'/chrome-'+name+'.png'});};
  await page.locator('[data-report-extension-connect]').first().waitFor();
- await capture(page,'panel');
  const openedBy=async button=>{
   const [tab]=await Promise.all([ctx.waitForEvent('page'),button.click()]);
   return tab;
  };
+ const api=async(path,body,method=body?'POST':'GET')=>{
+  const response=await fetch(base+'/api/'+path,{method,headers:{'x-workspace-id':workspace,'content-type':'application/json'},body:JSON.stringify(body)});
+  const data=await response.json();
+  assert(response.ok,JSON.stringify(data));
+  return data;
+ };
+ const installModel=async()=>{
+  const model=await api('models',{name:'测试总控',provider:'api',model:'test',secretEnv:'MODEL_SECRET_GUIDED',endpoint:'https://model.example.com/v1/chat/completions'});
+  await api('models/'+model.id+'/test',{});
+  await delay(600);
+  await api('flows/settings',{...(await api('flows')).settings,modelId:model.id},'PUT');
+ };
+ return {page,ctx,base,workspace,url,openedBy,capture,shots,root,errors,leaks,unexpected,mock,api,installModel};
+}
+
+// The panel collapses when the task finishes. Fast responses may arrive
+// before Playwright sees the last live step.
+async function showStep(page,label){
+ const step=page.locator('.tb-steps li').filter({hasText:label}).first();
+ await step.waitFor({state:'attached',timeout:22000});
+ if(!await step.isVisible())await page.locator('[data-task-browser-toggle][aria-expanded=false]').click();
+ await step.waitFor();
+}
+
+test('Chrome report extension approval, DMP merchant tab and task evidence',async t=>{
+ let merchantMode='portal(false)';
+ const setup=await workbench(t,['dmp'],()=>merchant(merchantMode));
+ if(!setup)return;
+ const {page,ctx,base,workspace,url,openedBy,capture,shots,root,errors,leaks,unexpected,mock,api,installModel}=setup;
+ await capture(page,'panel');
  const consent=await openedBy(page.locator('[data-report-extension-connect]').first());
  await consent.locator('[data-report-site="dmp"]').waitFor();
  for(const site of ['dmp','sycm','bi'])await consent.locator('[data-report-site="'+site+'"]').setChecked(site==='dmp');
@@ -337,9 +380,14 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  // Ambiguous entry must not click either store or return a receipt. A
  // closed tab can be reopened and checked without restarting the session.
  await dmp.setContent('<h1>达摩盘</h1><button>进入后台</button><button>进入后台</button>');
+ await dmp.evaluate(()=>{
+  window.storeClicks=0;
+  for(const button of document.querySelectorAll('button'))button.onclick=()=>window.storeClicks++;
+ });
  await page.locator('[data-report-login=dmp]').first().click();
  const alert=dialog.locator('[role=alert]');
- await alert.filter({hasText:'唯一'}).waitFor();
+ await alert.filter({hasText:/唯一|固定报表模式无法区分入口/}).waitFor();
+ assert.equal(await dmp.evaluate(()=>window.storeClicks),0);
  await dmp.close();
  assert.equal(await dialog.locator('[data-extension-open],[data-extension-finish]').count(),0);
  await capture(page,'closed');
@@ -425,16 +473,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  assert(!sensitive.test(JSON.stringify(unattended)));
  // Upgrade only after the original no-model and fixed-grant cases.
  await direct.close();
- const api=async(path,body,method=body?'POST':'GET')=>{
-  const response=await fetch(base+'/api/'+path,{method,headers:{'x-workspace-id':workspace,'content-type':'application/json'},body:JSON.stringify(body)});
-  const data=await response.json();
-  assert(response.ok,JSON.stringify(data));
-  return data;
- };
- const model=await api('models',{name:'测试总控',provider:'api',model:'test',secretEnv:'MODEL_SECRET_GUIDED',endpoint:'https://model.example.com/v1/chat/completions'});
- await api('models/'+model.id+'/test',{});
- await delay(600);
- await api('flows/settings',{...(await api('flows')).settings,modelId:model.id},'PUT');
+ await installModel();
  await page.goto(url);
  await connected.waitFor();
  const consent2=await openedBy(page.locator('[data-report-extension-connect]').first());
@@ -478,7 +517,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  const goal='用浏览器读取达摩盘热销新品榜的商品和销量';
  await page.locator('#goal').fill(goal);
  const guided=await openedBy(page.locator('#submit-task'));
- await page.locator('.tb-steps li').filter({hasText:'热销新品'}).first().waitFor({timeout:22000});
+ await showStep(page,'热销新品');
  await capture(page,'supervised-steps');
  let run;
  for(let i=0;i<125;i++){
@@ -514,7 +553,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
   const retryGoal='用浏览器读取达摩盘花洒热销新品榜的商品和销量';
   await page.locator('#goal').fill(retryGoal);
   const goods=await openedBy(page.locator('#submit-task'));
-  await page.locator('.tb-steps li').filter({hasText:'未确认结果'}).waitFor();
+  await showStep(page,'未确认结果');
   const getTask=async()=>(await api('goals')).find(g=>g.text===retryGoal);
   const blocked=await getTask();
   const step=blocked.flow.nodes.find(n=>n.capability==='browser.investigate');
@@ -540,6 +579,109 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
   assert.deepEqual(await goods.evaluate(()=>window.events),['goods','hot','fresh']);
   assert(done.artifacts.some(a=>a.browserObservation?.supervised&&a.body.includes('165')));
   await capture(page,'resumed');
+ }
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(leaks,[]);
+ assert.deepEqual(unexpected,[]);
+ await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
+});
+
+const dashboards={
+ dmp:{goal:'从达摩盘读取花洒市场排行，做市场趋势分析',menu:'市场',board:'市场排行',metric:'销量',value:'217'},
+ sycm:{goal:'用浏览器读取生意参谋花洒搜索排行的搜索人数',menu:'市场洞察',board:'搜索排行',metric:'搜索人数',value:'481'},
+ bi:{goal:'用浏览器读取边界 BI 花洒竞店上新的商品和价格',menu:'竞店监控',board:'竞店上新',metric:'价格',value:'169'}
+};
+
+// Two identical calls to action on the dashboard are unrelated to the task.
+// Only the nested menu can scroll. Ranking buttons don't exist until it does.
+// The test never clicks, hovers or scrolls on a merchant tab.
+function dashboard(site){
+ const {menu,board,metric,value}=dashboards[site];
+ return merchant(`
+   if(location.hostname==='dmp.taobao.com')history.replaceState(null,'','/index_new.html');
+   mount('<nav><button id="menu" aria-haspopup="menu">${menu}</button></nav>'+
+    '<section><h2>品牌分析</h2><button>进入榜单</button></section>'+
+    '<section><h2>营销分析</h2><button>进入榜单</button></section>');
+   for(const button of document.querySelectorAll('section button'))button.onclick=()=>events.push('unrelated');
+   const trigger=document.querySelector('#menu');
+   trigger.onmouseover=()=>{
+    if(!trigger.isConnected)return;
+    events.push('${menu}');
+    mount('<div class="menu" role="menu" style="height:180px;overflow:auto"><div style="height:500px">按类目查看榜单</div></div>');
+    const box=document.querySelector('.menu');
+    box.onscroll=()=>{
+     if(box.scrollTop<=0)return;
+     events.push('scroll');
+     mount(['搜索排行','竞店上新','市场排行'].map(label=>'<section><h2>'+label+'</h2><button>查看榜单</button></section>').join(''));
+     for(const button of document.querySelectorAll('button'))button.onclick=()=>{
+      const label=button.previousElementSibling.textContent;
+      events.push(label);
+      if(label!=='${board}')return;
+      history.replaceState(null,'','/reports/rank?spm=simulated');
+      mount('<h2>${board}</h2>正在加载');
+      setTimeout(()=>{
+       mount('<h2>${board}</h2><table><tr><th>商品名称</th><th>统计周期</th><th>${metric}</th><th>手机号</th></tr>'+
+        '<tr><td>可调花洒</td><td>近7天</td><td>${value}</td><td>13812345678</td></tr></table>');
+       events.push('fresh');
+      },450);
+     };
+    };
+   };
+ `);
+}
+
+test('three dashboards navigate duplicate entries, scroll a menu, choose a board and cite refreshed rows',async t=>{
+ const sites=Object.keys(dashboards);
+ const setup=await workbench(t,sites,dashboard);
+ if(!setup)return;
+ const {page,url,openedBy,capture,root,errors,leaks,unexpected,api,installModel}=setup;
+ await installModel();
+ await page.reload();
+ const consent=await openedBy(page.locator('[data-report-extension-connect]').first());
+ for(const site of sites)await consent.locator('[data-report-site="'+site+'"]').check();
+ await consent.locator('#supervised').check();
+ await consent.locator('[data-report-approve]').click();
+ for(const site of sites){
+  const {goal,menu,board,metric,value}=dashboards[site];
+  await page.goto(url);
+  await page.locator('[data-report-extension-connected]').first().waitFor();
+  await page.locator('[data-browser-catalog-item='+site+'] [data-seed]').click();
+  await page.locator('#goal').fill(goal);
+  const tab=await openedBy(page.locator('#submit-task'));
+  let run;
+  for(let i=0;i<125;i++){
+   run=(await api('goals')).find(g=>g.text===goal);
+   if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+   await delay(200);
+  }
+  const status=JSON.stringify(run?.flow?.nodes.map(n=>[n.capability,n.status,n.error,n.browserProgress]));
+  assert.deepEqual(await tab.evaluate(()=>window.events),[menu,'scroll',board,'fresh'],status);
+  const node=run.flow.nodes.find(n=>n.capability==='browser.investigate');
+  assert.equal(node?.status,'succeeded',status);
+  assert.equal(run.stage,'review',status);
+  const labels=node.browserProgress.actions.map(a=>a.label);
+  assert.deepEqual(labels.slice(0,2),[menu,'向下滚动']);
+  assert(labels[2].includes(board),JSON.stringify(labels));
+  assert.deepEqual(node.browserProgress.actions.map(a=>a.status),Array(3).fill('observed'));
+  const observation=run.artifacts.find(a=>a.browserObservation)?.browserObservation;
+  assert(observation?.supervised);
+  assert.equal(observation.siteId,'agent-browser-'+site);
+  assert.deepEqual(observation.citations,[{table:1,row:1}]);
+  assert(observation.tables[0][0].includes(metric));
+  const sources=run.flow.evidenceChain.items.flatMap(i=>i.sources);
+  const expected=new URL('/reports/rank',reportEntries[site]).href;
+  assert(sources.some(s=>s.url===expected&&s.quote.includes('可调花洒')&&s.quote.includes('近7天')&&s.quote.includes(value)),JSON.stringify(sources));
+  assert(!sensitive.test(JSON.stringify(run)));
+  await showStep(page,board);
+  assert.deepEqual(await page.locator('.tb-steps li b').allTextContents(),labels);
+  await capture(page,site+'-steps');
+  await page.locator('[data-evidence-jump]').first().click();
+  const finding=page.locator('.evidence-finding').filter({hasText:value}).first();
+  await finding.waitFor();
+  if(await finding.getAttribute('open')===null)await finding.locator('summary').click();
+  await finding.locator('blockquote').filter({hasText:value}).first().waitFor();
+  await capture(page,site+'-rank');
+  await tab.close();
  }
  assert.deepEqual(errors,[]);
  assert.deepEqual(leaks,[]);

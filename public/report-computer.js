@@ -89,7 +89,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    if(command.op==='configure'){result={sites:local.sites};if(p.extension)paint();}
    else if(command.op==='confirm')result={savedAt:local.savedAt};
    else if(command.op==='release')result={released:true};
-   else if(['observe','interact'].includes(command.op))result={condition:local.condition,tables:local.tables,url:local.url,section:local.section,controls:local.controls,portal:local.portal};
+   else if(['observe','interact'].includes(command.op))result={condition:local.condition,tables:local.tables,url:local.url,section:local.section,controls:local.controls,portal:local.portal,scroll:local.scroll};
    else result={condition:local.condition,tables:local.tables,url:local.url,section:local.section};
   }catch(error){
    result={failed:true};

@@ -190,14 +190,82 @@ test('guided Chrome can only click a live same-document navigation item once',as
  assert.equal(page.url(),'https://dmp.taobao.com/');
  await open('https://dmp.taobao.com/index_new.html?spm=test','<button>商品趋势</button><button>商品趋势</button><button>行业机会</button>');
  const fresh=await see();
- assert.deepEqual(fresh.controls.map(i=>i.label),['行业机会']);
+ assert.deepEqual(fresh.controls.map(i=>i.label),['商品趋势（1）','商品趋势（2）','行业机会']);
  assert.equal(fresh.url,'https://dmp.taobao.com/index_new.html');
  await page.evaluate(()=>document.querySelector('button:last-child').replaceWith(document.querySelector('button:last-child').cloneNode(true)));
- assert.equal(await click(fresh.controls[0].ref),'changed');
+ assert.equal(await click(fresh.controls.at(-1).ref),'changed');
+ await open('https://dmp.taobao.com/','<button>进入达摩盘</button><button>进入达摩盘</button><button>进入市场</button><button>进入市场</button>');
+ assert.deepEqual((await see()).controls.map(c=>c.label),['进入达摩盘（1）','进入达摩盘（2）','进入市场（1）','进入市场（2）']);
+ await open('https://dmp.taobao.com/','<section>甲旗舰店<button>进入达摩盘</button></section><section>乙旗舰店<button>进入达摩盘</button></section>');
+ assert.deepEqual(await see(),{condition:'ambiguous'});
  await open('https://dmp.taobao.com/','<button>进入后台</button><button>进入后台</button>');
  assert.deepEqual(await see(),{condition:'ambiguous'});
  await open('https://dmp.taobao.com/','<input type="password"><button>进入后台</button>');
  assert.deepEqual(await see(),{condition:'login'});
+ await open(reportEntries.dmp,'<button role="tab" aria-selected="true">搜索榜</button>'+table);
+ assert.deepEqual((await see()).tables,[]);
+ const both=await page.evaluate(entry=>globalThis.muyajuObserve('dmp',entry,'two','热销新品+搜索热门'),reportEntries.dmp);
+ assert.deepEqual(both.tables,[[['商品','排名','榜单'],['花洒','2','搜索榜']]]);
+});
+
+test('guided menus distinguish same-name reports, open on hover and scroll within each authorized dashboard',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const {open,page}=await fixture(t);
+ for(const [site,menu] of Object.entries({dmp:'市场',sycm:'市场洞察',bi:'竞店监控'})){
+  const args=[site,reportEntries[site],'menus'];
+  const see=()=>page.evaluate(a=>globalThis.muyajuObserve(...a),args);
+  const act=(ref,scroll)=>page.evaluate(a=>globalThis.muyajuInteract(...a),[...args,ref,scroll]);
+  await open(reportEntries[site],[
+   '<section><h2>市场洞察</h2><button>进入榜单</button></section>',
+   '<section><h2>搜索分析</h2><button id="search">进入榜单</button></section>',
+   '<section><h2>模拟旗舰店</h2><button>进入榜单</button></section>',
+   '<nav><button id="menu">'+menu+'</button></nav>',
+   '<div class="menu" hidden style="height:170px;overflow-y:auto"><div style="height:240px"></div>',
+   '<button id="board">热销新品榜</button><button>搜索榜</button><button>导出榜单</button></div>',
+   '<button>开通报表</button><button>修改商品</button><button>商品投放</button><button>退出</button>',
+   '<div role="listbox" aria-label="类目"><div role="option">花洒</div><div role="option">删除</div></div>'
+  ].join(''));
+  await page.evaluate(()=>{
+   const menu=document.querySelector('#menu');
+   menu.onmouseover=()=>document.querySelector('.menu').hidden=false;
+   menu.onclick=()=>document.querySelector('.menu').hidden=true;
+   for(const id of ['search','board'])document.getElementById(id).onclick=()=>document.body.dataset.hit=id;
+  });
+  const first=await see();
+  assert.deepEqual(first.controls.map(c=>c.label),['进入榜单 · 市场洞察（1）','进入榜单 · 搜索分析（2）','进入榜单（3）',menu,'类目 · 花洒']);
+  assert.doesNotMatch(JSON.stringify(first),/旗舰店|退出|删除|开通|修改|投放/);
+  assert.equal(await act(first.controls[1].ref),'acted');
+  assert.equal(await page.getAttribute('body','data-hit'),'search');
+  assert.equal(await act((await see()).controls.find(c=>c.label===menu).ref),'acted');
+  const expanded=await see();
+  assert.deepEqual(expanded.scroll,{up:false,down:true,position:0});
+  assert(!expanded.controls.some(c=>c.label==='热销新品榜'));
+  assert.equal(await act(null,'down'),'acted');
+  const scrolled=await see();
+  assert(scrolled.scroll.position>0&&scrolled.scroll.up&&!scrolled.scroll.down);
+  assert.deepEqual(scrolled.controls.filter(c=>c.label.endsWith('榜')).map(c=>c.label),['热销新品榜','搜索榜']);
+  assert.equal(await act(scrolled.controls.find(c=>c.label==='热销新品榜').ref),'acted');
+  assert.equal(await page.getAttribute('body','data-hit'),'board');
+  await see();
+  assert.equal(await act(null,'up'),'acted');
+  assert.deepEqual((await see()).scroll,expanded.scroll);
+ }
+});
+
+test('guided navigation opens icon-decorated merchant menus with pre-mounted links, without exposing unsafe actions',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const {open,page}=await fixture(t);
+ await open('https://dmp.taobao.com/index_new.html',[
+  '<nav><div id="trigger" mx-mouseenter="open"><span>市场<i>\ue645</i></span>',
+  '<ul hidden><li><a href="/reports/rank">商品榜单</a></li></ul></div>',
+  '<button>货品 ▼</button><button>删除<span>报表</span>▼</button><button>退\ue600出账号</button></nav>'
+ ].join(''));
+ await page.evaluate(()=>document.querySelector('#trigger').onmouseenter=()=>document.querySelector('ul').hidden=false);
+ const see=()=>page.evaluate(entry=>globalThis.muyajuObserve('dmp',entry,'menu'),reportEntries.dmp);
+ const before=await see();
+ assert.deepEqual(before.controls.map(item=>item.label),['市场','货品']);
+ assert.equal(await page.evaluate(([entry,ref])=>globalThis.muyajuInteract('dmp',entry,'menu',ref),[reportEntries.dmp,before.controls[0].ref]),'acted');
+ assert((await see()).controls.some(item=>item.label==='商品榜单'));
 });
 
 test('guided reader handles shop anchor, visible reports and delayed control replacement without unrelated data',async t=>{

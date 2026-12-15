@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.53.1';
+export const supervisorVersion='0.53.2';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -52,6 +52,10 @@ export function modelCallDetail(call,{verbose=false}={}){
   t.requestId?'x-request-id '+t.requestId:'',t.clientRequestId?'X-Client-Request-Id '+t.clientRequestId:'');
  return labels.filter(Boolean).join(' · ');
 }
+// Old readers used the same issue for ordinary menus and shop selection.
+export function legacyMenuStop(node){
+ return node?.browserHandoffIssue==='ambiguous'&&node.error?.includes('多个候选入口');
+}
 // A direct browser task may have no selection dispatch. Use the recorded
 // handoff, or the exact old transport error together with a matching visit.
 export function interruptedReport(g,n){
@@ -66,7 +70,7 @@ export function interruptedReport(g,n){
   const id='agent-browser-'+site;
   const binding=bindings.find(row=>row.id===id&&row.executorId===id);
   if(dispatch&&!binding&&dispatch.siteId!==id)continue;
-  if(n.browserHandoff===site&&transient.includes(n.browserHandoffIssue))return site;
+  if(n.browserHandoff===site&&(legacyMenuStop(n)||transient.includes(n.browserHandoffIssue)))return site;
   if(!n.browserHandoff&&!n.browserHandoffIssue&&(binding||n.browserVisits?.[site])&&
      n.error===(binding?.name||name)+' 本机浏览器连接中断，请连接后重试。')return site;
  }

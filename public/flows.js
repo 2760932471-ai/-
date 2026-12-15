@@ -4,7 +4,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument} from './selection-report.js';
-import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -195,6 +195,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
  }
  function handoffButton(g,n){
   const site=handoffSite(g,n);
+  if(site&&legacyMenuStop(n)&&interruptedReport(g,n))return '<button class="primary" data-flow-retry="'+esc(n.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>';
   return site?browserSessions.button(site,g,n):'';
  }
  function intervention(g,n){
@@ -813,7 +814,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status==='needs_input');
   const waiting=!canReplan&&g.flow.nodes.find(n=>handoffSite(g,n));
   const handoff=waiting&&handoffSite(g,waiting);
-  const reportWarning=['dmp','sycm','bi'].includes(handoff)&&waiting.error;
+  const reportWarning=['dmp','sycm','bi'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
+   '上次在多个入口处暂停。继续后，总控会根据任务选择榜单。':waiting.error);
   const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':
    handoff?reportWarning||(handoffNames[handoff]||'常用网站')+(waiting.browserHandoff?' 需要登录或验证，请接管浏览器。':' 采集未完成，可登录后继续。'):versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
   const mode=study?.design?.strategy||study?.strategy;

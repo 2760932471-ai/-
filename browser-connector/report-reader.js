@@ -66,20 +66,25 @@ function reportRoute(site,url){
  return reportEntries[site]===url||site==='sycm'&&[marketHome,marketRank,searchAnalysis].some(link=>link.url===url);
 }
 
-// No free text from a task or planner enters the page. A request only
-// selects a preset. A homepage-only request should stay on the homepage.
-function reportView(site,goal){
- if(typeof goal!=='string'||!goal||/(?:首页|入口页|工作台首页)/.test(goal))return;
+const dmpBoards=[
+ [/热销新品/,['热销新品','热销新品榜']],
+ [/搜索新品|搜索热门|搜索榜/,['搜索热门','搜索榜','搜索热门榜']],
+ [/销量明星|销量榜/,['销量明星','销量榜','销量明星榜']],
+ [/营销明星|营销榜/,['营销明星','营销榜','营销明星榜']]
+];
+
+// A fixed reader navigates to one preset. Guided browsing uses the same
+// aliases only to filter rows as the controller moves between boards.
+function reportView(site,goal,supervised=false){
+ if(typeof goal!=='string'||!goal)return;
+ const homepage=/首页|入口页/.test(goal);
  if(site==='dmp'){
-  const boards=[
-   [/热销新品/,['热销新品','热销新品榜']],
-   [/搜索新品|搜索热门|搜索榜/,['搜索热门','搜索榜','搜索热门榜']],
-   [/销量明星|销量榜/,['销量明星','销量榜','销量明星榜']],
-   [/营销明星|营销榜/,['营销明星','营销榜','营销明星榜']]
-  ];
-  const match=boards.find(([pattern])=>pattern.test(goal));
-  return {tabs:(match||boards[0])[1],board:true,explicit:!!match};
+  const matches=dmpBoards.filter(([pattern])=>pattern.test(goal));
+  if(supervised===true&&matches.length)return {tabs:matches.flatMap(([,tabs])=>tabs),board:true,explicit:true};
+  if(homepage)return;
+  return {tabs:[...(matches[0]||dmpBoards[0])[1]],board:true,explicit:!!matches.length};
  }
+ if(homepage)return;
  if(site==='bi')return {tabs:/竞品分析|商品监控/.test(goal)&&!/上新/.test(goal)?
   ['竞品分析','商品监控']:['竞店上新监控','竞店上新','店铺上新','上新监控','近期上新']};
  if(site==='sycm'){
@@ -92,9 +97,17 @@ function reportView(site,goal){
 // Only these short lookup intents may leave a report task for the paired
 // computer. The operator's goal and model instructions stay at the workbench.
 const reportSelectors=['首页','默认报表','热销新品','搜索热门','销量明星','营销明星','搜索词','市场排行','竞品分析'];
-function reportSelector(site,goal){
- const expected=JSON.stringify(reportView(site,goal));
- return reportSelectors.find(key=>JSON.stringify(reportView(site,key))===expected)||'首页';
+// Generate the eleven multi-board keys in canonical order from preset
+// labels alone. Fixed grants retain their original selector allowlist.
+const boardSets=[''];
+for(const [,tabs] of dmpBoards){
+ boardSets.push(...boardSets.map(key=>key?key+'+'+tabs[0]:tabs[0]));
+}
+const supervisedReportSelectors=[...reportSelectors,...boardSets.filter(key=>key.includes('+'))];
+function reportSelector(site,goal,supervised=false){
+ const selectors=site==='dmp'&&supervised===true?supervisedReportSelectors:reportSelectors;
+ const expected=JSON.stringify(reportView(site,goal,supervised));
+ return selectors.find(key=>JSON.stringify(reportView(site,key,supervised))===expected)||'首页';
 }
 
 // A role stays tied to its provider. The operator can choose the actual report
@@ -332,6 +345,7 @@ function reportTables(raw,view,allowListings,custom){
  const businessMetric=/^(?:数量|数值|指标值|总数|合计|金额|库存(?:量|数量)?|可用库存|在途库存|出库量|入库量|销售收入|营收|成本|支出|预算|花费|消耗|利润|净利润|毛利|广告费|展现量|访问量|订单量|成交笔数|退款金额|投产比|ROI|ROAS|CTR|CPC|CPM|Revenue|Sales|Stock|Inventory|Units|Orders|Quantity|Amount|Price|Cost|Profit|Clicks|Impressions|Views|Value|Count|Total|ConversionRate)$/i;
  const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式|信息)?|类目(?:名称)?|品类|品牌(?:名称)?|店铺(?:名称|名)?|款式|规格|型号|SKU(?:名称|规格)?|渠道|关键词|搜索词|宝贝标题|价格带|价格区间|上架时间|上架日期|上新时间|上新日期|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
  const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量|曝光量|点击量|搜索量|搜索人数|搜索指数|搜索热度|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|到手价|标价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
+ const selectedBoards=view?.board&&view.explicit?new Set(view.tabs.map(name=>name.replace(/热门|明星|榜/g,''))):null;
  const output=[];
  let size=0;
  for(const table of raw.slice(0,20)){
@@ -342,7 +356,11 @@ function reportTables(raw,view,allowListings,custom){
    const header=label.replace(/\s+/g,'');
    const name=header.replace(/[（(](?:元|件|天|人|次|%)[）)]$/,'');
    const numeric=metric.test(name)||custom&&businessMetric.test(name);
-   if(numeric||dimension.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,item:/(?:ID|编号)$/i.test(name)});
+   // A wide table can have one ranking column per board, with or without
+   // a separate board column. Retain generic measures for the selected rows.
+   const rank=selectedBoards&&numeric&&name.match(/(营销|搜索|销量|热销新品)榜?排名$/)?.[1];
+   if(rank&&!selectedBoards.has(rank))continue;
+   if(numeric||dimension.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
    if(columns.length>=12)break;
   }
   // A new listing can be observed before any price or transaction is
@@ -351,8 +369,7 @@ function reportTables(raw,view,allowListings,custom){
    .map(pattern=>columns.findIndex(c=>pattern.test(c.header))):[];
   if(columns.length<2||!columns.some(c=>c.numeric)&&(!allowListings||listing.includes(-1)))continue;
   const board=columns.findIndex(c=>/^(?:来源)?榜单(?:名称|类型)?$/.test(c.header));
-  if(view?.board&&view.explicit&&board<0&&
-    !columns.some(c=>view.tabs.some(name=>c.header.startsWith(name.replace(/热门|明星|榜/g,''))&&/排名$/.test(c.header))))continue;
+  if(selectedBoards&&board<0&&!columns.some(c=>c.rank))continue;
   const rows=[columns.map(c=>c.header)];
   for(const row of table.slice(1,61)){
    if(!Array.isArray(row)||row.length!==table[0].length)continue;
@@ -366,7 +383,8 @@ function reportTables(raw,view,allowListings,custom){
     if(numeric)return !/\d{9,}/.test(value)&&/^[\d,.¥￥$%％+−\- 万千亿元人件次↑↓]+$/.test(value)&&/\d/.test(value)?value:'';
     return /(?:[<>@:=：]|https?|www\.|[\d -]{9,}|密码|昵称|地址|账号|电话|微信|收件|订单|令牌|验证码|cookie|password|token|bearer|secret|authoriza)/i.test(value)?'':value;
    });
-   if(view?.board&&view.explicit&&board>=0&&!view.tabs.some(name=>name.replace(/热门|明星|榜/g,'')===cells[board].replace(/热门|明星|榜单|榜/g,'')))continue;
+   if(selectedBoards&&board>=0&&!selectedBoards.has(cells[board].replace(/热门|明星|榜单|榜/g,'')))continue;
+   if(selectedBoards&&board<0&&!columns.some((column,i)=>column.rank&&cells[i]))continue;
    const newListing=allowListings&&listing.every(i=>cells[i])&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
    if(!newListing&&!cells.some((v,i)=>v&&columns[i].numeric))continue;
    size+=JSON.stringify(cells).length;
@@ -585,8 +603,8 @@ function navigationUrl(entry,href){
 // not prescribe a route or the order of the decisions.
 function navigationLabel(label){
  if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||
-   /\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|订阅|寄送|令牌|转发|cookie|token|secret|password/i.test(label))return false;
- return /进入|后台|首页|概览|总览|看板|工作台|报表|数据|洞察|分析|趋势|潜力|机会|概况|画像|概述|行业|商品|货品|产品|市场|行情|竞争|竞品|竞店|对比|品牌|店铺|类目|品类|细分|榜|排行|排名|热销|畅销|上新|新品|爆款|搜索|热搜|热门|关键词|流量|访客|成交|交易|销量|转化|价格|人群|消费|渠道|地域|来源|监控|详情|明细|更多|展开|查看|下一页|上一页|近\d{1,3}天|本月|上月|本周|上周|昨日|今日/.test(label);
+   /\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|续订|订阅|退订|日程|试用|专卖店|选店|寄送|令牌|转发|cookie|token|secret|password/i.test(label))return false;
+ return /进入|后台|首页|概览|总览|看板|工作台|报表|数据|洞察|分析|趋势|潜力|机会|概况|画像|概述|行业|商品|货品|产品|市场|经营|行情|竞争|竞品|竞店|对比|品牌|店铺|类目|品类|细分|榜|排行|排名|热销|畅销|上新|新品|爆款|搜索|热搜|热门|关键词|流量|访客|成交|交易|销量|转化|价格|人群|消费|渠道|地域|来源|监控|详情|明细|更多|展开|查看|下一页|上一页|近\d{1,3}[天日]|统计周期|时间窗口|同期|环比|同比|本月|上月|本周|上周|昨日|今日/.test(label);
 }
 
 // Brief, read-only feedback on the actual merchant tab. A closed shadow
@@ -620,24 +638,79 @@ function screenFeedback(session,done){
 const screenVisible=node=>node?.getClientRects().length&&
  !node.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true],[disabled],[contenteditable],form,fieldset,dialog,[role=dialog],footer')&&
  (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
-const screenLabel=node=>node.innerText?.replace(/[\s\u200b-\u200d\ufeff]+/g,'').trim()||'';
+// Alibaba menu headings often end in an icon-font glyph or a chevron.
+// Strip decoration, but preserve every word for the action safety check.
+const screenLabel=node=>node.innerText?.replace(/[\s\u200b-\u200d\ufeff\ue000-\uf8ff]+/g,'').replace(/[▾▴▼▲⌄⌃∨∧›»>]+$/,'')||'';
 const marked=node=>node.matches('[aria-selected=true],[aria-pressed=true],[aria-current=page],[data-active=true]')||
  /(?:^|[\s_-])(?:selected|active|current|on|cur)(?:$|[\s_-])/i.test(node.className);
-const surfaceTargets='button,a,[role=button],[role=tab],[role=link],[role=menuitem],[mx-click],[data-action],[onclick]';
+const menuTrigger='[aria-haspopup=menu],[aria-haspopup=true],[mx-mouseover],[mx-mouseenter]';
+const surfaceTargets='button,a,[role=button],[role=tab],[role=link],[role=menuitem],[role=treeitem],[role=option],[aria-haspopup=listbox],[mx-click],[data-action],[onclick],'+menuTrigger;
+const menuRegion='nav,[role=menu],[role=menubar],[role=navigation],[role=menuitem],'+menuTrigger;
+const storeEntry=/^进入(?:店铺|店铺后台|店铺工作台|后台|商家后台|工作台|本店)$/;
+const viewport=node=>{
+ const {left,top,right,bottom}=node.getBoundingClientRect();
+ if(right<=0||left>=innerWidth||bottom<=0||top>=innerHeight)return false;
+ for(let parent=node.parentElement;parent&&parent!==document.body;parent=parent.parentElement){
+  if(getComputedStyle(parent).overflowY==='visible')continue;
+  const bounds=parent.getBoundingClientRect();
+  if(bottom<=bounds.top||top>=bounds.bottom)return false;
+ }
+ return true;
+};
+
+// Merchant dashboards commonly keep the document fixed and scroll a menu
+// or the content pane. Publish only progress, never a selector or DOM path.
+function screenScroll(){
+ const root=document.scrollingElement||document.documentElement;
+ let node=root,score=root.scrollHeight>root.clientHeight+1?innerWidth*innerHeight:0;
+ for(const el of document.querySelectorAll('main,section,article,nav,aside,div,ul,ol,[role=grid],[role=menu],[role=listbox],[role=tree]')){
+  if(el.clientHeight<60||el.scrollHeight<=el.clientHeight+1||!screenVisible(el)||!viewport(el)||
+     !/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY))continue;
+  const menu=el.matches('[role=listbox],[role=tree],.menu,.dropdown-menu')||el.closest(menuRegion);
+  const weight=(menu?2*innerWidth*innerHeight:0)+el.clientHeight*el.clientWidth;
+  if(weight>score){node=el;score=weight;}
+ }
+ const position=Math.max(0,Math.min(10000000,Math.round(node.scrollTop)));
+ return {node,info:{up:position>0,down:node.scrollHeight-node.clientHeight>node.scrollTop+1,position}};
+}
+
+function menuContext(node){
+ const region=node.closest('section,article,[role=group],[role=region],li');
+ const heading=region?.querySelector(':scope > :is(h1,h2,h3,h4,[role=heading])');
+ // Context may include account details. Keep only recognizable business
+ // headings, never the card text or arbitrary metadata.
+ const title=screenVisible(heading)?screenLabel(heading):'';
+ return /^(?:市场|行业|交易|成交|销量|销售|搜索|热搜|热销|新品|商品|货品|竞店|竞品|品牌|品类|类目|机会|价格|需求|店铺|流量|人群|营销|洞察|分析|排行|趋势|监控|上新|热门|榜单|榜){1,5}$/.test(title)?title:'';
+}
 
 function screenActions(entry){
  const groups=new Map();
+ const shopCards=new Set();
  for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
   if(el.childElementCount>8||el.textContent.length>75||!screenVisible(el))continue;
-  const node=el.closest(surfaceTargets)||el;
-  if(!node.matches(surfaceTargets+',li')&&getComputedStyle(node).cursor!=='pointer'&&!node.closest('nav,[role=navigation],[role=tablist]'))continue;
+  let node=el.closest(surfaceTargets)||el;
+  // Some headers own an entire dropdown, including hidden links. Use the
+  // visible title within that menu, never a substring of a link or button.
+  if(el.parentElement===node&&node.matches(menuTrigger+',[role=menuitem]')&&!node.matches('a,button,[role=button],[role=link]')&&
+     node.querySelector('[role=menu],ul,ol')&&screenLabel(node)===screenLabel(el))node=el;
+  if(!node.matches(surfaceTargets+',li')&&getComputedStyle(node).cursor!=='pointer'&&!node.closest(menuRegion+',[role=tablist]'))continue;
   if(!screenVisible(node)||node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset]')||
      node.querySelector('input,select,textarea,form,[contenteditable],button,a')||getComputedStyle(node).pointerEvents==='none')continue;
-  const label=screenLabel(node);
-  if(!navigationLabel(label)||label!==screenLabel(el))continue;
+  const text=screenLabel(node);
+  if(text!==screenLabel(el))continue;
+  const category=node.matches('[role=option],[role=treeitem],li')&&node.closest('[role=listbox],[role=tree]');
+  const label=category&&/^(?:商品|行业)?(?:类目|品类)(?:筛选|选择)?$/.test(category.getAttribute('aria-label'))&&
+    /^[\u4e00-\u9fff]{2,10}$/.test(text)?'类目 · '+text:text;
+  if(!navigationLabel(label))continue;
   const link=node.closest('a[href]');
   if(link&&(!['','_self','_blank'].includes(link.target.toLowerCase())||
      !dmpButtonLink(link)&&!navigationUrl(entry,link.href)))continue;
+  if(storeEntry.test(label)||label==='进入达摩盘'){
+   const card=node.closest('[data-shop-id],[data-account-id],article,section,li,[role=group],.shop-card,.account-card');
+   if(card&&(card.matches('[data-shop-id],[data-account-id],.shop-card,.account-card')||
+     /旗舰店|专营店|专卖店|店铺名称|店铺名|账号名称/.test(card.innerText)))shopCards.add(card);
+   if(shopCards.size>1)return {condition:'ambiguous'};
+  }
   const list=groups.get(label)||[];
   if(list.some(item=>item.node===node||item.node.contains(node)))continue;
   list.push({node,label,href:link?.href,link,selected:marked(node)});
@@ -646,8 +719,16 @@ function screenActions(entry){
  }
  const items=[];
  for(const [name,choices] of groups){
-  if(choices.length===1)items.push(choices[0]);
-  else if(/^进入/.test(name))return {condition:'ambiguous'};
+  if(choices.length>1&&storeEntry.test(name))return {condition:'ambiguous'};
+  for(const [i,item] of choices.entries()){
+   if(choices.length>1&&!item.selected){
+    const suffix='（'+(i+1)+'）',heading=menuContext(item.node);
+    const labelled=heading&&name+' · '+heading+suffix;
+    item.label=navigationLabel(labelled)?labelled:name+suffix;
+    if(!navigationLabel(item.label))continue;
+   }
+   if(item.selected||viewport(item.node))items.push(item);
+  }
  }
  return {items:items.slice(0,60)};
 }
@@ -690,7 +771,7 @@ async function observeScreen(site,entry,session,selector){
  }
  // The selector is a projection constraint only. It cannot select or
  // click a menu. Suppress other boards before sending data off the tab.
- const requested=reportView(site,selector);
+ const requested=reportView(site,selector,true);
  if(requested?.explicit)tables=reportTables(tables,requested,false,false);
  const controls=[];
  const refs=new Map();
@@ -700,11 +781,12 @@ async function observeScreen(site,entry,session,selector){
   refs.set(ref,item);
   controls.push({ref,label:item.label,actions:['click']});
  }
- globalThis.muyajuScreen={session,refs,href,signature,pending:stale||signature==='[]'?pending:null};
- return {condition:'ok',url,section,controls,tables,portal,stale:!!stale};
+ const {node:scroller,info:scroll}=screenScroll();
+ globalThis.muyajuScreen={session,refs,href,scroller,signature,pending:stale||signature==='[]'?pending:null};
+ return {condition:'ok',url,section,controls,tables,portal,scroll,stale:!!stale};
 }
 
-function interactScreen(site,entry,session,ref,scroll){
+async function interactScreen(site,entry,session,ref,scroll){
  const state=globalThis.muyajuScreen;
  const problem=screenGate(site,entry);
  if(problem)return problem;
@@ -712,7 +794,10 @@ function interactScreen(site,entry,session,ref,scroll){
  const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
-  window.scrollBy({top:scroll==='up'?-600:600,behavior:'instant'});
+  const {node,info}=screenScroll();
+  if(state.scroller!==node||!info[scroll])return 'changed';
+  const distance=Math.max(1,Math.min(600,Math.floor(node.clientHeight*.8)));
+  node.scrollBy({top:scroll==='up'?-distance:distance,behavior:'instant'});
   return 'acted';
  }
  if(!item||scroll)return 'changed';
@@ -723,6 +808,21 @@ function interactScreen(site,entry,session,ref,scroll){
  screenStatus('总控选择了「'+current.label+'」');
  state.pending=state.pending||state.signature;
  const {node,link}=current;
+ if((node.closest(menuRegion)||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
+  // Hover menus often use delegated mouseover or framework mouseenter.
+  // If a submenu appears, give the new choices back before any further click.
+  node.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,view:window}));
+  node.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
+  if(node.parentElement?.matches(menuTrigger+',[role=menuitem]')&&node.parentElement.querySelector('[role=menu],ul,ol'))
+   node.parentElement.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
+  await new Promise(resolve=>setTimeout(resolve,160));
+  if(state!==globalThis.muyajuScreen||state.href!==location.href||screenGate(site,entry))return 'changed';
+  const next=screenActions(entry);
+  if(next.condition)return next.condition;
+  if(next.items.some(candidate=>!items.some(i=>i.node===candidate.node&&i.label===candidate.label))||
+     screenScroll().node!==state.scroller)return 'acted';
+  if(!next.items.some(i=>i.node===node&&i.label===item.label&&i.href===item.href&&!i.selected))return 'changed';
+ }
  const target=link?.getAttribute('target');
  // Keep ordinary links in the task tab even when the page uses noopener.
  if(target?.toLowerCase()==='_blank')link.setAttribute('target','_self');

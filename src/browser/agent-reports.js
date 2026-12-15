@@ -75,16 +75,17 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
    const version=current(report);
    if(!version||options.revision!==undefined&&options.revision!==version||session&&(session.version!==version||session.report.endpoint!==report.endpoint))throw Error();
    if(snapshot){
-    session={id:args.sessionId,report,version,supervised:options.supervised===true&&supervised(report.site),refs:new Set(),driver:await openSession(report.site),commands:new Set(),
+    const guided=options.supervised===true&&supervised(report.site);
+    session={id:args.sessionId,report,version,supervised:guided,refs:new Set(),driver:await openSession(report.site),commands:new Set(),
      // A workspace-specific report is already the operator's chosen page.
      // Never leave it for a built-in menu or tab.
-     view:options.supervised===true||reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal):undefined,
+     view:guided||reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal,guided):undefined,
      entry:report.endpoint,section:'',reportGoal:options.reportGoal};
     if(current(report)!==version)throw Error();
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll;
    if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
@@ -99,6 +100,11 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
     }else if(page.condition==='ok'&&session.supervised){
      url=navigationUrl(report.endpoint,page.url);
      if(!url||!supervised(report.site)||loginRequired(report.site)||!Array.isArray(page.controls)||page.controls.length>60)throw Error();
+     if(page.scroll!==undefined){
+      const {up,down,position}=page.scroll;
+      if(typeof up!=='boolean'||typeof down!=='boolean'||!Number.isInteger(position)||position<0||position>10000000)throw Error();
+      scroll={up,down,position};
+     }
      session.refs.clear();
      for(const {ref,label} of page.controls){
       if(!navigationLabel(label)||typeof ref!=='string'||!/^[a-f0-9-]{36}$/.test(ref)||session.refs.has(ref))throw Error();
@@ -109,7 +115,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
      // Only a business table can support a claim. An explicit board
      // requires the right column or verified active tab even in guided mode.
      if(!page.portal)tables=reportTables(page.tables,session.view,report.site==='bi',false);
-     if(!controls.length&&!tables.length)blocked='未找到可核对的可见报表或可用的导航项，请检查页面和权限。';
+     if(!controls.length&&!tables.length&&!scroll?.up&&!scroll?.down)blocked='未找到可核对的可见报表或可用的导航项，请检查页面和权限。';
     }else if(page.condition==='ok'){
      const view=session.view;
      const route=snapshot?view?.routes?.find(r=>reportUrl(r.url,page.url)):undefined;
@@ -158,14 +164,14 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,rev
     }
    }
    if(current(report)!==version)throw Error();
-   if(!blocked&&!tables.length&&!controls.length){
+   if(!blocked&&!tables.length&&!controls.length&&!scroll?.up&&!scroll?.down){
     blocked=report.name+' '+(extensionIssue?pluginIssues[extensionIssue]:'需要登录或验证，请接管浏览器后继续。');
     await driver.handoff(blocked,extensionIssue);
    }
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls});
+    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(scroll?{scroll}:{})});
    if(blocked)await close();
    return result;
   }catch(error){

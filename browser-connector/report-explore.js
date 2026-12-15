@@ -1,6 +1,8 @@
-import {reportEntries,reportLoginUrl,reportSelectors} from './report-sites.js';
+import {reportEntries,reportLoginUrl,reportSelectors,supervisedReportSelectors} from './report-sites.js';
 import {navigationUrl} from './report-navigation.js';
 
+// A genuine store choice must stay distinct from an old, retryable menu ambiguity.
+const issueFor=reason=>reason==='ambiguous'?'accountChoice':reason;
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const tabs=ctx=>chrome.tabs.query({windowId:ctx.windowId,url:ctx.origin+'/*'});
 const local=(ctx,tab)=>tab&&!tab.incognito&&tab.windowId===ctx.windowId;
@@ -35,7 +37,7 @@ export async function explore(ctx,state,cmd,authorize){
  const open=op==='signIn';
  let id,previous;
  const entry=ctx.entry===reportEntries.dmp?ctx.origin+'/':ctx.entry;
- if(['observe','interact'].includes(op)&&!reportSelectors.includes(selector))return {condition:'changed'};
+ if(['observe','interact'].includes(op)&&!(ctx.site==='dmp'?supervisedReportSelectors:reportSelectors).includes(selector))return {condition:'changed'};
  if(acting){
   if(!prior||prior.session!==session||prior.selector!==selector||prior.steps>=12||prior.until<Date.now()||
      (scroll?ref!==undefined||!['up','down'].includes(scroll):!prior.refs.includes(ref)))return {condition:'changed'};
@@ -48,7 +50,7 @@ export async function explore(ctx,state,cmd,authorize){
   previous=new Set((await tabs(ctx)).map(t=>t.id));
   await authorize();
   const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll]);
-  if(result&&result!=='acted')return {condition:result};
+  if(result&&result!=='acted')return {condition:issueFor(result)};
   // A real navigation can destroy the old execution context. Never retry
   // the click, even if the result was lost.
   await wait(430);
@@ -75,7 +77,7 @@ export async function explore(ctx,state,cmd,authorize){
   await wait(200);
   if(previous){
    const opened=(await tabs(ctx)).filter(t=>local(ctx,t)&&t.openerTabId===id&&!previous.has(t.id));
-   if(opened.length>1)return {condition:'ambiguous'};
+   if(opened.length>1)return {condition:'multipleTabs'};
    if(opened.length===1){id=opened[0].id;previous=null;doc=null;state.manual=id;}
   }
   const tab=await get(id);
@@ -91,14 +93,16 @@ export async function explore(ctx,state,cmd,authorize){
   const screen=await execute(id,doc,observe,[ctx.site,ctx.entry,session,selector]);
   if(!screen){doc=null;stable='';continue;}
   if(screen.condition==='loading'){stable='';continue;}
-  if(screen.condition!=='ok')return {condition:screen.condition};
-  const key=JSON.stringify([screen.url,screen.section,screen.controls.map(row=>row.label),screen.tables]);
+  if(screen.condition!=='ok')return {condition:issueFor(screen.condition)};
+  const key=JSON.stringify([screen.url,screen.section,screen.scroll,screen.controls.map(row=>row.label),screen.tables]);
   if(key!==stable){stable=key;since=Date.now();continue;}
   // A menu can expand in-place over an unchanged table. Let the model
   // inspect its new controls, but keep the previous rows suppressed.
   if(Date.now()-since<(screen.stale?1800:500))continue;
-  if(screen.stale&&!screen.controls.length)continue;
-  if(!screen.controls.length&&!screen.tables.length&&Date.now()-since<2400)continue;
+  const canScroll=screen.scroll?.up||screen.scroll?.down;
+  if(!screen.controls.length&&!canScroll){
+   if(screen.stale||!screen.tables.length&&Date.now()-since<2400)continue;
+  }
   const live=await get(id);
   if(access(ctx,live)||live.pendingUrl||navigationUrl(ctx.entry,live.url)!==screen.url)return {condition:'changed'};
   await authorize();

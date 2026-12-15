@@ -48,6 +48,38 @@ test('a v0.53.0 interrupted selection can retry the same granted Chrome step wit
  assert.equal(g.version,1);
  assert.equal(g.flow.calls,4);
 });
+test('继续 re-observes old multi-entry stops on the same authorized site, never bypassing account or access checks',async()=>{
+ for(const [key,name] of Object.entries({dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'})){
+  const id='agent-browser-'+key;
+  const site={id,executorId:id,revision:3,executorRevision:3,name};
+  const active={...site,ready:true,supervised:true,loginRequired:false};
+  const node={id:'gather',runId:'old',title:'读取已授权的业务资料',capability:'browser.investigate',status:'needs_input',
+   browserHandoff:key,error:name+' 页面有多个候选入口，请手动选择正确的店铺或榜单。点「接管浏览器」处理后自动继续。'};
+  const g={id:'test',stage:'draft',mode:'flow',version:1,messages:[],artifacts:[],audit:[],text:'从'+name+'读取花洒市场排行，做市场趋势分析',
+   flow:{plan:{dispatch:{reportSites:[site]}},nodes:[node],status:'blocked',calls:4,policy:{maxCalls:24}}};
+  const manager=createTaskflowManager({browserSites:()=>[active],event:(g,text)=>g.messages.push({text})});
+  const say=async text=>{
+   await manager.action({},g,{kind:'message',intent:'blockedStatus',text,routedVersion:1});
+   return g.messages.at(-1).text;
+  };
+  for(const issue of ['accountChoice','multipleTabs','login','permission','region']){
+   node.browserHandoffIssue=issue;
+   await say('继续');
+   assert.equal(node.status,'needs_input');
+  }
+  node.browserHandoffIssue='ambiguous';
+  assert.match(await say('卡在哪里？'),/按任务选择榜单/);
+  active.supervised=false;
+  assert.match(await say('继续'),/授权总控/);
+  active.supervised=true;
+  active.revision++;
+  assert.match(await say('继续'),/重新规划/);
+  active.revision--;
+  assert.match(await say('继续'),/正在重试/);
+  assert.equal(node.status,'pending');
+  assert.equal(g.flow.calls,4);
+ }
+});
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
 async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];

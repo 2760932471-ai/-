@@ -99,7 +99,7 @@ export async function collectStudySources({study,local,sites,request,muyajuProce
    const {id,revision,executorId,executorRevision}=site;
    bindings.push({id,revision,executorId,executorRevision});
   }
-  const snapshot=!model||fixedReport(site);
+  const snapshot=!model||fixedReport(site)&&!result.artifacts?.some(file=>file.browserObservation?.supervised);
   await attempt(site.name,rows.length-before,fixedReport(site)?'可见报表缺少相关记录':model?'页面缺少相关记录':'入口无相关内容，点击筛选需连接分析模型',
    {mode:snapshot?'snapshot':'investigate',siteId:site.id});
  }
