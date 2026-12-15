@@ -1,6 +1,7 @@
 import {reportOrigin} from './report-tabs.js';
 import {reportSites} from './report-sites.js';
 import {reportError} from './report-errors.js';
+import {revokeReportGroups} from './report-groups.js';
 
 // Chrome host permission is shared by the extension. A separate grant limits
 // it to a workbench scope, a workspace instance and the approved report URLs.
@@ -100,6 +101,7 @@ export async function reportGrant(cmd,sender){
    await forgetRequest(grant);
    const previous=(await chrome.storage.local.get(name))[name];
    if(previous)await chrome.storage.local.set({[name]:{device:previous.device,sites:[]}});
+   await revokeReportGroups(previous?.approval);
    return {revoked:true};
   });
  }
@@ -152,6 +154,7 @@ export async function reportApproval(cmd,sender){
    const previous=(await chrome.storage.local.get(grantName))[grantName];
    await chrome.storage.local.set({[grantName]:{sites,device:previous?.device||crypto.randomUUID(),
     authorizedAt:new Date().toISOString(),approval:id,supervised:cmd.supervised===true}});
+   await revokeReportGroups(previous?.approval);
   }
   await forgetRequest(request);
   try{await chrome.tabs.update(request.tabId,{active:true});}catch{}

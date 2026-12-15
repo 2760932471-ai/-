@@ -257,13 +257,13 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    policy.guidedReports=true;
    policy.watchReportProgress=true;
    delete policy.maxCalls;
-   return '总控会复用已核验的查找步骤，按站更新报表。调用、点击和滚动不设固定次数。独立检查新增数据、表尾和重复操作，无法确认读完时列明缺口。';
+   return '调用、点击和滚动不设固定次数。选品调研按站核对候选与对照，能初筛就转站，缺证会列明范围。逐日入库和全量采集另行核实日期与表尾。';
   }
   if(bindings.length>1){
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.5。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.6。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -283,7 +283,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.5，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.6，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -950,6 +950,16 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const record=entry=>transaction(d=>{
    check();const run=d.runs.find(row=>row.id===n.runId);
    (run.trace??=[]).push(entry);
+   if(entry.phase==='report_research'||entry.research){
+    const current=find(d,g.id).flow.nodes.find(step=>step.runId===n.runId);
+    if(current.reportResearch?.runId!==n.runId&&entry.phase==='report_research'){
+     current.reportResearch={runId:n.runId,mode:entry.mode,
+      sites:entry.planned.map(name=>({name,status:'pending',rows:0,subjects:0,summary:''}))};
+    }
+    const {index,progress}=entry.research||entry;
+    const site=current.reportResearch?.sites[index];
+    if(site)Object.assign(site,progress);
+   }
    if(entry.navigation&&['browser_action','browser_observation','browser_recovery'].includes(entry.phase)){
     const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
     const actions=current.browserProgress?.runId===n.runId?current.browserProgress.actions:[];
@@ -1947,6 +1957,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     n.reportGaps=result?.reportGaps||[];
     if(result?.reportRetryable&&n.status==='needs_input')n.reportRetryable=true;
     if(n.status==='succeeded'){
+     const research=n.reportResearch?.runId===n.runId&&n.reportResearch;
+     if(research?.mode==='study')event(g,'分站取证结束，开始核对各渠道依据。\n'+research.sites.map(s=>s.name+' · 已读 '+s.rows+' 行。'+s.summary).join('\n'));
      const process=dispatch.muyajuProcess;
      if(process){
       const other=process.gaps.filter(gap=>!process.reportGaps?.includes(gap));

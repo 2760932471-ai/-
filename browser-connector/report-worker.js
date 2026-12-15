@@ -2,6 +2,7 @@ import {reportEntries,reportSelectors} from './report-sites.js';
 import {reportGrant} from './report-grant.js';
 import {openReportTab,reportTabCommand} from './report-tabs.js';
 import {reportError} from './report-errors.js';
+import {reportGroupResult} from './report-groups.js';
 
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const denied=()=>{throw reportError('report_grant');};
@@ -48,7 +49,7 @@ export async function reportMessage(cmd,sender){
   if(grant.supervised&&cmd.supervised===true&&uuid(cmd.lease)){
    return reportTabCommand(grant,{op:'signIn',site,session:cmd.lease},{authorize:verify});
   }
-  const answer=await openReportTab(grant,site);
+  const answer=await openReportTab(grant,site,cmd.lease);
   if(!dmp)return answer;
   await verify();
   const selector=reportSelectors.includes(cmd.selector)?cmd.selector:'默认报表';
@@ -58,8 +59,9 @@ export async function reportMessage(cmd,sender){
  if(cmd.action!=='command'||!command||command.site!==site)throw reportError('report_request');
  const receiptKey='reportReceipt:'+JSON.stringify([grant.scope,grant.workspace,grant.tabId,site]);
  const {op,lease}=command;
- if(dmp&&['progress','cancelCheck'].includes(op)){
+ if(op==='cancelCheck'||dmp&&op==='progress'){
   if(!uuid(lease))throw reportError('report_lease');
+  if(op==='cancelCheck')await reportGroupResult(grant,command);
   const job=opening.get(key);
   if(!job||job.lease!==lease)return {phase:'idle'};
   if(op==='cancelCheck'){job.controller.abort();opening.delete(key);}
@@ -73,6 +75,7 @@ export async function reportMessage(cmd,sender){
    if(!record||record.approval!==grant.approval||record.doc!==grant.documentId||
       record.lease!==lease||record.receipt!==command.receipt||record.until<=Date.now())throw reportError('report_lease');
    await chrome.storage.session.remove(receiptKey);
+   await reportGroupResult(grant,command);
    return {savedAt:record.savedAt};
   }finally{confirming.delete(receiptKey);}
  }

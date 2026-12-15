@@ -3,7 +3,7 @@ import {navigationLabel,navigationUrl} from './report-navigation.js';
 import {dmpMarketControls} from './dmp-filters.js';
 import {dmpButtonLink} from './dmp-navigation.js';
 import {readReport,reportTables} from './report-page.js';
-import {dashboardState} from './report-access.js';
+import {dashboardState,reportPopup} from './report-access.js';
 
 // Brief, read-only feedback on the actual merchant tab. A closed shadow
 // tree keeps the message out of the page projection and the model context.
@@ -126,6 +126,8 @@ function screenScroll(scan){
  const position=Math.max(0,Math.min(10000000,Math.round(node.scrollTop)));
  const info={up:position>0||!!scan?.offset,down:!!scan?.next||node.scrollHeight-node.clientHeight>node.scrollTop+1,position};
  if(scan?.filterPane)info.filter=scan.filterPane.kind;
+ // Inspect each menu column from the start, without reversing at its end.
+ if(typeof scan?.filterPane?.seekStart==='boolean')info[scan.filterPane.seekStart?'down':'up']=false;
  if(report)info.report=true;
  if(scan?.truncated)info.truncated=true;
  if(report&&node!==root){
@@ -200,13 +202,66 @@ function screenActions(entry,site){
  return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane};
 }
 
-function screenGate(site,entry){
+// No dialog content or handles are sent to the planner. The only exception
+// to a handoff is a plain notice with a single, unambiguous close control.
+function noticeClose(dialog,session){
+ if(dialog===true||!session||dialog.matches('[role=alertdialog]')||dialog.closest('form,fieldset,a,[inert],[contenteditable]')||
+    dialog.querySelector('a[href],a:not([role=button]),form,fieldset,label,input,select,textarea,iframe,object,embed,canvas,table,[role=grid],[role=alertdialog],[role=link],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable],[download],[form],[formaction],[onclick]'))return;
+ const text=screenLabel(dialog);
+ if(!text||text.length>1200||/登录|验证|扫码|账号|账户|商家身份|店铺选择|切换店铺|权限|确认|同意|隐私|协议|授权|接受|条款|合同|绑定|开通|续费|充值|订阅|订购|支付|付费|购买|扣费|收费|试用|删除|退出|提交|申请|设置|启用|停用|领取|保存|发布|不再|下次|已读|密码|验证码|手机|cookie|consent|accept|sign.?in|login|purchase|verify|password|subscribe|payment/i.test(text))return;
+ const header=dialog.querySelector('h1,h2,h3,h4,[role=heading],.ant-modal-title,.next-dialog-header,.el-dialog__title,.modal-title,.title');
+ const title=header&&header.getClientRects().length?screenLabel(header):
+  dialog.getAttribute('aria-label')||dialog.innerText?.trim().split('\n',1)[0].trim();
+ if(!title||!/^(?:(?:系统|平台|版本更新|功能更新|产品更新)?公告|系统通知|版本更新|产品更新|功能更新|新功能介绍|新手指引|新手引导|新手教程|操作指引|使用指南)$/.test(title))return;
+ const actions='button,[role=button],[data-action],[mx-click],.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn,[aria-label="关闭"],[title="关闭"]';
+ const found=[...dialog.querySelectorAll(actions)].filter(el=>!el.parentElement.closest(actions));
+ if(found.length!==1)return;
+ const [close]=found;
+ if(!(close instanceof HTMLElement)||close.matches('[aria-labelledby],[aria-describedby],[command],[popovertarget],[data-url],[data-href]')||
+    close.closest('[disabled],[aria-disabled=true],[inert],[hidden],[aria-hidden=true],[type=submit],[type=reset]')||
+    close.querySelector('button,[role=button],[mx-click],[data-action]')||
+    close.checkVisibility&&!close.checkVisibility({opacityProperty:true,visibilityProperty:true}))return;
+ const labels=[close.textContent,close.title,close.getAttribute('aria-label')].map(s=>s?.replace(/\s+/g,'')).filter(Boolean);
+ if(!labels.length||!labels.every(s=>/^(?:关闭(?:弹窗|公告|引导)?|close|×|✕|✖)$/i.test(s)))return;
+ if(['data-action','mx-click'].some(attr=>close.hasAttribute(attr)&&close.getAttribute(attr)!=='close'))return;
+ const {x,y,width,height}=close.getBoundingClientRect();
+ if(!width||!height||!close.contains(document.elementFromPoint(x+width/2,y+height/2)))return;
+ // The isolated world survives reader reinjection. A notice that persists
+ // or reappears in the same session must not create a click loop.
+ if(globalThis.muyajuNotices?.session!==session)globalThis.muyajuNotices={session,attempts:new Map()};
+ const {attempts}=globalThis.muyajuNotices;
+ if(attempts.has(title))return Date.now()-attempts.get(title)<800; // allow a closing animation to settle
+ attempts.set(title,Date.now());
+ close.click();
+ screenStatus('已点击关闭，正在重新核对页面');
+ return true;
+}
+
+function screenGate(site,entry,dismissFor){
  if(window!==window.top)return 'changed';
  const state=dashboardState(site);
  if(state==='account'||state==='login')return 'login';
  if(['loading','permission','region'].includes(state))return state;
  if(!['ready','dmpPortal'].includes(state))return 'unavailable';
  if(!navigationUrl(entry,location.href))return 'unapproved';
+ const popup=reportPopup();
+ if(popup){
+  globalThis.muyajuScreen?.refs.clear();
+  if(noticeClose(popup,dismissFor))return 'loading';
+  return 'popup';
+ }
+}
+
+// A small unlabelled floating window may cover only one button. Native
+// node.click() ignores hit testing, so never dispatch behind that layer.
+function coveredControl(node){
+ const {left,right,top,bottom}=node.getBoundingClientRect();
+ const x=(Math.max(left,0)+Math.min(innerWidth,right))/2;
+ const y=(Math.max(top,0)+Math.min(innerHeight,bottom))/2;
+ for(let el=document.elementFromPoint(x,y);el&&!el.contains(node)&&!node.contains(el);el=el.parentElement){
+  if(getComputedStyle(el).position==='fixed')return true;
+ }
+ return false;
 }
 
 // Only a selected full date in a uniquely labelled report filter can
@@ -324,7 +379,8 @@ async function staticReportDigest({entry,site,board,requested,scroller,scroll,ta
 }
 
 export async function observeScreen(site,entry,session,selector){
- const problem=screenGate(site,entry);
+ // Manual login checks have no selector and must not operate the page.
+ const problem=screenGate(site,entry,selector&&session);
  if(problem)return {condition:problem};
  const url=navigationUrl(entry,location.href),href=location.href;
  const {items,condition,market,marketDay,filterPane}=screenActions(entry,site);
@@ -343,7 +399,9 @@ export async function observeScreen(site,entry,session,selector){
   const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
   tables=page.tables||[];
  }
- if(location.href!==href||screenGate(site,entry))return {condition:'changed'};
+ if(location.href!==href)return {condition:'changed'};
+ const afterRead=screenGate(site,entry,selector&&session);
+ if(afterRead)return {condition:afterRead};
  const signature=JSON.stringify(tables);
  // A tab may be highlighted before its previous rows are replaced.
  const target=scan.targets.size===1?[...scan.targets][0]:null;
@@ -400,6 +458,8 @@ export async function observeScreen(site,entry,session,selector){
  if(market)parts.push(market);
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts)));
  if(location.href!==href||day&&day!==selectedReportDate(target,href,marketDay))return {condition:'changed'};
+ const afterDigest=screenGate(site,entry,selector&&session);
+ if(afterDigest)return {condition:afterDigest};
  if(market){
   const latest=dmpMarketControls(screenVisible,screenLabel,marked);
   if(JSON.stringify(latest.market)!==JSON.stringify(market)||latest.day!==marketDay||latest.pane?.node!==filterPane?.node)return {condition:'changed'};
@@ -413,9 +473,11 @@ export async function observeScreen(site,entry,session,selector){
 
 export async function interactScreen(site,entry,session,ref,scroll){
  const state=globalThis.muyajuScreen;
- const problem=screenGate(site,entry);
+ const live=state?.session===session&&state?.href===location.href;
+ const valid=live&&(ref?state.refs.has(ref)&&!scroll:['up','down'].includes(scroll));
+ const problem=screenGate(site,entry,valid&&session);
  if(problem)return problem;
- if(!state||state.session!==session||state.href!==location.href)return 'changed';
+ if(!live)return 'changed';
  const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
@@ -449,6 +511,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
  if(JSON.stringify(state.market)!==JSON.stringify(market)||marketDay!==state.marketDay)return 'changed';
  const current=items.find(i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href);
  if(!current)return 'changed';
+ if(coveredControl(current.node))return 'popup';
  screenStatus('总控选择了「'+current.label+'」');
  state.pending=state.pending||state.signature;
  state.scan.offset=0;
@@ -462,7 +525,9 @@ export async function interactScreen(site,entry,session,ref,scroll){
   if(node.parentElement?.matches(menuTrigger+',[role=menuitem]')&&node.parentElement.querySelector('[role=menu],ul,ol'))
    node.parentElement.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
   await new Promise(resolve=>setTimeout(resolve,160));
-  if(state!==globalThis.muyajuScreen||state.href!==location.href||screenGate(site,entry))return 'changed';
+  if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
+  const afterHover=screenGate(site,entry,session);
+  if(afterHover)return afterHover;
   const next=screenActions(entry,site);
   if(next.condition)return next.condition;
   // A framework may recreate unrelated controls on hover. Compare
@@ -472,6 +537,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
      i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
      screenScroll().node!==beforeHover)return 'acted';
   if(!next.items.some(i=>i.node===node&&i.label===item.label&&i.href===item.href&&!i.selected))return 'changed';
+  if(coveredControl(node))return 'popup';
  }
  const target=link?.getAttribute('target');
  // Keep ordinary links in the task tab even when the page uses noopener.

@@ -1,4 +1,5 @@
 import {reportMessage} from './report-worker.js';
+import {reportTabRemoved} from './report-groups.js';
 import {reportFailure} from './report-errors.js';
 import {reportApproval} from './report-grant.js';
 import {readOfferCards} from './offer-cards.js';
@@ -217,6 +218,8 @@ chrome.runtime.onMessage.addListener((cmd,sender,reply)=>{
  run(cmd,sender).then(value=>reply({value}),err=>reply({error:err.message}));return true;
 });
 
+chrome.tabs?.onRemoved?.addListener(reportTabRemoved);
+chrome.tabs?.onDetached?.addListener(reportTabRemoved);
 chrome.tabs?.onUpdated?.addListener((id,change,tab)=>{
  if(!tab.url?.startsWith('https://s.1688.com/'))return;
  if(change.status==='complete')collectSearch(tab).catch(()=>{});

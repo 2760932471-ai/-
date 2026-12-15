@@ -59,7 +59,7 @@ export async function routeToMarket(ctx,start,deadline,authorize,report,signal){
   if(!doc)continue;
   const next=await step(id,doc,'observe');
   if(!next){doc=null;continue;}
-  if(['login','permission','region','unavailable','ambiguous','unapproved','changed'].includes(next))return result(next);
+  if(['login','permission','region','unavailable','ambiguous','unapproved','changed','popup'].includes(next))return result(next);
   if(next==='report')return result('report');
   if(next==='loading')continue;
   const kind=next.split('-')[0];
@@ -79,7 +79,7 @@ export async function routeToMarket(ctx,start,deadline,authorize,report,signal){
    const performed=await step(id,doc,next);
    // A same-tab navigation may destroy the context before the response.
    // Treat that as a possible click and never repeat it.
-   if(performed&&performed!=='clicked')return result(performed==='login'?'login':'changed');
+   if(performed&&performed!=='clicked')return result(['login','popup'].includes(performed)?performed:'changed');
    doc=null;
    continue;
   }

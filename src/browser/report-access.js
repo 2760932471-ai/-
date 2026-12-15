@@ -33,6 +33,44 @@ export function dashboardState(site) {
  return 'ready';
 }
 
+// A dialog's text (which may include account or verification information)
+// never leaves the page. A true sentinel denotes an obstruction with no
+// unique dialog that the guided reader can safely inspect.
+export function reportPopup(){
+ const drawn=node=>{
+  if(!node.getClientRects().length||node.checkVisibility&&!node.checkVisibility({opacityProperty:true,visibilityProperty:true}))return false;
+  const box=node.getBoundingClientRect();
+  return box.height>0&&box.width>0&&box.bottom>0&&box.right>0&&box.top<innerHeight&&box.left<innerWidth;
+ };
+ const modals='dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.mx-dialog,.arco-modal,.semi-modal,.modal,.layui-layer-dialog';
+ const dialogs=[...document.querySelectorAll(modals)].filter(drawn);
+ if(dialogs.length){
+  // A UI kit may nest a role=dialog inside a modal shell. Inspect
+  // the whole shell so actions outside the inner panel are not missed.
+  const outer=dialogs.filter(el=>!dialogs.some(other=>other!==el&&other.contains(el)));
+  return outer.length===1?outer[0]:true;
+ }
+ // A separate mask may be the only mounted part during an animation.
+ // A portal-mounted menu or a calendar is a report control, not a modal.
+ const masks='.ant-modal-mask,.next-overlay-backdrop,.v-modal,.el-overlay,.modal-backdrop,.arco-modal-mask,.mask,.overlay,.backdrop';
+ const menus='[role=menu],[role=tree],[role=listbox],.next-menu,.ant-select-dropdown,.ant-picker-panel,.calendar,[class*="cascader" i]';
+ const stack=document.elementsFromPoint(innerWidth/2,innerHeight/2);
+ for(const el of stack){
+  if(el===document.body||el===document.documentElement)break;
+  const position=getComputedStyle(el).position;
+  if(position!=='fixed'&&position!=='absolute')continue;
+  const box=el.getBoundingClientRect();
+  if(!drawn(el))continue;
+  if(el.matches(menus)||el.querySelector(menus))continue;
+  if(el.matches('.dialog,.popup'))return el;
+  if(box.width<innerWidth*.65||box.height<innerHeight*.65)continue;
+  if(el.matches(masks))return true;
+  if(position==='fixed'&&!el.matches('main,nav,[role=main]')&&
+     !el.querySelector('main,nav,table,[role=main],[role=table],[role=grid]')&&
+     (!el.childElementCount||stack.some(other=>!el.contains(other)&&!other.contains(el))))return true;
+ }
+}
+
 // Never return a network trace. For a stalled login show at most one
 // recognizable provider hostname that the configured filter does not cover.
 // No scanning, automatic allow-list changes, URLs or response contents.

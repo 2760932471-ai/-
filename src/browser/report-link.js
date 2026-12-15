@@ -27,6 +27,7 @@ export const pluginIssues=Object.freeze({
  login:'请在 Chrome 完成网站登录或验证。',
  portal:'进入后台后仍停在首页，请确认店铺及市场排行入口。',
  ambiguous:'旧版插件或固定报表模式无法区分入口，请更新插件并授权总控浏览。',
+ popup:'网页弹窗挡住了报表，请在原 Chrome 标签页核对并处理。',
  accountChoice:'有多个店铺或账号入口，无法确认唯一的授权店铺。请在 Chrome 中确认店铺。',
  multipleTabs:'操作同时打开了多个网站标签页，无法确认任务对应的页面。请保留本次任务所需的标签页。',
  unapproved:'页面地址未通过只读报表校验，已停止读取。请核对插件版本、网站域名和报表路径。',

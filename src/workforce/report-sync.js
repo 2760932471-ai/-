@@ -49,10 +49,10 @@ function resumeMenus(site,trace){
 
 // No raw URLs, credential material, control handles or model text are stored
 // as navigation hints. A saved step is usable only on a matching live screen.
-export function createReportSync(store,site,goal,category,days=[],resumeTrace){
+export function createReportSync(store,site,goal,category,days=[],resumeTrace,optionalDays=false){
  const selector=reportSelector(site.id.slice('agent-browser-'.length),goal,true);
  const key=digest([site.id,site.revision,site.executorId,site.executorRevision,site.endpoint,
-  selector,category||'',goal.replace(/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/g,'')
+  selector,category||'',...(site.id==='agent-browser-dmp'&&(category==='卫浴'||!category&&goal.includes('卫浴'))?['verified-parent']:[]),goal.replace(/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/g,'')
    .replace(/^[，。；,;\s]+|[，。；,;\s]+$/g,'').replace(/\s+/g,' ')]);
  const signature=page=>digest([page.url,page.scopeHash,page.title,page.controls.map(c=>c.label),page.scroll]);
  const route=[],attempted=new Set();
@@ -65,7 +65,7 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace){
  const completed=new Set(previous.map(r=>r.day));
  const missing=()=>days.filter(d=>!completed.has(d));
  const priorArtifacts=()=>previous.flatMap(r=>r.artifacts);
- const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,missing,selectDay):null;
+ const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,optionalDays?()=>[]:missing,selectDay):null;
  const hints=resumeMenus(site,resumeTrace);
  function next(page){
   if(page.blocked||page.market||page.tables.length||page.scroll?.report){
@@ -120,7 +120,7 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace){
  // A landing report often defaults to a seven-day summary or the
  // previously selected day. Prefer a unique missing date on that board.
  function focusDay(page){
-  if(!days.length||page.tables.length!==1||!page.scroll?.report||page.blocked||page.monitor?.stop)return;
+  if(optionalDays||!days.length||page.tables.length!==1||!page.scroll?.report||page.blocked||page.monitor?.stop)return;
   const [header,...rows]=page.tables[0];
   const dates=rows.map(row=>reportRowDay(header,row,site.id));
   if(dates.some(d=>missing().includes(d)))return;
@@ -197,6 +197,7 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace){
    summary:'近 5 日已核实 '+covered.length+' 天'+(covered.length?'（'+covered.join('、')+'）':'')+'，其中复用 '+previous.length+' 天。'+gap};
  }
  function followingDay(page){
+  if(optionalDays)return;
   return market&&page.market?market.nextDay(page):selectDay(page);
  }
  return {next,note,interrupt,commit,coverage,missing,priorArtifacts,unchanged,expand,followingDay,focusDay,market};

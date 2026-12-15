@@ -1,5 +1,5 @@
 import {reportEntries,reportUrl,reportView,reportSelectors} from './report-sites.js';
-import {dashboardState} from './report-access.js';
+import {dashboardState,reportPopup} from './report-access.js';
 import {dmpBoard} from './dmp-navigation.js';
 import {validatePreset} from './site-presets.js';
 
@@ -331,9 +331,9 @@ export async function inspectReportPage(site,entry,selector,scroll,cancelled){
    if(cancelled?.()||location.origin!==target.origin)return 'changed';
    const state=dashboardState(site);
    if(state==='login'||state==='account')return 'login';
-   if(state==='dmpPortal')return 'portal';
+   if(state==='dmpPortal')return reportPopup()?'popup':'portal';
    if(!reportUrl(entry,location.href))return 'changed';
-   if(state==='ready')return '';
+   if(state==='ready')return reportPopup()?'popup':'';
    return ['region','permission','loading'].includes(state)?state:'unavailable';
   }
   const initial=guard();

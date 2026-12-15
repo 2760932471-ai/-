@@ -127,6 +127,17 @@
 .tb-screen img {display:block;width:100%;height:auto;object-fit:contain}
 .tb-screen span {position:absolute;right:10px;bottom:10px;gap:5px;background:#13213bd9;color:white;font-size:12px;padding:5px 10px;border-radius:6px}
 .tb-screen svg {width:14px;height:14px}
+.tb-research {margin:12px 0;padding:0;list-style:none}
+.tb-research li {padding:10px 0;border-top:1px solid var(--input-line);overflow-wrap:anywhere}
+.tb-research li>div {display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px}
+.tb-research b {font-weight:600}
+.tb-research span,.tb-research small,.tb-research p {color:var(--muted);font-size:12px;line-height:1.6}
+.tb-research span {font-weight:500}
+.tb-research [data-state=reading] span {color:var(--primary)}
+.tb-research :is([data-state=done],[data-state=sample]) span {color:var(--success)}
+.tb-research :is([data-state=gap],[data-state=blocked],[data-state=paused]) span {color:var(--warning)}
+.tb-research small {margin-left:auto;font-variant-numeric:tabular-nums}
+.tb-research p {margin:4px 0 0}
 .tb-steps {padding:6px 14px;margin:16px 0;list-style:none;background:#fff;border:1px solid var(--line);border-radius:12px}
 .tb-steps li {display:flex;align-items:center;gap:12px;padding:11px 0;font-size:13px}
 .tb-steps li+li {border-top:1px solid var(--line)}
@@ -134,8 +145,9 @@
 .tb-steps li b {font-weight:500;overflow-wrap:anywhere}
 .tb-steps li small {margin-left:auto;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .tb-info strong {font-weight:600;font-size:15px}
-.tb-info {margin:10px 0}
+.tb-info {margin:10px 0;overflow-wrap:anywhere}
 .tb-info p {margin:4px 0 0;color:var(--muted);font-size:13px;white-space:pre-line}
+.tb-info p:empty {display:none}
 .tb-actions {gap:16px;flex-wrap:wrap;min-height:32px}
 .tb-actions .text-button,.tb-actions a,.tb-head .text-button {color:var(--primary);font-size:13px;padding:0;text-decoration:none}
 .tb-actions a:hover {text-decoration:underline}
@@ -161,6 +173,9 @@
  .tb-head {min-height:38px;padding:0 12px;gap:10px}
  .tb-location {font-size:11px;padding:3px 8px}
  .tb-info {margin:0}
+ .tb-research {margin:6px 0}
+ .tb-research li {padding:6px 0}
+ .tb-research p {margin-top:2px}
  .tb-steps {margin:8px 0;padding:2px 10px}
  .tb-steps li {gap:8px;padding:6px 0}
  .tb-info strong {font-size:13px}
@@ -169,7 +184,7 @@
  .tb-screen img {max-height:min(19dvh,160px)}
  .tb-body:has(.tb-screen:not([hidden])) {padding-block:5px}
  .tb-screen:not([hidden])~:is(.tb-info,.tb-actions) {display:none}
- .tb-handoff {display:none}
+ .tb-handoff {margin:4px 0}
 }
 @media(max-width:760px){
  .tb-head {gap:7px;padding:0 10px}

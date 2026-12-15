@@ -194,7 +194,7 @@ test('a guided DMP handoff preserves the exact Chrome problem through the task v
  let link=await connect();
  for(const [condition,pattern] of [
   ['pluginPermission',/插件缺少访问权限/],['workspace',/工作台标签页/],['grant',/尚未授权/],
-  ['unapproved',/路径/],['busy',/其他请求/],['permission',/当前账号/],['timeout',/超时/],
+  ['unapproved',/路径/],['busy',/其他请求/],['popup',/弹窗/],['permission',/当前账号/],['timeout',/超时/],
   ['unexpected-private-data',/暂时无法读取/],['login',/登录或验证/]
  ]){
   const pending=run();

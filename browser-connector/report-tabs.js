@@ -3,13 +3,14 @@
 import {routeToMarket} from './dmp-route.js';
 import {explore,releaseScreen} from './report-explore.js';
 import {reportError} from './report-errors.js';
+import {markReportTab,reportGroupResult} from './report-groups.js';
 import {reportEntries,reportUrl,reportView,reportSelectors,dmpLocation,reportLoginUrl} from './report-sites.js';
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=new Set();
 const invalid=()=>{throw reportError('report_request');};
-const conditions=['login','empty','unavailable','loading','permission','region','portal','changed','ambiguous','unapproved'];
+const conditions=['login','empty','unavailable','loading','permission','region','portal','changed','ambiguous','unapproved','popup'];
 
 export function reportOrigin(site,endpoint){
  try{
@@ -56,7 +57,7 @@ async function find(ctx,entry,preferred){
   eligible.sort((a,b)=>(b.lastAccessed||0)-(a.lastAccessed||0))[0];
 }
 
-export async function openReportTab(grant,site){
+export async function openReportTab(grant,site,lease){
  const ctx=context(grant,site);
  return locked(ctx,async state=>{
   let tab=await find(ctx,ctx.entry,state.manual);
@@ -68,6 +69,7 @@ export async function openReportTab(grant,site){
    await chrome.tabs.create({windowId:ctx.windowId,url:ctx.entry,active:true});
   state.manual=selected.id;
   delete state.cursor;
+  if(uuid(lease))await markReportTab(grant,{site,op:'signIn',session:lease},selected.id);
   return {opened:true};
  });
 }
@@ -181,6 +183,7 @@ async function read(ctx,state,cmd,{authorize=async()=>{},report=()=>{},signal}){
     tab=await chrome.tabs.create({windowId:ctx.windowId,url:entry,active:false});
    }
    tabId=tab.id;
+   await ctx.mark(tabId);
   }
   let page;
   let settle=Math.min(deadline,Date.now()+7500);
@@ -195,6 +198,7 @@ async function read(ctx,state,cmd,{authorize=async()=>{},report=()=>{},signal}){
     if(page.condition==='changed'&&dmpLocation(entry,live.url)==='report'&&!live.pendingUrl)break;
     navigated=true;
     const route=await routeToMarket(ctx,tabId,Math.min(deadline-1000,Date.now()+14500),authorize,report,signal);
+    if(route.id!==tabId)await ctx.mark(route.id);
     tabId=route.id;
     state.manual=tabId;
     if(route.condition!=='report')return {condition:route.condition};
@@ -234,6 +238,7 @@ export async function reportTabCommand(grant,command,options={}){
     ['read','scroll'].includes(op)&&!reportSelectors.includes(selector)||
     op==='scroll'&&!['up','down'].includes(scroll))invalid();
  const ctx=context(grant,site);
+ ctx.mark=id=>markReportTab(grant,command,id);
  return locked(ctx,async state=>{
   if(op==='release'){
    if(state.cursor?.session===session)delete state.cursor;
@@ -241,10 +246,18 @@ export async function reportTabCommand(grant,command,options={}){
     await releaseScreen(ctx,state.explore,options.authorize).catch(()=>{});
     delete state.explore;
    }
+   await reportGroupResult(grant,command);
    return {released:true};
   }
-  if(exploring)return explore(ctx,state,command,options.authorize);
-  try{return await read(ctx,state,command,options);}
-  catch{return {condition:'unavailable'};}
+  let result;
+  try{
+   result=exploring?await explore(ctx,state,command,options.authorize):await read(ctx,state,command,options);
+  }catch(error){
+   await reportGroupResult(grant,command,'unavailable');
+   if(exploring)throw error;
+   return {condition:'unavailable'};
+  }
+  if(result.condition)await reportGroupResult(grant,command,result.condition);
+  return result;
  });
 }

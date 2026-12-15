@@ -132,6 +132,7 @@ const planningModules={
  'src/taskflows/decision.js':'previewDecision',
  'src/taskflows/manager.js':'previewFlowManager',
  // The static preview has neither a Chrome grant nor workspace SQLite.
+ 'src/workforce/report-research.js':'({createResearchCheck(){throw Error("请在工作台服务中核对报表。")},researchMode(){throw Error("请在工作台服务中核对报表。")}})',
  'src/workforce/report-sync.js':'({createReportSync(){throw Error("请在工作台服务中同步报表。")},recentReportDays(){throw Error("请在工作台服务中同步报表。")}})',
  'src/taskflows/offer-search.js':'({searchPublicOffers:async()=>[],fetchOfferDetail:async()=>null})',
  'node:crypto':'({randomUUID:previewUUID,createHash:previewCreateHash})',

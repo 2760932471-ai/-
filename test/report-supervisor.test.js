@@ -821,3 +821,67 @@ test('a capable extension cannot opt a capped task into additional observation r
  assert.deepEqual(result.artifacts,[]);
  assert(!result.trace.some(e=>e.phase==='browser_recovery'));
 });
+
+const pairs=page=>({action:'finish',evidence:[1,2].map(row=>({snapshotId:page.snapshotId,table:1,row}))});
+const studyPage=(head,...rows)=>({tables:[[head,...rows]],report:true,down:true,more:true,menu:['下一页'],scopeHash:'a'.repeat(64)});
+const studyDays=['2026-12-14','2026-12-13'];
+const studyMetric=['商品名称','统计日期','上架天数','销量'];
+const comparison=studyPage(studyMetric,['恒温花洒',studyDays[0],'10','60'],['增压花洒',studyDays[0],'12','75']);
+test('candidate evidence returns the choice to the supervisor before scrolling or pagination and never certifies the unseen rows',async()=>{
+ const context=watchedDashboards({dmp:[comparison]},({page})=>pairs(page));
+ const result=await context.run('调研达摩盘有哪些花洒新品值得跟进，推荐1款',watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(context.actions,[]);
+ assert.equal(context.decisions[0].research.ready,true);
+ assert.equal(context.decisions[0].research.mode,'study');
+ assert.equal(result.artifacts[0].browserObservation.sync.complete,false);
+ assert.match(result.reportGaps.join(''),/未核实整表/);
+ const end=result.trace.filter(t=>t.phase==='report_research').at(-1).progress;
+ assert.deepEqual([end.status,end.rows,end.subjects],['sample',2,2]);
+ assert.match(end.criterion,/含 1 个对照/);
+ assert.doesNotMatch(JSON.stringify(end),/恒温|增压/);
+});
+test('on three sites enough data must match the question, and a recent study need not initialize five complete days',async()=>{
+ const day=studyDays[0];
+ const screens={dmp:[comparison],sycm:[studyPage(['搜索词','统计日期','搜索人数'],['恒温花洒',day,'65'],['手持花洒',day,'12'])],
+  bi:[studyPage(['店铺名称','商品名称','上新日期','价格'],['甲店','恒温花洒',day,'120'],['乙店','增压花洒',studyDays[1],'135'])]};
+ const {run,actions,decisions}=watchedDashboards(screens,({page})=>pairs(page));
+ const result=await run('调研最近值得推荐的花洒新品，结合达摩盘市场排行、生意参谋搜索需求和边界BI竞店上新交叉分析',{...watched,reportNow:Date.parse('2026-12-15T08:00Z')});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,[]);
+ assert.equal(decisions.length,3);
+ assert(decisions.every(d=>d.research.ready&&!d.siteQuestion.includes('只补采')));
+ assert.equal(result.artifacts.length,3);
+ assert.doesNotMatch(result.summary,/尚未核实逐日/);
+});
+test('an exploratory scan stops adding rows without new decision evidence, whereas a full read goes to the last batch',async()=>{
+ const pages=Array.from({length:6},(_,i)=>({...studyPage(['商品名称','销量'],['花洒 '+i,String(i+1)]),menu:[],more:false,position:i,down:i<5}));
+ for(const full of [false,true]){
+  const {run,actions,decisions}=watchedDashboards({dmp:pages},({page})=>cite(page));
+  const result=await run('调研达摩盘花洒新品'+(full?'，全量读取':'看看是否值得跟进'),watched);
+  assert.equal(result.status,'succeeded',result.summary);
+  assert.equal(actions.length,full?5:2);
+  assert.equal(decisions.at(-1).research.exhausted,!full);
+  assert.equal(result.artifacts[0].browserObservation.sync.complete,full);
+  if(!full)assert.match(result.summary,/连续两批/);
+ }
+});
+test('an explicit five-day ingest keeps scanning even after a comparable sample is available',async()=>{
+ const screens={dmp:[comparison,{...comparison,position:1,menu:[],down:false,more:false,tables:[[studyMetric,['新花洒',studyDays[0],'3','44']]]}]};
+ const {run,actions,decisions}=watchedDashboards(screens,({page})=>cite(page));
+ const result=await run('初始化达摩盘花洒新品近5天逐日数据并推荐1款',{...watched,reportNow:Date.parse('2026-12-15T08:00Z')});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['down']);
+ assert.equal(decisions[0].research.mode,'daily');
+ assert.equal(decisions[0].research.ready,false);
+ assert.match(result.summary,/尚未核实逐日/);
+});
+
+test('the last page can be fully read while its citations still lack a comparison',async()=>{
+ const {run}=watchedDashboards({dmp:[{...comparison,down:false,more:false,menu:[]}]},({page})=>cite(page));
+ const result=await run('调研达摩盘花洒新品，推荐1款',watched);
+ const end=result.trace.filter(t=>t.phase==='report_research').at(-1).progress;
+ assert.equal(result.artifacts[0].browserObservation.sync.complete,true);
+ assert.equal(end.status,'gap');
+ assert.match(end.summary,/引用未覆盖完整对照/);
+});

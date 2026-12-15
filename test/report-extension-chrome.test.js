@@ -136,6 +136,9 @@ async function server(cleanup,root,sync,fault){
     return reply({action:'blocked',reason:'生意参谋搜索排行表中搜索词、搜索人气和支付转化率均为空，且未显示花洒类目或统计日期，无法核实任何相关数据行。2026-12-10至2026-12-14五个自然日的搜索需求数据均缺失，无法完成逐日交叉分析或增量入库。达摩盘及边界BI不在本次授权访问范围内。'});
    }
    const row=tables[0]?.[1];
+   if(c.research?.ready&&row?.[0]==='可调花洒 01'){
+    return reply({action:'finish',evidence:[1,2].map(row=>({snapshotId,table:1,row}))});
+   }
    if(row?.includes('165')||row?.some(cell=>cell==='近7天'||/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(cell))&&row.some(cell=>cell.startsWith('可调花洒'))){
     return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
    }
@@ -684,6 +687,11 @@ function dashboard(site,withPortal,variant){
     '<section><h2>品牌分析</h2><button>进入榜单</button></section>'+
     '<section><h2>营销分析</h2><button>进入榜单</button></section>');
    for(const button of document.querySelectorAll('section button'))button.onclick=()=>events.push('unrelated');
+   if(${!!variant?.study}){
+    document.body.insertAdjacentHTML('beforeend','<div role="dialog" style="position:fixed;top:20%;left:40%;background:white"><h3>系统公告</h3>示例更新<button aria-label="关闭">×</button></div>');
+    const dialog=document.querySelector('[role=dialog]');
+    dialog.querySelector('button').addEventListener('click',()=>{events.push('notice');dialog.remove();});
+   }
    const trigger=document.querySelector('#menu');
    trigger.onmouseover=()=>{
     if(!trigger.isConnected)return;
@@ -713,7 +721,9 @@ function dashboard(site,withPortal,variant){
        }
        mount('<h2>${board}</h2>正在加载');
        setTimeout(()=>{
-        mount('<h2>${board}</h2>'+${JSON.stringify(rankingTable(metric,value,daily,variant?.days))});
+        mount('<h2>${board}</h2>'+${JSON.stringify(variant?.study&&site==='sycm'?
+         rankingTable(metric,value,true).replace('商品名称','搜索词').replaceAll('2025-06-13',completedDays()[0]).replace('可调花洒</td>','可调花洒 01</td>'):
+         rankingTable(metric,value,daily,variant?.days))});
         const list=document.querySelector('#rank-list');
         if(list){
          const visibleMetrics=()=>{
@@ -862,7 +872,7 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  const reconnect=scenario.startsWith('reconnect');
  const extended=scenario==='extended navigation';
  const faults=scenario==='model correction',days=faults?completedDays():undefined;
- const question=faults?'按照慕雅居的选品流程，'+jointGoal:jointGoal;
+ const question=faults?'按照慕雅居的选品流程，'+jointGoal:extended?jointGoal+'全量读取这些报表。':jointGoal;
  const setup=await connectedDashboards(t,true,extended?'extended':faults?{faults:'correction',days}:undefined);
  if(!setup)return;
  const {page,ctx,url,openedBy,capture,root,errors,leaks,unexpected,api}=setup;
@@ -916,6 +926,9 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert.equal(run.flow.plan.dispatch.employeeId,selectionOwnerId,status);
  const gather=run.flow.nodes.find(n=>n.capability==='browser.investigate');
  assert.equal(gather.title,'按选品方向分渠道取证',status);
+ assert.equal(gather.reportResearch?.mode,extended?'daily':'study',status);
+ assert.equal(gather.reportResearch.sites.length,3);
+ assert(gather.reportResearch.sites.every(s=>s.rows>0&&s.summary&&!['reading','pending'].includes(s.status)),JSON.stringify(gather.reportResearch));
  assert.equal(run.flow.nodes.length,7,status);
  assert.equal(gather.assignment.employeeId,selectionOwnerId);
  assert.equal(run.flow.nodes.find(n=>n.capability==='analysis.opportunity')?.assignment.employeeName,'目标总控');
@@ -1270,4 +1283,37 @@ test('DMP default sink shop and rolling period are corrected through the Chrome 
  assert.deepEqual(unexpected,[]);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(errors,[]);
+});
+
+test('a selection study dismisses notices on three sites, cites a sample and continues to analysis without claiming a full table',async t=>{
+ const setup=await connectedDashboards(t,true,{study:true});
+ if(!setup)return;
+ const {page,ctx,api,errors,unexpected,leaks}=setup;
+ await page.locator('[data-site-joint]').click();
+ await page.locator('#goal').fill(jointGoal);
+ await page.locator('#submit-task').click();
+ let g;
+ for(let i=0;i<360;i++){
+  g=(await api('goals')).find(item=>item.text===jointGoal);
+  if(g?.stage==='review'||g?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+  await delay(250);
+ }
+ const node=g.flow.nodes.find(n=>n.capability==='browser.investigate');
+ const state=JSON.stringify([node?.reportResearch,g.messages.at(-1)?.text]);
+ assert.equal(g.stage,'review',state);
+ assert.equal(node.status,'succeeded',state);
+ for(const site of Object.keys(dashboards)){
+  const visits=(await Promise.all(ctx.pages().filter(p=>p.url().startsWith(new URL(reportEntries[site]).origin)).map(p=>p.evaluate(()=>window.events)))).flat();
+  assert.equal(visits.filter(item=>item==='notice').length,1,site+' '+visits);
+  assert(!visits.includes('table-scroll')&&!visits.includes('unrelated'));
+ }
+ const sample=node.reportResearch.sites.find(s=>s.name==='生意参谋');
+ assert.equal(sample.status,'sample',state);
+ assert(sample.subjects>=2&&sample.rows<dailyRows.length,state);
+ assert.match(sample.summary,/已核对初筛所需的对照行/);
+ const observation=g.artifacts.find(a=>a.browserObservation?.siteId==='agent-browser-sycm').browserObservation;
+ assert.equal(observation.sync.complete,false);
+ assert.equal(observation.citations.length,2);
+ assert.match(node.reportGaps.join(''),/未核实整表/);
+ assert.deepEqual([...errors,...unexpected,...leaks],[]);
 });

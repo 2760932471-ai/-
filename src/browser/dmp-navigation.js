@@ -1,5 +1,5 @@
 import {reportEntries,dmpLocation} from './report-sites.js';
-import {dashboardState} from './report-access.js';
+import {dashboardState,reportPopup} from './report-access.js';
 
 // Legacy Alibaba link buttons sometimes use a no-op href with an event
 // handler. Nothing else in a javascript: URL may be executed by a click.
@@ -18,6 +18,7 @@ export function dmpStep(action='observe'){
  const gate=dashboardState('dmp');
  if(['login','permission','region'].includes(gate))return gate;
  if(['network','domain'].includes(gate))return 'unavailable';
+ if(reportPopup())return 'popup';
  const visible=el=>el.getClientRects().length&&
   !el.closest('[hidden],[inert],[aria-hidden="true"],[disabled],[aria-disabled="true"],[contenteditable],form,fieldset,table,[role=grid],[role=table],[role=dialog],[download],footer')&&
   (el.checkVisibility?el.checkVisibility({opacityProperty:true,visibilityProperty:true}):

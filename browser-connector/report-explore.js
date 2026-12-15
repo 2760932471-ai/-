@@ -91,6 +91,7 @@ export async function explore(ctx,state,cmd,authorize){
    if(reuse)id=last.id;
    else id=(await chrome.tabs.create({windowId:ctx.windowId,url:entry,active:true})).id;
    state.manual=id;
+   await ctx.mark(id);
    if(open){
     if(reuse)await chrome.tabs.update(id,{active:true});
     return {opened:true,supervised:true};
@@ -99,14 +100,14 @@ export async function explore(ctx,state,cmd,authorize){
  }
  if(!Number.isInteger(id))return {condition:'changed'};
  const until=Date.now()+(op==='signInCheck'?9500:15000);
- let stable='',since=0,doc,timeout='loading',recheck=0;
+ let stable='',since=0,doc,timeout='loading',recheck=0,child=false;
  while(Date.now()<until){
   await wait(200);
   if(previous){
    const opened=(await tabs(ctx)).filter(t=>local(ctx,t)&&t.openerTabId===prior.id&&!previous.has(t.id));
    if(opened.length>1||opened.length&&id!==prior.id&&id!==opened[0].id)return {condition:'multipleTabs'};
    if(opened.length&&id===prior.id){
-    id=opened[0].id;doc=null;stable='';state.manual=id;
+    id=opened[0].id;doc=null;stable='';state.manual=id;child=true;
    }
   }
   const tab=await get(id);
@@ -127,6 +128,7 @@ export async function explore(ctx,state,cmd,authorize){
    const denied=access(ctx,live);
    if(denied)return {condition:denied};
    if(live.url!==tab.url)continue;
+   if(child){await ctx.mark(id);child=false;}
    const [loaded]=await chrome.scripting.executeScript({target:{tabId:id},files:['report-reader.js'],injectImmediately:true}).catch(()=>[]);
    doc=loaded?.documentId;
    if(!doc)continue;

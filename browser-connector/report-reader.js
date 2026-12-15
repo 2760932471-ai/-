@@ -172,6 +172,44 @@ function dashboardState(site) {
  return 'ready';
 }
 
+// A dialog's text (which may include account or verification information)
+// never leaves the page. A true sentinel denotes an obstruction with no
+// unique dialog that the guided reader can safely inspect.
+function reportPopup(){
+ const drawn=node=>{
+  if(!node.getClientRects().length||node.checkVisibility&&!node.checkVisibility({opacityProperty:true,visibilityProperty:true}))return false;
+  const box=node.getBoundingClientRect();
+  return box.height>0&&box.width>0&&box.bottom>0&&box.right>0&&box.top<innerHeight&&box.left<innerWidth;
+ };
+ const modals='dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.mx-dialog,.arco-modal,.semi-modal,.modal,.layui-layer-dialog';
+ const dialogs=[...document.querySelectorAll(modals)].filter(drawn);
+ if(dialogs.length){
+  // A UI kit may nest a role=dialog inside a modal shell. Inspect
+  // the whole shell so actions outside the inner panel are not missed.
+  const outer=dialogs.filter(el=>!dialogs.some(other=>other!==el&&other.contains(el)));
+  return outer.length===1?outer[0]:true;
+ }
+ // A separate mask may be the only mounted part during an animation.
+ // A portal-mounted menu or a calendar is a report control, not a modal.
+ const masks='.ant-modal-mask,.next-overlay-backdrop,.v-modal,.el-overlay,.modal-backdrop,.arco-modal-mask,.mask,.overlay,.backdrop';
+ const menus='[role=menu],[role=tree],[role=listbox],.next-menu,.ant-select-dropdown,.ant-picker-panel,.calendar,[class*="cascader" i]';
+ const stack=document.elementsFromPoint(innerWidth/2,innerHeight/2);
+ for(const el of stack){
+  if(el===document.body||el===document.documentElement)break;
+  const position=getComputedStyle(el).position;
+  if(position!=='fixed'&&position!=='absolute')continue;
+  const box=el.getBoundingClientRect();
+  if(!drawn(el))continue;
+  if(el.matches(menus)||el.querySelector(menus))continue;
+  if(el.matches('.dialog,.popup'))return el;
+  if(box.width<innerWidth*.65||box.height<innerHeight*.65)continue;
+  if(el.matches(masks))return true;
+  if(position==='fixed'&&!el.matches('main,nav,[role=main]')&&
+     !el.querySelector('main,nav,table,[role=main],[role=table],[role=grid]')&&
+     (!el.childElementCount||stack.some(other=>!el.contains(other)&&!other.contains(el))))return true;
+ }
+}
+
 // Never return a network trace. For a stalled login show at most one
 // recognizable provider hostname that the configured filter does not cover.
 // No scanning, automatic allow-list changes, URLs or response contents.
@@ -227,6 +265,7 @@ function dmpStep(action='observe'){
  const gate=dashboardState('dmp');
  if(['login','permission','region'].includes(gate))return gate;
  if(['network','domain'].includes(gate))return 'unavailable';
+ if(reportPopup())return 'popup';
  const visible=el=>el.getClientRects().length&&
   !el.closest('[hidden],[inert],[aria-hidden="true"],[disabled],[aria-disabled="true"],[contenteditable],form,fieldset,table,[role=grid],[role=table],[role=dialog],[download],footer')&&
   (el.checkVisibility?el.checkVisibility({opacityProperty:true,visibilityProperty:true}):
@@ -665,9 +704,9 @@ async function inspectReportPage(site,entry,selector,scroll,cancelled){
    if(cancelled?.()||location.origin!==target.origin)return 'changed';
    const state=dashboardState(site);
    if(state==='login'||state==='account')return 'login';
-   if(state==='dmpPortal')return 'portal';
+   if(state==='dmpPortal')return reportPopup()?'popup':'portal';
    if(!reportUrl(entry,location.href))return 'changed';
-   if(state==='ready')return '';
+   if(state==='ready')return reportPopup()?'popup':'';
    return ['region','permission','loading'].includes(state)?state:'unavailable';
   }
   const initial=guard();
@@ -779,7 +818,11 @@ function marketFilters(value){
 const datePattern=/^\d{4}-\d\d-\d\d$/;
 const rangePattern=/^分析周期[:：](\d{4}-\d\d-\d\d)(?:[~～至—](\d{4}-\d\d-\d\d))?(?:对比周期[:：]\d{4}-\d\d-\d\d[~～至—]\d{4}-\d\d-\d\d)?$/;
 const calendar='[aria-label="统计日期"],[aria-label="选择日期"],[aria-label="榜单日期"],[class*="calendar" i],[class*="date-picker" i],[class*="datepicker" i],.ant-picker-panel';
-const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-menu" i],[class*="cascader-panel" i]';
+const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-menu" i]:not([class*="menu-item" i]),[class*="cascader-panel" i],.next-menu';
+const categoryOption='[role=option],[role=treeitem],[role=menuitem],li,.next-menu-item,.ant-select-item-option,[class*="cascader-menu-item" i]';
+const optionName=/^[\u4e00-\u9fff]{2,12}$/;
+const categoryCaption=/^(?:分析|商品|行业)?(?:类目|品类)(?:筛选|选择)?$/;
+const categoryText=text=>text.replace(/[＞›>／]/g,'/');
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
@@ -791,6 +834,7 @@ const groupNames=new Set(['分析类目','分析周期','榜单主体','榜单�
 // day-of-month as evidence of the data period.
 function dmpMarketControls(visible,label,marked){
  const targets=new Map(),fields={},conflicts=new Set(),captions=new Set(),dates=new Set();
+ const categoryPopups=new Set();
  const set=(key,value)=>{
   if(fields[key]&&fields[key]!==value)conflicts.add(key);
   else fields[key]=value;
@@ -843,6 +887,17 @@ function dmpMarketControls(visible,label,marked){
  for(const [name,roots] of groups){
   for(const root of roots){
    if(!visible(root)||root.closest(excluded))continue;
+   if(name==='分析类目'&&!root.closest(categoryMenu)){
+    // Next and Ant can mount the dropdown elsewhere in the document.
+    // Restrict these generic menus to the specific filter that owns them.
+    for(const trigger of [root,...root.querySelectorAll('[aria-controls],[aria-owns]')]){
+     for(const attr of ['aria-controls','aria-owns']){
+      const key=trigger.getAttribute(attr);
+      const panel=key&&document.getElementById(key);
+      if(panel&&visible(panel)&&!panel.contains(root))categoryPopups.add(panel);
+     }
+    }
+   }
    const choices=[root,...root.querySelectorAll(option+',span,div,[role=radio],[role=tab],[aria-haspopup],[role=combobox]')];
    for(const node of choices){
     if(node.textContent.length>80||!visible(node)||node.closest(categoryMenu+',table,[role=grid]'))continue;
@@ -852,9 +907,10 @@ function dmpMarketControls(visible,label,marked){
     if(node.matches('a,button,[role=button],[role=link],[onclick],[mx-click],[data-action]')&&!eligible(node))continue;
     const active=selected(node)||[...node.children].some(child=>visible(child)&&label(child)===text&&selected(child));
     if(name==='分析类目'){
-     if(!marketFilters({category:text})||/^(?:选择类目|全部类目|请选择)$/.test(text))continue;
+     const path=categoryText(text);
+     if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择)$/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
-     set('category',text);
+     set('category',path);
      add(node,'分析类目');
     }else if(name==='分析周期'){
      if(periodName.test(text)){
@@ -874,14 +930,44 @@ function dmpMarketControls(visible,label,marked){
  for(const key of conflicts)delete fields[key];
  const market=marketFilters(fields);
  if(!market||!groups.has('分析类目')&&!groups.has('榜单主体'))return {targets:new Map()};
- for(const node of document.querySelectorAll(option+',[data-date],[role=gridcell][title],td[title]')){
-  if(node.textContent.length>28||!node.closest(categoryMenu+','+periodMenu+','+calendar)||!eligible(node))continue;
+ // A generic "全部" is only a whole category when its own expanded
+ // parent is identifiable. Never use a sibling department's "全部".
+ const rowName=parent=>{
+  if(!parent||!visible(parent)||parent.closest(excluded))return;
+  const text=label(parent);
+  if(optionName.test(text)&&!parent.querySelector('[role=group],[role=tree],ul,ol'))return text;
+  const titles=[...parent.children].filter(el=>visible(el)&&el.matches('span,div,button')&&
+    !el.querySelector(categoryOption)&&optionName.test(label(el)));
+  if(titles.length===1)return label(titles[0]);
+ };
+ const ownerName=(node,tree)=>{
+  const ancestor=node.parentElement.closest('[role=treeitem],li[aria-expanded=true]');
+  if(ancestor&&ancestor.matches('[aria-expanded=true]'))return rowName(ancestor);
+  const previous=tree?.previousElementSibling;
+  if(!previous?.matches(categoryMenu)||!tree.closest('[class*="cascader" i]'))return;
+  const active=[...previous.querySelectorAll(categoryOption)].filter(el=>visible(el)&&
+   (selected(el)||el.matches('[aria-expanded=true]')));
+  if(active.length===1)return rowName(active[0]);
+ };
+ const categoryMenus=new Map();
+ for(const node of document.querySelectorAll(option+','+categoryOption+',[role=treeitem] > span,[role=treeitem] > div,[data-date],[role=gridcell][title],td[title]')){
+  if(node.textContent.length>28)continue;
+  const linked=[...categoryPopups].find(panel=>panel.contains(node));
+  if((!linked&&!node.closest(categoryMenu+','+periodMenu+','+calendar))||!eligible(node))continue;
   const text=label(node);
-  const tree=node.closest(categoryMenu);
-  if(groups.has('分析类目')&&tree&&/^[\u4e00-\u9fff]{2,12}$/.test(text)&&
-    (/^(?:分析|商品|行业)?(?:类目|品类)(?:筛选|选择)?$/.test(tree.getAttribute('aria-label'))||
-      tree.closest('[class*="cascader" i]'))){
-   add(node,'类目 · '+text,selected(node));
+  const tree=node.closest(categoryMenu)||linked;
+  const path=categoryText(text);
+  if(groups.has('分析类目')&&tree&&categoryPath.test(path)&&
+     (linked||categoryCaption.test(tree.getAttribute('aria-label'))||tree.closest('[class*="cascader" i]'))){
+   if(node.querySelector('[role=group],[role=tree],ul,ol'))continue;
+   if(node.matches('[role=treeitem] > span,[role=treeitem] > div')&&!node.matches(option)&&
+      (rowName(node.parentElement)!==text||targets.has(node.parentElement)))continue;
+   const owner=/^(全部|不限|全部类目)$/.test(text)?ownerName(node,tree):null;
+   const name=owner?owner+'/'+text:path;
+   if(!categoryPath.test(name))continue;
+   const expanded=node.matches('[aria-expanded=true]')||node.parentElement.matches('[role=treeitem][aria-expanded=true]');
+   add(node,'类目 · '+name,selected(node)||expanded);
+   categoryMenus.set(node,tree);
   }else if(groups.has('分析周期')&&periodName.test(text)&&node.closest(periodMenu)){
    add(node,'分析周期 · '+text,selected(node));
   }else if(groups.has('分析周期')&&node.closest(calendar)){
@@ -896,20 +982,30 @@ function dmpMarketControls(visible,label,marked){
  }
  // The popover and the underlying result grid are independent scroll
  // regions. Keep the scroller in Chrome, with the same live option check
- // as a click. Prefer the last (deepest) visible cascading column.
- let pane;
+ // as a click. Inspect each column from the top. A cascader can be
+ // positioned at the previously selected kitchen branch when it opens.
+ const panes=new Map();
  for(const [node,{label:text}] of targets){
   const kind=text.startsWith('类目 · ')?'category':text.startsWith('分析周期 · ')?'period':null;
   if(!kind)continue;
-  const menu=node.closest(kind==='category'?categoryMenu:periodMenu);
+  const menu=kind==='category'?categoryMenus.get(node):node.closest(periodMenu);
   for(let el=node.parentElement;el&&el!==document.body;el=el.parentElement){
    if(!menu?.contains(el)&&!el.matches('[class*="cascader" i],[class*="dropdown" i]'))break;
    if(el.clientHeight>0&&el.scrollHeight>el.clientHeight+1&&/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)){
-    pane={kind,node:el};break;
+    panes.set(el,kind);break;
    }
   }
  }
- return {market,targets,day,pane};
+ if(!panes.size)return {market,targets,day};
+ const previous=globalThis.muyajuScreen;
+ const prior=previous?.href===location.href?previous.scan?.filterPane?.anchoredMenus:null;
+ const columns=[...panes.keys()];
+ // These references are local to one open menu, never sent to the
+ // workbench. Re-rendered columns must establish their own starting point.
+ const anchoredMenus=new Set(columns.filter(el=>el.scrollTop<=0||prior?.has(el)));
+ const node=columns.find(el=>!anchoredMenus.has(el))||
+  columns.find(el=>el.scrollHeight>el.scrollTop+el.clientHeight+1)||columns.at(-1);
+ return {market,targets,day,pane:{kind:panes.get(node),node,anchoredMenus,seekStart:!anchoredMenus.has(node)}};
 }
 
 // Brief, read-only feedback on the actual merchant tab. A closed shadow
@@ -1033,6 +1129,8 @@ function screenScroll(scan){
  const position=Math.max(0,Math.min(10000000,Math.round(node.scrollTop)));
  const info={up:position>0||!!scan?.offset,down:!!scan?.next||node.scrollHeight-node.clientHeight>node.scrollTop+1,position};
  if(scan?.filterPane)info.filter=scan.filterPane.kind;
+ // Inspect each menu column from the start, without reversing at its end.
+ if(typeof scan?.filterPane?.seekStart==='boolean')info[scan.filterPane.seekStart?'down':'up']=false;
  if(report)info.report=true;
  if(scan?.truncated)info.truncated=true;
  if(report&&node!==root){
@@ -1107,13 +1205,66 @@ function screenActions(entry,site){
  return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane};
 }
 
-function screenGate(site,entry){
+// No dialog content or handles are sent to the planner. The only exception
+// to a handoff is a plain notice with a single, unambiguous close control.
+function noticeClose(dialog,session){
+ if(dialog===true||!session||dialog.matches('[role=alertdialog]')||dialog.closest('form,fieldset,a,[inert],[contenteditable]')||
+    dialog.querySelector('a[href],a:not([role=button]),form,fieldset,label,input,select,textarea,iframe,object,embed,canvas,table,[role=grid],[role=alertdialog],[role=link],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable],[download],[form],[formaction],[onclick]'))return;
+ const text=screenLabel(dialog);
+ if(!text||text.length>1200||/登录|验证|扫码|账号|账户|商家身份|店铺选择|切换店铺|权限|确认|同意|隐私|协议|授权|接受|条款|合同|绑定|开通|续费|充值|订阅|订购|支付|付费|购买|扣费|收费|试用|删除|退出|提交|申请|设置|启用|停用|领取|保存|发布|不再|下次|已读|密码|验证码|手机|cookie|consent|accept|sign.?in|login|purchase|verify|password|subscribe|payment/i.test(text))return;
+ const header=dialog.querySelector('h1,h2,h3,h4,[role=heading],.ant-modal-title,.next-dialog-header,.el-dialog__title,.modal-title,.title');
+ const title=header&&header.getClientRects().length?screenLabel(header):
+  dialog.getAttribute('aria-label')||dialog.innerText?.trim().split('\n',1)[0].trim();
+ if(!title||!/^(?:(?:系统|平台|版本更新|功能更新|产品更新)?公告|系统通知|版本更新|产品更新|功能更新|新功能介绍|新手指引|新手引导|新手教程|操作指引|使用指南)$/.test(title))return;
+ const actions='button,[role=button],[data-action],[mx-click],.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn,[aria-label="关闭"],[title="关闭"]';
+ const found=[...dialog.querySelectorAll(actions)].filter(el=>!el.parentElement.closest(actions));
+ if(found.length!==1)return;
+ const [close]=found;
+ if(!(close instanceof HTMLElement)||close.matches('[aria-labelledby],[aria-describedby],[command],[popovertarget],[data-url],[data-href]')||
+    close.closest('[disabled],[aria-disabled=true],[inert],[hidden],[aria-hidden=true],[type=submit],[type=reset]')||
+    close.querySelector('button,[role=button],[mx-click],[data-action]')||
+    close.checkVisibility&&!close.checkVisibility({opacityProperty:true,visibilityProperty:true}))return;
+ const labels=[close.textContent,close.title,close.getAttribute('aria-label')].map(s=>s?.replace(/\s+/g,'')).filter(Boolean);
+ if(!labels.length||!labels.every(s=>/^(?:关闭(?:弹窗|公告|引导)?|close|×|✕|✖)$/i.test(s)))return;
+ if(['data-action','mx-click'].some(attr=>close.hasAttribute(attr)&&close.getAttribute(attr)!=='close'))return;
+ const {x,y,width,height}=close.getBoundingClientRect();
+ if(!width||!height||!close.contains(document.elementFromPoint(x+width/2,y+height/2)))return;
+ // The isolated world survives reader reinjection. A notice that persists
+ // or reappears in the same session must not create a click loop.
+ if(globalThis.muyajuNotices?.session!==session)globalThis.muyajuNotices={session,attempts:new Map()};
+ const {attempts}=globalThis.muyajuNotices;
+ if(attempts.has(title))return Date.now()-attempts.get(title)<800; // allow a closing animation to settle
+ attempts.set(title,Date.now());
+ close.click();
+ screenStatus('已点击关闭，正在重新核对页面');
+ return true;
+}
+
+function screenGate(site,entry,dismissFor){
  if(window!==window.top)return 'changed';
  const state=dashboardState(site);
  if(state==='account'||state==='login')return 'login';
  if(['loading','permission','region'].includes(state))return state;
  if(!['ready','dmpPortal'].includes(state))return 'unavailable';
  if(!navigationUrl(entry,location.href))return 'unapproved';
+ const popup=reportPopup();
+ if(popup){
+  globalThis.muyajuScreen?.refs.clear();
+  if(noticeClose(popup,dismissFor))return 'loading';
+  return 'popup';
+ }
+}
+
+// A small unlabelled floating window may cover only one button. Native
+// node.click() ignores hit testing, so never dispatch behind that layer.
+function coveredControl(node){
+ const {left,right,top,bottom}=node.getBoundingClientRect();
+ const x=(Math.max(left,0)+Math.min(innerWidth,right))/2;
+ const y=(Math.max(top,0)+Math.min(innerHeight,bottom))/2;
+ for(let el=document.elementFromPoint(x,y);el&&!el.contains(node)&&!node.contains(el);el=el.parentElement){
+  if(getComputedStyle(el).position==='fixed')return true;
+ }
+ return false;
 }
 
 // Only a selected full date in a uniquely labelled report filter can
@@ -1231,7 +1382,8 @@ async function staticReportDigest({entry,site,board,requested,scroller,scroll,ta
 }
 
 async function observeScreen(site,entry,session,selector){
- const problem=screenGate(site,entry);
+ // Manual login checks have no selector and must not operate the page.
+ const problem=screenGate(site,entry,selector&&session);
  if(problem)return {condition:problem};
  const url=navigationUrl(entry,location.href),href=location.href;
  const {items,condition,market,marketDay,filterPane}=screenActions(entry,site);
@@ -1250,7 +1402,9 @@ async function observeScreen(site,entry,session,selector){
   const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
   tables=page.tables||[];
  }
- if(location.href!==href||screenGate(site,entry))return {condition:'changed'};
+ if(location.href!==href)return {condition:'changed'};
+ const afterRead=screenGate(site,entry,selector&&session);
+ if(afterRead)return {condition:afterRead};
  const signature=JSON.stringify(tables);
  // A tab may be highlighted before its previous rows are replaced.
  const target=scan.targets.size===1?[...scan.targets][0]:null;
@@ -1307,6 +1461,8 @@ async function observeScreen(site,entry,session,selector){
  if(market)parts.push(market);
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts)));
  if(location.href!==href||day&&day!==selectedReportDate(target,href,marketDay))return {condition:'changed'};
+ const afterDigest=screenGate(site,entry,selector&&session);
+ if(afterDigest)return {condition:afterDigest};
  if(market){
   const latest=dmpMarketControls(screenVisible,screenLabel,marked);
   if(JSON.stringify(latest.market)!==JSON.stringify(market)||latest.day!==marketDay||latest.pane?.node!==filterPane?.node)return {condition:'changed'};
@@ -1320,9 +1476,11 @@ async function observeScreen(site,entry,session,selector){
 
 async function interactScreen(site,entry,session,ref,scroll){
  const state=globalThis.muyajuScreen;
- const problem=screenGate(site,entry);
+ const live=state?.session===session&&state?.href===location.href;
+ const valid=live&&(ref?state.refs.has(ref)&&!scroll:['up','down'].includes(scroll));
+ const problem=screenGate(site,entry,valid&&session);
  if(problem)return problem;
- if(!state||state.session!==session||state.href!==location.href)return 'changed';
+ if(!live)return 'changed';
  const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
@@ -1356,6 +1514,7 @@ async function interactScreen(site,entry,session,ref,scroll){
  if(JSON.stringify(state.market)!==JSON.stringify(market)||marketDay!==state.marketDay)return 'changed';
  const current=items.find(i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href);
  if(!current)return 'changed';
+ if(coveredControl(current.node))return 'popup';
  screenStatus('总控选择了「'+current.label+'」');
  state.pending=state.pending||state.signature;
  state.scan.offset=0;
@@ -1369,7 +1528,9 @@ async function interactScreen(site,entry,session,ref,scroll){
   if(node.parentElement?.matches(menuTrigger+',[role=menuitem]')&&node.parentElement.querySelector('[role=menu],ul,ol'))
    node.parentElement.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
   await new Promise(resolve=>setTimeout(resolve,160));
-  if(state!==globalThis.muyajuScreen||state.href!==location.href||screenGate(site,entry))return 'changed';
+  if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
+  const afterHover=screenGate(site,entry,session);
+  if(afterHover)return afterHover;
   const next=screenActions(entry,site);
   if(next.condition)return next.condition;
   // A framework may recreate unrelated controls on hover. Compare
@@ -1379,6 +1540,7 @@ async function interactScreen(site,entry,session,ref,scroll){
      i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
      screenScroll().node!==beforeHover)return 'acted';
   if(!next.items.some(i=>i.node===node&&i.label===item.label&&i.href===item.href&&!i.selected))return 'changed';
+  if(coveredControl(node))return 'popup';
  }
  const target=link?.getAttribute('target');
  // Keep ordinary links in the task tab even when the page uses noopener.

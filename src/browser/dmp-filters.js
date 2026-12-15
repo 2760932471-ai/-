@@ -15,7 +15,11 @@ export function marketFilters(value){
 const datePattern=/^\d{4}-\d\d-\d\d$/;
 const rangePattern=/^分析周期[:：](\d{4}-\d\d-\d\d)(?:[~～至—](\d{4}-\d\d-\d\d))?(?:对比周期[:：]\d{4}-\d\d-\d\d[~～至—]\d{4}-\d\d-\d\d)?$/;
 const calendar='[aria-label="统计日期"],[aria-label="选择日期"],[aria-label="榜单日期"],[class*="calendar" i],[class*="date-picker" i],[class*="datepicker" i],.ant-picker-panel';
-const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-menu" i],[class*="cascader-panel" i]';
+const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-menu" i]:not([class*="menu-item" i]),[class*="cascader-panel" i],.next-menu';
+const categoryOption='[role=option],[role=treeitem],[role=menuitem],li,.next-menu-item,.ant-select-item-option,[class*="cascader-menu-item" i]';
+const optionName=/^[\u4e00-\u9fff]{2,12}$/;
+const categoryCaption=/^(?:分析|商品|行业)?(?:类目|品类)(?:筛选|选择)?$/;
+const categoryText=text=>text.replace(/[＞›>／]/g,'/');
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
@@ -27,6 +31,7 @@ const groupNames=new Set(['分析类目','分析周期','榜单主体','榜单�
 // day-of-month as evidence of the data period.
 export function dmpMarketControls(visible,label,marked){
  const targets=new Map(),fields={},conflicts=new Set(),captions=new Set(),dates=new Set();
+ const categoryPopups=new Set();
  const set=(key,value)=>{
   if(fields[key]&&fields[key]!==value)conflicts.add(key);
   else fields[key]=value;
@@ -79,6 +84,17 @@ export function dmpMarketControls(visible,label,marked){
  for(const [name,roots] of groups){
   for(const root of roots){
    if(!visible(root)||root.closest(excluded))continue;
+   if(name==='分析类目'&&!root.closest(categoryMenu)){
+    // Next and Ant can mount the dropdown elsewhere in the document.
+    // Restrict these generic menus to the specific filter that owns them.
+    for(const trigger of [root,...root.querySelectorAll('[aria-controls],[aria-owns]')]){
+     for(const attr of ['aria-controls','aria-owns']){
+      const key=trigger.getAttribute(attr);
+      const panel=key&&document.getElementById(key);
+      if(panel&&visible(panel)&&!panel.contains(root))categoryPopups.add(panel);
+     }
+    }
+   }
    const choices=[root,...root.querySelectorAll(option+',span,div,[role=radio],[role=tab],[aria-haspopup],[role=combobox]')];
    for(const node of choices){
     if(node.textContent.length>80||!visible(node)||node.closest(categoryMenu+',table,[role=grid]'))continue;
@@ -88,9 +104,10 @@ export function dmpMarketControls(visible,label,marked){
     if(node.matches('a,button,[role=button],[role=link],[onclick],[mx-click],[data-action]')&&!eligible(node))continue;
     const active=selected(node)||[...node.children].some(child=>visible(child)&&label(child)===text&&selected(child));
     if(name==='分析类目'){
-     if(!marketFilters({category:text})||/^(?:选择类目|全部类目|请选择)$/.test(text))continue;
+     const path=categoryText(text);
+     if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择)$/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
-     set('category',text);
+     set('category',path);
      add(node,'分析类目');
     }else if(name==='分析周期'){
      if(periodName.test(text)){
@@ -110,14 +127,44 @@ export function dmpMarketControls(visible,label,marked){
  for(const key of conflicts)delete fields[key];
  const market=marketFilters(fields);
  if(!market||!groups.has('分析类目')&&!groups.has('榜单主体'))return {targets:new Map()};
- for(const node of document.querySelectorAll(option+',[data-date],[role=gridcell][title],td[title]')){
-  if(node.textContent.length>28||!node.closest(categoryMenu+','+periodMenu+','+calendar)||!eligible(node))continue;
+ // A generic "全部" is only a whole category when its own expanded
+ // parent is identifiable. Never use a sibling department's "全部".
+ const rowName=parent=>{
+  if(!parent||!visible(parent)||parent.closest(excluded))return;
+  const text=label(parent);
+  if(optionName.test(text)&&!parent.querySelector('[role=group],[role=tree],ul,ol'))return text;
+  const titles=[...parent.children].filter(el=>visible(el)&&el.matches('span,div,button')&&
+    !el.querySelector(categoryOption)&&optionName.test(label(el)));
+  if(titles.length===1)return label(titles[0]);
+ };
+ const ownerName=(node,tree)=>{
+  const ancestor=node.parentElement.closest('[role=treeitem],li[aria-expanded=true]');
+  if(ancestor&&ancestor.matches('[aria-expanded=true]'))return rowName(ancestor);
+  const previous=tree?.previousElementSibling;
+  if(!previous?.matches(categoryMenu)||!tree.closest('[class*="cascader" i]'))return;
+  const active=[...previous.querySelectorAll(categoryOption)].filter(el=>visible(el)&&
+   (selected(el)||el.matches('[aria-expanded=true]')));
+  if(active.length===1)return rowName(active[0]);
+ };
+ const categoryMenus=new Map();
+ for(const node of document.querySelectorAll(option+','+categoryOption+',[role=treeitem] > span,[role=treeitem] > div,[data-date],[role=gridcell][title],td[title]')){
+  if(node.textContent.length>28)continue;
+  const linked=[...categoryPopups].find(panel=>panel.contains(node));
+  if((!linked&&!node.closest(categoryMenu+','+periodMenu+','+calendar))||!eligible(node))continue;
   const text=label(node);
-  const tree=node.closest(categoryMenu);
-  if(groups.has('分析类目')&&tree&&/^[\u4e00-\u9fff]{2,12}$/.test(text)&&
-    (/^(?:分析|商品|行业)?(?:类目|品类)(?:筛选|选择)?$/.test(tree.getAttribute('aria-label'))||
-      tree.closest('[class*="cascader" i]'))){
-   add(node,'类目 · '+text,selected(node));
+  const tree=node.closest(categoryMenu)||linked;
+  const path=categoryText(text);
+  if(groups.has('分析类目')&&tree&&categoryPath.test(path)&&
+     (linked||categoryCaption.test(tree.getAttribute('aria-label'))||tree.closest('[class*="cascader" i]'))){
+   if(node.querySelector('[role=group],[role=tree],ul,ol'))continue;
+   if(node.matches('[role=treeitem] > span,[role=treeitem] > div')&&!node.matches(option)&&
+      (rowName(node.parentElement)!==text||targets.has(node.parentElement)))continue;
+   const owner=/^(全部|不限|全部类目)$/.test(text)?ownerName(node,tree):null;
+   const name=owner?owner+'/'+text:path;
+   if(!categoryPath.test(name))continue;
+   const expanded=node.matches('[aria-expanded=true]')||node.parentElement.matches('[role=treeitem][aria-expanded=true]');
+   add(node,'类目 · '+name,selected(node)||expanded);
+   categoryMenus.set(node,tree);
   }else if(groups.has('分析周期')&&periodName.test(text)&&node.closest(periodMenu)){
    add(node,'分析周期 · '+text,selected(node));
   }else if(groups.has('分析周期')&&node.closest(calendar)){
@@ -132,18 +179,28 @@ export function dmpMarketControls(visible,label,marked){
  }
  // The popover and the underlying result grid are independent scroll
  // regions. Keep the scroller in Chrome, with the same live option check
- // as a click. Prefer the last (deepest) visible cascading column.
- let pane;
+ // as a click. Inspect each column from the top. A cascader can be
+ // positioned at the previously selected kitchen branch when it opens.
+ const panes=new Map();
  for(const [node,{label:text}] of targets){
   const kind=text.startsWith('类目 · ')?'category':text.startsWith('分析周期 · ')?'period':null;
   if(!kind)continue;
-  const menu=node.closest(kind==='category'?categoryMenu:periodMenu);
+  const menu=kind==='category'?categoryMenus.get(node):node.closest(periodMenu);
   for(let el=node.parentElement;el&&el!==document.body;el=el.parentElement){
    if(!menu?.contains(el)&&!el.matches('[class*="cascader" i],[class*="dropdown" i]'))break;
    if(el.clientHeight>0&&el.scrollHeight>el.clientHeight+1&&/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)){
-    pane={kind,node:el};break;
+    panes.set(el,kind);break;
    }
   }
  }
- return {market,targets,day,pane};
+ if(!panes.size)return {market,targets,day};
+ const previous=globalThis.muyajuScreen;
+ const prior=previous?.href===location.href?previous.scan?.filterPane?.anchoredMenus:null;
+ const columns=[...panes.keys()];
+ // These references are local to one open menu, never sent to the
+ // workbench. Re-rendered columns must establish their own starting point.
+ const anchoredMenus=new Set(columns.filter(el=>el.scrollTop<=0||prior?.has(el)));
+ const node=columns.find(el=>!anchoredMenus.has(el))||
+  columns.find(el=>el.scrollHeight>el.scrollTop+el.clientHeight+1)||columns.at(-1);
+ return {market,targets,day,pane:{kind:panes.get(node),node,anchoredMenus,seekStart:!anchoredMenus.has(node)}};
 }
