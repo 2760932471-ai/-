@@ -152,7 +152,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
     </section><h3>让工作台自动取数</h3>`:''}
    <p>配对后，边界 BI、生意参谋和达摩盘使用本机网络。每个空间需分别配对。</p>
    ${bi?`<details class="bi-network"><summary>在大陆使用代理，页面仍显示新加坡</summary>
-    <p>本机助手会跳过系统代理。若使用 Clash，请切到规则模式，在自定义规则最上方添加下方规则并重载，再重开边界 BI。</p>
+    <p>本机助手访问边界 BI 时会跳过系统代理。若使用 Clash，请切到规则模式，在自定义规则最上方添加下方规则并重载，再重开边界 BI。</p>
     <div><code>DOMAIN-SUFFIX,ecbis.cn,DIRECT</code><button type="button" class="text-button" data-copy-bi-rule>复制规则</button></div>
     <p>在连接记录里确认 ecbis.cn 使用 DIRECT。全局 VPN 或 TUN 仍可能接管流量，可在允许时暂停后重试。以 BI 页面显示的归属地、账号和报表为准。</p>
    </details>`:''}

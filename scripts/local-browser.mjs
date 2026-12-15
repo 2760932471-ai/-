@@ -25,7 +25,9 @@ async function run(){
  try{
   setup=await provisionBrowser({install:true,onProgress:info=>{stage=info;began=Date.now();console.log(info);}});
   stage='验证浏览器启动';began=Date.now();console.log(stage);
-  browser=await startAgentBrowser({...setup,directReports:true,onFailure:message=>{reason=message;}});
+  const dmpDirect=process.argv.includes('--dmp-direct');
+  console.log('达摩盘登录和取数使用'+(dmpDirect?'直连':'系统网络设置')+'。边界 BI 和生意参谋保持直连。');
+  browser=await startAgentBrowser({...setup,localReports:true,dmpDirect,onFailure:message=>{reason=message;}});
  }finally{clearInterval(pending);}
  if(!browser)throw Object.assign(Error(),{publicMessage:reason});
  const headed=!process.argv.includes('--headless')&&

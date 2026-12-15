@@ -197,7 +197,7 @@ function probeFailure(error){
  return '浏览器空白页检查未通过。请核对 Chromium 的运行环境或配置的浏览器路径。';
 }
 
-export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,directReports=false,
+export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,localReports=false,dmpDirect=false,
  executable=process.env.AGENT_BROWSER_EXECUTABLE_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(path=>existsSync(path)),run=exec}={}){
  let active=0;
  const queue=[],privateDirs=new Set();
@@ -208,7 +208,12 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
    if(site!==preset.site)throw Error('网站配置不匹配。');
    validatePreset(preset);
   }
-  const home=bookmark?.endpoint||preset.endpoint,loginPage=bookmark?.loginUrl||presetLogin(preset);
+  const home=bookmark?.endpoint||preset.endpoint;
+  // The default DMP report is a hash route. Establish the local sign-in on
+  // the portal first, without asking SSO to preserve a report fragment.
+  // The report reader and "返回网站" always retain the configured target.
+  const signInTarget=localReports&&site==='dmp'&&home===reportEntries.dmp?new URL('/',home).href:home;
+  const loginPage=bookmark?.loginUrl||presetLogin({...preset,endpoint:signInTarget});
   const allowReport=url=>url===home||home===reportEntries[site]&&reportRoute(site,url);
   const configured=[new URL(home).hostname,new URL(loginPage).hostname];
   const allowed=bookmark?.domains||[...new Set([...(site==='bi'?[]:pages[site]),...configured])];
@@ -222,7 +227,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
   const dimensions='innerWidth,innerHeight,performance.timeOrigin,';
   const screenRead=hint?'(()=>{const state='+stateRead+';let host;try{'+
    'if((state==="loading"||state==="login")&&performance.now()>6000)host=('+missingResource+')('+
-   JSON.stringify(allowedDomains)+','+resourceHost+');}catch{}return ['+dimensions+'state,host]})()':
+   JSON.stringify(allowedDomains)+','+resourceHost+');}catch{}return ['+dimensions+'state,host,performance.now()>=8000]})()':
    '['+dimensions+stateRead+']';
   // provision.js already checks the installed version. Avoid a separate
   // update request on the first command of each private browser process.
@@ -232,7 +237,11 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
   if(process.platform==='linux')env.FONTCONFIG_FILE=fonts;
   // Only the service creates these rules, after resolving and checking all
   // permitted addresses. A proxy doing its own DNS lookup would bypass them.
-  if(bookmark||directReports&&dashboard)for(const key of Object.keys(env))if(/proxy/i.test(key))delete env[key];
+  // Let Chrome resolve the OS network settings for local DMP, for both
+  // sign-in and reads. Never inherit CLI/shell proxy overrides locally.
+  const localDashboard=localReports&&dashboard;
+  const direct=localDashboard&&(site!=='dmp'||dmpDirect);
+  if(bookmark||localDashboard)for(const key of Object.keys(env))if(/proxy/i.test(key))delete env[key];
   const persistent=directory!==undefined;
   const scope=persistent&&isAbsolute(directory)&&join(directory,site);
   if(persistent){
@@ -248,7 +257,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
   const flags=['--config',config,'--session','muyaju-'+randomUUID(),'--json','--idle-timeout',persistent?'10m':'180s',
    '--allowed-domains',allowedDomains.join(','),'--screenshot-format','jpeg','--screenshot-quality','76',
    ...(bookmark?['--args','--no-proxy-server,--disable-quic,--host-resolver-rules='+resolverRules]:
-     directReports&&dashboard?['--args','--no-proxy-server']:[]),
+     direct?['--args','--no-proxy-server']:[]),
    ...(headed&&dashboard?['--headed']:[]),
    ...(executable?['--executable-path',executable]:[])];
   let closed=false,started=false,visited=false,prepared=false,screen,navigating;
@@ -321,7 +330,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
      ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':screenRead]
     ],entry?3500:4500);
     const url=before.origin;
-    const [width,height,identity,status,dependency]=after.result;
+    const [width,height,identity,status,dependency,stalled]=after.result;
     if(!entry){
      screen=null;
      if(after.origin!==url||before.result!==identity||navigating&&navigating.documentId===identity&&url!==navigating.url)
@@ -350,14 +359,16 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
     const data=await readFile(file);
     if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
     if(!entry)screen={width,height,url,documentId:identity};
-    const condition=dashboard&&Object.hasOwn(dashboardProblems,status)?status:
+    const condition=site==='dmp'&&status==='loading'&&stalled===true&&current.origin===new URL(home).origin?
+     (current.pathname==='/'&&!current.hash?'dmpHomeSlow':'dmpReportSlow'):
+     dashboard&&Object.hasOwn(dashboardProblems,status)?status:
      dashboard&&status==='ready'&&current.origin!==new URL(home).origin?'returnToReport':'';
     const missing=hint&&['loading','login'].includes(status)&&typeof dependency==='string'&&resourceHost.test(dependency);
     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname,
      ...(entry?{}:{documentId:identity,loading:status==='loading',
       ...(dashboard&&status==='login'?{loginRequired:true}:{}),
       ...(missing?{resource:dependency}:{}),
-      ...(condition?{problem:dashboardProblems[condition],condition}:{})})};
+      ...(condition?{problem:(missing?'检测到列表外资源 '+dependency+'。':'')+dashboardProblems[condition],condition}:{})})};
    });
   }
   return {
@@ -368,7 +379,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
    },
    login:()=>navigate(loginPage),landing:()=>navigate(home),save,
    interactive(action){
-    if(action==='taobao'&&(site==='sycm'||site==='dmp'))return navigate(independentLogin(home),true);
+    if(action==='taobao'&&(site==='sycm'||site==='dmp'))return navigate(independentLogin(signInTarget),true);
     if(action==='homepage'&&site==='dmp')return navigate(new URL('/',home).href,true);
     if(!['login','landing'].includes(action))throw Error('浏览器入口无效');
     return navigate(action==='login'?loginPage:home,true);

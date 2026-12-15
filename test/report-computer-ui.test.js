@@ -32,10 +32,12 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
   let approved=existsSync(file),location=preset.endpoint;
   visited.push(site);
   return {
-   async interactive(action){location=action==='landing'?preset.endpoint:preset.loginUrl;},
+   async interactive(action){location=action==='landing'?preset.endpoint:action==='homepage'?new URL('/',preset.endpoint).href:preset.loginUrl;},
    async open(url){location=url;},
    async input(value){inputs.push(value.kind);approved=true;location=preset.endpoint;},
    async frame(){return {width:640,height:360,image,host:new URL(location).hostname,loginRequired:!approved,
+    ...(site==='dmp'&&location==='https://dmp.taobao.com/'?{problem:'达摩盘首页仍在加载',condition:'dmpHomeSlow',loading:true}:{}),
+    ...(site==='dmp'&&location===preset.endpoint?{problem:'达摩盘报表仍在加载',condition:'dmpReportSlow',loading:true}:{}),
     ...(site==='bi'&&region?{problem:'边界 BI 显示当前网络在中国大陆以外或登录地区受限。',condition:'region'}:{})};},
    async save(){assert(approved);await writeFile(file,'synthetic local status');},
    async blocked(){return !approved;},
@@ -109,6 +111,20 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  if(shots)await page.screenshot({path:shots+'/computer-ready.png'});
  const dialog=page.locator('#browser-session-dialog');
  const finish=dialog.locator('[data-browser-finish]');
+ await page.locator('[data-report-login=dmp]').click();
+ const compare=dialog.locator('[data-dmp-check]');
+ await dialog.locator('[data-browser-homepage]').click();
+ await compare.filter({hasText:'核对首页'}).waitFor();
+ assert.equal(await compare.getAttribute('href'),'https://dmp.taobao.com/');
+ assert.equal(await compare.getAttribute('rel'),'noopener noreferrer');
+ assert(await finish.isDisabled());
+ await dialog.locator('[data-browser-landing]').click();
+ await compare.filter({hasText:'核对报表'}).waitFor();
+ assert.equal(await compare.getAttribute('href'),reportEntries.dmp);
+ assert(await finish.isDisabled());
+ await dialog.locator('[data-browser-cancel]').click();
+ await dialog.waitFor({state:'detached'});
+ assert.deepEqual(visited.splice(0),['dmp']);
  await page.locator('[data-report-login=bi]').click();
  await dialog.locator('[data-browser-progress]').filter({hasText:'DOMAIN-SUFFIX,ecbis.cn,DIRECT'}).waitFor();
  assert.equal(await dialog.locator('[data-bi-check]').getAttribute('href'),reportEntries.bi);

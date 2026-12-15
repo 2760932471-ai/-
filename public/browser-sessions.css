@@ -83,7 +83,7 @@
 #browser-session-dialog footer {justify-content:flex-end;border-top:1px solid var(--line)}
 #browser-session-dialog footer p {margin-right:auto}
 #browser-session-dialog footer .primary {min-height:40px}
-#browser-session-dialog [data-bi-check] {flex:none;color:var(--primary);font-size:14px}
+#browser-session-dialog :is([data-bi-check],[data-dmp-check]) {flex:none;color:var(--primary);font-size:14px}
 
 @media(max-width:760px){
  .browser-boot {flex-direction:column;align-items:stretch}

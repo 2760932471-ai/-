@@ -28,6 +28,7 @@ export function dashboardState(site) {
  const waiting=Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar],.ant-spin-spinning,.next-loading-tip,.loading,.spinner,.mx-loading,#loading')).some(visible);
  const report=Array.from(document.querySelectorAll('table tr td,[role=row] [role=cell],[role=gridcell]')).some(visible);
  if(!report&&(blank||waiting&&text.length<100||busy.test(text)&&text.length<28))return 'loading';
+ if(site==='dmp'&&!report&&/进入后台|进入达摩盘/.test(text))return 'dmpPortal';
  return 'ready';
 }
 
@@ -57,6 +58,9 @@ export function missingResource(allowed,pattern){
 }
 
 export const dashboardProblems={
+ dmpPortal:'当前是达摩盘首页。确认店铺后，请点「返回网站」打开报表。未登录请点「前往登录页」。',
+ dmpHomeSlow:'达摩盘首页仍在加载。未登录请点「前往登录页」，已登录可点「返回网站」直接打开报表。',
+ dmpReportSlow:'达摩盘报表仍在加载。请点「达摩盘首页」核对店铺。若首页可用，请核对报表网址和权限。',
  returnToReport:'当前仍在其他页面。完成登录后，请点「返回网站」再保存。',
  network:'网站无法访问。请检查当前执行设备能否打开该网站。',
  domain:'登录组件被域名策略拦截，可改用「淘宝独立登录」。',

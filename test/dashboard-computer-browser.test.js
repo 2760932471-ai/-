@@ -30,7 +30,7 @@ test('real agent-browser persists a local grant through browser and helper resta
  const run=(file,args,options)=>{
   const manual=args.at(-2)==='eval'&&args.at(-1).includes('location.replace(');
   if(!manual&&args.at(-2)!=='open')return exec(file,args,options);
-  windows.push({manual,native:args.includes('--headed')});
+  windows.push({manual,native:args.includes('--headed'),direct:args.includes('--no-proxy-server')});
   const flags=args.slice(0,-2);
   const send=(...cmd)=>exec(file,[...flags,...cmd],options);
   // Chromium fulfils every provider request with a local synthetic document.
@@ -59,11 +59,12 @@ test('real agent-browser persists a local grant through browser and helper resta
   });
  };
  const start=async()=>createComputerReports({plan,origin:'https://sample.example',root:join(root,'device'),headed,
-   openSession:agentSessions({bin,run,directReports:true,executable:process.env.BROWSER_TEST_EXECUTABLE})});
+   openSession:agentSessions({bin,run,localReports:true,executable:process.env.BROWSER_TEST_EXECUTABLE})});
  agent=await start();
  for(const {site} of plan.sites){
   const lease=randomUUID();
   const start=await agent.manual({site,lease,action:'start',entry:'landing',includeFrame:true});
+  assert.equal(windows.at(-1).direct,site!=='dmp');
   const manual={site,lease,sessionId:start.sessionId};
   let frame=start.frame;
   if(!frame?.image)frame=await agent.manual({...manual,action:'frame'});
@@ -88,6 +89,7 @@ test('real agent-browser persists a local grant through browser and helper resta
  for(const {site,endpoint} of plan.sites){
   const session=randomUUID(),selector='首页';
   const result=await agent.command({op:'read',session,site,selector});
+  assert.equal(windows.at(-1).direct,site!=='dmp');
   assert.equal(result.condition,'ok',site+' '+result.condition);
   assert.equal(result.url,endpoint);
   assert.deepEqual(result.tables,[[['商品名称','销量'],['手持花洒','165']]]);
