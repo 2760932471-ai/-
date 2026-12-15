@@ -19,9 +19,38 @@ export function reportUrl(entry,href){
   if(u.username||u.password||[...u.searchParams.keys()].some(k=>!['spm','scm'].includes(k)))return '';
   u.search='';
   if(u.href===entry)return entry;
+  // DMP sometimes rewrites the hash prefix or adds a trailing slash.
+  if(entry==='https://dmp.taobao.com/index_new.html#!/compete/market-rank'&&u.origin==='https://dmp.taobao.com'&&u.pathname==='/index_new.html'&&
+     /^#!?\/compete\/market-rank\/?$/.test(u.hash))return entry;
   if(entry==='https://sycm.taobao.com/'&&u.origin+'/'===entry&&!u.hash&&
      ['/index.htm','/portal/home.htm'].includes(u.pathname))return u.href;
   return '';
+ }catch{return '';}
+}
+
+// Sign-in and verification are human actions. Chrome can hide a URL on
+// a redirect to an origin outside the grant; never request access to it.
+export function reportLoginUrl(href){
+ if(!href)return true;
+ try{
+  const url=new URL(href);
+  return /^(?:login|havanalogin|passport|qrlogin|captcha|nocaptcha|punish)\./.test(url.hostname)||
+   /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(url.pathname+url.hash);
+ }catch{return false;}
+}
+
+// Transitional pages may expose navigation controls only. Their contents
+// never count as the approved report, even when a dashboard contains a table.
+export function dmpLocation(entry,href){
+ if(entry!==reportEntries.dmp)return '';
+ if(reportUrl(entry,href))return 'report';
+ try{
+  const u=new URL(href);
+  if(u.origin!==new URL(entry).origin||u.username||u.password||
+     [...u.searchParams.keys()].some(k=>!['spm','scm'].includes(k)))return '';
+  if(!/^\/(?:index(?:_new)?\.html?|home(?:\.html)?|welcome(?:\.html)?)?$/.test(u.pathname))return '';
+  if(u.hash&&!/^#!?\/(?:(?:home|index|welcome|dashboard|overview|compete|main)(?:\/(?:index|home|overview))?)?\/?$/.test(u.hash))return '';
+  return u.pathname==='/index_new.html'||/^#!?\/(?:compete|dashboard|main)/.test(u.hash)?'backend':'portal';
  }catch{return '';}
 }
 

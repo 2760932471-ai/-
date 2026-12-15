@@ -1,3 +1,4 @@
+import {reportEntries,reportSelectors} from './report-sites.js';
 import {reportGrant} from './report-grant.js';
 import {openReportTab,reportTabCommand} from './report-tabs.js';
 
@@ -5,6 +6,24 @@ const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3
 const denied=()=>{throw Error('请在当前工作空间连接 Chrome 插件，并勾选该报表网站。');};
 const valid=(grant,site)=>grant.sites.some(row=>row.site===site);
 const confirming=new Set();
+const opening=new Map();
+
+// Opening a DMP tab starts work immediately, including for older workbenches.
+// A concurrent check joins that same operation. Nothing from the landing
+// page is returned, and a receipt still requires a current manual lease.
+function begin(grant,command,key,verify){
+ const job={phase:'opening',lease:command.lease,controller:new AbortController()};
+ const authorize=async()=>{
+  await verify();
+  if(opening.get(key)!==job)denied();
+ };
+ opening.set(key,job);
+ job.done=reportTabCommand(grant,command,{authorize,signal:job.controller.signal,report:phase=>{job.phase=phase;}})
+  .catch(()=>({condition:'unavailable'})).finally(()=>{
+   if(opening.get(key)===job)opening.delete(key);
+  });
+ return job;
+}
 
 // The workbench sees only grants and the projected report, never tab IDs,
 // login pages, account information, or provider session material.
@@ -12,15 +31,35 @@ export async function reportMessage(cmd,sender){
  const grant=await reportGrant(cmd,sender);
  if(['authorize','revoke'].includes(cmd.action))return grant;
  if(cmd.action==='status')return {
-  pending:grant.pending,device:grant.device,approval:grant.approval,
+  dmpNavigation:true,pending:grant.pending,device:grant.device,approval:grant.approval,
   sites:grant.sites.map(({site})=>({site,savedAt:grant.authorizedAt}))
  };
  const {site,command}=cmd;
  if(!valid(grant,site)||cmd.approval!==grant.approval)denied();
- if(cmd.action==='open')return openReportTab(grant,site);
+ const dmp=site==='dmp'&&grant.sites.some(row=>row.site===site&&row.endpoint===reportEntries.dmp);
+ const key=JSON.stringify([grant.scope,grant.workspace,grant.tabId,grant.documentId,grant.approval,site]);
+ const verify=async()=>{
+  const current=await reportGrant(cmd,sender);
+  if(!valid(current,site)||current.approval!==grant.approval)denied();
+ };
+ if(cmd.action==='open'){
+  const answer=await openReportTab(grant,site);
+  if(!dmp)return answer;
+  await verify();
+  const selector=reportSelectors.includes(cmd.selector)?cmd.selector:'默认报表';
+  begin(grant,{site,op:'check',lease:uuid(cmd.lease)?cmd.lease:undefined,selector},key,verify);
+  return {...answer,automatic:true};
+ }
  if(cmd.action!=='command'||!command||command.site!==site)denied();
  const receiptKey='reportReceipt:'+JSON.stringify([grant.scope,grant.workspace,grant.tabId,site]);
  const {op,lease}=command;
+ if(dmp&&['progress','cancelCheck'].includes(op)){
+  if(!uuid(lease))denied();
+  const job=opening.get(key);
+  if(!job||job.lease!==lease)return {phase:'idle'};
+  if(op==='cancelCheck'){job.controller.abort();opening.delete(key);}
+  return {phase:job.phase};
+ }
  if(op==='confirm'){
   if(!uuid(lease)||!uuid(command.receipt)||confirming.has(receiptKey))denied();
   confirming.add(receiptKey);
@@ -33,13 +72,20 @@ export async function reportMessage(cmd,sender){
   }finally{confirming.delete(receiptKey);}
  }
  if(op==='check'&&!uuid(lease))denied();
- const result=await reportTabCommand(grant,command);
+ let result;
+ if(dmp&&op==='check'){
+  const job=opening.get(key)||begin(grant,command,key,verify);
+  if(job.lease&&job.lease!==lease)denied();
+  result=await job.done;
+  if(job.controller.signal.aborted)denied();
+ }else{
+  result=await reportTabCommand(grant,command,{authorize:verify});
+ }
  // A tab may have changed workspaces while waiting for a dashboard to load.
- const current=await reportGrant(cmd,sender);
- if(!valid(current,site)||current.approval!==grant.approval)denied();
+ await verify();
  if(op!=='check'||result.condition!=='ok')return result;
  const receipt=crypto.randomUUID();
  await chrome.storage.session.set({[receiptKey]:{doc:grant.documentId,approval:grant.approval,
   receipt,lease,until:Date.now()+60000,savedAt:new Date().toISOString()}});
- return {condition:'ok',receipt};
+ return {condition:'ok',receipt,...(result.section?{section:result.section}:{})};
 }

@@ -29,7 +29,8 @@ function fixture(t,site='dmp',entry=reportEntries[site]){
    },
    create:async input=>{created.push(input);return create(input);},
    update:async(id,change)=>{
-    assert.deepEqual(change,{active:true});
+    if(change.url)assert.deepEqual(change,{url:reportEntries.dmp});
+    else assert.deepEqual(change,{active:true});
     actions.push({id,...change});
     return Object.assign(tabs.get(id),change);
    }
@@ -45,6 +46,11 @@ function fixture(t,site='dmp',entry=reportEntries[site]){
     if(files){
      assert.deepEqual(files,['report-reader.js']);
      return [{documentId:tab.doc}];
+    }
+    if(func.name==='inspectDmp'){
+     assert.equal(site,'dmp');
+     assert.deepEqual(target.documentIds,[tab.doc]);
+     return [{documentId:tab.doc,result:app.navigate?.(tab,...args)||'portal'}];
     }
     assert.equal(func.name,'inspect');
     assert.deepEqual(target.documentIds,[tab.doc]);
@@ -193,4 +199,90 @@ test('an empty or permission-gated page cannot authorize a report and loading ne
  assert.deepEqual(await reportTabCommand(f.grant,scroll),{condition:'loading'});
  assert.deepEqual(await reportTabCommand(f.grant,scroll),{condition:'changed'});
  assert.equal(f.calls.filter(row=>row.args[3]).length,1);
+});
+
+test('a report task follows its own signed-in popup then pins scroll to the resulting document',async t=>{
+ const f=fixture(t),site='dmp',url=reportEntries.dmp;
+ await openReportTab(f.grant,site);
+ const opener=[...f.tabs.values()][0];
+ opener.url='https://dmp.taobao.com/';
+ const old=f.create({url:opener.url,openerTabId:opener.id});
+ const log=[];
+ let child;
+ f.navigate=(tab,action)=>{
+  if(action==='observe')return tab===opener?'enter-0':tab.url===url?'report':'rank-0';
+  log.push([tab.id,action]);
+  if(tab===opener){
+   f.create({url,openerTabId:old.id,active:true});
+   f.create({url,openerTabId:opener.id,windowId:10});
+   child=f.create({url:'https://dmp.taobao.com/index_new.html#!/home',openerTabId:opener.id});
+  }else if(tab===child)tab.url=url;
+  return 'clicked';
+ };
+ const command={site,op:'read',selector:'搜索热门',session:randomUUID()};
+ const phases=[];
+ const read=await reportTabCommand(f.grant,command,{report:p=>phases.push(p)});
+ assert.equal(read.condition,'ok');
+ assert.deepEqual(log,[[opener.id,'enter-0'],[child.id,'rank-0']]);
+ assert.deepEqual(phases,['enter','rank','table']);
+ assert.equal(f.calls.at(-1).id,child.id);
+ assert.equal(f.calls.at(-1).args[2],'搜索热门');
+ assert.equal((await reportTabCommand(f.grant,{...command,op:'scroll',scroll:'down'})).condition,'ok');
+ assert.equal(f.calls.at(-1).id,child.id);
+ assert.equal(log.length,2);
+});
+
+test('a DMP click that leaves the portal unchanged cannot loop or produce evidence',async t=>{
+ const f=fixture(t),site='dmp',clicks=[];
+ await openReportTab(f.grant,site);
+ const [tab]=f.tabs.values();
+ tab.url='https://dmp.taobao.com/';
+ f.navigate=(tab,action)=>{
+  if(action==='observe')return 'enter-0';
+  clicks.push(action);return 'clicked';
+ };
+ const result=await reportTabCommand(f.grant,{site,op:'check'});
+ assert.deepEqual(result,{condition:'portal'});
+ assert.deepEqual(clicks,['enter-0']);
+ assert.deepEqual(f.actions,[{id:tab.id,url:reportEntries.dmp}]);
+ assert.equal(f.calls.length,0);
+});
+
+test('DMP never follows an unbound popup or acts after a cancelled or revoked grant',async t=>{
+ const f=fixture(t),site='dmp';
+ await openReportTab(f.grant,site);
+ const [tab]=f.tabs.values();
+ tab.url='https://dmp.taobao.com/';
+ let clicks=0;
+ f.navigate=(tab,action)=>{
+  if(action==='observe')return 'enter-0';
+  clicks++;
+  for(let i=0;i<2;i++)f.create({url:reportEntries.dmp,openerTabId:tab.id});
+  return 'clicked';
+ };
+ const check=opts=>reportTabCommand(f.grant,{site,op:'check'},opts);
+ assert.deepEqual(await check({authorize:async()=>{throw Error('revoked');}}),{condition:'unavailable'});
+ assert.deepEqual(await check({signal:AbortSignal.abort()}),{condition:'changed'});
+ assert.equal(clicks,0);
+ assert.deepEqual(await check(),{condition:'ambiguous'});
+ assert.equal(clicks,1);
+ assert.equal(f.calls.length,0);
+});
+
+test('DMP hands a verification redirect to the operator without running the reader on a login page',async t=>{
+ const f=fixture(t),site='dmp';
+ await openReportTab(f.grant,site);
+ const [tab]=f.tabs.values();
+ tab.url='https://dmp.taobao.com/';
+ let clicks=0;
+ f.navigate=(target,action)=>{
+  if(action==='observe')return 'enter-0';
+  clicks++;
+  target.url='https://dmp.taobao.com/login.htm?next=private';
+  return 'clicked';
+ };
+ assert.deepEqual(await reportTabCommand(f.grant,{site,op:'check'}),{condition:'login'});
+ assert.equal(clicks,1);
+ assert.equal(f.calls.length,0);
+ assert(!JSON.stringify(f.state).includes('private'));
 });

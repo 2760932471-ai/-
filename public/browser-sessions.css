@@ -238,3 +238,5 @@
 .report-extension-dialog footer {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;margin:22px 0 0;padding:0}
 .report-extension-dialog footer button {margin:0}
 .report-extension-dialog a {color:var(--primary)}
+
+.browser-report-row small.report-verified{display:block;color:#097552;margin:4px 0 0}

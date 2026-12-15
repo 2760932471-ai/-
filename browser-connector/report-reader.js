@@ -22,9 +22,38 @@ function reportUrl(entry,href){
   if(u.username||u.password||[...u.searchParams.keys()].some(k=>!['spm','scm'].includes(k)))return '';
   u.search='';
   if(u.href===entry)return entry;
+  // DMP sometimes rewrites the hash prefix or adds a trailing slash.
+  if(entry==='https://dmp.taobao.com/index_new.html#!/compete/market-rank'&&u.origin==='https://dmp.taobao.com'&&u.pathname==='/index_new.html'&&
+     /^#!?\/compete\/market-rank\/?$/.test(u.hash))return entry;
   if(entry==='https://sycm.taobao.com/'&&u.origin+'/'===entry&&!u.hash&&
      ['/index.htm','/portal/home.htm'].includes(u.pathname))return u.href;
   return '';
+ }catch{return '';}
+}
+
+// Sign-in and verification are human actions. Chrome can hide a URL on
+// a redirect to an origin outside the grant; never request access to it.
+function reportLoginUrl(href){
+ if(!href)return true;
+ try{
+  const url=new URL(href);
+  return /^(?:login|havanalogin|passport|qrlogin|captcha|nocaptcha|punish)\./.test(url.hostname)||
+   /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(url.pathname+url.hash);
+ }catch{return false;}
+}
+
+// Transitional pages may expose navigation controls only. Their contents
+// never count as the approved report, even when a dashboard contains a table.
+function dmpLocation(entry,href){
+ if(entry!==reportEntries.dmp)return '';
+ if(reportUrl(entry,href))return 'report';
+ try{
+  const u=new URL(href);
+  if(u.origin!==new URL(entry).origin||u.username||u.password||
+     [...u.searchParams.keys()].some(k=>!['spm','scm'].includes(k)))return '';
+  if(!/^\/(?:index(?:_new)?\.html?|home(?:\.html)?|welcome(?:\.html)?)?$/.test(u.pathname))return '';
+  if(u.hash&&!/^#!?\/(?:(?:home|index|welcome|dashboard|overview|compete|main)(?:\/(?:index|home|overview))?)?\/?$/.test(u.hash))return '';
+  return u.pathname==='/index_new.html'||/^#!?\/(?:compete|dashboard|main)/.test(u.hash)?'backend':'portal';
  }catch{return '';}
 }
 
@@ -125,7 +154,8 @@ function dashboardState(site) {
  const waiting=Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar],.ant-spin-spinning,.next-loading-tip,.loading,.spinner,.mx-loading,#loading')).some(visible);
  const report=Array.from(document.querySelectorAll('table tr td,[role=row] [role=cell],[role=gridcell]')).some(visible);
  if(!report&&(blank||waiting&&text.length<100||busy.test(text)&&text.length<28))return 'loading';
- if(site==='dmp'&&!report&&/进入后台|进入达摩盘/.test(text))return 'dmpPortal';
+ if(site==='dmp'&&/进入后台|进入达摩盘/.test(text)&&
+    (!report||/退出账[号户]|退出登录/.test(text)||text.includes('进入后台')&&text.includes('进入达摩盘')))return 'dmpPortal';
  return 'ready';
 }
 
@@ -166,6 +196,130 @@ const dashboardProblems={
  permission:'当前页面提示没有权限，请核对账号和报表访问权限。'
 };
 const reportIds=['sycm','dmp','bi'];
+
+// Legacy Alibaba link buttons sometimes use a no-op href with an event
+// handler. Nothing else in a javascript: URL may be executed by a click.
+function dmpButtonLink(node){
+ const href=node.getAttribute('href')?.trim();
+ return !href||href==='#'||/^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i.test(href);
+}
+
+// Runs only in the extension's isolated world. A proposal and its click
+// must agree, including the document, URL and the visible control's label.
+// Do not send shop names, page text, links or merchant code to the worker.
+function dmpStep(action='observe'){
+ const entry=reportEntries.dmp;
+ const locationType=dmpLocation(entry,location.href);
+ if(window!==window.top||!locationType)return 'changed';
+ const gate=dashboardState('dmp');
+ if(['login','permission','region'].includes(gate))return gate;
+ if(['network','domain'].includes(gate))return 'unavailable';
+ const visible=el=>el.getClientRects().length&&
+  !el.closest('[hidden],[inert],[aria-hidden="true"],[disabled],[aria-disabled="true"],[contenteditable],form,fieldset,table,[role=grid],[role=table],[role=dialog],[download],footer')&&
+  (el.checkVisibility?el.checkVisibility({opacityProperty:true,visibilityProperty:true}):
+   getComputedStyle(el).visibility!=='hidden');
+ const label=el=>(el.innerText||'').replace(/\s+/g,'');
+ const candidates=new Map();
+ // Alibaba pages may have regular buttons, delegated actions on a div,
+ // or links containing a labelled span. Keep the innermost matching node.
+ const names=new Set(['进入后台','进入达摩盘','市场排行','市场排行榜','市场排名','竞争分析','竞争洞察','市场洞察','市场竞争']);
+ for(const node of document.querySelectorAll('button,a,[role=button],[role=link],[role=menuitem],div,span,li,strong,b,i,p')){
+  if(node.childElementCount>8||node.textContent.length>90)continue;
+  const title=node.textContent.replace(/\s+/g,'');
+  if(!names.has(title)||!visible(node)||label(node)!==title)continue;
+  const list=candidates.get(title)||[];
+  if(list.length&&list.at(-1).contains(node))list.pop();
+  list.push(node);
+  candidates.set(title,list);
+ }
+ const choose=(titles,kind)=>{
+  for(const title of titles){
+   const nodes=candidates.get(title);
+   if(!nodes)continue;
+   if(nodes.length!==1)return 'ambiguous';
+   const el=nodes[0];
+   const control=el.closest('button,[role=button],[role=link],[role=menuitem],a,[mx-click],[data-action]')||el;
+   if(!visible(control)||label(control)!==title||control.querySelector('input,select,textarea,form,[contenteditable]')||
+      control.matches('button[form],button[formaction],button[type=reset]')||getComputedStyle(control).pointerEvents==='none')return 'ambiguous';
+   const link=el.closest('a[href]');
+   if(link){
+    if(!['','_self','_blank'].includes(link.target.toLowerCase()))return 'ambiguous';
+    if(!dmpButtonLink(link)){
+     const path=dmpLocation(entry,link.href);
+     if(!path||kind==='rank'&&path!=='report')return 'unapproved';
+    }
+   }
+   const proposal=kind+'-'+titles.indexOf(title);
+   if(action==='observe')return proposal;
+   if(action!==proposal)return 'changed';
+   // Dispatch on the visible label so both a delegated and direct handler
+   // receive the same bubbling event. The next page is checked independently.
+   el.click();
+   return 'clicked';
+  }
+ };
+ if(gate==='dmpPortal'||locationType==='portal'){
+  const enter=choose(['进入后台','进入达摩盘'],'enter');
+  if(enter)return enter;
+ }
+ if(gate==='loading')return 'loading';
+ if(locationType==='report'&&gate!=='dmpPortal')return 'report';
+ if(gate==='dmpPortal')return 'portal';
+ if(/(?:请先登录|立即登录|账号登录|扫码登录|登录达摩盘)/.test(document.body?.innerText||''))return 'login';
+ const rank=choose(['市场排行','市场排行榜','市场排名'],'rank');
+ if(rank)return rank;
+ const menu=choose(['竞争分析','竞争洞察','市场洞察','市场竞争'],'menu');
+ if(menu)return menu;
+ return locationType;
+}
+
+// Some market-rank versions render plain lists or segmented buttons instead
+// of ARIA tabs. Require a unique group of known sibling labels, the selected
+// state and a single adjacent visible report. Never follow an arbitrary link.
+function dmpBoard(titles,visible,label){
+ const names=/^(?:热销新品榜?|搜索热门榜?|搜索榜|销量明星榜?|销量榜|营销明星榜?|营销榜)$/;
+ const controls='li,button,span,div,a,[role=tab],[role=button]';
+ const forbidden='form,fieldset,table,[role=table],[role=grid],[role=dialog],[aria-hidden=true],[inert],[contenteditable],[download],[disabled],[aria-disabled=true]';
+ const active=node=>node.matches('[aria-selected=true],[aria-pressed=true],[aria-current=true],[aria-current=page],[data-active=true]')||
+  /(?:^|[\s_-])(?:active|selected|current|cur|checked|on)(?:$|[\s_-])/i.test(node.className);
+ const groups=new Map();
+ for(const el of document.querySelectorAll(controls)){
+  if(el.textContent.length>32||!titles.includes(el.textContent.replace(/\s+/g,''))||!visible(el)||el.closest(forbidden))continue;
+  let node=el;
+  // Text, wrapper and control may be nested several levels deep.
+  while(node.parentElement&&label(node.parentElement)===label(node)&&node.parentElement.matches(controls))node=node.parentElement;
+  const group=node.parentElement;
+  if(!group||groups.has(group)||group.children.length>24)continue;
+  const choices=[...group.children].filter(t=>t.matches(controls)&&visible(t)&&names.test(label(t)));
+  if(new Set(choices.map(label)).size<2)continue;
+  const targets=choices.filter(t=>titles.includes(label(t)));
+  if(!targets.length)continue;
+  groups.set(group,{choices,targets});
+ }
+ if(!groups.size)return;
+ if(groups.size!==1)return {condition:'ambiguous'};
+ const [[group,{choices,targets}]]=groups;
+ if(targets.length!==1)return {condition:'ambiguous'};
+ const target=targets[0];
+ const marked=choices.filter(t=>active(t)||[...t.querySelectorAll(controls)].some(c=>visible(c)&&active(c)));
+ if(marked.length>1)return {condition:'ambiguous'};
+ const title=label(target);
+ const button=target.querySelector('button,a,[role=button],[role=tab],[mx-click]')||target;
+ const link=button.closest('a[href]');
+ if(target.closest(forbidden)||button.closest(forbidden)||button.hasAttribute('form')||
+    button.matches('[formaction],button[type=reset]')||target.querySelector('input,textarea,select,[contenteditable],form')||
+    link&&!dmpButtonLink(link)||target.querySelectorAll('a,button').length>1||
+    !visible(button)||label(button)!==title)return {condition:'ambiguous'};
+ if(marked[0]!==target)return {target:button,title,selected:false};
+ let root=group.parentElement;
+ while(root){
+  const tables=[...root.querySelectorAll('table,[role=table],[role=grid]')].filter(visible);
+  if(tables.length===1)return {root,title,selected:true};
+  if(tables.length>1)return {condition:'ambiguous'};
+  root=root.parentElement;
+ }
+ return {selected:true,title};
+}
 
 // This projection runs both in-page and on the server. Never expose whole
 // pages, form fields or unknown columns to the planner, even on a known site.
@@ -223,10 +377,10 @@ function reportTables(raw,view,allowListings,custom){
  return output;
 }
 
-// Read the linked tab panel only after its corresponding ARIA tab becomes
-// selected. Never click generic text, form controls, links or an arbitrary
-// reference returned by the page. A menu may only identify a preset route.
-async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll}={}){
+// Prefer a linked ARIA panel. The DMP plugin also recognizes a small set
+// of sibling board controls on the exact market-rank page. A menu may
+// only identify a preset route. Never submit forms or run task text.
+async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board}={}){
  const visible=node=>node&&node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  const label=node=>node.innerText?.replace(/\s+/g,'');
@@ -251,7 +405,7 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
    }catch{}
   }
  }
- function readTable(table,tab){
+ function readTable(table){
   const rows=[],products=[];
   for(const row of table.querySelectorAll('tr,[role=row]')){
    if(!visible(row)||row.closest('table,[role=table],[role=grid]')!==table)continue;
@@ -279,11 +433,25 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   if(!header)return [];
   if(products.some(Boolean)&&!header.some(h=>/^天猫(?:商品|宝贝)(?:编号|ID)$/i.test(h)))
    rows.forEach((row,i)=>row.push(i?products[i]:'天猫商品ID'));
-  if(tab&&view?.board&&!header.some(h=>/^(?:来源)?榜单(?:名称|类型)?$/.test(h)))
-   rows.forEach((row,i)=>row.push(i?tab:'榜单'));
   return rows;
  }
  let clicked=false;
+ const previous=new Set();
+ // A redraw can replace the DOM node or change unrelated cells while
+ // retaining the old business rows. Compare only the permitted projection.
+ const signature=rows=>JSON.stringify(project([rows],null,false,false));
+ function select(target){
+  // Several dashboards mark the next tab active while they still display
+  // the old rows. Never attach a new board name to those stale cells.
+  if(view.board){
+   for(const t of document.querySelectorAll('table,[role=table],[role=grid]')){
+    if(visible(t))previous.add(signature(readTable(t)));
+    if(previous.size>=20)break;
+   }
+  }
+  clicked=true;
+  target.click();
+ }
  const wait=()=>new Promise(resolve=>setTimeout(resolve,250));
  for(let pass=0;pass<15;pass++){
   const issue=guard?.();
@@ -303,8 +471,7 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
      if(!scroll&&!clicked&&target.getAttribute('aria-selected')==='false'&&target.matches('div,li,span,button')&&
        !target.closest('a,form,[disabled],[aria-disabled=true],[onclick],[contenteditable]')&&
        !target.querySelector('a,input,textarea,select,button')&&!target.hasAttribute('form')){
-      clicked=true;
-      target.click();
+      select(target);
      }
      await wait();continue;
     }
@@ -313,6 +480,15 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
      await wait();continue;
     }
     tab=title;
+   }else if(view.board&&board){
+    const choice=board(view.tabs,visible,label);
+    if(choice?.condition)return {condition:choice.condition};
+    if(choice?.selected&&choice.root){
+     root=choice.root;tab=choice.title;
+    }else if(choice||clicked){
+     if(choice?.target&&!scroll&&!clicked)select(choice.target);
+     await wait();continue;
+    }
    }else if(clicked){
     await wait();continue;
    }else if(view.routes?.length){
@@ -325,8 +501,11 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   const raw=[];
   for(const table of root.querySelectorAll('table,[role=table],[role=grid]')){
    if(!visible(table)||table.closest('[aria-busy=true]'))continue;
-   const rows=readTable(table,tab);
-   if(rows.length)raw.push(rows);
+   const rows=readTable(table);
+   if(!rows.length||previous.size&&previous.has(signature(rows)))continue;
+   if(tab&&view?.board&&!rows[0].some(h=>/^(?:来源)?榜单(?:名称|类型)?$/.test(h.replace(/\s+/g,''))))
+    rows.forEach((row,i)=>row.push(i?tab:'榜单'));
+   raw.push(rows);
    if(raw.length===20)break;
   }
   const tables=project(raw,view,allowListings,custom);
@@ -341,7 +520,7 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
 // Invoked inside the extension's isolated world in the approved document.
 // The worker binds the exact entry to a workspace grant. Here we also check
 // the provider and live location before every interaction and after any wait.
-async function inspectReportPage(site,entry,selector,scroll){
+async function inspectReportPage(site,entry,selector,scroll,cancelled){
  try{
   if(window!==window.top||!Object.hasOwn(reportEntries,site)||!reportSelectors.includes(selector)||
      scroll!=null&&!['up','down'].includes(scroll))return {condition:'changed'};
@@ -350,7 +529,7 @@ async function inspectReportPage(site,entry,selector,scroll){
      /[?&=]/.test(entry)||target.hash&&!/^#!?\//.test(target.hash))return {condition:'changed'};
   validatePreset({site,endpoint:entry,loginUrl:entry});
   function guard(){
-   if(location.origin!==target.origin)return 'changed';
+   if(cancelled?.()||location.origin!==target.origin)return 'changed';
    const state=dashboardState(site);
    if(state==='login'||state==='account')return 'login';
    if(state==='dmpPortal')return 'portal';
@@ -373,7 +552,7 @@ async function inspectReportPage(site,entry,selector,scroll){
    window.scrollBy({top:scroll==='down'?650:-650,behavior:'instant'});
    await new Promise(resolve=>setTimeout(resolve,250));
   }
-  const page=await readReport(entry,reportTables,reportUrl,view,site==='bi',false,{guard,scroll});
+  const page=await readReport(entry,reportTables,reportUrl,view,site==='bi',false,{guard,scroll,board:dmpBoard});
   const condition=page.condition||guard();
   if(condition)return {condition};
   if(page.changed||!page.url||page.url!==reportUrl(entry,location.href))return {condition:'changed'};
@@ -382,5 +561,6 @@ async function inspectReportPage(site,entry,selector,scroll){
   return {condition:'ok',url:page.url,tables:page.tables,section:page.tab||''};
  }catch{return {condition:'unavailable'};}
 }
+globalThis.muyajuDmpStep=dmpStep;
 globalThis.muyajuReadReport=inspectReportPage;
 })();

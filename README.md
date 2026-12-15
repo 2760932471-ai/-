@@ -1,16 +1,18 @@
-# AI数字员工协作工作台 · V0.52.0
+# AI数字员工协作工作台 · V0.52.1
 
-[下载工作台 v0.52.0](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/ai-platform-0.52.0.zip) · [下载 Chrome 插件 v1.11.0](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/cloud-browser.zip) · [下载本机报表助手](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/report-computer.zip) · [浏览器登录与接管指南](docs/浏览器执行智能体与选品分析接入.md) · [模拟评论 CSV](docs/muyaju-review-demo.csv) · [首次安装](#从这里开始)
+[下载工作台 v0.52.1](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/ai-platform-0.52.1.zip) · [下载 Chrome 插件 v1.12.0](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/cloud-browser.zip) · [下载本机报表助手](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/report-computer.zip) · [浏览器登录与接管指南](docs/浏览器执行智能体与选品分析接入.md) · [模拟评论 CSV](docs/muyaju-review-demo.csv) · [首次安装](#从这里开始)
 
-## 用已登录的 Chrome 打开达摩盘
+## 用已登录的 Chrome 自动进入达摩盘报表
 
 **在原来的 Chrome 里连接插件。** 达摩盘、生意参谋、边界 BI 可以直接使用这个 Chrome 窗口里的报表页面。Mac 不用启动 `启动本机浏览器.command`，也不用输入连接码。
 
-1. **更新工作台**　在原 Codespace 终端按 Ctrl+C 停止旧服务，再运行 `git pull --ff-only origin main && npm run start:muyaju`。看到总控 v0.52.0 后，保持端口私有。
-2. **安装或更新插件**　在平时能打开达摩盘的 Chrome 中，下载并解压 [工作台浏览器连接器 v1.11.0](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/cloud-browser.zip)。打开 `chrome://extensions`，开启开发者模式。已有旧版请覆盖原扩展文件夹，在「电商工作台 · 云电脑连接器」上点重新加载。首次安装选「加载已解压的扩展程序」，选中含 `manifest.json` 的目录。核对版本 **1.11.0**。
+1. **更新工作台**　在原 Codespace 终端按 Ctrl+C 停止旧服务，再运行 `git pull --ff-only origin main && npm run start:muyaju`。看到总控 v0.52.1 后，保持端口私有。
+2. **安装或更新插件**　在平时能打开达摩盘的 Chrome 中，下载并解压 [工作台浏览器连接器 v1.12.0](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/cloud-browser.zip)。打开 `chrome://extensions`，开启开发者模式。已有旧版请覆盖原扩展文件夹，在「电商工作台 · 云电脑连接器」上点重新加载。首次安装选「加载已解压的扩展程序」，选中含 `manifest.json` 的目录。核对版本 **1.12.0**。
 3. **授权工作空间**　在同一 Chrome 窗口用 ⌘⇧R 或 Ctrl+Shift+R 刷新工作台。进入「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体 → 报表浏览器 → 连接 Chrome 插件」。也可以在新版接管窗口点「改用 Chrome 插件」。核对工作台地址和空间，勾选 **达摩盘**，点 **连接所选网站** 并确认 Chrome 的网站访问请求。
-4. **核对报表**　在达摩盘一行点「打开报表」。若只看到店铺和「进入后台」，先进入后台，打开[市场排行](https://dmp.taobao.com/index_new.html#!/compete/market-rank)。确认店铺、类目、期间和表格后回工作台，点「核对报表」。若入口已变更，在「常用网站」编辑达摩盘地址并重新授权。
-5. **验证取数**　保持工作台和报表标签页打开，发送「用浏览器读取达摩盘报表」。在「讨论 → 证据链」核对来源地址、原文和数值。旧任务停在接管步骤时，从原任务打开「接管浏览器」，完成后点「核对并继续任务」。
+4. **直接发任务**　确认 Chrome 登录的是本次要分析的店铺，保持工作台标签页打开。在「任务」里发送 **用浏览器读取达摩盘热销新品报表**。使用默认入口时，插件会尝试进入当前店铺后台，打开[市场排行](https://dmp.taobao.com/index_new.html#!/compete/market-rank)，选中热销新品。也可以明确要求「搜索热门」或「销量明星」。进入「讨论 → 证据链」核对来源、原文与数值。类目和统计期间沿用页面当前选项。
+5. **只测连接**　在「浏览器执行智能体」的达摩盘一行点「打开报表」。插件会自动进入后台并核对表格，成功后这一行显示核对的榜单和时间。本次不会创建分析任务。只打开首页、显示店铺或看到空表都不算成功。
+
+如果登录过期，从原任务点「接管浏览器」，在 Chrome 的达摩盘标签页扫码或完成验证。请保持核对窗口打开，插件会在接管时限内继续检查，表格通过核对后回到原任务。遇到多个入口时请自行确认店铺或榜单，再点「核对并继续任务」。如果仍然只有首页，请在「常用网站」核对达摩盘地址。填写自定义入口后只读取该地址，不再自动导航。
 
 「Chrome 插件已连接」只说明授权已生效。首页、空白页和无权限页不能作为报表证据。工作台只接收允许的表格字段和来源。可在「管理插件授权」更改网站，或点「撤销插件授权」停止该空间读取。**插件沿用 Chrome 的网络、账号和网站权限**。如果商家页面只有图表或当前账号无权读取，先使用已授权导出的表格。参见[插件操作与限制](docs/浏览器执行智能体与选品分析接入.md#chrome-报表插件)。
 
@@ -32,7 +34,7 @@
 
 使用 Codespaces 服务器上的浏览器时，网站看到的是服务器的网络地址。在「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体」查看 **报表浏览器**。若边界 BI 显示新加坡且账号仍是「--」，请先在有权访问这些网站的中国大陆电脑上连接本机。
 
-1. **工作台**　在原 Codespace 终端按 Ctrl+C 停止旧服务，运行 `git pull --ff-only origin main && npm run start:muyaju`。看到 v0.52.0 后刷新原工作台。保持端口私有。
+1. **工作台**　在原 Codespace 终端按 Ctrl+C 停止旧服务，运行 `git pull --ff-only origin main && npm run start:muyaju`。看到 v0.52.1 后刷新原工作台。保持端口私有。
 2. **办公电脑**　在同一网页点 **连接本机 → 下载本机助手**，完整解压。Mac 打开 `启动本机浏览器.command`。Windows 安装 Node.js 22 或以上版本后打开 `启动本机浏览器.cmd`。已有完整项目也可在电脑的项目目录运行 `npm run browser:local`。无需 Chrome 插件。
 3. **配对**　在这台电脑的 Chrome 中输入助手窗口显示的 12 位一次性连接码。按浏览器提示允许该工作台访问本地网络。看到 **本机已连接** 后，保持助手和工作台标签页打开。
 4. **验证**　分别登录所需站点，回到有权限的报表页面，在工作台点 **保存会话**。先发送“读取生意参谋报表”，在证据链里核对网址和实际表格内容。页面只显示账号、空白或加载动画时不能据此确认已取到报表。
@@ -40,7 +42,7 @@
 | 现象 | 操作 |
 | --- | --- |
 | 生意参谋右侧显示 Blocked | 已允许淘宝登录框 `havanalogin.taobao.com`。关闭旧接管窗口，重新登录。使用自定义业务页时也可点「淘宝独立登录」。 |
-| 达摩盘进度条停住 | 点「达摩盘首页」核对店铺，再点「返回网站」验证报表入口。v0.52.0 工作台可在普通浏览器对照相同入口。 |
+| 达摩盘进度条停住 | 点「达摩盘首页」核对店铺，再点「返回网站」验证报表入口。v0.52.1 工作台可在普通浏览器对照相同入口。 |
 | 边界 BI 显示境外地区且账号未识别 | 标题为「服务器」时点「改用本机」。标题为「本机」时核对这台电脑的代理分流和实际出口，重开报表页。 |
 
 **范围**　只切换当前空间的生意参谋、达摩盘和边界 BI，登录和后续取数使用同一执行位置。天猫、1688 和自定义网站沿用原配置。本机模式下，登录画面、输入和会话保留在电脑上，工作台接收报表的允许字段、来源及必要的执行状态。助手断开后停止本机取数，需重新连接或明确选择「切回服务器」。[查看安装、会话清理和访问排查](docs/浏览器执行智能体与选品分析接入.md#本机报表助手)
@@ -118,7 +120,7 @@
 git pull --ff-only origin main && npm run start:muyaju
 ```
 
-以后启动慕雅居用 `npm run start:muyaju`。首次启动会安装官方 `agent-browser@0.45.0`，复用系统 Chromium 或下载浏览器。看到「总控 v0.52.0」后刷新 3000 端口的工作台，切换到「慕雅居」。静态预览不具备真实浏览器、迁移或模型调用能力。
+以后启动慕雅居用 `npm run start:muyaju`。首次启动会安装官方 `agent-browser@0.45.0`，复用系统 Chromium 或下载浏览器。看到「总控 v0.52.1」后刷新 3000 端口的工作台，切换到「慕雅居」。静态预览不具备真实浏览器、迁移或模型调用能力。
 
 | 终端提示 | 如何核对 |
 | --- | --- |
@@ -154,7 +156,7 @@ git pull --ff-only origin main && npm run start:muyaju
 
 ### 发起任务后，在哪里看浏览器
 
-升级到 v0.52.0 并刷新页面。进入「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体」，确认显示「agent-browser 已启动」。点「查 1688 报价」或「查天猫评价」，按需改掉示例商品，再发送。也可以直接在「任务」里新建委托。
+升级到 v0.52.1 并刷新页面。进入「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体」，确认显示「agent-browser 已启动」。点「查 1688 报价」或「查天猫评价」，按需改掉示例商品，再发送。也可以直接在「任务」里新建委托。
 
 | 想试的功能 | 可直接发送的委托 | 预期结果 |
 | --- | --- | --- |
@@ -222,7 +224,7 @@ git pull --ff-only origin main && npm run start:muyaju
 
 ### 1688 选品与出图联调
 
-1. 在运行工作台的 Codespaces 项目目录确认当前为 `main`。停止原服务，执行 `git pull --ff-only origin main && npm run start:muyaju`。检查终端出现 `总控 v0.52.0`，再强制刷新工作台。推送代码不会替已运行的 Node 进程更新内存中的模块。
+1. 在运行工作台的 Codespaces 项目目录确认当前为 `main`。停止原服务，执行 `git pull --ff-only origin main && npm run start:muyaju`。检查终端出现 `总控 v0.52.1`，再强制刷新工作台。推送代码不会替已运行的 Node 进程更新内存中的模块。
 2. 在「AI基础能力配置 → 模型 → 模型适用场景与路由」核对每个场景的连接。只需为新增、已修改或待测试的对话模型运行「测试连接」。已指定固定模型的工作空间可点击「为新任务启用自动分工」。主图和详情图还需确认图片模型及密钥可用。
 3. 在「AI基础能力配置 → 连接器」检查 1688 卡片是否显示 agent-browser 已启动。可提前登录，或等任务遇到登录要求再接管。
 
@@ -277,7 +279,7 @@ V0.27 的通用分析可以针对影响决策的问题补查一轮知识库与�
 
 在任务讨论中直接发送改图意见即可沿用已选商品和参考图重新出图。知识库支持 JPG、PNG、WebP 图片（8 MB）以及 MP4、WebM 视频（32 MB），通过标题、说明和字幕检索并打开原件。
 
-[下载 V0.52.0 启动包](deliverables/ai-platform-0.52.0.zip) · [账号登录与部署说明](docs/完整平台部署与真实生图.md)
+[下载 V0.52.1 启动包](deliverables/ai-platform-0.52.1.zip) · [账号登录与部署说明](docs/完整平台部署与真实生图.md)
 
 ### 总控分析与调用记录
 
@@ -511,7 +513,7 @@ npm run pack
 npm run deploy:preview
 ```
 
-`pack:browser` 从共用报表读取逻辑生成插件脚本并打包 `public/cloud-browser.zip`。`pack:computer` 生成 `public/report-computer.zip`。`demo` 更新当前预览。`demo:muyaju` 生成花洒演示。`pack` 需要 Python 3 并生成 `deliverables/ai-platform-0.52.0.zip`。`deploy:preview` 只向 gh-pages 发布 HTML 及 .nojekyll。推送成功不等于Pages站点已经构建上线。
+`pack:browser` 从共用报表读取逻辑生成插件脚本并打包 `public/cloud-browser.zip`。`pack:computer` 生成 `public/report-computer.zip`。`demo` 更新当前预览。`demo:muyaju` 生成花洒演示。`pack` 需要 Python 3 并生成 `deliverables/ai-platform-0.52.1.zip`。`deploy:preview` 只向 gh-pages 发布 HTML 及 .nojekyll。推送成功不等于Pages站点已经构建上线。
 
 `src/workforce/`包含能力目录、Skill、员工配置、模型/API/Codex适配、执行循环与团队任务。`public/workforce.js`为员工和能力中心界面。旧版规则与模拟发布保留兼容，V0.2说明及PRD中未实现条款不能当作本版已交付能力。
 

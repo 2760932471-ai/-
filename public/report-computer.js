@@ -112,7 +112,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  async function joinPeer(p,info,config,resume=false){
   if(!active()||unloading||info.key!==config.plan.key)throw Error('网站已变更，请重新连接。');
   const previous=peer;
-  if(p.extension){p.sites=info.sites;p.approval=info.approval;}
+  if(p.extension){p.sites=info.sites;p.approval=info.approval;p.dmpNavigation=info.dmpNavigation;}
   const joined=await request('computerJoin',{...(p.extension?{extension:true}:{}),device:info.device,key:info.key,sites:info.sites,
    revision:config.revision,...(resume?{resume:true,link:p.link}:{})});
   p.link=joined.link;p.headed=info.headed;
@@ -312,8 +312,10 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   try{
    if(!p||!current(p))throw Error(interrupted(v.site));
    if(p.extension){
-    await pluginCall(p,'open',{site:v.site});
-    v.local={peer:p,id:lease.sessionId};
+    if(!v.dialog.isConnected)throw Error('核对窗口已关闭。');
+    const {sessionId:id,reportSelector:selector}=lease;
+    const opened=await pluginCall(p,'open',{site:v.site,lease:id,selector});
+    v.local={peer:p,id,selector,automatic:v.site==='dmp'&&opened.automatic===true};
     return lease;
    }
    const local=await desktop(p,'manual',{action:'start',site:v.site,includeFrame:true,lease:lease.sessionId,entry:options.entry},70000);
@@ -328,12 +330,21 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   const {peer:p,id}=v.local;
   if(action!=='cancel'&&!current(p))throw Error(interrupted(v.site));
   if(p.extension){
-   if(action==='cancel')return;
-   if(action==='landing')return pluginCall(p,'open',{site:v.site});
+   const {site}=v,{selector,automatic}=v.local;
+   const params={site,lease:id,selector};
+   if(action==='cancel')return automatic?pluginCommand(p,{site,op:'cancelCheck',lease:id}):undefined;
+   if(action==='landing')return pluginCall(p,'open',params);
+   if(automatic&&action==='progress')return pluginCommand(p,{site,op:'progress',lease:id});
+   if(automatic&&action==='auto')return pluginCommand(p,{...params,op:'check'});
    if(action!=='finish')throw Error('请直接操作 Chrome 中的报表。');
-   const result=await pluginCommand(p,{site:v.site,op:'check',lease:v.sessionId});
+   const result=automatic&&extra.receipt?extra:await pluginCommand(p,{...params,op:'check'});
    if(!result.receipt)throw Error(reportIssues[result.condition]||reportIssues.unavailable);
-   return request('finish',{site:v.site,sessionId:v.sessionId,receipt:result.receipt},20000);
+   if(!current(p)||v.sessionId!==id||!v.dialog.isConnected)throw Error(interrupted(site));
+   const answer=await request('finish',{site,sessionId:id,receipt:result.receipt},20000);
+   if(automatic&&answer.saved&&current(p)){
+    p.checked={site,section:result.section||'市场排行',time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})};
+   }
+   return answer;
   }
   if(!v.receipt){
    const result=await desktop(p,'manual',{action,site:v.site,lease:v.sessionId,sessionId:id,...extra},60000,action==='cancel');
@@ -344,6 +355,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(action==='finish'&&current(p))
    return request('finish',{site:v.site,sessionId:v.sessionId,receipt:v.receipt},60000);
  }
- return {panel,status,restore,prompt,start,manual,uses,extension,granted,connectPlugin,hosted:()=>!!state?.hosted,
+ return {panel,status,restore,prompt,start,manual,uses,extension,granted,connectPlugin,
+  checked:site=>granted(site)&&peer.checked?.site===site?peer.checked:null,hosted:()=>!!state?.hosted,
   connected:()=>!!peer,available:()=>!!state,headed:()=>peer?.headed};
 }

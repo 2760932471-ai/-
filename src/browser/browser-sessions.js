@@ -10,7 +10,7 @@ import {createAgent1688} from './agent-1688.js';
 import {createTaskBrowser} from './task-browser.js';
 import {createAgentReports} from './agent-reports.js';
 import {createBookmarks} from './bookmarks.js';
-import {reportSites,reportEntries} from './report-sites.js';
+import {reportSites,reportEntries,reportSelector} from './report-sites.js';
 import {presetFor} from './site-presets.js';
 import {reportIds} from './report-access.js';
 import {computerActions,reportLink} from './report-link.js';
@@ -217,7 +217,9 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(!link.state().connected)return name+' 已选择 Chrome 插件。请先在本空间连接插件，再接管并继续任务。';
     if(!link.granted(site))return name+' 尚未授权。请点「接管浏览器」，在 Chrome 插件中勾选该网站。';
     const message=new Map([
-     ['portal','当前只显示网站首页，请进入后台打开指定榜单。'],
+     ['portal','进入后台后仍停在首页，请确认店铺及市场排行入口。'],
+     ['ambiguous','页面有多个候选入口或无法确认唯一选项，请手动选择正确的店铺或榜单。'],
+     ['unapproved','入口不在已授权的报表路径内，请核对报表地址。'],
      ['changed','报表标签页已关闭或地址已变化，请重新打开。'],
      ['loading','报表还在加载，请等表格显示后再核对。'],
      ['region','当前网络受网站地区限制，请使用网站允许的网络或授权导出表。'],
@@ -437,6 +439,10 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     const response={sessionId:lease.sessionId,expiresAt:iso(lease.until),ttlMs,...(lease.embedded?{embedded:true}:{})};
     if(lease.driver.computer){
      lease.link=msg.link;
+     if(viaExtension(site)&&site==='dmp'&&slot.profile.endpoint===reportEntries.dmp){
+      const goal=target&&getGoal(target.goalId);
+      response.reportSelector=reportSelector(site,goal?.text||'默认报表');
+     }
      return {...response,computer:true};
     }
     if(!lease.fast)return response;

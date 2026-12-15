@@ -108,7 +108,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
    if(plugin){
     title='请在 Chrome 中核对'+name+'报表';
-    hint='点「接管浏览器」，在同一 Chrome 窗口完成登录并打开表格，再回来点「核对并继续任务」。';
+    hint=handoff==='dmp'?'点「接管浏览器」。新版插件会自动进入达摩盘后台，登录后核对并继续任务。遇到多个入口时请先选定店铺。':
+     '点「接管浏览器」，在同一 Chrome 窗口完成登录并打开表格，再回来点「核对并继续任务」。';
    }
   }else if(plugin&&!final&&!blocked&&!counted&&!el.querySelector('[data-flow-retry]')){
    badge=name+' · Chrome 插件';title='在 Chrome 标签页查看报表';

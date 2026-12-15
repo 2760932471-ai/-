@@ -1,5 +1,6 @@
 import {createBrowserBookmarks} from './browser-bookmarks.js';
 import {createReportComputer} from './report-computer.js';
+import {reportIssues} from './report-extension.js';
 import {createTaskBrowserPanel} from './task-browser.js';
 // A manual view is scoped to this window and workspace. Frames, input and
 // control tokens stay out of application state, drafts and task transcripts.
@@ -82,9 +83,11 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const model=(state.agentBrowser||Object.keys(reports).some(computer.extension))&&state.flows?.modelReady;
   const rows=Object.keys(reports).filter(enabled).map(site=>{
    const {name,use,task}=reports[site],item=records.get(site);
+   const check=computer.checked(site);
    const prompt=model?task:'用浏览器读取'+name+(site==='bi'?' 报表':'报表');
    return '<div class="browser-report-row" data-browser-catalog-item="'+site+'"><div><strong>'+esc(item?.name||name)+'</strong><small>'+esc(item?.modified?((name!==item.name?name+' · ':'')+(item.description||use)):use)+'</small>'+
-    (item?.endpoint?'<span class="site-url" dir="ltr">'+esc(item.endpoint)+'</span>':'')+'</div>'+
+    (item?.endpoint?'<span class="site-url" dir="ltr">'+esc(item.endpoint)+'</span>':'')+
+    (check?'<small class="report-verified" data-report-checked>已核对'+esc(check.section)+' · '+esc(check.time)+'</small>':'')+'</div>'+
     '<div class="bookmark-actions">'+reportLogin(site)+bookmarks.management(site)+
     (state.agentBrowser||computer.extension(site)?'<button type="button" class="secondary" data-seed="'+esc(prompt)+'" aria-label="'+name+(model?'分析':'读取报表')+'">'+
     (model?'发起分析':'读取报表')+'</button>':'')+'</div></div>';
@@ -234,7 +237,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function close(v,finished=false){
   if(view!==v)return;
   view=null;
-  clearTimeout(v.timer);clearInterval(v.clock);
+  clearTimeout(v.timer);clearInterval(v.clock);clearTimeout(v.follow);clearTimeout(v.phaseTimer);
   if(!v.plugin)clearFrame(v);
   v.dialog.close();v.dialog.remove();
   const released=!finished&&!v.finishing?cancel(v):null;
@@ -486,9 +489,9 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const dialog=document.createElement('dialog');
   dialog.className='report-extension-dialog';
   dialog.setAttribute('aria-labelledby','report-tab-title');
-  dialog.innerHTML=`<h2 id="report-tab-title"></h2><p data-tab-intro></p><p class="site-url" dir="ltr"></p>
-   <p>请在同一 Chrome 窗口核对店铺、筛选条件和表格，表格显示后回到这里。</p>
-   ${site==='dmp'&&dmpReport(info)?'<p>若尚未登录，先到<a href="'+new URL(info.endpoint).origin+'/" target="_blank" rel="noopener noreferrer">达摩盘首页</a>登录，点「进入后台」，再回到这里点「打开报表」。</p>':''}
+  dialog.innerHTML=`<h2 id="report-tab-title"></h2><p role="status" data-tab-intro></p><p class="site-url" dir="ltr"></p>
+   <p data-tab-note>请在同一 Chrome 窗口核对店铺、筛选条件和表格。</p>
+   <p data-tab-update hidden>当前插件需手动进入报表。<a href="/cloud-browser.zip" download="chrome-connector-1.12.0.zip">下载支持自动导航的插件 ↓</a></p>
    <p role="alert" hidden></p><footer>
    <button type="button" class="text-button" data-browser-cancel>取消</button>
    <button type="button" class="secondary" data-extension-open disabled>打开报表</button>
@@ -499,37 +502,86 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const label=g?'核对并继续任务':'核对报表';
   find('h2').textContent=info.name+' · Chrome 插件';
   find('.site-url').textContent=info.endpoint;
-  find('[data-tab-intro]').textContent='正在打开报表标签页…';
+  const intro=find('[data-tab-intro]');
+  intro.textContent='正在打开报表标签页…';
   verify.textContent=label;
   dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
   stop.onclick=()=>close(v);
-  async function submit(finish){
+  const phases={
+   opening:'正在检查达摩盘页面…',enter:'正在进入当前店铺的后台…',
+   menu:'正在展开市场菜单…',rank:'正在打开市场排行…',
+   route:'正在转到已授权的市场排行地址…',table:'正在核对榜单和可见数据…'
+  };
+  async function progress(run){
+   if(!live(v)||!v.acting||v.finishing||run!==v.run)return;
+   const {phase}=await session(v,'progress').catch(()=>({}));
+   if(!live(v)||!v.acting||v.finishing||run!==v.run)return;
+   if(phases[phase])intro.textContent=phases[phase];
+   v.phaseTimer=setTimeout(()=>progress(run),850);
+  }
+  async function submit(action){
    if(!live(v)||v.acting)return;
-   v.acting=true;v.finishing=finish;v.error.hidden=true;
-   verify.disabled=again.disabled=true;stop.disabled=finish;
-   if(finish)verify.textContent='正在核对…';
+   clearTimeout(v.follow);
+   const automatic=v.local.automatic,run=v.run=(v.run||0)+1;
+   v.acting=true;v.error.hidden=true;
+   verify.disabled=again.disabled=true;
    try{
-    const answer=await session(v,finish?'finish':'landing');
-    if(!finish||!live(v))return;
+    if(action==='open'){
+     await session(v,'landing');
+     if(!live(v)||!automatic)return;
+    }
+    let receipt,section;
+    if(automatic){
+     intro.textContent=phases.opening;
+     verify.textContent='正在核对…';
+     v.phaseTimer=setTimeout(()=>progress(run),350);
+     const result=await session(v,'auto');
+     if(!live(v))return;
+     if(!result.receipt){
+      if(result.condition==='login'){
+       intro.textContent='请在达摩盘标签页完成登录或验证，完成后插件会自动继续。';
+       v.follow=setTimeout(()=>submit('auto'),2500);
+       return;
+      }
+      throw Error(reportIssues[result.condition]||reportIssues.unavailable);
+     }
+     receipt=result.receipt;section=result.section;
+     intro.textContent=g?'已读到报表，正在继续原任务…':'已读到报表，正在确认…';
+    }
+    v.finishing=true;stop.disabled=true;
+    verify.textContent='正在核对…';
+    const answer=await session(v,'finish',{receipt,section});
+    if(!live(v))return;
     close(v,true);
+    if(automatic)paint();
     toast(answer.message||'已核对报表。');update();
    }catch(err){
+    if(!live(v))return;
+    intro.textContent='报表尚未核对，请检查 Chrome 中的页面。';
     v.error.textContent=err.message;v.error.hidden=false;
    }finally{
+    clearTimeout(v.phaseTimer);
     v.acting=false;v.finishing=false;stop.disabled=verify.disabled=again.disabled=false;verify.textContent=label;
    }
   }
-  verify.onclick=()=>submit(true);
-  again.onclick=()=>submit(false);
+  verify.onclick=()=>submit('check');
+  again.onclick=()=>submit('open');
   document.body.append(dialog);dialog.showModal();
   try{
    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
    const lease=await computer.start(v,task);
    v.sessionId=lease.sessionId;
    if(!live(v)){cancel(v);return;}
-   find('[data-tab-intro]').textContent='已打开报表。登录和验证均在原网站完成。';
-   verify.disabled=again.disabled=false;
    v.timer=setTimeout(()=>{if(live(v)&&!v.finishing){close(v);toast('核对时间已到，请重新打开报表。');}},lease.ttlMs||300000);
+   if(v.local.automatic){
+    const board=lease.reportSelector==='首页'?'市场排行':lease.reportSelector&&lease.reportSelector!=='默认报表'?lease.reportSelector:'热销新品优先';
+    find('[data-tab-note]').textContent='目标为'+board+'。使用当前店铺、类目和时间范围。'+
+     (g?'读到可核对的表格后自动继续原任务。':'本次只核对报表。需要分析时请发起任务。');
+    return submit('auto');
+   }
+   find('[data-tab-update]').hidden=site!=='dmp'||!lease.reportSelector||!!v.local.peer.dmpNavigation;
+   intro.textContent='已打开报表。请在原网站完成登录，表格显示后回到这里核对。';
+   verify.disabled=again.disabled=false;
   }catch(err){
    if(!live(v))return;
    find('[data-tab-intro]').textContent='未能打开报表。';

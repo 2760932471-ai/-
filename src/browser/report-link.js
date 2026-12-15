@@ -192,7 +192,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
     const response=await send({op,site,session,selector:reportSelector(site,goal),...(scroll?{scroll}:{})});
     if(!bound())fail(offline());
     // Keep the task resumable even when only a portal or a blank dashboard loaded.
-    if(config.extension&&['portal','changed','loading','region','permission','empty','unavailable'].includes(response.condition))
+    if(config.extension&&['portal','ambiguous','unapproved','changed','loading','region','permission','empty','unavailable'].includes(response.condition))
      return {condition:'login',extensionIssue:response.condition};
     if(response.condition==='login'){
      authorized=false;

@@ -28,7 +28,8 @@ export function dashboardState(site) {
  const waiting=Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar],.ant-spin-spinning,.next-loading-tip,.loading,.spinner,.mx-loading,#loading')).some(visible);
  const report=Array.from(document.querySelectorAll('table tr td,[role=row] [role=cell],[role=gridcell]')).some(visible);
  if(!report&&(blank||waiting&&text.length<100||busy.test(text)&&text.length<28))return 'loading';
- if(site==='dmp'&&!report&&/进入后台|进入达摩盘/.test(text))return 'dmpPortal';
+ if(site==='dmp'&&/进入后台|进入达摩盘/.test(text)&&
+    (!report||/退出账[号户]|退出登录/.test(text)||text.includes('进入后台')&&text.includes('进入达摩盘')))return 'dmpPortal';
  return 'ready';
 }
 

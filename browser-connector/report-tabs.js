@@ -1,12 +1,13 @@
-// Chrome's own tabs own the login. Only the exact approved report and the
-// preset's visible, read-only SYCM destinations can receive the page reader.
-import {reportEntries,reportUrl,reportView,reportSelectors} from './report-sites.js';
+// Read tables only from an approved entry or a preset SYCM destination.
+// DMP landing pages have their own navigation-only state checks.
+import {routeToMarket} from './dmp-route.js';
+import {reportEntries,reportUrl,reportView,reportSelectors,dmpLocation,reportLoginUrl} from './report-sites.js';
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const busy=new Set();
 const invalid=()=>{throw Error('未授权的报表或无效的操作，请重新连接当前工作空间。');};
-const conditions=['login','empty','unavailable','loading','permission','region','portal','changed'];
+const conditions=['login','empty','unavailable','loading','permission','region','portal','changed','ambiguous','unapproved'];
 
 export function reportOrigin(site,endpoint){
  try{
@@ -56,7 +57,11 @@ async function find(ctx,entry,preferred){
 export async function openReportTab(grant,site){
  const ctx=context(grant,site);
  return locked(ctx,async state=>{
-  const tab=await find(ctx,ctx.entry,state.manual);
+  let tab=await find(ctx,ctx.entry,state.manual);
+  if(!tab&&ctx.entry===reportEntries.dmp&&state.manual){
+   const last=await get(state.manual);
+   if(usable(last,ctx)&&!last.pendingUrl&&dmpLocation(ctx.entry,last.url))tab=last;
+  }
   const selected=tab?await chrome.tabs.update(tab.id,{active:true}):
    await chrome.tabs.create({windowId:ctx.windowId,url:ctx.entry,active:true});
   state.manual=selected.id;
@@ -67,25 +72,21 @@ export async function openReportTab(grant,site){
 
 function redirected(ctx,tab){
  if(!usable(tab,ctx))return 'changed';
- // A redirect to the ungranted sign-in origin hides the URL in Chrome.
- // Never ask for permission to inspect that document.
- if(!tab.url)return 'login';
- try{
-  const url=new URL(tab.url);
-  if(ctx.site==='dmp'&&url.origin===ctx.origin&&url.pathname==='/'&&!url.hash)return 'portal';
-  if(/^(?:login|havanalogin|passport|qrlogin|captcha|nocaptcha|punish)\./.test(url.hostname)||
-    /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(url.pathname+url.hash))return 'login';
- }catch{}
- return 'changed';
+ if(reportLoginUrl(tab.url))return 'login';
+ return dmpLocation(ctx.entry,tab.url)?'portal':'changed';
 }
-async function ready(ctx,entry,id,until){
+async function ready(ctx,entry,id,until,signal){
  const start=Date.now();
  for(;;){
+  if(signal?.aborted)return 'changed';
   const tab=await get(id);
   if(!usable(tab,ctx))return 'changed';
   if(!tab.pendingUrl&&tab.status==='complete'&&tab.url!=='about:blank')return matches(tab,ctx,entry)?'':redirected(ctx,tab);
   // Don't wait for every image or tracker if the main document is available.
-  if(!tab.pendingUrl&&matches(tab,ctx,entry)&&Date.now()-start>=500)return '';
+  if(!tab.pendingUrl&&Date.now()-start>=500){
+   if(matches(tab,ctx,entry))return '';
+   if(dmpLocation(entry,tab.url))return 'portal';
+  }
   if(Date.now()>=until)return 'loading';
   await wait(175);
  }
@@ -93,27 +94,51 @@ async function ready(ctx,entry,id,until){
 
 // executeScript runs in the extension's isolated world, scoped to the
 // main-frame document identified by the packaged script's injection.
-function inspect(site,entry,selector,scroll){
- return globalThis.muyajuReadReport(site,entry,selector,scroll);
+async function inspect(site,entry,selector,scroll,token){
+ if(!token)return globalThis.muyajuReadReport(site,entry,selector,scroll);
+ // A delayed dashboard can display the desired control after cancellation.
+ // The abort flag stays inside this single document's isolated world.
+ const key='muyajuCheck_'+token;
+ try{
+  return await globalThis.muyajuReadReport(site,entry,selector,scroll,()=>globalThis[key]===true);
+ }finally{delete globalThis[key];}
 }
-async function scan(ctx,entry,tabId,selector,scroll,priorDoc,deadline){
- const issue=await ready(ctx,entry,tabId,Math.min(deadline,Date.now()+4500));
+function stopInspect(token){
+ globalThis['muyajuCheck_'+token]=true;
+}
+async function scan(ctx,entry,tabId,selector,scroll,priorDoc,deadline,authorize,signal){
+ const issue=await ready(ctx,entry,tabId,Math.min(deadline,Date.now()+4500),signal);
  if(issue)return {condition:issue};
+ if(entry===reportEntries.dmp&&!scroll)await authorize();
  const target={tabId,...(priorDoc?{documentIds:[priorDoc]}:{})};
  const [loaded]=await chrome.scripting.executeScript({target,files:['report-reader.js'],injectImmediately:true})
   .catch(()=>[]);
  const doc=loaded?.documentId;
- if(!doc||priorDoc&&doc!==priorDoc)return {condition:'changed'};
+ if(signal?.aborted||!doc||priorDoc&&doc!==priorDoc)return {condition:'changed'};
  const limit=Math.min(6500,deadline-Date.now());
  if(limit<=0)return {condition:'loading'};
+ const args=[ctx.site,entry,selector,scroll||null];
+ const token=signal?crypto.randomUUID():null;
+ const abort=()=>{
+  if(token)void chrome.scripting.executeScript({target:{tabId,documentIds:[doc]},
+   func:stopInspect,args:[token],injectImmediately:true}).catch(()=>{});
+ };
+ if(token)args.push(token);
+ signal?.addEventListener('abort',abort,{once:true});
  let timer;
  try{
   const [reply]=await Promise.race([
    chrome.scripting.executeScript({target:{tabId,documentIds:[doc]},injectImmediately:true,
-    func:inspect,args:[ctx.site,entry,selector,scroll||null]}),
+    func:inspect,args}).catch(()=>[null]),
    new Promise(resolve=>{timer=setTimeout(()=>resolve([]),limit);})
   ]);
-  if(!reply)return {condition:'loading',timedOut:true};
+  if(reply===null){
+   const live=await get(tabId);
+   if(entry===reportEntries.dmp&&!scroll&&usable(live,ctx)&&dmpLocation(entry,live.url)&&!matches(live,ctx,entry))
+    return {condition:'portal'};
+   return {condition:'unavailable'};
+  }
+  if(!reply){abort();return {condition:'loading',timedOut:true};}
   const current=await get(tabId);
   if(reply.documentId!==doc||current?.pendingUrl||!matches(current,ctx,entry))return {condition:'changed'};
   const page=reply.result;
@@ -121,18 +146,19 @@ async function scan(ctx,entry,tabId,selector,scroll,priorDoc,deadline){
   if(page?.condition==='next')return {condition:'next',index:page.index};
   if(page?.condition!=='ok'||!reportUrl(entry,page.url)||!Array.isArray(page.tables)||!page.tables.length)return {condition:'unavailable'};
   return {condition:'ok',url:reportUrl(entry,page.url),tables:page.tables,section:page.section,doc};
- }finally{clearTimeout(timer);}
+ }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
 
-async function read(ctx,state,cmd){
+async function read(ctx,state,cmd,{authorize=async()=>{},report=()=>{},signal}){
  const check=cmd.op==='check',scroll=cmd.op==='scroll';
- const deadline=Date.now()+(check?7300:27000);
+ const dmp=ctx.entry===reportEntries.dmp&&!scroll;
+ const deadline=Date.now()+(check?(dmp?22000:7300):27000);
  const prior=state.cursor;
  const selector=ctx.entry!==reportEntries[ctx.site]?'首页':
-  check?(ctx.site==='sycm'?'默认报表':'首页'):cmd.selector;
+  check?(dmp&&reportSelectors.includes(cmd.selector)?cmd.selector:ctx.site==='sycm'?'默认报表':'首页'):cmd.selector;
  const view=reportView(ctx.site,selector);
  let routes=view?.routes||[];
- let entry=ctx.entry,tabId;
+ let entry=ctx.entry,tabId,navigated=false;
  if(scroll){
   if(!prior||prior.session!==cmd.session||prior.selector!==cmd.selector||
     prior.until<=Date.now()||prior.steps>=12)return {condition:'changed'};
@@ -144,6 +170,10 @@ async function read(ctx,state,cmd){
  for(;;){
   if(tabId===undefined){
    let tab=await find(ctx,entry,entry===ctx.entry?state.manual:undefined);
+   if(!tab&&dmp&&state.manual){
+    const last=await get(state.manual);
+    if(usable(last,ctx)&&dmpLocation(entry,last.url)&&!last.pendingUrl)tab=last;
+   }
    if(!tab){
     if(check&&entry===ctx.entry)return {condition:'changed'};
     tab=await chrome.tabs.create({windowId:ctx.windowId,url:entry,active:false});
@@ -151,9 +181,25 @@ async function read(ctx,state,cmd){
    tabId=tab.id;
   }
   let page;
-  const settle=Math.min(deadline,Date.now()+7500);
+  let settle=Math.min(deadline,Date.now()+7500);
   for(;;){
-   page=await scan(ctx,entry,tabId,selector,scroll?cmd.scroll:null,scroll?prior.doc:null,deadline);
+   page=await scan(ctx,entry,tabId,selector,scroll?cmd.scroll:null,scroll?prior.doc:null,deadline,authorize,signal);
+   if(signal?.aborted)return {condition:'changed'};
+   if(dmp&&!navigated&&['portal','changed'].includes(page.condition)){
+    const live=await get(tabId);
+    if(!usable(live,ctx)||!dmpLocation(entry,live.url)&&!dmpLocation(entry,live.pendingUrl))break;
+    // A changed document is never evidence. Allow only the known portal
+    // redirect, not a reload or tab switch during a data capture.
+    if(page.condition==='changed'&&dmpLocation(entry,live.url)==='report'&&!live.pendingUrl)break;
+    navigated=true;
+    const route=await routeToMarket(ctx,tabId,Math.min(deadline-1000,Date.now()+14500),authorize,report,signal);
+    tabId=route.id;
+    state.manual=tabId;
+    if(route.condition!=='report')return {condition:route.condition};
+    report('table');
+    settle=Math.min(deadline,Date.now()+7500);
+    continue;
+   }
    // Dashboard SPAs often paint an empty shell before rendering. A scroll
    // may have taken effect already, so never send that action twice.
    if(page.condition!=='loading'||page.timedOut||scroll||Date.now()+350>=settle)break;
@@ -168,14 +214,18 @@ async function read(ctx,state,cmd){
    if(Date.now()>=deadline)return {condition:'loading'};
    continue;
   }
-  if(check||page.condition!=='ok')return {condition:page.condition};
+  if(page.condition!=='ok')return {condition:page.condition};
+  if(check){
+   const section=dmp&&view?.tabs?.includes(page.section)?page.section:'';
+   return {condition:'ok',...(section?{section}:{})};
+  }
   state.cursor={session:cmd.session,selector:cmd.selector,tabId,doc:page.doc,entry,
    until:Date.now()+90000,steps:scroll?prior.steps+1:0};
   return {condition:'ok',url:page.url,tables:page.tables,section:view?.tabs?.includes(page.section)?page.section:''};
  }
 }
 
-export async function reportTabCommand(grant,command){
+export async function reportTabCommand(grant,command,options={}){
  const {op,site,session,selector,scroll}=command;
  if(!['check','read','scroll','release'].includes(op)||op!=='check'&&!uuid(session)||
     ['read','scroll'].includes(op)&&!reportSelectors.includes(selector)||
@@ -186,7 +236,7 @@ export async function reportTabCommand(grant,command){
    if(state.cursor?.session===session)delete state.cursor;
    return {released:true};
   }
-  try{return await read(ctx,state,command);}
+  try{return await read(ctx,state,command,options);}
   catch{return {condition:'unavailable'};}
  });
 }

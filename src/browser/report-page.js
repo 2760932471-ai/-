@@ -1,5 +1,6 @@
 import {reportEntries,reportUrl,reportView,reportSelectors} from './report-sites.js';
 import {dashboardState} from './report-access.js';
+import {dmpBoard} from './dmp-navigation.js';
 import {validatePreset} from './site-presets.js';
 
 // This projection runs both in-page and on the server. Never expose whole
@@ -58,10 +59,10 @@ export function reportTables(raw,view,allowListings,custom){
  return output;
 }
 
-// Read the linked tab panel only after its corresponding ARIA tab becomes
-// selected. Never click generic text, form controls, links or an arbitrary
-// reference returned by the page. A menu may only identify a preset route.
-export async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll}={}){
+// Prefer a linked ARIA panel. The DMP plugin also recognizes a small set
+// of sibling board controls on the exact market-rank page. A menu may
+// only identify a preset route. Never submit forms or run task text.
+export async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board}={}){
  const visible=node=>node&&node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  const label=node=>node.innerText?.replace(/\s+/g,'');
@@ -86,7 +87,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
    }catch{}
   }
  }
- function readTable(table,tab){
+ function readTable(table){
   const rows=[],products=[];
   for(const row of table.querySelectorAll('tr,[role=row]')){
    if(!visible(row)||row.closest('table,[role=table],[role=grid]')!==table)continue;
@@ -114,11 +115,25 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   if(!header)return [];
   if(products.some(Boolean)&&!header.some(h=>/^天猫(?:商品|宝贝)(?:编号|ID)$/i.test(h)))
    rows.forEach((row,i)=>row.push(i?products[i]:'天猫商品ID'));
-  if(tab&&view?.board&&!header.some(h=>/^(?:来源)?榜单(?:名称|类型)?$/.test(h)))
-   rows.forEach((row,i)=>row.push(i?tab:'榜单'));
   return rows;
  }
  let clicked=false;
+ const previous=new Set();
+ // A redraw can replace the DOM node or change unrelated cells while
+ // retaining the old business rows. Compare only the permitted projection.
+ const signature=rows=>JSON.stringify(project([rows],null,false,false));
+ function select(target){
+  // Several dashboards mark the next tab active while they still display
+  // the old rows. Never attach a new board name to those stale cells.
+  if(view.board){
+   for(const t of document.querySelectorAll('table,[role=table],[role=grid]')){
+    if(visible(t))previous.add(signature(readTable(t)));
+    if(previous.size>=20)break;
+   }
+  }
+  clicked=true;
+  target.click();
+ }
  const wait=()=>new Promise(resolve=>setTimeout(resolve,250));
  for(let pass=0;pass<15;pass++){
   const issue=guard?.();
@@ -138,8 +153,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
      if(!scroll&&!clicked&&target.getAttribute('aria-selected')==='false'&&target.matches('div,li,span,button')&&
        !target.closest('a,form,[disabled],[aria-disabled=true],[onclick],[contenteditable]')&&
        !target.querySelector('a,input,textarea,select,button')&&!target.hasAttribute('form')){
-      clicked=true;
-      target.click();
+      select(target);
      }
      await wait();continue;
     }
@@ -148,6 +162,15 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
      await wait();continue;
     }
     tab=title;
+   }else if(view.board&&board){
+    const choice=board(view.tabs,visible,label);
+    if(choice?.condition)return {condition:choice.condition};
+    if(choice?.selected&&choice.root){
+     root=choice.root;tab=choice.title;
+    }else if(choice||clicked){
+     if(choice?.target&&!scroll&&!clicked)select(choice.target);
+     await wait();continue;
+    }
    }else if(clicked){
     await wait();continue;
    }else if(view.routes?.length){
@@ -160,8 +183,11 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   const raw=[];
   for(const table of root.querySelectorAll('table,[role=table],[role=grid]')){
    if(!visible(table)||table.closest('[aria-busy=true]'))continue;
-   const rows=readTable(table,tab);
-   if(rows.length)raw.push(rows);
+   const rows=readTable(table);
+   if(!rows.length||previous.size&&previous.has(signature(rows)))continue;
+   if(tab&&view?.board&&!rows[0].some(h=>/^(?:来源)?榜单(?:名称|类型)?$/.test(h.replace(/\s+/g,''))))
+    rows.forEach((row,i)=>row.push(i?tab:'榜单'));
+   raw.push(rows);
    if(raw.length===20)break;
   }
   const tables=project(raw,view,allowListings,custom);
@@ -176,7 +202,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
 // Invoked inside the extension's isolated world in the approved document.
 // The worker binds the exact entry to a workspace grant. Here we also check
 // the provider and live location before every interaction and after any wait.
-export async function inspectReportPage(site,entry,selector,scroll){
+export async function inspectReportPage(site,entry,selector,scroll,cancelled){
  try{
   if(window!==window.top||!Object.hasOwn(reportEntries,site)||!reportSelectors.includes(selector)||
      scroll!=null&&!['up','down'].includes(scroll))return {condition:'changed'};
@@ -185,7 +211,7 @@ export async function inspectReportPage(site,entry,selector,scroll){
      /[?&=]/.test(entry)||target.hash&&!/^#!?\//.test(target.hash))return {condition:'changed'};
   validatePreset({site,endpoint:entry,loginUrl:entry});
   function guard(){
-   if(location.origin!==target.origin)return 'changed';
+   if(cancelled?.()||location.origin!==target.origin)return 'changed';
    const state=dashboardState(site);
    if(state==='login'||state==='account')return 'login';
    if(state==='dmpPortal')return 'portal';
@@ -208,7 +234,7 @@ export async function inspectReportPage(site,entry,selector,scroll){
    window.scrollBy({top:scroll==='down'?650:-650,behavior:'instant'});
    await new Promise(resolve=>setTimeout(resolve,250));
   }
-  const page=await readReport(entry,reportTables,reportUrl,view,site==='bi',false,{guard,scroll});
+  const page=await readReport(entry,reportTables,reportUrl,view,site==='bi',false,{guard,scroll,board:dmpBoard});
   const condition=page.condition||guard();
   if(condition)return {condition};
   if(page.changed||!page.url||page.url!==reportUrl(entry,location.href))return {condition:'changed'};
