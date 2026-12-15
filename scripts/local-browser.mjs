@@ -18,9 +18,15 @@ async function run(){
  process.umask(0o077);
  console.log('报表浏览器助手　·　仅供本机工作台连接');
  console.log('请使用有权登录的电脑和网络，访问地区以商家网站实际识别为准。');
- const setup=await provisionBrowser({install:true,onProgress:info=>console.log(info)});
- let reason;
- const browser=await startAgentBrowser({...setup,directReports:true,onFailure:message=>{reason=message;}});
+ let stage='检查浏览器组件',began=Date.now();
+ const pending=setInterval(()=>console.log(stage+'仍在进行，已等待 '+Math.round((Date.now()-began)/1000)+' 秒。首次下载需要网络，请保留此窗口。'),15000);
+ pending.unref();
+ let setup,browser,reason;
+ try{
+  setup=await provisionBrowser({install:true,onProgress:info=>{stage=info;began=Date.now();console.log(info);}});
+  stage='验证浏览器启动';began=Date.now();console.log(stage);
+  browser=await startAgentBrowser({...setup,directReports:true,onFailure:message=>{reason=message;}});
+ }finally{clearInterval(pending);}
  if(!browser)throw Object.assign(Error(),{publicMessage:reason});
  const headed=!process.argv.includes('--headless')&&
   (['darwin','win32'].includes(process.platform)||!!process.env.DISPLAY||!!process.env.WAYLAND_DISPLAY);
@@ -30,6 +36,7 @@ async function run(){
   onConnect:origin=>console.log('已连接 '+origin+'。请保留终端和工作台标签页。再次连接时请使用下方新码。')
  });
  console.log('在「浏览器执行智能体 → 连接本机」输入上方连接码。仅在你信任的工作台中输入。');
+ console.log('助手已就绪，正在等待工作台连接。此时不会自动打开商家网站。');
  console.log('本机地址 127.0.0.1:'+server.port+' 。不需要开放端口，不要把连接码发给其他人。');
  console.log(headed?'登录时可直接操作弹出的独立 Chrome 窗口，再回工作台保存会话。':'可在工作台画面中登录并保存会话。');
  console.log('按 Ctrl+C 断开并停止助手。');

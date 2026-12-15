@@ -1,19 +1,25 @@
-# AI数字员工协作工作台 · V0.51.0
+# AI数字员工协作工作台 · V0.51.1
 
-[下载工作台 v0.51.0](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/ai-platform-0.51.0.zip) · [下载本机报表助手](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/report-computer.zip) · [浏览器登录与接管指南](docs/浏览器执行智能体与选品分析接入.md) · [模拟评论 CSV](docs/muyaju-review-demo.csv) · [首次安装](#从这里开始)
+[下载工作台 v0.51.1](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/ai-platform-0.51.1.zip) · [下载本机报表助手](https://github.com/2760932471-ai/-/raw/refs/heads/main/public/report-computer.zip) · [浏览器登录与接管指南](docs/浏览器执行智能体与选品分析接入.md) · [模拟评论 CSV](docs/muyaju-review-demo.csv) · [首次安装](#从这里开始)
+
+## 本机助手启动排查
+
+v0.51.1 的启动器会保留失败阶段及错误，下载或检查较久时显示等待进度。看到连接码后，先在工作台配对，再点网站「登录」打开独立浏览器。此次助手与 v0.51.0 工作台兼容，可只重新下载助手。
+
+如果 Mac 双击没有窗口，请完整解压，打开「终端」，键入 `bash `，将 `启动本机浏览器.command` 拖入终端再按回车。若提示文件缺失，确认 scripts、src 等文件夹与启动文件一起解压。若卡在下载，请保留当前阶段的错误信息。此操作只启动本机助手，Codespaces 中运行的工作台无需因此迁移。
 
 ## 三站报表登录
 
 工作台在 Codespaces 运行时，网站看到的是服务器的网络地址。在「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体」查看 **报表浏览器**。若边界 BI 显示新加坡且账号仍是「--」，请先在有权访问这些网站的中国大陆电脑上连接本机。
 
-1. **工作台**　在原 Codespace 终端按 Ctrl+C 停止旧服务，运行 `git pull --ff-only origin main && npm run start:muyaju`。看到 v0.51.0 后刷新原工作台。保持端口私有。
+1. **工作台**　在原 Codespace 终端按 Ctrl+C 停止旧服务，运行 `git pull --ff-only origin main && npm run start:muyaju`。看到 v0.51.1 后刷新原工作台。保持端口私有。
 2. **办公电脑**　在同一网页点 **连接本机 → 下载本机助手**，完整解压。Mac 打开 `启动本机浏览器.command`。Windows 安装 Node.js 22 或以上版本后打开 `启动本机浏览器.cmd`。已有完整项目也可在电脑的项目目录运行 `npm run browser:local`。无需 Chrome 插件。
 3. **配对**　在这台电脑的 Chrome 中输入助手窗口显示的 12 位一次性连接码。按浏览器提示允许该工作台访问本地网络。看到 **本机已连接** 后，保持助手和工作台标签页打开。
 4. **验证**　分别登录所需站点，回到有权限的报表页面，在工作台点 **保存会话**。先发送“读取生意参谋报表”，在证据链里核对网址和实际表格内容。页面只显示账号、空白或加载动画时不能据此确认已取到报表。
 
 | 现象 | 操作 |
 | --- | --- |
-| 生意参谋右侧显示 Blocked | v0.51.0 已允许淘宝登录框 `havanalogin.taobao.com`。关闭旧接管窗口，重新登录。使用自定义业务页时也可点「淘宝独立登录」。 |
+| 生意参谋右侧显示 Blocked | v0.51.1 已允许淘宝登录框 `havanalogin.taobao.com`。关闭旧接管窗口，重新登录。使用自定义业务页时也可点「淘宝独立登录」。 |
 | 达摩盘进度条停住 | 默认从淘宝扫码页进入。约 8 秒后可点「达摩盘首页」确认首页能否打开，再点「返回网站」验证配置的报表入口。 |
 | 边界 BI 显示境外地区且账号未识别 | 可在接管窗口点「改用本机」。确认本机实际网络和账号符合网站规则，再登录。若仍受限，使用已获授权的导出表。 |
 
@@ -92,7 +98,7 @@
 git pull --ff-only origin main && npm run start:muyaju
 ```
 
-以后启动慕雅居用 `npm run start:muyaju`。首次启动会安装官方 `agent-browser@0.45.0`，复用系统 Chromium 或下载浏览器。看到「总控 v0.51.0」后刷新 3000 端口的工作台，切换到「慕雅居」。静态预览不具备真实浏览器、迁移或模型调用能力。
+以后启动慕雅居用 `npm run start:muyaju`。首次启动会安装官方 `agent-browser@0.45.0`，复用系统 Chromium 或下载浏览器。看到「总控 v0.51.1」后刷新 3000 端口的工作台，切换到「慕雅居」。静态预览不具备真实浏览器、迁移或模型调用能力。
 
 | 终端提示 | 如何核对 |
 | --- | --- |
@@ -128,7 +134,7 @@ git pull --ff-only origin main && npm run start:muyaju
 
 ### 发起任务后，在哪里看浏览器
 
-升级到 v0.51.0 并刷新页面。进入「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体」，确认显示「agent-browser 已启动」。点「查 1688 报价」或「查天猫评价」，按需改掉示例商品，再发送。也可以直接在「任务」里新建委托。
+升级到 v0.51.1 并刷新页面。进入「慕雅居 → AI基础能力配置 → 技能 → 浏览器执行智能体」，确认显示「agent-browser 已启动」。点「查 1688 报价」或「查天猫评价」，按需改掉示例商品，再发送。也可以直接在「任务」里新建委托。
 
 | 想试的功能 | 可直接发送的委托 | 预期结果 |
 | --- | --- | --- |
@@ -196,7 +202,7 @@ git pull --ff-only origin main && npm run start:muyaju
 
 ### 1688 选品与出图联调
 
-1. 在运行工作台的 Codespaces 项目目录确认当前为 `main`。停止原服务，执行 `git pull --ff-only origin main && npm run start:muyaju`。检查终端出现 `总控 v0.51.0`，再强制刷新工作台。推送代码不会替已运行的 Node 进程更新内存中的模块。
+1. 在运行工作台的 Codespaces 项目目录确认当前为 `main`。停止原服务，执行 `git pull --ff-only origin main && npm run start:muyaju`。检查终端出现 `总控 v0.51.1`，再强制刷新工作台。推送代码不会替已运行的 Node 进程更新内存中的模块。
 2. 在「AI基础能力配置 → 模型 → 模型适用场景与路由」核对每个场景的连接。只需为新增、已修改或待测试的对话模型运行「测试连接」。已指定固定模型的工作空间可点击「为新任务启用自动分工」。主图和详情图还需确认图片模型及密钥可用。
 3. 在「AI基础能力配置 → 连接器」检查 1688 卡片是否显示 agent-browser 已启动。可提前登录，或等任务遇到登录要求再接管。
 
@@ -251,7 +257,7 @@ V0.27 的通用分析可以针对影响决策的问题补查一轮知识库与�
 
 在任务讨论中直接发送改图意见即可沿用已选商品和参考图重新出图。知识库支持 JPG、PNG、WebP 图片（8 MB）以及 MP4、WebM 视频（32 MB），通过标题、说明和字幕检索并打开原件。
 
-[下载 V0.51.0 启动包](deliverables/ai-platform-0.51.0.zip) · [账号登录与部署说明](docs/完整平台部署与真实生图.md)
+[下载 V0.51.1 启动包](deliverables/ai-platform-0.51.1.zip) · [账号登录与部署说明](docs/完整平台部署与真实生图.md)
 
 ### 总控分析与调用记录
 
@@ -485,7 +491,7 @@ npm run pack
 npm run deploy:preview
 ```
 
-`pack:computer` 生成 `public/report-computer.zip`。`demo` 更新当前预览。`demo:muyaju` 生成花洒演示。`pack` 需要 Python 3 并生成 `deliverables/ai-platform-0.51.0.zip`。`deploy:preview` 只向 gh-pages 发布 HTML 及 .nojekyll。推送成功不等于Pages站点已经构建上线。
+`pack:computer` 生成 `public/report-computer.zip`。`demo` 更新当前预览。`demo:muyaju` 生成花洒演示。`pack` 需要 Python 3 并生成 `deliverables/ai-platform-0.51.1.zip`。`deploy:preview` 只向 gh-pages 发布 HTML 及 .nojekyll。推送成功不等于Pages站点已经构建上线。
 
 `src/workforce/`包含能力目录、Skill、员工配置、模型/API/Codex适配、执行循环与团队任务。`public/workforce.js`为员工和能力中心界面。旧版规则与模拟发布保留兼容，V0.2说明及PRD中未实现条款不能当作本版已交付能力。
 

@@ -2916,7 +2916,7 @@ function knowledgeMediaFiles(root){
  return {put:(id,v)=>access(id,'put',v),get:id=>access(id,'get'),remove:id=>access(id,'delete'),removeMany:ids=>access(ids,'deleteMany')};
 }
 const previewBar=document.querySelector('#preview-status');
-previewBar.textContent=previewPersistent?'V0.51.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.51.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
+previewBar.textContent=previewPersistent?'V0.51.1 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.51.1 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
 document.querySelector('#preview-reset').onclick=async event=>{
  if(!confirm('清空当前工作空间的目标、附件、消息和配置？其他工作空间和完整后端不受影响。'))return;
  const button=event.currentTarget;
@@ -10711,7 +10711,7 @@ async function connectMcp(config,{request=requestIntegration}={}) {
   if(result.value?.jsonrpc!=='2.0'||result.value?.id!==id||result.value.error||!result.value.result)throw new Error('MCP '+method+' 未返回匹配的有效结果');
   return result;
  };
- const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.51.0'}});
+ const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.51.1'}});
  const version=initialized.value.result.protocolVersion;
  if(!protocols.has(version))throw new Error('MCP 服务返回不支持的协议版本');
  if(!initialized.value.result.capabilities?.tools)throw new Error('MCP 服务未声明工具能力');
@@ -17574,7 +17574,7 @@ const previewDeliberationSelection=(()=>{
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-const supervisorVersion='0.51.0';
+const supervisorVersion='0.51.1';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
