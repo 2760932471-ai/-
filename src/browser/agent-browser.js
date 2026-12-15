@@ -9,11 +9,12 @@ import {promisify} from 'node:util';
 import {createAgent1688} from './agent-1688.js';
 import {reportEntries,reportUrl,reportRoute} from './report-sites.js';
 import {presetFor,presetLogin,independentLogin,validatePreset} from './site-presets.js';
-import {dashboardState,dashboardProblems,reportIds} from './report-access.js';
+import {dashboardState,dashboardProblems,reportIds,missingResource,resourceHost} from './report-access.js';
 import {createAgentTmall} from './agent-tmall.js';
 
 const exec=promisify(execFile);
-export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_modules/.bin/agent-browser',import.meta.url));
+export const defaultCLI=fileURLToPath(new URL('../../.agent-browser-tools/node_modules/'+(process.platform==='win32'?
+ '@agent-browser/cli-win32-x64-msvc/bin/agent-browser.exe':'.bin/agent-browser'),import.meta.url));
 const config=fileURLToPath(new URL('../../config/browser-policy.agent-browser.json',import.meta.url));
 const fonts=fileURLToPath(new URL('../../config/fonts/fonts.conf',import.meta.url));
 const authHosts=suffix=>['login','passport','sec','aq','captcha','nocaptcha','punish'].map(name=>name+'.'+suffix);
@@ -39,6 +40,7 @@ const failed='agent-browser 暂时无法执行，请检查浏览器安装、网�
 // The CLI, daemon and Chromium do not need any of the platform's secrets.
 export function browserEnv(){
  return Object.fromEntries(['PATH','HOME','TMPDIR','LANG','XDG_CACHE_HOME','XDG_RUNTIME_DIR','SystemRoot','USERPROFILE',
+  'TEMP','TMP','LOCALAPPDATA','APPDATA','ProgramFiles','ProgramFiles(x86)','COMSPEC','PATHEXT','Path','DISPLAY','WAYLAND_DISPLAY','XAUTHORITY',
   'HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','http_proxy','https_proxy','all_proxy','no_proxy',
   'SSL_CERT_FILE','SSL_CERT_DIR','NODE_EXTRA_CA_CERTS','AGENT_BROWSER_PROXY']
   .filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
@@ -216,6 +218,12 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
   const dashboard=reportIds.includes(site);
   const stateRead=dashboard?'('+dashboardState+')('+JSON.stringify(site)+')':'('+paintStatus+')()';
   const inspect=dashboard?'('+stateRead+'!=="ready")':'('+pageBlocker+')()';
+  const hint=site==='dmp'||site==='sycm';
+  const dimensions='innerWidth,innerHeight,performance.timeOrigin,';
+  const screenRead=hint?'(()=>{const state='+stateRead+';let host;try{'+
+   'if((state==="loading"||state==="login")&&performance.now()>6000)host=('+missingResource+')('+
+   JSON.stringify(allowedDomains)+','+resourceHost+');}catch{}return ['+dimensions+'state,host]})()':
+   '['+dimensions+stateRead+']';
   // provision.js already checks the installed version. Avoid a separate
   // update request on the first command of each private browser process.
   const env={...browserEnv(),AGENT_BROWSER_NO_VERSION_CHECK:'1'};
@@ -310,18 +318,17 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
    return temporary('screen.jpg',async file=>{
     const [before,,after]=await batch([
      ['eval',entry?inspect:'performance.timeOrigin'],['screenshot',file],
-     ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':
-      '[innerWidth,innerHeight,performance.timeOrigin,'+stateRead+']']
+     ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':screenRead]
     ],entry?3500:4500);
     const url=before.origin;
-    const [width,height,identity,status]=after.result;
+    const [width,height,identity,status,dependency]=after.result;
     if(!entry){
      screen=null;
      if(after.origin!==url||before.result!==identity||navigating&&navigating.documentId===identity&&url!==navigating.url)
       return {loading:true};
      navigating=null;
      if(status==='network'||!url||/^(?:about|chrome-error):/.test(url))
-      return {loading:true,problem:'执行浏览器无法访问该页面，请检查服务器网络或重新打开登录页。'};
+      return {loading:true,problem:'执行浏览器无法访问该页面，请检查执行设备的网络或重新打开登录页。'};
      try{checkUrl(url);}catch{
       return {loading:true,problem:'网页跳转到了未授权的域名。请核对登录地址与允许访问的域名。'};
      }
@@ -343,10 +350,13 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
     const data=await readFile(file);
     if(data.length>2*1024*1024||data[0]!==255||data[1]!==216)throw Error(failed);
     if(!entry)screen={width,height,url,documentId:identity};
-    const condition=dashboard&&Object.hasOwn(dashboardProblems,status)?status:'';
+    const condition=dashboard&&Object.hasOwn(dashboardProblems,status)?status:
+     dashboard&&status==='ready'&&current.origin!==new URL(home).origin?'returnToReport':'';
+    const missing=hint&&['loading','login'].includes(status)&&typeof dependency==='string'&&resourceHost.test(dependency);
     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname,
      ...(entry?{}:{documentId:identity,loading:status==='loading',
       ...(dashboard&&status==='login'?{loginRequired:true}:{}),
+      ...(missing?{resource:dependency}:{}),
       ...(condition?{problem:dashboardProblems[condition],condition}:{})})};
    });
   }
@@ -359,6 +369,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,dir
    login:()=>navigate(loginPage),landing:()=>navigate(home),save,
    interactive(action){
     if(action==='taobao'&&(site==='sycm'||site==='dmp'))return navigate(independentLogin(home),true);
+    if(action==='homepage'&&site==='dmp')return navigate(new URL('/',home).href,true);
     if(!['login','landing'].includes(action))throw Error('浏览器入口无效');
     return navigate(action==='login'?loginPage:home,true);
    },

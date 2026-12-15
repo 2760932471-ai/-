@@ -16,7 +16,7 @@ test('login paints inline frames immediately, sends input ahead of stale pixels 
  await page.route('**/*',route=>{
   const file=new URL(route.request().url()).pathname.slice(1);
   if(!file)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/browser-sessions.css"><body></body>'});
-  if(!['style.css','browser-sessions.css','task-browser.js','browser-sessions.js','browser-bookmarks.js'].includes(file))return route.abort();
+  if(!['style.css','browser-sessions.css','task-browser.js','browser-sessions.js','browser-bookmarks.js','report-computer.js'].includes(file))return route.abort();
   return readFile(new URL('../public/'+file,import.meta.url)).then(body=>route.fulfill({contentType:file.endsWith('js')?'text/javascript':'text/css',body}));
  });
  await page.goto('https://workbench.test/');
@@ -74,6 +74,7 @@ test('login paints inline frames immediately, sends input ahead of stale pixels 
  assert.equal(await host.textContent(),dmp);
  await page.clock.runFor(9000);
  assert.match(await progress.textContent(),/前往登录页/);
+ assert(await page.locator('[data-browser-homepage]').isVisible());
  const events=await commands();
  assert.equal(events.filter(r=>r.action==='input').length,1);
  const idle=events.slice(3);

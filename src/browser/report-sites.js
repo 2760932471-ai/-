@@ -56,3 +56,11 @@ export function reportView(site,goal){
   return {tabs:[...section.labels,...(search?['搜索词','搜索排行']:[]),'市场洞察'],routes:[section,marketHome]};
  }
 }
+
+// Only these short lookup intents may leave a report task for the paired
+// computer. The operator's goal and model instructions stay at the workbench.
+export const reportSelectors=['首页','默认报表','热销新品','搜索热门','销量明星','营销明星','搜索词','市场排行','竞品分析'];
+export function reportSelector(site,goal){
+ const expected=JSON.stringify(reportView(site,goal));
+ return reportSelectors.find(key=>JSON.stringify(reportView(site,key))===expected)||'首页';
+}

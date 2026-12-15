@@ -1,4 +1,5 @@
 import {createBrowserBookmarks} from './browser-bookmarks.js';
+import {createReportComputer} from './report-computer.js';
 import {createTaskBrowserPanel} from './task-browser.js';
 // A manual view is scoped to this window and workspace. Frames, input and
 // control tokens stay out of application state, drafts and task transcripts.
@@ -29,6 +30,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
  });
  const bookmarks=createBrowserBookmarks({state,request,esc,open,toast,update,active});
+ const computer=createReportComputer({workspace,request,active,update,toast,canUse:()=>state.agentBrowser&&!state.connectors?.previewOnly});
  const enabled=id=>!removed.has(id);
  const siteInfo=id=>!enabled(id)?null:builtin(id)?records.get(id)?.preset?records.get(id):sites[id]:custom(id)?bookmarks.get(id):null;
  const validId=id=>builtin(id)||custom(id);
@@ -92,7 +94,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  }
  function reportTools(){
   if(!bookmarks.available())return '';
-  return fontWarning()+bookmarks.panel()+'<div data-preset-catalog>'+presetRows()+'</div>';
+  return fontWarning()+computer.panel()+bookmarks.panel()+'<div data-preset-catalog>'+presetRows()+'</div>';
  }
  function cardGroups(){
   function group(title,hint,keys){
@@ -104,7 +106,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  }
  function cards(){
   return '<section class="browser-sessions-list" aria-label="工作台浏览器">'+
-   (state.agentBrowser?fontWarning():bootPanel())+bookmarks.panel()+
+   (state.agentBrowser?fontWarning():bootPanel())+computer.panel()+bookmarks.panel()+
    '<div data-browser-card-groups>'+cardGroups()+'</div></section>';
  }
  function button(site,g,n){
@@ -153,6 +155,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  const queryPage=()=>document.querySelector('[data-browser-bookmarks]');
  async function tick(){
   taskBrowser.tick();
+  void computer.restore();
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
   if(!active()||!state.agentBrowser){if(view)close(view);if(!bookmarks.available())return;}
   if(checking||view||clearing||Date.now()<checkAfter||document.hidden)return;
@@ -169,6 +172,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   try{
    const result=await request('status',{},10000);
    if(!active())return;
+   computer.status(result.reportExecution);
    records.clear();removed.clear();
    for(const row of result.removedSites||[])if(builtin(row.site))removed.set(row.site,row);
    for(const row of result.sites)if(builtin(row.site)||row.custom&&custom(row.site))records.set(row.site,row);
@@ -198,10 +202,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function live(v){return active()&&view===v;}
  function session(v,action,extra={}){
   if(!live(v)||!v.sessionId)throw Error('接管窗口已关闭。');
+  if(v.local)return computer.manual(v,action,extra);
   return request(action,{site:v.site,sessionId:v.sessionId,...extra},action==='frame'?20000:60000);
  }
  function cancel(v){
   if(!v.sessionId)return;
+  if(v.local)void computer.manual(v,'cancel',{}).catch(()=>{});
   const fields={site:v.site,sessionId:v.sessionId};
   v.sessionId=null;
   if(active())void request('cancel',fields).catch(()=>{});
@@ -213,7 +219,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function clearFrame(v){
   v.image.removeAttribute('src');v.image.hidden=true;v.frame=null;
   v.text.value='';v.pointer=null;v.pendingScroll=null;v.host.textContent='';
-  v.progress.textContent='';v.loadingSince=null;v.problem='';v.loginRequired=false;
+  v.progress.textContent='';v.loadingSince=null;v.problem='';v.resource='';v.loginRequired=false;
  }
  function close(v,finished=false){
   if(view!==v)return;
@@ -227,28 +233,32 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
  }
  function controls(v){
-  const blocked=v.acting||!v.sessionId;
+  const blocked=v.acting||!v.sessionId||!!v.receipt;
   for(const el of v.dialog.querySelectorAll('[data-browser-control]'))el.disabled=blocked||!v.frame;
-  v.finish.disabled=blocked||!v.frame||v.loadingSince!==null||!!v.problem||!!v.loginRequired||!!v.text.value;
+  v.finish.disabled=v.receipt?v.acting:blocked||!v.frame||v.loadingSince!==null||!!v.problem||!!v.loginRequired||!!v.text.value;
   v.login.disabled=v.landing.disabled=blocked;
   if(v.taobao)v.taobao.disabled=blocked;
+  if(v.homepage)v.homepage.disabled=blocked;
   v.stop.disabled=v.finishing;
   v.reload.disabled=blocked;
   v.image.setAttribute('aria-busy',String(v.acting));
  }
  function progress(v){
   const waiting=v.loadingSince!==null&&performance.now()-v.loadingSince>=8000;
-  const message=v.problem||(waiting?(['dmp','sycm'].includes(v.site)&&v.host.textContent==='login.taobao.com'?
-   '若已扫码，可点「返回网站」。未显示二维码可重开登录页。':v.taobao?'报表还在加载。可前往登录页，或点「淘宝独立登录」后返回网站。':'若仍在转圈，请点「前往登录页」。'):
+  const missing=v.resource&&(waiting||v.loginRequired)?'检测到未放行的资源域名 '+v.resource+'。':'';
+  const message=v.problem||missing+(waiting?(['dmp','sycm'].includes(v.site)&&v.host.textContent==='login.taobao.com'?
+   '若已扫码，可点「返回网站」。未显示二维码可重开登录页。':v.taobao?'报表还在加载。可点「淘宝独立登录」后返回网站。':'若仍在转圈，请点「前往登录页」。'):
    v.loadingSince!==null?'页面加载中…':v.loginRequired?'等待登录或验证，完成后请返回网站。':'');
-  v.taobao?.classList.toggle('login-alternative',!!(waiting||v.problem));
+  (v.taobao||v.login).classList.toggle('login-alternative',!!(waiting||v.problem));
   v.progress.classList.toggle('login-warning',!!(waiting||v.problem));
+  if(v.switchLocal)v.switchLocal.hidden=!(waiting||v.problem);
+  if(v.homepage)v.homepage.hidden=!(waiting||v.problem||v.triedHome);
   if(message!==v.progress.textContent)v.progress.textContent=message;
  }
  function schedule(v,delay){
   if(!live(v))return;
   clearTimeout(v.timer);
-  if(document.hidden||v.acting||v.pointer||!v.sessionId)return;
+  if(document.hidden||v.acting||v.pointer||!v.sessionId||v.receipt)return;
   // Capture quickly after a command or redirect, then back off on idle QR
   // screens. An unchanged response keeps the decoded image in place.
   const wait=v.problem?1600:v.failures?Math.min(3000,400*v.failures):
@@ -285,6 +295,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    v.unchanged=0;
   }
   v.problem=typeof frame.problem==='string'?frame.problem.slice(0,120):'';
+  v.resource=typeof frame.resource==='string'?frame.resource.slice(0,88):'';
   v.loginRequired=frame.loginRequired===true;
   v.failures=0;
   progress(v);
@@ -313,12 +324,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   }
  }
  async function perform(v,action,input){
-  if(!live(v)||v.acting||!v.sessionId||document.hidden)return;
+  if(!live(v)||v.acting||!v.sessionId||document.hidden||v.receipt&&action!=='finish')return;
   clearTimeout(v.timer);
   v.acting=true;v.finishing=action==='finish';v.error.hidden=true;
   const frameId=v.frame?.id;
   v.inputKind=input?.kind;v.pointer=null;
-  if(action==='login'||action==='landing'||action==='taobao'){
+  if(action==='login'||action==='landing'||action==='taobao'||action==='homepage'){
    clearFrame(v);v.placeholder.hidden=false;v.placeholder.textContent='正在切换页面…';
    v.loadingSince=performance.now();
   }
@@ -352,7 +363,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   }finally{
    v.acting=false;v.finishing=false;
    if(live(v)){
-    v.finish.textContent=v.finishLabel;
+    v.finish.textContent=v.receipt?'重试确认':v.finishLabel;
     controls(v);
     v.activeUntil=performance.now()+1800;
     const scroll=v.pendingScroll;
@@ -418,6 +429,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   };
   v.login.onclick=()=>perform(v,'login');
   if(v.taobao)v.taobao.onclick=()=>perform(v,'taobao');
+  if(v.homepage)v.homepage.onclick=()=>{v.triedHome=true;void perform(v,'homepage');};
   v.landing.onclick=()=>perform(v,'landing');
   v.reload.onclick=()=>{clearTimeout(v.timer);v.failures=0;void loadFrame(v,true);};
   v.finish.onclick=()=>perform(v,'finish');
@@ -427,23 +439,28 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  async function open(site,g,n,entry='login'){
   if(!validId(site)||!active()||view||clearing||!state.agentBrowser)return;
   // A direct task link can be opened before the workspace site list arrives.
-  if(!siteInfo(site))await checkSites();
+  if(!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
+  if(reports[site])await computer.restore();
   if(!active()||view||clearing||!state.agentBrowser)return;
   const info=siteInfo(site);
   if(!info){toast(failed?'网站列表暂时无法读取，请重试。':'该网站已移除，请检查常用网站。');return;}
+  const local=computer.uses(site);
+  if(local&&!computer.connected()){computer.prompt(()=>void open(site,g,n,entry));return;}
   const dialog=document.createElement('dialog');
   dialog.id='browser-session-dialog';dialog.setAttribute('aria-labelledby','browser-session-title');
   const name=esc(info.name);
-  const taobao=(site==='dmp'||site==='sycm')&&(!info.loginUrl||new URL(info.loginUrl).hostname==='login.taobao.com');
+  const ali=site==='dmp'||site==='sycm';
+  const taobao=ali&&(!info.loginUrl||info.loginUrl==='https://login.taobao.com/member/login.jhtml');
   const loginHint=taobao?'请核对淘宝登录域名 login.taobao.com，扫码后等页面返回'+name+'再保存。':
    info.custom?'请先核对网站域名。登录后如未自动跳转，请点「返回网站」，回到'+name+'再保存。':
    '请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。'+(reports[site]?'登录后请等页面回到'+name+'再保存。':'');
-  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}</h2>
-   <p>${loginHint}</p>${fontWarning()}</div>
+  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}${local?' · 本机':''}</h2>
+   <p>${local&&computer.headed()?'可在弹出的本机浏览器或下方画面登录。回到报表后在此保存。':loginHint}</p>${local?'':fontWarning()}</div>
    <span data-browser-time></span></header>
    <div class="session-tools"><div><strong data-browser-host dir="ltr"></strong><span data-browser-progress aria-live="polite"></span></div>
     <button type="button" class="text-button" data-browser-login>前往登录页</button>
-    ${site==='dmp'||site==='sycm'?'<button type="button" class="text-button" data-browser-taobao>淘宝独立登录</button>':''}
+    ${ali&&!taobao?'<button type="button" class="text-button" data-browser-taobao>淘宝独立登录</button>':''}
+    ${site==='dmp'?'<button type="button" class="text-button" data-browser-homepage hidden>达摩盘首页</button>':''}
     <button type="button" class="text-button" data-browser-landing>返回网站</button>
     <button type="button" class="text-button" data-browser-zoom data-browser-control>放大画面</button>
     <button type="button" class="text-button" data-browser-reload>刷新画面</button></div>
@@ -455,7 +472,8 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
     <div>${[['Tab','下一项'],['Backspace','退格'],['Enter','回车']].map(([key,label])=>'<button type="button" class="secondary" data-browser-control data-remote-key="'+key+'">'+label+'</button>').join('')}</div>
    </div>
    <p class="session-error" role="alert" hidden></p>
-   <footer><p>请仅在可信环境登录。Codespaces 端口应保持私有。输入经服务转发，保存即授权本空间任务使用此会话读取网页。</p>
+   <footer><p>${local?'本机助手直接处理输入和登录画面。保存后，本空间可读取授权报表字段与来源。':'请仅在可信环境登录。Codespaces 端口应保持私有。输入经服务转发，保存即授权本空间任务使用此会话读取网页。'}</p>
+    ${!local&&reports[site]&&computer.available()?'<button type="button" class="text-button" hidden data-switch-local>改用本机</button>':''}
     <button type="button" class="text-button" data-browser-cancel>取消</button>
     <button type="button" class="primary" data-browser-finish>${g?'保存并继续任务':'保存会话'}</button></footer>`;
   const find=sel=>dialog.querySelector(sel);
@@ -464,16 +482,23 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    finish:find('[data-browser-finish]'),reload:find('[data-browser-reload]'),login:find('[data-browser-login]'),taobao:find('[data-browser-taobao]'),landing:find('[data-browser-landing]'),
    progress:find('[data-browser-progress]'),loadingSince:performance.now(),unchanged:0,failures:0,acting:false,finishing:false};
   v.finishLabel=v.finish.textContent;
+  v.homepage=find('[data-browser-homepage]');
+  v.switchLocal=find('[data-switch-local]');
+  if(v.switchLocal)v.switchLocal.onclick=()=>{
+   if(v.acting||v.finishing)return;
+   close(v);computer.prompt(()=>void open(site,g,n,entry));
+  };
   taskBrowser.tick();
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
   wireControls(v);controls(v);
   document.body.append(dialog);dialog.showModal();
   try{
    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
-   const start=await request('start',{site,includeFrame:true,...task,...(entry==='landing'?{entry}:{})},70000);
+   const start=await computer.start(v,{...task,...(entry==='landing'?{entry}:{})});
    v.sessionId=start.sessionId;
    v.fastFrames=start.fastFrames===true;
    if(!live(v)){cancel(v);return;}
+   if(start.embedded)find('header p').textContent='未能启动独立窗口，请在下方本机画面登录，返回报表后保存。';
    // Prefer a relative lease; the operator's wall clock may differ from the server's.
    const ttl=Number.isFinite(start.ttlMs)?start.ttlMs:Date.parse(start.expiresAt)-Date.now();
    const end=performance.now()+(Number.isFinite(ttl)?ttl:300000);

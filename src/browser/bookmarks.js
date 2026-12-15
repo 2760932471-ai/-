@@ -54,6 +54,14 @@ function fields({name,description='',endpoint,loginUrl,domains=[]},preset){
  return {name,description:description.trim(),endpoint:page.href,loginUrl:login.href,domains:[...hosts]};
 }
 
+// A paired desktop independently checks the server-selected URLs against
+// the same provider and path restrictions as an edit in the site catalog.
+export function reportPreset(site,endpoint,loginUrl){
+ const preset=presetFor(site);
+ if(!preset||!reportSites.some(r=>r.site===site))invalid('仅可连接报表网站。');
+ return {...fields({name:preset.name,endpoint,loginUrl},preset),configRevision:1};
+}
+
 function mappedAddress({address}){
  if(typeof address!=='string'||address.includes('%')||!isIP(address))invalid('网站解析结果无效。');
  const ip=isIP(address)===6?new URL('https://['+address+']').hostname.slice(1,-1):address;

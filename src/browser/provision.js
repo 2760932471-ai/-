@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createReadStream,createWriteStream,existsSync} from 'node:fs';
 import {mkdir,mkdtemp,readdir,rename,rm,writeFile} from 'node:fs/promises';
-import {join,isAbsolute} from 'node:path';
+import {join,isAbsolute,dirname} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
@@ -36,7 +36,11 @@ function diagnose(error,stage){
 async function npmInstall(prefix,pkg){
  const args=['install','--prefix',prefix,'--no-save','--package-lock=false','--ignore-scripts','--include=optional',
   '--no-audit','--no-fund','--prefer-offline','--fetch-retries=1','--fetch-retry-mintimeout=1000','--fetch-timeout=60000',pkg];
- await run('npm',args,135000);
+ if(process.platform==='win32'){
+  const cli=[join(dirname(process.execPath),'node_modules/npm/bin/npm-cli.js'),process.env.npm_execpath].find(p=>p&&isAbsolute(p)&&existsSync(p));
+  if(!cli)throw failure('BROWSER_NPM','没有找到 Node.js 自带的 npm。请安装 Node.js 22 或更新版本。');
+  await run(process.execPath,[cli,...args],135000);
+ }else await run('npm',args,135000);
 }
 
 async function usableCLI(bin){
@@ -47,7 +51,17 @@ async function usableCLI(bin){
 }
 async function usableChrome(file){
  if(!file||!existsSync(file))return false;
+ // Windows chrome.exe opens a window instead of printing a version.
+ // Startup still probes the executable in an isolated blank page.
+ if(process.platform==='win32')return /\.exe$/i.test(file);
  try{return /Chrom(?:e|ium)\b/i.test((await run(file,['--version'])).stdout);}catch{return false;}
+}
+export function chromePaths(platform=process.platform,env=process.env){
+ if(platform==='darwin')return ['/Applications',...(env.HOME?[join(env.HOME,'Applications')]:[])]
+  .flatMap(base=>['Google Chrome','Chromium','Google Chrome for Testing'].map(app=>join(base,app+'.app','Contents/MacOS',app)));
+ if(platform==='win32')return [env.ProgramFiles,env['ProgramFiles(x86)'],env.LOCALAPPDATA].filter(Boolean)
+  .map(base=>join(base,'Google','Chrome','Application','chrome.exe'));
+ return ['/usr/bin/chromium','/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium-browser'];
 }
 
 // Reuse Chromium downloaded by this project's npm run setup:browser, even
@@ -134,7 +148,7 @@ export async function provisionBrowser({install=false,onProgress=()=>{},portable
   const available=supportsPortable(),launcher=join(standalone,'launch');
   if(available&&await usableChrome(launcher))return {bin,executable:launcher,portable:true};
   if(!portable||!available){
-   for(const executable of ['/usr/bin/chromium','/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium-browser']){
+   for(const executable of chromePaths()){
     if(await usableChrome(executable))return {bin,executable};
    }
    const cached=await playwrightChrome();

@@ -176,3 +176,36 @@
  .conversation-page .chat-area:has(.task-browser[data-open=true]) {overflow-y:auto}
  .chat-area:has(.task-browser[data-open=true])>.chat-log {min-height:95px}
 }
+
+[data-computer-panel]:empty {display:none}
+.ability-detail [data-computer-panel]:not(:empty) {margin:18px 0}
+.report-location {display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 16px;background:#f5f8ff;border:1px solid #dae4fa;border-radius:10px}
+.report-location>div:first-child {flex:1 1 300px}
+.report-location strong {font-size:14px;font-weight:600;margin-right:10px}
+.report-location .badge {background:#e4ecfc;color:#284d8b}
+.report-location .badge.green {background:#def5e9;color:#0d7050}
+.report-location .badge.pending {background:#fcead7;color:#864500}
+.report-location p,.ability-detail .report-location p {font-size:13px;color:#53647c;line-height:1.65;margin:5px 0 0}
+.report-location-actions {display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap}
+.report-location-actions button {margin:0;font-size:13px;min-height:36px}
+.report-location-actions .secondary {color:var(--primary);border-color:#c7d8fa}
+#report-computer-dialog {width:min(510px,calc(100vw - 30px));max-height:calc(100dvh - 30px);padding:0;overscroll-behavior:contain}
+#report-computer-dialog form {display:block;padding:24px}
+#report-computer-dialog header,#report-computer-dialog footer {padding:0;margin:0;display:block}
+#report-computer-dialog h2 {font-size:19px;margin:0 0 6px}
+#report-computer-dialog ol {padding:0;list-style:none;counter-reset:step;margin:16px 0}
+#report-computer-dialog li {position:relative;counter-increment:step;padding-left:32px;margin:18px 0}
+#report-computer-dialog li:before {content:counter(step);position:absolute;inset:0 auto auto 0;background:#eaf1ff;color:#1050d9;border-radius:50%;text-align:center;line-height:22px;width:22px;font-size:13px;font-weight:600}
+#report-computer-dialog :is(label,strong) {font-size:14px;line-height:22px;font-weight:600;margin:0 14px 0 0}
+#report-computer-dialog a {display:inline-block;font-size:14px;font-weight:500;color:var(--primary)}
+#report-computer-dialog input {margin:9px 0 1px;width:100%;min-height:42px;display:block;font-size:15px}
+#report-computer-dialog p {font-size:13px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere;margin:6px 0 0}
+#report-computer-dialog .report-privacy {background:#f5f7fb;padding:11px 13px;border-radius:8px}
+#report-computer-dialog [role=alert] {color:#ab3906;margin-top:12px}
+#report-computer-dialog footer {margin-top:20px;display:flex;justify-content:flex-end;align-items:center;gap:18px}
+#report-computer-dialog footer button {margin:0;min-height:38px}
+@media(max-width:540px) {
+ #report-computer-dialog form {padding:18px}
+ .report-location {padding:12px}
+ #browser-session-dialog footer {flex-wrap:wrap;justify-content:flex-end}
+}

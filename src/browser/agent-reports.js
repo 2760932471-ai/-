@@ -243,7 +243,7 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
      // A workspace-specific report is already the operator's chosen page.
      // Never leave it for a built-in menu or tab.
      view:reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal):undefined,
-     entry:report.endpoint,section:''};
+     entry:report.endpoint,section:'',reportGoal:options.reportGoal};
     if(current(report)!==version)throw Error();
     await session.driver.open(report.endpoint);
    }
@@ -251,7 +251,26 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
    let blocked='',tables=[],url=session.entry;
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
-   if(!await driver.blocked()&&!loginRequired(report.site)){
+   if(driver.localSnapshot&&!await driver.blocked()&&!loginRequired(report.site)){
+    // No arbitrary URLs, clicks, screenshots or scripts cross the local link.
+    // As for a server-side read, recheck the report, route and columns here.
+    const page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value});
+    if(current(report)!==version)throw Error();
+    if(!snapshot)session.commands.add(args.commandId);
+    if(page.condition==='ok'){
+     const view=session.view;
+     const route=snapshot?view?.routes?.find(r=>reportUrl(r.url,page.url)):undefined;
+     const entry=route?.url||session.entry;
+     url=reportUrl(entry,page.url);
+     if(!url||loginRequired(report.site))throw Error();
+     session.entry=entry;
+     session.section=view?.tabs?.includes(page.section)?page.section:route?.labels[0]||session.section;
+     tables=reportTables(page.tables,view,report.site==='bi',false);
+     if(!tables.length)blocked='本机没有返回可核对的报表列，请检查入口和表头。';
+    }else if(page.condition!=='login'){
+     blocked=page.condition==='empty'?'本机未找到可核对的可见报表，请检查当前账号与入口。':'本机报表暂时无法访问，请核对本机网络、账号与页面。';
+    }
+   }else if(!await driver.blocked()&&!loginRequired(report.site)){
     if(!snapshot){
      session.commands.add(args.commandId);
      await driver.scroll(args.value);
@@ -299,7 +318,8 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
   }catch(error){
    // Some login redirects interrupt the initial navigation before the snapshot.
    let reason=report.name+' 入口或会话不可用，请检查当前空间的浏览器登录状态和报表页面。';
-   if(error?.code==='BROWSER_BUSY')reason=report.name+' 浏览器正在使用中，请完成当前操作后重试。';
+   if(error?.code==='COMPUTER_LINK')reason=report.name+' 本机浏览器连接中断，请连接后重试。';
+   else if(error?.code==='BROWSER_BUSY')reason=report.name+' 浏览器正在使用中，请完成当前操作后重试。';
    else if(!release&&session&&session.version===current(report)){
     try{
      if(await session.driver.blocked()){

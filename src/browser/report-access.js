@@ -5,13 +5,13 @@ export function dashboardState(site) {
  const visible=el=>el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden'&&
   (!el.checkVisibility||el.checkVisibility({opacityProperty:true,visibilityProperty:true}));
  const text=(document.body?.innerText||'').replace(/\s+/g,' ').trim().slice(0,8000);
- if(/^(?:403 Forbidden|Access Denied|拒绝访问)|ERR_(?:CONNECTION|PROXY|TUNNEL|NAME|TIMED)/i.test(text))return 'network';
+ if(/^(?:403 Forbidden|Access Denied|拒绝访问|502 Bad Gateway|504 Gateway Time-out)|ERR_(?:CONNECTION|PROXY|TUNNEL|NAME|TIMED)/i.test(text))return 'network';
  if(/not allowed by domain filter/i.test(text))return 'domain';
  if(/^(?:login|passport|havanalogin|qrlogin|captcha|nocaptcha|punish|sec|aq|security)\./i.test(host)||
     /_+tmd_+\/(?:punish|verify)|\/nocaptcha\//.test(location.pathname)||
     /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(location.pathname+location.hash)||
     /请先登录|登录后(?:才可|可见|查看)|扫码登录|请完成.{0,8}验证|请拖动滑块|滑动验证|安全验证|请重新登录/.test(text)||
-    Array.from(document.querySelectorAll('input[type=password],iframe[src*="login."],iframe[src*="captcha"],iframe[src*="_tmd_"],#nocaptcha')).some(visible))return 'login';
+    Array.from(document.querySelectorAll('input[type=password],iframe[src*="login."],iframe[src*="passport.taobao.com"],iframe[src*="captcha"],iframe[src*="_tmd_"],#nocaptcha')).some(visible))return 'login';
  if(site==='bi'){
   const region=text.match(/IP\s*归属地\s*[:：]?\s*([^|，,。]{1,45})/i)?.[1]||'';
   const restricted=/(?:仅限|只允许|请使用|仅支持|不在|非|限制为|必须在)\s*(?:中国)?(?:大陆|境内)(?:地区|网络|IP|登录|访问|使用)?|境外(?:IP|网络|登录).{0,10}(?:禁止|受限|不支持|无法)/i;
@@ -25,13 +25,39 @@ export function dashboardState(site) {
  if(/(?:无权访问|暂无权限|未开通(?:权限|服务)|账号无权限|尚未开通服务)/.test(text))return 'permission';
  const busy=/(?:加载中|正在加载|请稍候|loading|please wait)/i;
  const blank=text.replace(/(?:加载中|正在加载|请稍候|loading|please wait|达摩盘|生意参谋|边界\s*BI|[.·…\s])/gi,'')==='';
- const waiting=Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar],.ant-spin-spinning,.next-loading-tip,.loading,.spinner,#loading')).some(visible);
+ const waiting=Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar],.ant-spin-spinning,.next-loading-tip,.loading,.spinner,.mx-loading,#loading')).some(visible);
  const report=Array.from(document.querySelectorAll('table tr td,[role=row] [role=cell],[role=gridcell]')).some(visible);
  if(!report&&(blank||waiting&&text.length<100||busy.test(text)&&text.length<28))return 'loading';
  return 'ready';
 }
 
+// Never return a network trace. For a stalled login show at most one
+// recognizable provider hostname that the configured filter does not cover.
+// No scanning, automatic allow-list changes, URLs or response contents.
+export const resourceHost=/^(?:[a-z][a-z-]{0,22}\.){1,3}(?:taobao\.com|tmall\.com|alibaba\.com|alimama\.com|alipay\.com|aliyun\.com|alicdn\.com|tbcdn\.cn|aliyuncs\.com|alipayobjects\.com)$/;
+export function missingResource(allowed,pattern){
+ const omitted=value=>{
+  try{
+   const url=new URL(value,location.href),host=url.hostname;
+   if(url.protocol==='https:'&&!url.port&&pattern.test(host)&&
+    !allowed.some(name=>name===host||name.startsWith('*.')&&host.endsWith(name.slice(1))))return host;
+  }catch{}
+ };
+ for(const el of document.querySelectorAll('iframe[src],script[src],link[rel=stylesheet][href]')){
+  if(el.localName==='iframe'&&!el.getClientRects().length)continue;
+  const host=omitted(el.src||el.href);
+  if(host)return host;
+ }
+ for(const entry of performance.getEntriesByType('resource').slice(-90)){
+  if(!['fetch','xmlhttprequest','script','iframe'].includes(entry.initiatorType))continue;
+  const host=omitted(entry.name);
+  if(host)return host;
+ }
+ return '';
+}
+
 export const dashboardProblems={
+ returnToReport:'当前仍在其他页面。完成登录后，请点「返回网站」再保存。',
  network:'网站无法访问。请检查当前执行设备能否打开该网站。',
  domain:'登录组件被域名策略拦截，可改用「淘宝独立登录」。',
  region:'边界 BI 显示当前网络在中国大陆以外或登录地区受限。请在符合网站要求的大陆网络上使用本机浏览器。',

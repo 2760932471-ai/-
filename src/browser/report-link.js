@@ -1,0 +1,201 @@
+// The workbench is the task owner. The paired desktop owns the actual browser.
+// Only bounded, read-only report operations travel down the queue. An operator's
+// gestures, login screen, session material and local pairing secret never do.
+import {randomUUID,createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {existsSync,lstatSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {reportIds} from './report-access.js';
+import {reportSelector} from './report-sites.js';
+
+const fail=(message,code='COMPUTER_LINK')=>{throw Object.assign(Error(message),{status:409,code});};
+const offline='本机浏览器未连接。请在执行电脑启动助手并连接本空间，再继续任务。';
+const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+const asDate=v=>typeof v==='string'&&v.length<=30&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():undefined;
+export const computerActions=['computerInfo','computerJoin','computerNext','computerReply','computerDisconnect','computerServer'];
+
+export function reportLink({base,profiles,clock=Date.now,pollMs=10000,timeoutMs=50000,hosted=false}){
+ const file=join(base,'report-location.json');
+ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ function load(){
+  if(!existsSync(file))return {mode:'server',id:randomUUID(),revision:1,epochs:{}};
+  try{
+   if(!lstatSync(base).isDirectory()||!lstatSync(file).isFile())throw Error();
+   const info=JSON.parse(readFileSync(file,'utf8'));
+   if(!uuid(info.id)||!['computer','server'].includes(info.mode)||!Number.isSafeInteger(info.revision)||
+     !info.epochs||!Object.entries(info.epochs).every(([key,v])=>reportIds.includes(key)&&uuid(v))||
+     info.mode==='computer'&&!uuid(info.device))throw Error();
+   return info;
+  }catch{fail('报表执行位置无法读取，请检查本空间浏览器目录。');}
+ }
+ let config=load(),link=null,updating=false;
+ const latest=()=>Math.max(clock(),config.revision+1);
+ function persist(change){
+  const next={...config,...change};
+  try{
+   mkdirSync(base,{recursive:true,mode:0o700});
+   if(!lstatSync(base).isDirectory())throw Error();
+   const tmp=join(base,randomUUID()+'.tmp');
+   writeFileSync(tmp,JSON.stringify(next),{flag:'wx',mode:0o600});
+   renameSync(tmp,file);
+   config=next;
+  }catch{fail('无法保存报表执行位置，请检查当前工作空间目录。');}
+ }
+ function plan(){
+  const sites=profiles().filter(p=>reportIds.includes(p.site)).map(({site,endpoint,loginUrl})=>
+   ({site,endpoint,loginUrl,epoch:config.epochs[site]||'first'})).sort((a,b)=>a.site.localeCompare(b.site));
+  return {id:config.id,sites,key:hash([config.id,sites])};
+ }
+ function offlineLink(){
+  const old=link;
+  link=null;
+  if(!old)return;
+  old.waiter?.({ended:true});
+  for(const row of old.requests.values())row.end(null);
+ }
+ function active(){
+  if(link&&clock()-link.seen>30000)offlineLink();
+  return link;
+ }
+ function check(owner,token){
+  if(!active()||link.owner!==owner||token!==link.token)fail(offline);
+  return link;
+ }
+ function state(){
+  return {mode:config.mode,connected:!!active(),hosted,revision:config.revision};
+ }
+ function savedAt(site){return active()?.saved.get(site);}
+ function markSaved(site,value){
+  const stamp=asDate(value);
+  if(!stamp||!link)fail('本机没有返回已保存的登录状态，请重试。');
+  link.saved.set(site,stamp);
+ }
+ function receiveStatus(connection,sites){
+  if(link!==connection||!Array.isArray(sites))fail(offline);
+  connection.saved.clear();
+  for(const row of sites)if(reportIds.includes(row?.site)&&asDate(row.savedAt))markSaved(row.site,row.savedAt);
+ }
+ function send(command,timeout=timeoutMs){
+  const target=active();
+  if(!target||target.requests.size>=10)fail(offline);
+  return new Promise((resolve,reject)=>{
+   const id=randomUUID();
+   const timer=setTimeout(()=>end(null),timeout);
+   timer.unref?.();
+   function end(result){
+    clearTimeout(timer);
+    target.requests.delete(id);
+    if(!result||typeof result!=='object'||Array.isArray(result)||result.failed)reject(Object.assign(Error(offline),{code:'COMPUTER_LINK'}));
+    else resolve(result);
+   }
+   target.requests.set(id,{command:{id,...command},end,issued:false});
+   dispatch(target);
+  });
+ }
+ function dispatch(target){
+  if(!target.waiter)return;
+  const pending=[...target.requests.values()].find(r=>!r.issued);
+  if(pending){
+   pending.issued=true;
+   target.waiter({command:pending.command});
+  }
+ }
+ async function exchange(msg,owner){
+  if(msg.action==='computerInfo'){
+   if(!existsSync(file))persist({});
+   return {plan:plan(),...state()};
+  }
+  if(msg.action==='computerServer'){
+   if(msg.revision!==config.revision||updating)fail('执行位置已改变，请刷新后重试。');
+   persist({mode:'server',device:undefined,revision:latest()});
+   offlineLink();
+   return state();
+  }
+  if(msg.action==='computerJoin'){
+   if(updating||!uuid(msg.device)||msg.key!==plan().key||msg.revision!==config.revision||!Array.isArray(msg.sites))fail('网站或执行位置已更改，请重新连接。');
+   if(msg.resume&&(config.mode!=='computer'||config.device!==msg.device))fail('执行位置已改变，请重新连接。');
+   if(active()&&msg.resume&&link.token!==msg.link)fail('已在其他标签页连接。请回到该标签页。');
+   if(active()&&link.owner!==owner)fail('另一位操作人已连接本机浏览器，请先断开原连接。');
+   if(config.mode!=='computer'||config.device!==msg.device)persist({mode:'computer',device:msg.device,revision:latest()});
+   offlineLink();
+   link={owner,token:randomUUID(),seen:clock(),saved:new Map(),requests:new Map()};
+   receiveStatus(link,msg.sites);
+   return {...state(),link:link.token};
+  }
+  const target=check(owner,msg.link);
+  if(msg.action==='computerDisconnect'){
+   offlineLink();
+   return state();
+  }
+  if(msg.action==='computerReply'){
+   const row=target.requests.get(msg.id);
+   if(!row?.issued)fail('本机取数请求已结束。');
+   target.seen=clock();
+   row.end(msg.result);
+   return {ok:true};
+  }
+  if(msg.action!=='computerNext')fail('本机浏览器操作无效。');
+  target.seen=clock();
+  target.waiter?.({});
+  return new Promise(resolve=>{
+   const timer=setTimeout(()=>done({}),pollMs);
+   timer.unref?.();
+   function done(value){
+    clearTimeout(timer);
+    if(target.waiter===done)target.waiter=null;
+    resolve(value);
+   }
+   target.waiter=done;
+   dispatch(target);
+  });
+ }
+ async function changed(site){
+  if(!reportIds.includes(site))return;
+  if(!existsSync(file)&&!link)return;
+  const old=active();
+  old?.saved.delete(site);
+  try{
+   persist({epochs:{...config.epochs,[site]:randomUUID()}});
+   if(!old)return;
+   updating=true;
+   const status=await send({op:'configure',plan:plan()},10000);
+   receiveStatus(old,status.sites);
+  }catch(error){
+   if(link===old)offlineLink();
+   if(error.code!=='COMPUTER_LINK'||!old)throw error;
+  }finally{updating=false;}
+ }
+ function driver(site){
+  const connection=active(),session=randomUUID();
+  let started=false,authorized=!!connection?.saved.has(site);
+  const bound=()=>connection&&active()===connection&&config.mode==='computer';
+  return {
+   computer:true,
+   async open(){},
+   async blocked(){return !bound()||!authorized;},
+   async localSnapshot({goal,scroll}){
+    if(!bound()||!authorized)fail(offline);
+    const op=scroll?'scroll':'read';
+    started=true;
+    const response=await send({op,site,session,selector:reportSelector(site,goal),...(scroll?{scroll}:{})});
+    if(!bound())fail(offline);
+    if(response.condition==='login'){
+     authorized=false;
+     connection.saved.delete(site);
+    }
+    return response;
+   },
+   async close(){
+    if(started&&bound())await send({op:'release',site,session},4000).catch(()=>{});
+   }
+  };
+ }
+ return {state,savedAt,changed,exchange,check,driver,close:offlineLink,
+  uses:site=>reportIds.includes(site)&&config.mode==='computer',
+  async confirm(site,owner,token,receipt,lease){
+   const target=check(owner,token);
+   if(!uuid(receipt))fail('请先在本机浏览器保存登录。');
+   const reply=await send({op:'confirm',site,receipt,lease},10000);
+   if(link!==target||!reply.savedAt)fail('本机登录尚未确认。');
+   markSaved(site,reply.savedAt);
+  }};
+}

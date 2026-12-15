@@ -12,6 +12,8 @@ import {createAgentReports} from './agent-reports.js';
 import {createBookmarks} from './bookmarks.js';
 import {reportSites,reportEntries} from './report-sites.js';
 import {presetFor} from './site-presets.js';
+import {reportIds} from './report-access.js';
+import {computerActions,reportLink} from './report-link.js';
 
 const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
 const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
@@ -59,7 +61,8 @@ function inputFor(frame,raw){
  bad('不支持此浏览器操作。');
 }
 
-export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,maxHeld=2,lookup}){
+export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,maxHeld=2,lookup,
+ computer=false,fixedReports,desktopWindow=false}){
  const contexts=new AsyncLocalStorage(),workspaces=new Map(),held=new Set();
  let stopping=false;
  function forWorkspace(dir){
@@ -75,10 +78,13 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    const jar=path.join(directory,site+'.bin');
    slots.set(site,{site,directory,jar,current:null,queue:0,profile,bookmark:profile.custom?profile:undefined});
   }
-  for(const row of bookmarks.profiles())register(row);
+  for(const row of fixedReports||bookmarks.profiles())register(row);
+  const link=computer&&reportLink({...computer,clock,base,profiles:()=>[...slots.values()].map(s=>s.profile)});
+  const viaComputer=site=>link&&link.uses(site);
   const isReport=site=>Object.hasOwn(reportEntries,site)||!!slots.get(site)?.bookmark;
   const label=site=>slots.get(site)?.profile.name||labels[site];
   function saved(slot){
+   if(viaComputer(slot.site))return link.savedAt(slot.site);
    try{
     if(!lstatSync(base).isDirectory()||!lstatSync(slot.directory).isDirectory()||!lstatSync(slot.jar).isFile())return;
     return iso(statSync(slot.jar).mtimeMs);
@@ -86,7 +92,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   }
   function revision(site){
    const slot=slots.get(site);
-   const configVersion=slot?.profile.configRevision||removed.get(site)?.configRevision||1;
+   const loc=link&&reportIds.includes(site)?link.state().revision:1;
+   const configVersion=Math.max(loc,slot?.profile.configRevision||removed.get(site)?.configRevision||1);
    try{return Math.max(configVersion,Number(readFileSync(path.join(slot.directory,'login.revision'),'utf8')));}
    catch{return configVersion;}
   }
@@ -101,11 +108,16 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    return lease;
   }
   async function launch(slot,lease){
+   if(viaComputer(slot.site)){
+    lease.driver=link.driver(slot.site);
+    return;
+   }
    privateFolder(base);
    privateFolder(slot.directory);
    const bookmark=slot.bookmark;
    const custom=bookmark?{bookmark,resolverRules:await bookmarks.resolve(bookmark)}:{preset:slot.profile};
-   lease.driver=await openSession(slot.site,{directory:slot.directory,...custom});
+   const headed=desktopWindow&&lease.phase==='opening'&&!lease.embedded;
+   lease.driver=await openSession(slot.site,{directory:slot.directory,...custom,...(headed?{headed:true}:{})});
    if(stopping)busy();
   }
   async function release(slot,lease,discard=true){
@@ -156,10 +168,11 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    const driver=lease.driver;
    // A new workspace has no report grant. Avoid booting a dashboard only
    // to throw its page away and wait on an unrelated sign-in redirect.
-   const deferLogin=!!context&&isReport(site)&&!saved(slot)&&!!driver.interactive;
+   const deferLogin=!!context&&isReport(site)&&!saved(slot)&&!!(driver.interactive||driver.computer);
    if(deferLogin)lease.needsLogin=true;
    let closed=false;
    return viewer.track(deferLogin?null:context,site,{
+    ...(driver.computer?{localSnapshot:args=>driver.localSnapshot(args)}:{}),
     preview:slot.bookmark||isReport(site)&&!saved(slot)?undefined:driver.preview?.bind(driver),
     open:url=>deferLogin?undefined:driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
     blocked:()=>deferLogin||driver.blocked({forRead:true}),
@@ -191,7 +204,9 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
        !result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length);
     if(!required&&result.status!=='needs_input')return result;
     const {site}=challenge;
-    const message=label(site)+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
+    const message=viaComputer(site)&&!link.state().connected?
+     label(site)+' 已选择本机执行。请先连接本机浏览器，再接管并继续任务。':
+     label(site)+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
     // No control tokens, page data or cookies in the node or audit log.
     result={status:'needs_input',summary:message,missing:[message],failureKind:'missing_input',browserHandoff:site,artifacts:[],
      marketBrief:result.marketBrief,decisionBrief:result.decisionBrief,
@@ -210,7 +225,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   async function picture(lease,previousFrameId){
    const shot=await lease.driver.frame();
    if(lease.expired||clock()>=lease.until||lease.phase!=='manual')expired();
-   const {image,width,height,host,documentId,loading,problem,condition,loginRequired}=shot;
+   const {image,width,height,host,documentId,loading,problem,condition,loginRequired,resource}=shot;
    if(!image){
     lease.frame=null;
     return {loading:true,...(problem?{problem}:{})};
@@ -222,17 +237,35 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    const frameId=stable?previous.frameId:randomUUID();
    const prior=same?(stable?previous.prior:previous.frameId):null;
    lease.frame={width,height,host,documentId,digest,frameId,prior,loading,problem,loginRequired};
-   const flags={...(loading?{loading:true}:{}),...(problem?{problem}:{}),...(condition?{condition}:{}),...(loginRequired?{loginRequired:true}:{})};
+   const flags={...(loading?{loading:true}:{}),...(problem?{problem}:{}),...(condition?{condition}:{}),
+    ...(resource?{resource}:{}),...(loginRequired?{loginRequired:true}:{})};
    if(lease.fast&&previousFrameId===frameId)return {unchanged:true,frameId,...flags};
    return {image,width,height,host,...(lease.fast?{frameId,...flags}:{})};
   }
   async function navigate(driver,action,fast){
-   if(action==='taobao'){
+   if(action==='taobao'||action==='homepage'){
     if(!driver.interactive)bad('当前驱动不支持独立登录。');
-    return driver.interactive('taobao');
+    return driver.interactive(action);
    }
    if(fast&&driver.interactive)return driver.interactive(action);
    return driver[action]();
+  }
+  async function openManual(slot,lease,entry){
+   const fresh=!lease.driver;
+   try{
+    if(fresh)await launch(slot,lease);
+    if(lease.needsLogin&&!lease.driver.computer)await navigate(lease.driver,entry,lease.fast);
+   }catch(error){
+    // Only a failed *new* desktop window can fall back to a local headless
+    // browser. Never change device, replay input, or replace a held task page.
+    if(!desktopWindow||!fresh||!lease.needsLogin||!lease.fast||stopping||error.code==='BROWSER_BUSY')throw error;
+    await lease.driver?.close({discard:true}).catch(()=>{});
+    if(slot.current!==lease||stopping)expired();
+    lease.driver=null;
+    lease.embedded=true;
+    await launch(slot,lease);
+    await navigate(lease.driver,entry,lease.fast);
+   }
   }
   // If a redirect interrupts a post-action screenshot the action itself
   // already succeeded. The client will request a frame, never repeat input.
@@ -251,11 +284,32 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    const {action,site,sessionId}=msg;
    for(const s of slots.values()){
     const l=s.current;
-    if(l?.until&&clock()>=l.until)await expire(s,l);
+    if(l?.until&&(clock()>=l.until||l.phase==='manual'&&l.driver?.computer&&!link.state().connected))await expire(s,l);
    }
    if(action==='observe')return viewer.read(msg,getGoal(msg.goalId));
+   if(link&&computerActions.includes(action)){
+    if(action==='computerDisconnect'){
+     const result=await link.exchange(msg,owner);
+     for(const s of slots.values()){
+      const lease=s.current;
+      if(lease?.phase==='manual'&&lease.link===msg.link)await expire(s,lease);
+     }
+     return result;
+    }
+    if(['computerJoin','computerServer'].includes(action)){
+     const dashboards=[...slots.values()].filter(s=>reportIds.includes(s.site));
+     if(dashboards.some(s=>s.queue||s.current&&s.current.phase!=='waiting'))busy();
+     // A held server login cannot be handed to a newly paired machine.
+     for(const s of dashboards){
+      viewer.clear(s.site);
+      if(s.current)await release(s,s.current);
+     }
+     if(dashboards.some(s=>s.current||s.queue))busy();
+    }
+    return link.exchange(msg,owner);
+   }
    if(action==='status'){
-    return {sites:[...slots.values()].map(s=>{
+    return {...(link?{reportExecution:link.state()}:{}),sites:[...slots.values()].map(s=>{
      const lease=s.current,savedAt=saved(s);
      const state=!lease?savedAt?'saved':'empty':['manual','waiting'].includes(lease.phase)?lease.phase:'busy';
      const target=state==='waiting'?lease.target:null;
@@ -274,6 +328,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    if(!slot&&action==='restoreSite'&&removed.has(site)){
     const {next}=await bookmarks.change(msg,removed.get(site),Math.max(clock(),revision(site)+1));
     register(next);
+    if(link)await link.changed(site);
     return {ok:true,site:next};
    }
    if(!slot)bad(removed.has(site)?'本空间已删除该网站，可在常用网站中恢复。':'不支持此网站。');
@@ -292,6 +347,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      });
      viewer.clear(site);
      if(next)register(next);else slots.delete(site);
+     if(link&&reset)await link.changed(site);
      if(action==='removeSite'||action==='clear')return {ok:true};
      return {ok:true,site:{...next,state:saved(slot)?'saved':'empty',savedAt:saved(slot)},sessionCleared:reset};
     }catch(error){
@@ -301,6 +357,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     finally{await release(slot,clearing);}
    }
    if(action==='start'){
+    if(viaComputer(site))link.check(owner,msg.link);
+    else if(msg.link)bad('报表执行位置已改变，请刷新后重试。',409);
     const target=msg.goalId!==undefined?checkBrowserStep(getGoal(msg.goalId),site,msg):null;
     if(lease?.phase==='waiting'){
      const old=lease.target;
@@ -322,19 +380,22 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
     lease.fast=msg.includeFrame===true;
     try{
-     if(!lease.driver)await launch(slot,lease);
-     if(lease.needsLogin)await navigate(lease.driver,!target&&msg.entry==='landing'?'landing':'login',lease.fast);
+     await openManual(slot,lease,!target&&msg.entry==='landing'?'landing':'login');
      if(stopping||slot.current!==lease)expired();
     }catch(error){
      await release(slot,lease).catch(()=>{});
      if(['INVALID_HANDOFF','INVALID_BROWSER_SITE','BROWSER_BUSY'].includes(error?.code))throw error;
-     bad('无法打开登录页，请检查服务器网络和浏览器状态后重试。',409);
+     bad('无法打开登录页，请检查执行设备的网络和浏览器状态后重试。',409);
     }
     viewer.clear(site);
     lease.sessionId=randomUUID();
     lease.owner=owner;
     hold(slot,lease,'manual');
-    const response={sessionId:lease.sessionId,expiresAt:iso(lease.until),ttlMs};
+    const response={sessionId:lease.sessionId,expiresAt:iso(lease.until),ttlMs,...(lease.embedded?{embedded:true}:{})};
+    if(lease.driver.computer){
+     lease.link=msg.link;
+     return {...response,computer:true};
+    }
     if(!lease.fast)return response;
     return {...response,fastFrames:true,...await inlinePicture(lease,msg)};
    }
@@ -345,7 +406,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    }
    // Allow a single gesture to follow an in-flight screenshot immediately.
    // It need not wait for the old image to travel back to the operator.
-   if(lease.fast&&lease.capture&&!lease.waitingInput&&['input','login','taobao','landing','finish'].includes(action)){
+   if(lease.fast&&lease.capture&&!lease.waitingInput&&['input','login','taobao','homepage','landing','finish'].includes(action)){
     lease.waitingInput=true;
     try{await lease.capture;}finally{lease.waitingInput=false;}
     if(slot.current!==lease||lease.phase!=='manual'||lease.expired||clock()>=lease.until)expired();
@@ -361,25 +422,32 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
     if(lease.target&&!sameStep(lease.target,checkBrowserStep(getGoal(lease.target.goalId),site,lease.target)))changed();
     const driver=lease.driver;
-    if(action==='frame')return await picture(lease,msg.previousFrameId);
-    if(action==='input'){
-     if(lease.fast&&(!msg.frameId||![lease.frame?.frameId,lease.frame?.prior].includes(msg.frameId)))
-      bad('页面已变化，请刷新画面再操作。',409);
-     await driver.input(inputFor(lease.frame,msg.input));
-     return {ok:true,...await inlinePicture(lease,msg)};
+    if(driver.computer){
+     if(action!=='finish')bad('请在本机完成登录操作。',409);
+     await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
+    }else{
+     if(action==='frame')return await picture(lease,msg.previousFrameId);
+     if(action==='input'){
+      if(lease.fast&&(!msg.frameId||![lease.frame?.frameId,lease.frame?.prior].includes(msg.frameId)))
+       bad('页面已变化，请刷新画面再操作。',409);
+      await driver.input(inputFor(lease.frame,msg.input));
+      return {ok:true,...await inlinePicture(lease,msg)};
+     }
+     if(action==='login'||action==='landing'||action==='taobao'&&['sycm','dmp'].includes(site)||action==='homepage'&&site==='dmp'){
+      lease.frame=null;
+      await navigate(driver,action,lease.fast);
+      return {ok:true,...await inlinePicture(lease,msg)};
+     }
+     if(action!=='finish')bad('未知的浏览器操作。');
+     if(lease.frame?.problem)bad(lease.frame.problem,409);
+     if(!lease.frame||lease.frame.loginRequired||lease.frame.loading||await driver.blocked())bad('页面仍在加载、登录或验证中，请完成操作并等待页面跳转。',409);
+     if(lease.expired)expired();
+     if(await driver.save()===false)bad('未检测到可保存的网站会话，请先登录。',409);
     }
-    if(action==='login'||action==='landing'||action==='taobao'&&['sycm','dmp'].includes(site)){
-     lease.frame=null;
-     await navigate(driver,action,lease.fast);
-     return {ok:true,...await inlinePicture(lease,msg)};
-    }
-    if(action!=='finish')bad('未知的浏览器操作。');
-    if(lease.frame?.problem)bad(lease.frame.problem,409);
-    if(!lease.frame||lease.frame.loginRequired||lease.frame.loading||await driver.blocked())bad('页面仍在加载、登录或验证中，请完成操作并等待页面跳转。',409);
-    if(lease.expired)expired();
-    if(await driver.save()===false)bad('未检测到可保存的网站会话，请先登录。',409);
     if(isReport(site)){
      const next=Math.max(clock(),revision(site)+1);
+     privateFolder(base);
+     privateFolder(slot.directory);
      writeFileSync(path.join(slot.directory,'login.revision'),String(next),{mode:0o600});
     }
     await release(slot,lease);
@@ -392,7 +460,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      return {saved:true,resumed:false,message:'会话已保存。原任务状态发生变化，请回到任务确认进度。'};
     }
    }catch(e){
-    if(['INVALID_HANDOFF','BROWSER_BUSY'].includes(e?.code))throw e;
+    if(['INVALID_HANDOFF','BROWSER_BUSY','COMPUTER_LINK'].includes(e?.code))throw e;
     bad('浏览器未完成操作，请检查网站访问、登录状态或重新打开。',409);
    }finally{
     lease.inFlight=false;
@@ -415,7 +483,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      else await release(slot,lease).catch(()=>{});
     }
    },
-   async close(){viewer.clear();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
+   async close(){viewer.clear();if(link)link.close();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
   workspaces.set(base,scope);
   return scope;

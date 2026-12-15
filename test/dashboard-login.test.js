@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {agentSessions} from '../src/browser/agent-browser.js';
 import {createBrowserService} from '../src/browser/browser-sessions.js';
 import {presetFor,independentLogin} from '../src/browser/site-presets.js';
-import {dashboardState} from '../src/browser/report-access.js';
+import {dashboardState,missingResource,resourceHost} from '../src/browser/report-access.js';
 
 test('Havana is an authentication host, dashboard assets do not become task or credential destinations',async()=>{
  const calls=[];
@@ -31,6 +31,10 @@ test('Havana is an authentication host, dashboard assets do not become task or c
    await assert.rejects(driver.open('https://other.alimama.com/admin'));
    await driver.interactive('taobao');
    assert(calls.at(-1).args.at(-1).includes(independentLogin(home)));
+   if(site==='dmp'){
+    await driver.interactive('homepage');
+    assert(calls.at(-1).args.at(-1).includes('target="https://dmp.taobao.com/"'));
+   }else assert.throws(()=>driver.interactive('homepage'));
   }else assert.throws(()=>driver.interactive('taobao'));
   await driver.close({discard:true});
  }
@@ -81,6 +85,16 @@ test('Chromium distinguishes blank application spinners and the BI anonymous ove
   await page.setContent('<body>'+html+'</body>');
   assert.equal(await page.evaluate(dashboardState,site),expected);
  }
+ await page.setContent('<iframe src="https://havanalogin.taobao.com/login?mobile=1234"></iframe>'+
+  '<script src="https://g.alicdn.com/abc.js"></script>'+
+  '<script src="https://private.example.org/message"></script>'+
+  '<script src="https://account-123.taobao.com/private"></script>'+
+  '<script src="https://report.taobao.com/app.js?code=never-return-this"></script>');
+ const check=allowed=>page.evaluate('('+missingResource+')('+JSON.stringify(allowed)+','+resourceHost+')');
+ assert.equal(await check([]),'havanalogin.taobao.com');
+ const allow=['*.alicdn.com','havanalogin.taobao.com'];
+ assert.equal(await check(allow),'report.taobao.com');
+ assert.equal(await check([...allow,'report.taobao.com']),'');
 });
 
 test('agent-browser permits the actual SYCM login iframe host and DMP resources and continues to reject unrelated domains',async t=>{
