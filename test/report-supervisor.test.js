@@ -100,15 +100,16 @@ function dashboards(screens,decide,{monitored=false}={}){
    let handles=new Map(),index=0;
    return {
     async open(){},async blocked(){return false;},async handoff(){},async close(){closed.push(site);},
-    async localSnapshot({ref,scroll}){
+    async localSnapshot({ref,scroll,reobserve}){
+     if(reobserve)index++;
      if(ref||scroll){
       actions.push(scroll||handles.get(ref));
       index++;
      }
-     const {condition='ok',url=reportEntries[site],menu=[],section=[],tables=[],position=0,down=false,
+     const {condition='ok',extensionIssue,url=reportEntries[site],menu=[],section=[],tables=[],position=0,down=false,
       report=false,more=false,truncated=false,scopeHash}=screens[site][index];
      handles=new Map(menu.map(label=>[randomUUID(),label]));
-     return {condition,url,section,tables,scopeHash,
+     return {condition,extensionIssue,url,section,tables,scopeHash,
       controls:[...handles].map(([ref,label])=>({ref,label})),
       scroll:{position,up:position>0,down,report,more,truncated}};
     }
@@ -119,7 +120,8 @@ function dashboards(screens,decide,{monitored=false}={}){
   modelCall:async(_model,messages)=>{
    const context=JSON.parse(messages[1].content);
    decisions.push(context);
-   return {message:{content:JSON.stringify(decide(context))}};
+   const decision=decide(context);
+   return decision?.message?decision:{message:{content:JSON.stringify(decision)}};
   }
  })};
 }
@@ -438,7 +440,10 @@ test('the supervised loop reads 121 overlapping batches from 120 scrolls per sit
   assert.equal(observation.tables[0].length,123);
   assert.equal(observation.batches.length,121);
   assert.deepEqual(observation.batches.at(-1).rows,[121,122]);
-  assert.equal(observation.citations[0].snapshotId,page.snapshotId);
+  const actual=result.trace.findLast(e=>e.phase==='browser_observation'&&e.siteName===scenarios[i].name);
+  assert.equal(page.snapshotId,['D121','S121','B121'][i]);
+  assert.notEqual(actual.snapshotId,page.snapshotId);
+  assert.equal(observation.citations[0].snapshotId,actual.snapshotId);
   assert.equal(observation.citations[0].row,122);
   assert.equal(observation.citations[0].sourceRow,2);
   assert.deepEqual(observation.quotes,['花洒 121\t131']);
@@ -616,4 +621,203 @@ test('the fourth distinct dashboard choice can reach data after three unchanged 
  assert.equal(result.status,'succeeded',result.summary);
  assert.deepEqual(actions,menu);
  assert.equal(result.artifacts.length,1);
+});
+
+test('after entering DMP and expanding 市场 a stale model reference is corrected without replaying either click',async()=>{
+ let previous;
+ const {run,actions,closed,decisions}=watchedDashboards({
+  dmp:[{menu:['进入后台']},{menu:['市场','货品']},{menu:['销量明星','市场榜单NEW']},lastPage(scenarios[0])],
+  sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]
+ },({page,moves,feedback})=>{
+  if(page.tables.length)return cite(page);
+  if(!moves.length)return click(page,'进入后台');
+  if(moves.length===1){previous=page.controls[0].ref;return click(page,'市场');}
+  if(!feedback)return {action:'click',ref:previous};
+  assert.deepEqual(feedback.untried,['销量明星','市场榜单NEW']);
+  return click(page,'市场榜单NEW');
+ });
+ const result=await run(compare,watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['进入后台','市场','市场榜单NEW']);
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.equal(result.artifacts.length,3);
+ assert.deepEqual(result.reportGaps,[]);
+ assert.equal(decisions[2].page.snapshotId,decisions[3].page.snapshotId);
+ assert.equal(result.trace.filter(t=>t.phase==='browser_recovery').length,1);
+});
+
+test('bad model replies cannot issue a browser operation or disclose handles, and corrections work on every site',async()=>{
+ const invalid=[
+  ()=>({message:{content:'{"action":"click"'}}),
+  page=>({message:{content:JSON.stringify(click(page,page.controls[0].label)),tool_calls:[{name:'write'}]}}),
+  page=>({...click(page,page.controls[0].label),url:'https://invalid.test'}),
+  page=>({...click(page,page.controls[0].label),label:'另一张表'}),
+  page=>({...click(page,page.controls[0].label),snapshotId:'D20'}),
+  page=>({action:'fill',ref:page.controls[0].ref,value:'不可填写'}),
+  ()=>({action:'scroll',value:'down'}),
+  ()=>({action:'click',ref:randomUUID()}),
+  ()=>({action:'click',ref:1}),
+  ()=>null
+ ];
+ for(const bad of invalid){
+  const {run,actions,decisions}=watchedDashboards(Object.fromEntries(scenarios.map(s=>
+   [s.site,[{menu:[s.menu]},lastPage(s)]])),({page,feedback})=>{
+    if(page.tables.length)return cite(page);
+    return feedback?click(page,page.controls[0].label):bad(page);
+   });
+  let calls=0;
+  const result=await run(compare,{...watched,reserveCall:async()=>++calls<=9});
+  assert.equal(result.status,'succeeded',result.summary);
+  assert.equal(calls,9);
+  assert.equal(result.artifacts.length,3);
+  assert.equal(result.trace.filter(t=>t.phase==='browser_recovery').length,3);
+  assert.deepEqual(actions,scenarios.map(s=>s.menu));
+  assert.doesNotMatch(JSON.stringify(decisions),/[a-f0-9]{8}-[a-f0-9]{4}-|不可填写|invalid\.test/);
+  assert.deepEqual(decisions.filter(d=>d.feedback).map(d=>d.page.controls[0].ref),['D1-1','S1-1','B1-1']);
+ }
+});
+
+test('a second invalid decision records a site gap and does not lose later verified sources',async()=>{
+ const {run,actions,decisions,closed}=watchedDashboards({dmp:[{menu:['市场']}],
+  sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]},
+  ({page})=>page.tables.length?cite(page):{action:'click',ref:'S1-1'});
+ const result=await run(compare,watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,[]);
+ assert.equal(decisions.length,4);
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.equal(result.reportGaps.length,1);
+ assert.match(result.reportGaps[0],/达摩盘.*未执行点击/);
+ assert.deepEqual(result.artifacts.map(a=>a.browserObservation.siteName),['生意参谋','边界 BI']);
+});
+
+test('invalid citations recheck real rows, never mix reports or advance a page before verification',async()=>{
+ const {run,actions,decisions}=watchedDashboards(Object.fromEntries(scenarios.map(s=>[s.site,[lastPage(s)]])),
+  ({page,feedback})=>{
+   if(feedback)return cite(page);
+   const reply=cite(page);
+   reply.evidence.push({snapshotId:page.snapshotId.startsWith('S')?'D1':page.snapshotId,
+    table:1,row:page.snapshotId.startsWith('D')?2:1,quote:page.snapshotId.startsWith('B')?'虚构值':undefined});
+   return reply;
+  });
+ const result=await run(compare,watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(decisions.length,6);
+ assert.deepEqual(actions,[]);
+ assert.equal(result.trace.filter(t=>t.issue==='evidence').length,3);
+ for(const [i,file] of result.artifacts.entries()){
+  assert.deepEqual(file.browserObservation.quotes,[lastPage(scenarios[i]).tables[0][1].join('\t')]);
+ }
+ const unsafe=watchedDashboards({dmp:[{...lastPage(scenarios[0]),menu:['下一页'],more:true}]},
+  ({page})=>({action:'finish',evidence:[{snapshotId:page.snapshotId,table:1,row:8}]}));
+ const blocked=await unsafe.run('查达摩盘市场排行',watched);
+ assert.equal(blocked.status,'needs_input');
+ assert.deepEqual(blocked.artifacts,[]);
+ assert.deepEqual(unsafe.actions,[]);
+ assert.equal(unsafe.decisions.length,2);
+});
+
+test('all three unresolved sites have individual zero-day coverage with no invented evidence',async()=>{
+ const {run,actions,decisions,closed}=watchedDashboards(Object.fromEntries(scenarios.map(s=>[s.site,[{menu:[s.menu]}]])),
+  ()=>({action:'click',ref:'x'}));
+ const result=await run(compare+'，最近5天逐日入库',watched);
+ assert.equal(result.status,'needs_input');
+ assert.deepEqual(actions,[]);
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.equal(decisions.length,6);
+ assert.equal(result.reportGaps.length,3);
+ assert.deepEqual(result.trace.filter(t=>t.phase==='report_coverage').map(t=>[t.days.length,t.missingDays.length]),[[0,5],[0,5],[0,5]]);
+ assert.deepEqual(result.artifacts,[]);
+});
+
+test('no corrective call bypasses a denied model budget, a revocation or an actual login challenge',async()=>{
+ for(const stop of ['limit','revoked','login']){
+  const {api,run,actions,decisions,closed}=watchedDashboards({dmp:[{menu:['市场']}],sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]},
+   ({feedback})=>feedback?{action:'blocked',reason:'需要登录才能读取榜单'}:{action:'click',ref:'stale'});
+  const result=await run(compare,{...watched,reserveCall:async()=>stop!=='limit'||!decisions.length,
+   sites:()=>api.sites().map(s=>({...s,monitored:stop!=='revoked'||!decisions.length}))});
+  assert.equal(result.status,'needs_input');
+  assert.match(result.summary,stop==='limit'?/预算/:stop==='revoked'?/已变化/:/登录/);
+  assert.equal(decisions.length,stop==='login'?2:1);
+  assert.deepEqual(actions,[]);
+  assert.deepEqual(closed,['dmp']);
+  assert.deepEqual(result.reportGaps,[]);
+ }
+});
+
+const changedPage=extensionIssue=>({condition:'handoff',extensionIssue});
+test('a remounted menu is reobserved once, without replay or saving an uncertain navigation route',async()=>{
+ const {run,actions,decisions}=watchedDashboards({dmp:[{menu:['市场']},changedPage('changed'),
+  {menu:['市场榜单NEW']},reportScreen(scenarios[0],1)]},
+  ({page})=>page.tables.length?cite(page):click(page,page.controls[0].label));
+ const saves=[];
+ const result=await run('查达摩盘市场排行',{...watched,reportStore:{save:(_key,value)=>saves.push(value)}});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['市场','市场榜单NEW']);
+ assert.equal(decisions[1].moves[0].outcome,'reobserved');
+ assert.deepEqual(saves.map(s=>s.route),[[]]);
+ assert.deepEqual(result.trace.filter(t=>t.phase==='browser_recovery').map(t=>t.issue),['changed']);
+});
+
+test('a disrupted scroll cannot join the earlier rows, certify completion or save complete daily coverage',async()=>{
+ const first={...reportScreen(scenarios[0],1),down:true},last={...reportScreen(scenarios[0],4),position:240};
+ const {run,actions}=watchedDashboards({dmp:[first,changedPage('loading'),last]},({page})=>cite(page));
+ const result=await run('查达摩盘花洒市场排行',watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['down']);
+ assert.equal(result.artifacts.length,1);
+ assert.equal(result.artifacts[0].browserObservation.sync.complete,false);
+ assert.deepEqual(result.artifacts[0].browserObservation.tables,last.tables);
+ assert.match(result.reportGaps[0],/未核实前后数据是否连续/);
+});
+
+test('a persistently loading page leaves a gap, but actual access challenges during re-observation stop the task',async()=>{
+ for(const condition of ['loading','changed','accountChoice','region','permission','unapproved','multipleTabs','login']){
+  const {run,decisions,actions,closed}=watchedDashboards({
+   dmp:[changedPage('loading'),changedPage(condition)],sycm:[lastPage(scenarios[1])],bi:[lastPage(scenarios[2])]
+  },({page})=>cite(page));
+  const result=await run(compare,watched);
+  const gap=['loading','changed'].includes(condition);
+  assert.equal(result.status,gap?'succeeded':'needs_input',condition);
+  assert.equal(result.reportGaps.length,gap?1:0);
+  assert.deepEqual(actions,[]);
+  assert.equal(decisions.length,gap?2:0);
+  assert.deepEqual(closed,gap?['dmp','sycm','bi']:['dmp']);
+ }
+});
+
+test('an early no_data at a menu is reconsidered once using the actual available choices',async()=>{
+ const {run,decisions,actions}=watchedDashboards({dmp:[{menu:['市场']},lastPage(scenarios[0])],
+  sycm:[{menu:['市场洞察']}],bi:[lastPage(scenarios[2])]},
+  ({page,feedback})=>page.tables.length?cite(page):feedback?.untried.includes('市场')?click(page,'市场'):{action:'no_data'});
+ const result=await run(compare,watched);
+ assert.equal(result.status,'succeeded');
+ assert.deepEqual(actions,['市场']);
+ assert.equal(decisions.length,6);
+ assert.equal(result.reportGaps.length,1);
+ assert.match(result.reportGaps[0],/^生意参谋/);
+ assert.equal(result.trace.filter(t=>t.phase==='browser_recovery'&&t.issue==='untried').length,2);
+});
+
+test('a pause during a re-observation notification prevents even the fresh read',async()=>{
+ let allowed=true;
+ const {run,api,closed,decisions}=watchedDashboards({sycm:[changedPage('loading'),lastPage(scenarios[1])]},({page})=>cite(page));
+ const result=await run('核对生意参谋花洒市场报表',{...watched,
+  sites:()=>api.sites().map(s=>({...s,monitored:allowed})),
+  record:async e=>{if(e.phase==='browser_recovery')allowed=false;}});
+ assert.equal(allowed,false);
+ assert.equal(result.status,'needs_input');
+ assert.deepEqual(closed,['sycm']);
+ assert.equal(decisions.length,0);
+ assert.deepEqual(result.artifacts,[]);
+});
+
+test('a capable extension cannot opt a capped task into additional observation requests',async()=>{
+ const {run,decisions,closed}=watchedDashboards({sycm:[changedPage('loading'),lastPage(scenarios[1])]},({page})=>cite(page));
+ const result=await run('核对生意参谋花洒市场报表',{guidedReports:true,modelAllowance:4});
+ assert.equal(result.status,'needs_input');
+ assert.deepEqual(closed,['sycm']);
+ assert.equal(decisions.length,0);
+ assert.deepEqual(result.artifacts,[]);
+ assert(!result.trace.some(e=>e.phase==='browser_recovery'));
 });

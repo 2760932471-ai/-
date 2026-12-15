@@ -27,7 +27,7 @@ export function createReportSync(store,site,goal,category,days=[]){
  const signature=page=>digest([page.url,page.scopeHash,page.title,page.controls.map(c=>c.label),page.scroll]);
  const route=[],attempted=new Set();
  const fresh=/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/.test(goal);
- let cached,reused=0,previous=[],revalidated=0;
+ let cached,reused=0,previous=[],revalidated=0,interrupted=false;
  try{
   cached=store?.lookup(key)?.route;
   if(days.length&&!fresh)previous=store?.days(key,days).filter(r=>r.complete)||[];
@@ -50,10 +50,15 @@ export function createReportSync(store,site,goal,category,days=[]){
   }
   cached=null;
  }
+ function interrupt(){
+  cached=null;
+  route.length=0;
+  interrupted=true;
+ }
  function note(page,decision){
   if(!decision.label)return;
   if(datedLabel(decision.label))attempted.add(decision.label);
-  if(!page.tables.length&&!attempted.size)route.push({signature:signature(page),label:decision.label,
+  if(!interrupted&&!page.tables.length&&!attempted.size)route.push({signature:signature(page),label:decision.label,
    ...(decision.action==='scroll'?{value:decision.value}:{})});
  }
  function selectDay(page){
@@ -144,5 +149,5 @@ export function createReportSync(store,site,goal,category,days=[]){
   return {days:covered,missingDays:absent,cachedDays:previous.map(r=>r.day),gap,
    summary:'近 5 日已核实 '+covered.length+' 天'+(covered.length?'（'+covered.join('、')+'）':'')+'，其中复用 '+previous.length+' 天。'+gap};
  }
- return {next,note,commit,coverage,missing,priorArtifacts,unchanged,expand,selectDay,focusDay};
+ return {next,note,interrupt,commit,coverage,missing,priorArtifacts,unchanged,expand,selectDay,focusDay};
 }

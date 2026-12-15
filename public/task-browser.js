@@ -108,10 +108,11 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const restart=recoverableReportStep(g,blocked);
   if(restart){
    badge='取数暂停';tone='attention';
-   title=restart==='empty'?'三站报表尚未核实':
+   title=restart==='decision'?'旧版未能匹配当前网页的操作或引用':
+    restart==='recheck'?'本轮未取得可核实的数据行':restart==='empty'?'三站报表尚未核实':
     restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
-   const summary=restart==='empty'&&counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
-   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.4。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权重新规划取数。';
+   const summary=restart==='recheck'?blocked.reportGaps.join(' '):counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.4。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新查看网页。':'重新规划取数。');
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
@@ -181,6 +182,11 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   toggle.setAttribute('aria-expanded',String(open));
   el.querySelector('.tb-body').hidden=!open;
   const status=el.querySelector('.tb-status');
+  const recoveries=progress.flatMap(n=>n.browserProgress.recoveries||[]);
+  if(recoveries.length&&!restart&&!handoff){
+   const corrections=recoveries.reduce((sum,r)=>sum+r.count,0);
+   hint+=' 自动核对 '+corrections+' 次，详情见排错记录。';
+  }
   if(status.textContent!==badge)status.textContent=badge;
   const show=!!record?.image&&!handoff&&!g.paused&&state.agentBrowser;
   const location=el.querySelector('.tb-location');
@@ -195,7 +201,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const steps=el.querySelector('.tb-steps'),moves=progress.flatMap(n=>n.browserProgress.actions||[]).slice(-12);
   steps.hidden=!moves.length;
   if(moves.length)steps.innerHTML=moves.map((m,i)=>{
-   const status=m.status==='observed'?'已读取更新':m.status==='unchanged'?'页面未变':
+   const status=m.status==='observed'?'已读取更新':m.status==='reobserved'?'已重新观察':m.status==='unchanged'?'页面未变':
     m.status==='pending'&&latest?.actions.includes(m)?'等待读取':'未确认结果';
    return '<li><span>'+(i+1)+'</span><b>'+esc(m.label)+'</b><small>'+esc(m.site)+' · '+status+'</small></li>';
   }).join('');

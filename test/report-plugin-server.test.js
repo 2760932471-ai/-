@@ -339,3 +339,50 @@ test('legacy Chrome pairing pins its first approval, and an expired interaction 
  assert.notEqual(await observe(fresh.link,server.driver(site)),previous);
  server.close();
 });
+
+test('lost menu observations issue a new read on the same link, never the spent handle or a second click',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'report-reobserve-'));
+ const service=createBrowserService({computer:{pollMs:300,timeoutMs:1800}});
+ t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
+ const ws=service.forWorkspace(root);
+ const site='dmp';
+ const ask=(action,params={})=>ws.exchange({action,...params},{owner:'operator'});
+ const {plan,revision}=await ask('computerInfo');
+ const {link}=await ask('computerJoin',{device:randomUUID(),key:plan.key,revision,extension:true,
+  sites:[{site,supervised:true,monitored:true,savedAt:new Date().toISOString()}]});
+ const reports=ws.reports();
+ const send=async(op,result)=>{
+  const {command}=await ask('computerNext',{link});
+  assert.equal(command.op,op);
+  await ask('computerReply',{link,id:command.id,result});
+  return command;
+ };
+ for(const issue of ['changed','loading']){
+  const sessionId=randomUUID(),ref=randomUUID();
+  const start=reports.invoke('agent-browser-dmp-workbench_browser_snapshot',{entryUrl:reportEntries.dmp,sessionId},
+   {supervised:true,reportGoal:'市场排行'});
+  const init=await send('observe',{condition:'ok',url:reportEntries.dmp,controls:[{ref,label:'市场'}]});
+  const {snapshotId}= (await start).structuredContent;
+  let checks=0;
+  const invoke=ref=>reports.invoke('agent-browser-dmp-workbench_browser_action',
+   {sessionId,snapshotId,commandId:randomUUID(),action:'click',ref},{beforeObserve:()=>checks++});
+  const pending=invoke(ref);
+  const click=await send('interact',{condition:issue});
+  assert.equal(click.ref,ref);
+  const fresh=await send('observe',{condition:'ok',url:reportEntries.dmp,controls:[{ref:randomUUID(),label:'市场排行'}]});
+  const updated=await pending;
+  assert.equal(checks,1);
+  assert.equal(updated.reportRecovery,issue);
+  assert.notEqual(updated.structuredContent.snapshotId,snapshotId);
+  assert.notEqual(click.id,fresh.id);
+  assert.equal(fresh.session,init.session);
+  assert.equal(fresh.selector,init.selector);
+  assert.equal(fresh.ref,undefined);
+  assert.equal(fresh.scroll,undefined);
+  assert.equal(JSON.stringify(fresh).includes(ref),false);
+  await assert.rejects(invoke(ref),/最新报表快照/);
+  const close=reports.close();
+  await send('release',{ok:true});
+  await close;
+ }
+});

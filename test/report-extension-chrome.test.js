@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {selectionOwnerId} from '../public/employee-categories.js';
+import {decisionMarkdown} from '../public/deliberation.js';
 import {reportEntries,reportSites} from '../src/browser/report-sites.js';
 
 const source=new URL('../',import.meta.url);
@@ -70,7 +71,7 @@ const merchant=mode=>'<!doctype html><meta charset="utf-8"><body><script>(()=>{'
 const reportParameters=/spm=test|dateType=|dateRange=|parentCateId=|cateId=|recent30|58903412/;
 const sensitive=new RegExp('模拟旗舰店|过期搜索数据|13812345678|secret-field|data:image/|'+reportParameters.source);
 
-async function server(cleanup,root,sync){
+async function server(cleanup,root,sync,fault){
  // No merchant traffic or agent-browser daemon is needed. Opening a remote window would fail this run.
  await writeFile(root+'/driver.mjs',`import {writeFile} from 'node:fs/promises';
  export async function startAgentBrowser(){return {async openSession(){
@@ -85,6 +86,7 @@ async function server(cleanup,root,sync){
  const reply=obj=>({message:{content:JSON.stringify(obj)}});
  export function createPlatform(dir,opts){
   let emptySearch=false;
+  const fault=${JSON.stringify(fault||'')},attempts={dmp:0,sycm:0,bi:0};
   return platform(dir,{...opts,modelCall:async(_,messages)=>{
    if(messages.length===1)return reply('ok');
    if(${reportParameters}.test(JSON.stringify(messages)))throw Error('报表链接参数泄露给模型');
@@ -118,6 +120,12 @@ async function server(cleanup,root,sync){
    }
    if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
    const {controls,tables,snapshotId}=c.page;
+   if(fault==='all-gaps'&&++attempts[site]<=2)return reply({action:'click',ref:'D0-999'});
+   if(fault==='correction'&&!c.feedback){
+    if(site==='dmp'&&c.moves.length===2)return reply({action:'click',ref:'D2-1'});
+    if(site==='sycm'&&!c.moves.length)return {message:{content:'{"action":'}};
+    if(site==='bi'&&tables.length)return reply({action:'finish',evidence:[{snapshotId,table:1,row:9999}]});
+   }
    if(site==='dmp'&&controls.some(c=>c.label==='市场行情')){
     const item=controls.find(item=>!c.moves.some(move=>move.label===item.label));
     if(item)return reply({action:'click',ref:item.ref});
@@ -293,7 +301,7 @@ async function realExtension(chromium,root,executablePath,origins){
 
 // REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT=/path/to/playwright/index.mjs
 // REPORT_CHROME_ONLY=1 omits the server browser. All merchant pages are test fixtures.
-async function workbench(t,sites,render,sync=false){
+async function workbench(t,sites,render,sync=false,fault){
  const origins=testOrigins(sites);
  const mode=process.env.REPORT_CHROME_E2E;
  if(!['mock','native'].includes(mode)||!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT');
@@ -302,7 +310,7 @@ async function workbench(t,sites,render,sync=false){
  const cleanup=[()=>rm(root,{force:true,recursive:true})];
  // Close the UI before stopping the server, so pending requests can complete.
  t.after(async()=>{for(const close of cleanup.reverse())await close();});
- const base=await server(cleanup,root,sync);
+ const base=await server(cleanup,root,sync,fault);
  const spaces=await (await fetch(base+'/api/workspaces')).json();
  const workspace=spaces.find(row=>row.name==='慕雅居')?.id;assert(workspace);
  const executablePath=process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium';
@@ -665,7 +673,7 @@ function dashboard(site,withPortal,variant){
   mount('<h2>搜索排行</h2><button>搜索关键词</button><table><tr><th>搜索词</th><th>搜索人气</th><th>支付转化率</th></tr>'+
    '<tr><td>--</td><td>--</td><td>--</td></tr></table>');
  `);
- const parameterized=variant&&site==='sycm';
+ const parameterized=variant&&!variant.faults&&site==='sycm';
  const menu=parameterized?'市场':dashboards[site].menu;
  const daily=parameterized&&variant==='extended';
  const rank=daily?dailyPage:parameterized?searchPage:'/reports/rank?spm=simulated';
@@ -681,6 +689,10 @@ function dashboard(site,withPortal,variant){
     events.push('${menu}');
     mount('<div class="menu" role="menu" style="height:180px;overflow:auto"><div style="height:500px">按类目查看榜单</div></div>');
     const box=document.querySelector('.menu');
+    // The hover succeeded, but Vue replaced the current route before Chrome
+    // could confirm the result. Only a fresh observation is permissible.
+    if(${Boolean(variant?.faults&&site==='sycm')})history.replaceState(null,'','/mc/free/search_rank');
+    if(${Boolean(variant?.faults&&site==='dmp')})box.insertAdjacentHTML('afterbegin','<button>销量明星</button>');
     box.onscroll=()=>{
      if(box.scrollTop<=0)return;
      events.push('scroll');
@@ -751,7 +763,7 @@ async function checkDailyReport(t,tab,artifact){
 
 async function connectedDashboards(t,withPortal=false,variant){
  const sites=Object.keys(dashboards);
- const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant),variant?.sync);
+ const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant),variant?.sync,variant?.faults);
  if(!setup)return;
  const {page,openedBy,installModel}=setup;
  // The joint task must use the unchanged workspace execution policy.
@@ -845,17 +857,19 @@ test('SYCM search ranking strips page and fragment parameters without interrupti
 
 const jointGoal='调研最近有哪些值得跟进的花洒新品。结合达摩盘的市场排行、生意参谋的搜索需求、边界BI的竞店上新情况进行交叉分析，给出推荐方向、判断依据、数据来源和需要采购核实的事项。';
 
-for(const scenario of ['default budget','reconnect','reconnect and website check','extended navigation'])test('one Muyaju task checks three dashboards - '+scenario,async t=>{
+for(const scenario of ['default budget','reconnect','reconnect and website check','extended navigation','model correction'])test('one Muyaju task checks three dashboards - '+scenario,async t=>{
  const reconnect=scenario.startsWith('reconnect');
  const extended=scenario==='extended navigation';
- const setup=await connectedDashboards(t,true,extended?'extended':undefined);
+ const faults=scenario==='model correction',days=faults?completedDays():undefined;
+ const question=faults?'按照慕雅居的选品流程，'+jointGoal:jointGoal;
+ const setup=await connectedDashboards(t,true,extended?'extended':faults?{faults:'correction',days}:undefined);
  if(!setup)return;
  const {page,ctx,url,openedBy,capture,root,errors,leaks,unexpected,api}=setup;
  await page.locator('[data-site-joint]').click();
- await page.locator('#goal').fill(jointGoal);
+ await page.locator('#goal').fill(question);
  const dmp=await openedBy(page.locator('#submit-task'));
  await dmp.locator('#enter').waitFor({state:'attached'});
- const getRun=async()=>(await api('goals')).find(g=>g.text===jointGoal);
+ const getRun=async()=>(await api('goals')).find(g=>g.text===question);
  const first=await getRun();
  // Force a real relay interruption while DMP is still observing its portal.
  // The browser keeps its workspace, device and plugin consent.
@@ -914,6 +928,18 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert.equal(observations.length,3,status);
  const {trace}=await api('runs/'+gather.runId);
  assert(!sensitive.test(JSON.stringify(trace)));
+ if(faults){
+  assert.deepEqual(trace.filter(e=>e.phase==='browser_recovery').map(e=>e.issue),['control','format','changed','evidence']);
+  assert.deepEqual(gather.browserProgress.recoveries.map(r=>[r.issue,r.count]),[['control',1],['format',1],['changed',1],['evidence',1]]);
+  assert.equal(gather.browserProgress.actions.filter(m=>m.status==='reobserved').length,1);
+  assert.deepEqual(gather.reportGaps,[]);
+  assert.deepEqual(trace.filter(e=>e.phase==='report_coverage').map(e=>e.days),[days,days,days]);
+  const report=decisionMarkdown(run,{serverVersion:run.flow.supervisorVersion});
+  assert.match(report,/浏览器自动核对.*达摩盘.*未执行点击/);
+  assert.match(report,/浏览器自动核对.*生意参谋.*页面发生变化/);
+  assert.match(report,/浏览器自动核对.*边界 BI.*引用/);
+  assert(!sensitive.test(report));
+ }
  for(const [site,{menu,board,value}] of Object.entries(dashboards)){
   const tabs=ctx.pages().filter(p=>p.url().startsWith(new URL(reportEntries[site]).origin));
   const visits=(await Promise.all(tabs.map(p=>p.evaluate(()=>window.events)))).flat();
@@ -936,12 +962,16 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
   const monitor=trace.findLast(e=>e.phase==='browser_observation'&&e.siteName===a.browserObservation.siteName)?.monitor;
   assert.equal(monitor?.clicks,clicks,site);
   assert.equal(monitor.scrolls,scrolls,site);
-  assert.equal(monitor.rows,parameterized?dailyRows.length:1,site);
+  assert.equal(monitor.rows,parameterized?dailyRows.length:faults?5:1,site);
   assert(!monitor.stop,site);
   assert.equal(monitor.atEnd,true,site);
   assert.equal(a.browserObservation.sync?.counts?.inserted,monitor.rows,site);
   if(parameterized)await checkDailyReport(t,tabs[0],a);
-  else assert(a.browserObservation.quotes.some(q=>q.includes('近7天')&&q.includes('可调花洒')&&q.includes(value)),status);
+  else if(faults){
+   assert.equal(tabs.length,1);
+   assert.deepEqual(a.browserObservation.tables[0].slice(1),days.map((d,i)=>['可调花洒',d,String(Number(value)+i)]));
+   assert.deepEqual(a.browserObservation.quotes,[['可调花洒',days[0],value].join('\t')]);
+  }else assert(a.browserObservation.quotes.some(q=>q.includes('近7天')&&q.includes('可调花洒')&&q.includes(value)),status);
   assert.equal(a.evidence,new URL(parameterized?dailySource:'/reports/rank',reportEntries[site]).href);
  }
  const report=run.artifacts.find(a=>a.taskId===run.flow.nodes.at(-1).id);
@@ -952,6 +982,11 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert(!sensitive.test(JSON.stringify(run)));
  await page.getByText('交付物已就绪').first().waitFor();
  await page.locator('[data-evidence-jump]').first().waitFor();
+ if(faults){
+  await showStep(page,'市场排行');
+  await page.getByText(/自动核对 4 次/).waitFor();
+  await page.getByText(/已重新观察/).waitFor();
+ }
  await capture(page,'joint-'+scenario.replaceAll(' ','-'));
  if(extended){
   const daily=observations.find(a=>a.browserObservation.siteId==='agent-browser-sycm');
@@ -1138,4 +1173,47 @@ test('five-day gaps on DMP and SYCM still allow collection of authorized BI rows
  assert.deepEqual(errors,[]);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(unexpected,[]);
+});
+
+test('three rejected decisions leave a retryable task and never require a second selection plan',async t=>{
+ const setup=await connectedDashboards(t,true,{faults:'all-gaps',days:completedDays()});
+ if(!setup)return;
+ const {api,page,openedBy,capture,errors,leaks,unexpected}=setup;
+ await page.locator('[data-site-joint]').click();
+ await page.locator('#goal').fill(jointGoal);
+ await openedBy(page.locator('#submit-task'));
+ async function settle(previous){
+  for(let i=0;i<300;i++){
+   const g=(await api('goals')).find(g=>g.text===jointGoal);
+   if(g?.flow.nodes[0]?.runId&&g.flow.nodes[0].runId!==previous&&(g.flow.status==='blocked'||g.stage==='review'))return g;
+   await delay(300);
+  }
+  assert.fail('未看到当前报表取数结果');
+ }
+ const before=await settle(),step=before.flow.nodes[0];
+ assert.equal(before.artifacts.length,0);
+ assert.equal(step.status,'needs_input');
+ assert.equal(step.reportRetryable,true);
+ assert.equal(step.reportGaps.length,3);
+ assert.deepEqual(step.browserProgress.actions,[]);
+ const button=page.getByRole('button',{name:'重新取数并继续',exact:true});
+ await button.waitFor({state:'attached'});
+ if(!await button.isVisible())await page.locator('[data-task-browser-toggle][aria-expanded=false]').click();
+ await capture(page,'empty-before');
+ await button.click();
+ const after=await settle(step.runId);
+ assert.equal(after.id,before.id);
+ assert.equal(after.version,before.version);
+ assert.equal(after.flow.nodes[0].id,step.id);
+ assert.equal(after.flow.nodes.length,7);
+ assert(after.flow.nodes.every(n=>n.status==='succeeded'));
+ assert.equal(after.artifacts.filter(a=>a.browserObservation).length,3);
+ assert.deepEqual(after.flow.nodes[0].reportGaps,[]);
+ assert.equal(after.flow.nodes[0].reportRetryable,undefined);
+ assert.equal(after.stage,'review');
+ await page.getByText('交付物已就绪').first().waitFor();
+ await capture(page,'empty-after');
+ assert.deepEqual(unexpected,[]);
+ assert.deepEqual(leaks,[]);
+ assert.deepEqual(errors,[]);
 });

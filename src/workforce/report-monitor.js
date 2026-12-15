@@ -14,6 +14,7 @@ function clickTarget(label){
 
 function incompleteReason(page,labels,visible,truncated,stop){
  if(page.blocked)return '当前页面访问受限，未核实表格末尾。';
+ if(page.scanInterrupted)return '翻页或滚动期间页面发生变化，未核实前后数据是否连续。';
  if(truncated)return '本次读取中有内容被截断，无法确认已读完。';
  if(!visible)return '当前画面没有可核对的数据行，未核实表格末尾。';
  if(page.scroll?.report!==true)return '未确认滚动区域属于当前报表。';

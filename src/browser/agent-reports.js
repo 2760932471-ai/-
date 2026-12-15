@@ -85,16 +85,33 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable;
    if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
    if(driver.localSnapshot&&!await driver.blocked()&&!loginRequired(report.site)){
     // Only opaque handles to the latest visible navigation items cross the link.
     // As for a server-side read, recheck the report, route and columns here.
-    const page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value,...(session.supervised?{supervised:true,ref:args.ref}:{})});
+    let page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value,...(session.supervised?{supervised:true,ref:args.ref}:{})});
     if(current(report)!==version)throw Error();
     if(!snapshot)session.commands.add(args.commandId);
+    // A menu can be remounted while the model is deciding. Chrome may
+    // already have acted. Discard all handles and ask for a new projection
+    // on the same authorized link, without repeating any click or scroll.
+    const transient=p=>p.condition==='handoff'&&['changed','loading'].includes(p.extensionIssue);
+    if(session.supervised&&monitored(report.site)&&typeof options.beforeObserve==='function'&&transient(page)){
+     reportRecovery=page.extensionIssue;
+     session.refs.clear();
+     if(await driver.blocked())throw Error();
+     await options.beforeObserve(reportRecovery);
+     if(!supervised(report.site)||!monitored(report.site)||loginRequired(report.site)||current(report)!==version)throw Error();
+     page=await driver.localSnapshot({goal:session.reportGoal,supervised:true,reobserve:true});
+     if(current(report)!==version||!monitored(report.site))throw Error();
+     if(transient(page)&&!loginRequired(report.site)&&!await driver.blocked()){
+      reportUnavailable=page.extensionIssue;
+      blocked=reportUnavailable==='loading'?'重新读取后报表仍在加载，尚未确认数据。':'重新读取后页面仍在变化，尚未确认数据。';
+     }
+    }
     if(page.condition==='handoff'&&Object.hasOwn(pluginIssues,page.extensionIssue)){
      extensionIssue=page.extensionIssue;
     }else if(page.condition==='ok'&&session.supervised){
@@ -176,7 +193,8 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
     url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
    if(blocked)await close();
-   return result;
+   // Local metadata only, never taken from an untrusted plugin payload.
+   return reportRecovery?{...result,reportRecovery,reportUnavailable}:result;
   }catch(error){
    // Some login redirects interrupt the initial navigation before the snapshot.
    let reason=report.name+' 入口或会话不可用，请检查当前空间的浏览器登录状态和报表页面。';

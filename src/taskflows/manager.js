@@ -267,23 +267,34 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
-  const why=reason==='empty'?'旧版未能核实报表数据，三站取数暂停。':
+  const why=reason==='decision'?'旧版未能匹配当前网页的操作或引用，取数暂停。':
+   reason==='recheck'?'本次没有核实到报表行。':reason==='empty'?'旧版未能核实报表数据，三站取数暂停。':
    reason==='route'?'旧版未识别生意参谋搜索排行的筛选地址。':reason==='limit'?'旧版将网页操作和模型决策合并计数，已达到本轮浏览上限。':'报表连接信息已更新。';
-  if(!resume){event(g,why+'尚未取得报表证据。回复「继续」后，总控会按当前授权重新规划取数。');return;}
+  if(!resume){event(g,why+(reason==='recheck'?'回复「继续」后，总控会重新观察已授权的网站。':'尚未取得报表证据。回复「继续」后，总控会按当前授权重新规划取数。'));return;}
   assertGrant(g);
   const bindings=previous.plan.dispatch.reportSites,sites=browserSites(g.id);
   if(!supervisedReports(bindings,sites)){
    event(g,why+'请先在当前工作空间连接 Chrome 插件，并确认已授权总控浏览任务所需的报表网站，再回复「继续」。');
    return;
   }
-  if(reason==='route'||reason==='empty'){
+  if(['route','empty','decision','recheck'].includes(reason)){
    if(!studySourcesCurrent({bindings},sites)){
     event(g,why+'报表授权或入口已变化，请核对当前网站和授权后再重新规划。');return;
    }
-   const required=reason==='empty'?bindings:bindings.filter(b=>b.id==='agent-browser-sycm');
+   const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
     event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.4，刷新工作台后再回复「继续」。');return;
    }
+  }
+  if(reason==='recheck'){
+   const node=previous.nodes.find(n=>recoverableReportStep(g,n)==='recheck');
+   if(!node)return;
+   node.status='pending';node.error=null;node.missing=[];
+   delete node.reportRetryable;
+   delete node.reportGaps;
+   sync(g);
+   event(g,why+'正在按原任务重新读取已授权的页面。');
+   return;
   }
   reset(g);sync(g);
   event(g,why+'已保留上轮 '+previous.calls+' 次调用记录，正在按当前授权和执行设置重新规划取数。');
@@ -938,7 +949,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const record=entry=>transaction(d=>{
    check();const run=d.runs.find(row=>row.id===n.runId);
    (run.trace??=[]).push(entry);
-   if(entry.navigation&&['browser_action','browser_observation'].includes(entry.phase)){
+   if(entry.navigation&&['browser_action','browser_observation','browser_recovery'].includes(entry.phase)){
     const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
     const actions=current.browserProgress?.runId===n.runId?current.browserProgress.actions:[];
     if(entry.label)actions.push({label:entry.label,site:entry.siteName,status:'pending'});
@@ -948,7 +959,14 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const sameSite=previous?.runId===n.runId&&previous.site===entry.siteName;
     const siteActions=(sameSite?previous.siteActions||0:0)+(entry.label?1:0);
     const monitor=entry.monitor||(sameSite?previous.monitor:undefined);
-    current.browserProgress={runId:n.runId,site:entry.siteName,siteActions,monitor,actions:actions.slice(goal.flow.policy.guidedReports?-36:-12),message:entry.label?
+    const recoveries=previous?.runId===n.runId&&previous.recoveries||[];
+    if(entry.phase==='browser_recovery'){
+     const existing=recoveries.find(r=>r.issue===entry.issue&&r.site===entry.siteName);
+     if(existing)existing.count++;
+     else recoveries.push({site:entry.siteName,issue:entry.issue,message:entry.message,count:1});
+    }
+    current.browserProgress={runId:n.runId,site:entry.siteName,siteActions,monitor,recoveries,actions:actions.slice(goal.flow.policy.guidedReports?-36:-12),
+     message:entry.phase==='browser_recovery'?entry.message+'，正在重新核对':entry.label?
      '准备操作「'+entry.label+'」，等待读取页面':entry.outcome==='blocked'?'尚未读到操作结果':
      monitor?.stop||('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};
    }
@@ -1826,6 +1844,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     // Keep partial reads in history only. Never merge different attempts or
     // leave a stale second dashboard when the next attempt has fewer results.
     delete n.reportGaps;
+    delete n.reportRetryable;
     for(const file of g.artifacts)if(file.partial&&file.status!=='superseded'&&n.artifactIds.includes(file.id)){
      supersedeArtifact(g,file,'已重新读取报表，上一轮未完成的取数仅保留在历史记录。');
      n.artifactIds=n.artifactIds.filter(id=>id!==file.id);
@@ -1921,6 +1940,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(result)for(const key of ['browserHandoff','browserHandoffIssue','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    if(n.capability==='browser.investigate'&&dispatch?.reportSites?.length){
     n.reportGaps=result?.reportGaps||[];
+    if(result?.reportRetryable&&n.status==='needs_input')n.reportRetryable=true;
     if(n.status==='succeeded'){
      const process=dispatch.muyajuProcess;
      if(process){

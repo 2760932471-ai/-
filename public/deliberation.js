@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.53.5';
+export const supervisorVersion='0.53.6';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // These selectors are shared by the browser and server. A review belongs to
@@ -57,7 +57,7 @@ export function modelCallDetail(call,{verbose=false}={}){
 export function legacyMenuStop(node){
  return node?.browserHandoffIssue==='ambiguous'&&node.error?.includes('多个候选入口');
 }
-// Only restart an empty, pre-upgrade first read on an explicit request.
+// Only restart an empty first read on an explicit request.
 // Never replace a partially delivered task, a user limit or a login challenge.
 export function recoverableReportStep(g,n){
  const f=g.flow,bindings=f?.plan?.dispatch?.reportSites;
@@ -71,16 +71,26 @@ export function recoverableReportStep(g,n){
  if(n.browserHandoff||n.browserHandoffIssue)return;
  // A 0.53.4 site could return a free-text reason for empty rows and stop
  // the entire three-site read. Visible row counts alone are not evidence.
- if(f.supervisorVersion==='0.53.4'&&f.policy?.guidedReports&&f.policy.watchReportProgress){
+ if(f.policy?.guidedReports&&f.policy.watchReportProgress){
   const dispatch=f.plan.dispatch;
-  if(bindings.length!==3||new Set(bindings.map(b=>b.id)).size!==3||dispatch.reportIssue||
+  if(bindings.length>3||new Set(bindings.map(b=>b.id)).size!==bindings.length||dispatch.reportIssue||
      ['files','workspace'].includes(dispatch.sources)||f.policy.maxCalls!=null||f.policy.monitorReports===false||
-     n.dependsOn?.length||n.reportCoverage?.summaries?.length||n.failureKind&&n.failureKind!=='missing_input')return;
+     n.dependsOn?.length||n.failureKind&&n.failureKind!=='missing_input')return;
   // A model can describe other sites as outside this single read. Only
   // the live grants can authorize resuming. Never auto-handle a challenge.
   const details=[n.error,...(n.missing||[]),...(n.reportGaps||[])].join(' ');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(n.reportGaps?.length||/未取得可用报表|未读到(?:匹配的)?报表数据行|未找到匹配的可见报表|尚未给出可核对的报表数据行|引用与已读取的报表数据行不符/.test(n.error))return 'empty';
+  if(f.supervisorVersion===supervisorVersion&&n.reportRetryable===true&&n.reportGaps?.length===bindings.length&&
+     n.error===n.reportGaps.join(' '))return 'recheck';
+  // A preceding empty site in 0.53.5 records exactly zero verified days.
+  // Keep actual or unrecognized coverage out of automatic plan replacement.
+  const coverage=n.reportCoverage;
+  if(coverage?.summaries?.length&&(f.supervisorVersion!=='0.53.5'||coverage.runId!==n.runId||
+     !coverage.summaries.every(text=>/ · 近 5 日已核实 0 天，其中复用 0 天。/.test(text))))return;
+  if(f.supervisorVersion==='0.53.4'&&bindings.length===3&&
+     (n.reportGaps?.length||/未取得可用报表|未读到(?:匹配的)?报表数据行|未找到匹配的可见报表|尚未给出可核对的报表数据行|引用与已读取的报表数据行不符/.test(n.error)))return 'empty';
+  if(['0.53.4','0.53.5'].includes(f.supervisorVersion)&&
+     /^(?:动作未匹配当前页面的可用控件|浏览器决策格式无效|只支持点击当前只读菜单和上下滚动|总控尚未给出可核对的报表数据行|引用与已读取的报表数据行不符，未采纳本次判断)。?$/.test(n.error))return 'decision';
  }
  if(f.policy?.guidedReports)return;
  if(n.error==='报表网站或执行浏览器已变化，请重新规划。')return 'changed';
@@ -209,6 +219,11 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  row('任务',g.id,'第 '+g.version+' 版',g.createdAt,g.stage,f.status);
  row('目标摘要',g.text);
  row('执行预算',f.calls,'上限',f.policy?.watchReportProgress?'按数据进展监控':f.policy?.maxCalls);
+ for(const n of f.nodes){
+  const p=n.browserProgress;
+  if(p?.runId!==n.runId||!p?.recoveries?.length)continue;
+  for(const item of p.recoveries)row('浏览器自动核对',item.site,item.message,item.count+' 次');
+ }
  title('规划与判断标准');
  row(outcome,routeNames[route?.source],analyst,count,reason);
  const design=market?.design||brief||progress;

@@ -314,3 +314,103 @@ test('invalid monitorReports values never modify the saved policy',async()=>{
   assert.deepEqual(manager.view().settings,initial);
  }
 });
+
+function brokenDecision(version='0.53.5'){
+ const task=stoppedRead(),{g,node}=task;
+ g.flow.supervisorVersion=version;
+ node.error='动作未匹配当前页面的可用控件';
+ node.missing=[node.error];
+ node.reportGaps=[];
+ node.browserVisits={dmp:1};
+ node.browserProgress={runId:'old',site:'达摩盘',actions:['进入后台','市场'].map(label=>({site:'达摩盘',label,status:'observed'}))};
+ return task;
+}
+
+test('the original stuck 0/7 task can resume from chat or the task browser after an invalid action',async()=>{
+ for(const viaChat of [true,false]){
+  const {g,node,manager,send,retry}=brokenDecision(viaChat?'0.53.5':'0.53.4');
+  assert.equal(recoverableReportStep(g,node),'decision');
+  const original=g.text;
+  await send('怎么卡住了？');
+  assert.match(g.messages.at(-1).text,/匹配.*继续/);
+  assert.equal(g.version,1);
+  if(viaChat){
+   const request=await manager.routeMessage(g,{kind:'message',text:'继续',intent:'auto'});
+   assert.equal(request.intent,'blockedStatus');
+   await manager.action({},g,request);
+  }else await retry();
+  assert.equal(g.version,2);
+  assert.equal(g.id,'test');
+  assert.equal(g.text,original);
+  assert.equal(g.flow.supervisorVersion,supervisorVersion);
+  assert.equal(g.flow.status,'planning');
+  const past=g.flow.history.at(-1);
+  assert.equal(past.calls,18);
+  assert.deepEqual(past.nodes[0].browserProgress.actions.map(s=>s.label),['进入后台','市场']);
+  await assert.rejects(retry,/目标版本已更新/);
+ }
+});
+
+test('invalid decision recovery will not quietly overwrite work, change limits or switch to a different grant',async()=>{
+ for(const change of [
+  ({node})=>node.browserHandoff='dmp',
+  ({node})=>node.browserHandoffIssue='permission',
+  ({node})=>node.missing=['账号需要验证'],
+  ({node})=>node.artifactIds=['a'],
+  ({node})=>node.error='其他错误',
+  ({node})=>node.reportCoverage={runId:node.runId,summaries:['已核实 1 天']},
+  ({g})=>g.flow.policy.maxCalls=10,
+  ({g})=>g.flow.plan.dispatch.sources='files',
+  ({g})=>g.flow.policy.watchReportProgress=false,
+  ({g})=>g.artifacts.push({version:1,status:'draft',partial:true}),
+  ({g})=>g.flow.supervisorVersion=supervisorVersion
+ ]){
+  const task=brokenDecision();
+  change(task);
+  assert.equal(recoverableReportStep(task.g,task.node),undefined);
+ }
+ for(const change of [s=>s[0].revision++,s=>s[1].supervised=false,s=>s[2].loginRequired=true,s=>s[1].monitored=false]){
+  const {g,sites,send}=brokenDecision();
+  change(sites);
+  await send('继续');
+  assert.equal(g.version,1);
+  assert.equal(g.flow.status,'blocked');
+  assert.match(g.messages.at(-1).text,/授权|插件/);
+ }
+});
+
+test('new, explicitly marked all-gap reads retry the existing first step without a new plan or a silent retry',async()=>{
+ for(const viaChat of [true,false]){
+  const {g,node,send,retry}=brokenDecision(supervisorVersion);
+  node.reportGaps=['达摩盘','生意参谋','边界 BI'].map(s=>s+' 未取得可核实的行。');
+  node.error=node.reportGaps.join(' ');
+  node.missing=[node.error];
+  node.reportCoverage={runId:node.runId,summaries:['已核实 0 天']};
+  assert.equal(recoverableReportStep(g,node),undefined);
+  node.reportRetryable=true;
+  assert.equal(recoverableReportStep(g,node),'recheck');
+  await send('卡在哪里了？');
+  assert.equal(g.flow.status,'blocked');
+  if(viaChat)await send('继续');
+  else await retry();
+  assert.equal(g.version,1);
+  assert.equal(g.flow.calls,18);
+  assert.equal(g.flow.nodes.length,7);
+  assert.equal(node.status,'pending');
+  assert.equal(node.reportRetryable,undefined);
+  assert.equal(node.reportGaps,undefined);
+  assert.equal(node.error,null);
+ }
+});
+
+test('zero-day coverage on the previous site does not strand the next site on an invalid action',async()=>{
+ const task=brokenDecision(),{node,g,send}=task;
+ node.reportCoverage={runId:node.runId,summaries:['达摩盘 · 近 5 日已核实 0 天，其中复用 0 天。尚未核实逐日数据 2026-12-14。']};
+ node.reportGaps=['达摩盘 未读到匹配的报表数据行。'];
+ node.browserProgress.site='生意参谋';
+ assert.equal(recoverableReportStep(g,node),'decision');
+ await send('继续');
+ assert.equal(g.version,2);
+ assert.equal(g.flow.status,'planning');
+ assert.deepEqual(g.flow.history[0].nodes[0].reportCoverage,node.reportCoverage);
+});
