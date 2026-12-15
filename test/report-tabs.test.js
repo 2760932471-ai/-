@@ -128,7 +128,7 @@ async function guidedTab(t){
  const site='sycm',f=fixture(t,site),session=randomUUID();
  let ref;
  f.grant.supervised=true;
- const run=(op,extra={})=>reportTabCommand(f.grant,{op,site,session,selector:'市场排行',...extra},{authorize:async()=>{}});
+ const run=(op,extra={})=>reportTabCommand(f.grant,{op,site,session,selector:'市场排行',...extra},{authorize:async()=>f.authorize?.()});
  const query=chrome.tabs.query;
  f.injected=[];f.clicks=0;f.scrolls=0;
  chrome.tabs.query=async q=>{
@@ -150,6 +150,7 @@ async function guidedTab(t){
   ref=randomUUID();
   const screen={condition:'ok',url:navigationUrl(reportEntries.sycm,tab.url),section:['市场洞察'],controls:[{label:'市场排行',ref}],tables:tab===f.opener?[]:tables};
   screen.scroll={up:f.scrolls>0,down:true,position:f.scrolls*600};
+  f.project?.(screen);
   return [{documentId,result:screen}];
  };
  await run('signIn');
@@ -196,6 +197,97 @@ test('a confirmed click can open a child after its original page looks stable',a
  assert.equal(result.url,url);
  assert.deepEqual(result.tables,tables);
  assert.equal(f.clicks,1);
+});
+
+test('a mounted ranking and scrollbar do not finish an empty SPA projection before its data arrives',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ f.reply=true;
+ f.poll=()=>{f.opener.url=reportEntries.sycm+'mc/free/search_rank?dateType=day';};
+ f.project=screen=>{
+  if(Date.now()-start<600)screen.condition='changed';
+  else if(Date.now()-start<4600)screen.tableShell=true;
+  else screen.tables=tables;
+ };
+ const result=await f.click();
+ assert.equal(result.url,reportEntries.sycm+'mc/free/search_rank');
+ assert.deepEqual(result.tables,tables);
+ assert.equal(f.clicks,1);
+ assert.equal(f.scrolls,0);
+ assert.doesNotMatch(JSON.stringify([f.state,result]),/dateType|tableShell|loadingRows/);
+});
+
+test('a slow board switch suppresses old rows, waits for replacement and uses fresh controls once',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ const updated=[[['商品名称','销量'],['新品花洒','213']]];
+ f.reply=true;
+ f.project=screen=>{
+  const age=Date.now()-start;
+  if(age<4000){screen.stale=true;screen.tables=tables;}
+  else if(age<8000){screen.loadingRows=true;screen.tables=tables;}
+  else screen.tables=updated;
+ };
+ const ref=f.cursor().refs[0];
+ const result=await f.click(ref);
+ assert.deepEqual(result.tables,updated);
+ assert.deepEqual(await f.click(ref),{condition:'changed'});
+ assert.equal(f.clicks,1);
+ assert.equal(f.scrolls,0);
+});
+
+test('virtualized rows that appear late after scrolling are read without replaying the scroll',async t=>{
+ const f=await guidedTab(t);
+ f.reply=true;
+ f.project=screen=>{screen.tables=tables;};
+ await f.click();
+ const start=Date.now();
+ f.project=screen=>{if(Date.now()-start>=2600)screen.tables=tables;};
+ const result=await f.scroll();
+ assert.deepEqual(result.tables,tables);
+ assert.equal(result.scroll.position,600);
+ assert.equal(f.scrolls,1);
+});
+
+test('the first viewport scroll also gives a delayed grid time to mount',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ f.reply=true;
+ f.project=screen=>{if(Date.now()-start>=2200)screen.tables=tables;};
+ assert.deepEqual((await f.scroll()).tables,tables);
+ assert.equal(f.scrolls,1);
+ assert.equal(f.clicks,0);
+});
+
+test('a hover expansion returns its fresh choices promptly and persistent empty frames stop waiting',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ f.reply=true;
+ f.project=screen=>{screen.controls.push({label:'销量明星',ref:randomUUID()});};
+ assert.equal((await f.click()).controls[1].label,'销量明星');
+ assert(Date.now()-start<=2000);
+ f.project=screen=>{screen.tableShell=true;};
+ const empty=await f.click();
+ assert.equal(empty.condition,'ok');
+ assert.deepEqual(empty.tables,[]);
+ assert(!('tableShell' in empty));
+ assert(Date.now()-start<10000);
+});
+
+test('a loading overlay cannot publish stale rows or continue polling a revoked grant',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ f.reply=true;
+ f.project=screen=>{screen.loadingRows=true;screen.tables=tables;};
+ f.authorize=()=>{if(Date.now()-start>=2000)throw Error('revoked');};
+ await assert.rejects(f.click(),/revoked/);
+ assert(Date.now()-start<3000);
+ assert.equal(f.clicks,1);
+});
+
+test('an unresolved running request cannot be cited as an empty or a successful report',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ f.reply=true;
+ f.project=screen=>{screen.loadingRows=true;screen.tables=tables;};
+ assert.deepEqual(await f.click(),{condition:'loading'});
+ assert(Date.now()-start<20000);
+ assert.equal(f.clicks,1);
+ assert.equal(f.cursor(),undefined);
 });
 
 test('an interrupted click cannot return the unchanged opener or use the handle twice',async t=>{

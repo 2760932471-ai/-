@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.53.4';
+export const supervisorVersion='0.53.5';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // These selectors are shared by the browser and server. A review belongs to
@@ -61,15 +61,28 @@ export function legacyMenuStop(node){
 // Never replace a partially delivered task, a user limit or a login challenge.
 export function recoverableReportStep(g,n){
  const f=g.flow,bindings=f?.plan?.dispatch?.reportSites;
- const route=f?.supervisorVersion==='0.53.3'&&n?.browserHandoff==='sycm'&&n.browserHandoffIssue==='unapproved'&&
-  bindings?.some(s=>s.id==='agent-browser-sycm')&&n.error?.includes('入口不在已授权的报表路径内');
  if(!n||n.capability!=='browser.investigate'||n.status!=='needs_input'||n.question||
-    !route&&(n.browserHandoff||n.browserHandoffIssue||f.policy?.guidedReports)||
     g.paused||g.stage==='completed'||f.status!=='blocked'||f.refreshNodes?.length||
     f.plan?.contract?.decision?.sources==='workspace'||f.nodes.some(other=>other!==n&&other.status!=='pending'||other.artifactIds?.length)||
     g.artifacts?.some(file=>file.version===g.version&&file.status!=='superseded')||
     !bindings?.length||!bindings.every(s=>/^agent-browser-(dmp|sycm|bi)$/.test(s.id)&&s.executorId===s.id))return;
- if(route)return 'route';
+ if(f.supervisorVersion==='0.53.3'&&n.browserHandoff==='sycm'&&n.browserHandoffIssue==='unapproved'&&
+    bindings.some(s=>s.id==='agent-browser-sycm')&&n.error?.includes('入口不在已授权的报表路径内'))return 'route';
+ if(n.browserHandoff||n.browserHandoffIssue)return;
+ // A 0.53.4 site could return a free-text reason for empty rows and stop
+ // the entire three-site read. Visible row counts alone are not evidence.
+ if(f.supervisorVersion==='0.53.4'&&f.policy?.guidedReports&&f.policy.watchReportProgress){
+  const dispatch=f.plan.dispatch;
+  if(bindings.length!==3||new Set(bindings.map(b=>b.id)).size!==3||dispatch.reportIssue||
+     ['files','workspace'].includes(dispatch.sources)||f.policy.maxCalls!=null||f.policy.monitorReports===false||
+     n.dependsOn?.length||n.reportCoverage?.summaries?.length||n.failureKind&&n.failureKind!=='missing_input')return;
+  // A model can describe other sites as outside this single read. Only
+  // the live grants can authorize resuming. Never auto-handle a challenge.
+  const details=[n.error,...(n.missing||[]),...(n.reportGaps||[])].join(' ');
+  if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
+  if(n.reportGaps?.length||/未取得可用报表|未读到(?:匹配的)?报表数据行|未找到匹配的可见报表|尚未给出可核对的报表数据行|引用与已读取的报表数据行不符/.test(n.error))return 'empty';
+ }
+ if(f.policy?.guidedReports)return;
  if(n.error==='报表网站或执行浏览器已变化，请重新规划。')return 'changed';
  if(bindings.length>1&&f.policy?.revision===1&&f.policy.maxCalls===24&&/^本轮浏览器调用预算已用完。?$/.test(n.error))return 'limit';
 }

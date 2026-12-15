@@ -195,7 +195,11 @@ test('daily projection never infers a date from a URL, ambiguous filters or a co
  const page=await fixture(t);
  const table='<table>'+header+rows(2)+'</table>';
  const day='?dateType=day&dateRange=2024-02-28%7C2024-02-28';
+ const caption='<div aria-label="统计日期"><span>2024-02-28</span></div>';
  for(const [group,query,content=table,date] of [
+  [caption,day,table,'2024-02-28'],[caption,''],[caption.replace('28','29'),day],
+  [caption.replace('span','button'),day],[caption.replace('span','span hidden'),day],
+  [caption.replace('统计日期','上架日期'),day],[caption+controls,day],
   ['',day],[controls.replace('统计日期','上架日期'),day],[controls.replace('2024-02-28','2023-02-29'),''],
   [controls.replace('false','true'),day],[controls+controls,day],[controls+'<button aria-pressed="true">近5天</button>',day],
   [controls,'?dateRange=2024-02-25%7C2024-02-28'],[controls,'?dateType=recent30'],[controls,'?date=2024-02-27'],
@@ -214,4 +218,26 @@ test('daily projection never infers a date from a URL, ambiguous filters or a co
  }
  await page.evaluate(html=>document.body.innerHTML=html,controls+'<table><tr><th>统计日期</th><th>搜索人气</th></tr><tr><td>2024-02-21</td><td>32</td></tr></table>');
  assert.deepEqual((await page.evaluate(()=>see())).tables,[[['统计日期','搜索人气'],['2024-02-21','32']]]);
+});
+
+test('menu hover tolerates an unrelated rerender, but never clicks a replaced target or an expanded submenu',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const page=await fixture(t);
+ for(const mode of ['rerender','replace','expand']){
+  const result=await page.evaluate(async({mode,entry})=>{
+   document.body.innerHTML='<nav><button>市场</button><button>货品</button></nav>';
+   const [market,other]=document.querySelectorAll('button');
+   let clicks=0;
+   document.querySelector('nav').onclick=()=>{clicks++;};
+   market.onmouseover=()=>{
+    if(mode==='replace')market.replaceWith(market.cloneNode(true));
+    if(mode==='rerender')other.replaceWith(other.cloneNode(true));
+    if(mode==='expand')market.parentElement.insertAdjacentHTML('beforeend','<button>搜索排行</button>');
+   };
+   const initial=await see();
+   const status=await muyajuInteract('sycm',entry,'test',initial.controls.find(c=>c.label==='市场').ref);
+   return [clicks,status];
+  },{mode,entry});
+  assert.deepEqual(result,[mode==='rerender'?1:0,mode==='replace'?'changed':'acted'],mode);
+ }
 });

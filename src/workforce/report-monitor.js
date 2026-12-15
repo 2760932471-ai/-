@@ -4,6 +4,14 @@ const cell=value=>String(value??'').replace(/\s+/g,' ').trim();
 const scrollStall=6,menuStall=8;
 const moreLabel=/下(?:一)?(?:页|屏|批|组)|后一页|(?:查看|加载|展开|显示|展示|获取)更多|^更多(?:数据|商品|记录|结果|排名|搜索词|条目)?$|继续加载|继续查看|全部展开|展开全部|^next(?:page)?$|loadmore|showmore/i;
 
+const stableLabel=label=>cell(label).normalize('NFKC').replace(/[\p{N}\p{P}\p{S}\s]/gu,'').replace(/(?:NEW|HOT)$/i,'');
+// A date is a distinct choice when clicked. In a scrolling viewport, moving
+// past calendar numbers or changing counters still cannot establish progress.
+function clickTarget(label){
+ const text=cell(label).normalize('NFKC').replace(/\s/g,'');
+ return /^(?:\d{4}(?:-\d{2}-\d{2}|年\d{1,2}月\d{1,2}日)|近\d+[天日])$/.test(text)?text:stableLabel(text);
+}
+
 function incompleteReason(page,labels,visible,truncated,stop){
  if(page.blocked)return '当前页面访问受限，未核实表格末尾。';
  if(truncated)return '本次读取中有内容被截断，无法确认已读完。';
@@ -18,7 +26,12 @@ function incompleteReason(page,labels,visible,truncated,stop){
 function repeatingRoute(frames){
  for(let length=2;length<=4&&frames.length>=length*2;length++){
   const tail=frames.slice(-length);
-  if(new Set(tail).size>1&&tail.every((frame,i)=>frame===frames.at(i-2*length)))return true;
+  // Different tabs can lead through the same two menu layouts. Require a
+  // repeated choice too, except on the initial snapshot with no action.
+  if(new Set(tail.map(f=>f.view)).size>1&&tail.every(({view,target},i)=>{
+   const prior=frames.at(i-2*length);
+   return view===prior.view&&(prior.target===undefined||target===prior.target);
+  }))return true;
  }
  return false;
 }
@@ -26,7 +39,7 @@ function repeatingRoute(frames){
 export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
  const knownRows=new Map(),knownLabels=new Set(),frames=[];
  let clicks=0,scrolls=0,unchanged=0,staleClicks=0,staleScrolls=0;
- let previousDirection,reversals=0,stop;
+ let previousDirection,previousTarget,reversals=0,stop;
  let lastRowAt=clock(),truncated=false,incomplete;
  const result=added=>({rows:knownRows.size,added,clicks,scrolls,...(stop?{stop}:{}),
   atEnd:!incomplete,coverage:incomplete||'当前报表滚动区域已到底，未见翻页或加载更多的提示。'});
@@ -53,12 +66,12 @@ export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
   if(added)lastRowAt=now;
   // Ignore changing badges and counters. Once a table is being scrolled,
   // even a newly visible button is not progress through the data.
-  const labels=[...new Set((page.controls||[]).map(c=>cell(c.label).normalize('NFKC')
-   .replace(/[\p{N}\p{P}\p{S}\s]/gu,'')).filter(Boolean))].sort();
+  const labels=[...new Set((page.controls||[]).map(c=>stableLabel(c.label)).filter(Boolean))].sort();
   const scanning=move?.direction&&(page.scroll?.report===true||knownRows.size>0);
   const progress=added>0||!scanning&&labels.some(label=>!knownLabels.has(label));
   for(const label of labels)knownLabels.add(label);
-  const frame=JSON.stringify([labels,[...visible].sort((a,b)=>a-b)]);
+  const view=JSON.stringify([labels,[...visible].sort((a,b)=>a-b)]);
+  const target=move?(move.direction?null:clickTarget(move.label)):undefined;
   if(progress)unchanged=staleClicks=staleScrolls=reversals=0;
   if(move?.direction){
    scrolls++;
@@ -72,13 +85,15 @@ export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
    previousDirection=undefined;
    reversals=0;
    if(!progress)staleClicks++;
-   unchanged=!progress&&(move.outcome==='unchanged'||frame===frames.at(-1))?unchanged+1:0;
+   const ineffective=!progress&&(move.outcome==='unchanged'||view===frames.at(-1)?.view);
+   unchanged=ineffective?(target===previousTarget?unchanged+1:1):0;
+   previousTarget=target;
   }
-  frames.push(frame);
+  frames.push({view,target});
   if(frames.length>8)frames.shift();
 
   if(now-lastRowAt>=timeoutMs)stop='本站长时间未取得新的有效数据行，已暂停浏览。';
-  else if(unchanged>=3)stop='连续三次点击均未取得新内容。';
+  else if(unchanged>=3)stop='连续三次点击同一入口均未取得新内容。';
   else if(!progress&&(reversals>=2||repeatingRoute(frames)))stop='在相同页面间重复往返，未发现新入口或新数据。';
   else if(staleScrolls>=scrollStall)stop='已滚动 '+scrollStall+' 次，仍未取得新数据。';
   else if(staleClicks>=menuStall)stop='已尝试 '+menuStall+' 次菜单操作，仍未发现新入口或新数据。';

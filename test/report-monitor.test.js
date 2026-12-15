@@ -81,18 +81,60 @@ test('new menu choices and fresh rows reset a stalled scroll streak',()=>{
  }
 });
 
-test('three ineffective clicks stop even if an intervening scroll slightly shifts the view',()=>{
+test('three different column, date and ranking choices leave the supervisor free to find the table',()=>{
  const {observe}=createReportMonitor();
- const screen=page(['销量明星','分析对象','品牌与单品榜单差异']);
+ const labels=['销量明星','2026-12-13','市场榜单NEW','2026-12-12','2026-12-11','2026-12-10','花洒类目'];
+ observe(page(labels));
+ for(const label of labels.slice(0,-1)){
+  const status=observe(page(labels,[],{title:label}),click(label,'unchanged'));
+  assert.equal(status.stop,undefined,label);
+  assert.equal(status.rows,0);
+  assert.equal(status.atEnd,false);
+ }
+ const data=observe(page(labels,[['花洒','10']],{scroll:{report:true,down:false}}),click(labels.at(-1)));
+ assert.equal(data.stop,undefined);
+ assert.equal(data.added,1);
+ assert.equal(data.atEnd,true);
+});
+
+test('two recurring menu layouts are not a loop when the supervisor tries a different visible entry',()=>{
+ const {observe}=createReportMonitor();
+ const menu=page(['销量明星','市场榜单NEW']),filters=page(['2026-12-13','2026-12-12']);
+ observe(menu);
+ assert(!observe(filters,click('销量明星')).stop);
+ assert(!observe(menu,click('2026-12-13')).stop);
+ assert(!observe(filters,click('市场榜单NEW')).stop);
+ assert(!observe(menu,click('2026-12-12')).stop);
+ assert.equal(observe(page([],[['花洒','10']]),down).added,1);
+});
+
+test('three ineffective clicks on one target stop despite a shifted view and changing badges',()=>{
+ const {observe}=createReportMonitor();
+ const screen=page(['销量明星','市场榜单']);
  observe(screen);
- assert(!observe(screen,click('销量明星','unchanged')).stop);
- const shifted={...screen,scroll:{position:450}};
+ assert(!observe(page(['销量明星NEW','市场榜单']),click('销量明星','unchanged')).stop);
+ const shifted=page(['销量明星NEW','市场榜单'],[],{scroll:{position:450}});
  assert(!observe(shifted,down).stop);
- assert(!observe(shifted,click('分析对象','unchanged')).stop);
- const stalled=observe(shifted,click('品牌与单品榜单差异','unchanged'));
- assert.match(stalled.stop,/连续三次点击/);
+ assert(!observe(page(['销量明星（3）','市场榜单']),click('销量明星NEW','unchanged')).stop);
+ const stalled=observe(shifted,click('销量明星（3）','unchanged'));
+ assert.match(stalled.stop,/连续三次点击同一入口/);
  assert.equal(stalled.clicks,3);
  assert.equal(stalled.scrolls,1);
+});
+
+test('selecting different dates does not turn an empty menu into progress or hide a stalled scroll',()=>{
+ const labels=Array.from({length:9},(_,i)=>'2026-12-'+(10+i));
+ for(const direction of ['click','scroll']){
+  const {observe}=createReportMonitor();
+  observe(page(labels));
+  const limit=direction==='click'?8:6;
+  for(let i=1;i<=limit;i++){
+   const status=direction==='click'?observe(page(labels),click(labels[i],'unchanged')):
+    observe(page([labels[i]],[],{scroll:{position:i*500,down:true}}),down);
+   if(i<limit)assert.equal(status.stop,undefined);
+   else assert.match(status.stop,direction==='click'?/菜单操作/:/滚动/);
+  }
+ }
 });
 
 test('returning to a menu permits a new choice but repeated reversals and short cycles stop',()=>{

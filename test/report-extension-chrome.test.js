@@ -81,8 +81,10 @@ async function server(cleanup,root,sync){
  // plugin. No selector, menu path or target URL is supplied to the plugin.
  await writeFile(root+'/model.mjs',`import {createPlatform as platform} from '${new URL('src/platform.js',source).href}';
  import {basicFlow} from '${new URL('src/taskflows/planner.js',source).href}';
+ import {writeFile} from 'node:fs/promises';
  const reply=obj=>({message:{content:JSON.stringify(obj)}});
  export function createPlatform(dir,opts){
+  let emptySearch=false;
   return platform(dir,{...opts,modelCall:async(_,messages)=>{
    if(messages.length===1)return reply('ok');
    if(${reportParameters}.test(JSON.stringify(messages)))throw Error('报表链接参数泄露给模型');
@@ -94,6 +96,11 @@ async function server(cleanup,root,sync){
     skills:c.sourcePlan&&/交叉分析/.test(c.goal)?['analysis.product_styles']:[]});
    if(c.phase==='analysis.opportunity'){
     const citations=c.analyses.flatMap(a=>a.citations);
+    if(emptySearch&&citations.length&&citations.every(r=>r.source.includes('ecbis.cn'))){
+     return reply({decision:'verify',path:'new',direction:'核查可调花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
+      reasons:[{text:'仅有竞店标价，尚缺销量及搜索依据。',citationIds:[citations[0].id]}],requirements:['核实调节方式'],
+      supplyChecks:['核实样品与到货成本'],limits:['仅有边界 BI 样本。'],crossChecks:[]});
+    }
     if(new Set(citations.map(r=>r.source)).size!==3)throw Error('总控没有收到三个来源');
     const citationIds=[...new Set(citations.map(r=>r.id))];
     return reply({decision:'verify',path:'new',direction:'核查可调花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
@@ -111,6 +118,15 @@ async function server(cleanup,root,sync){
    }
    if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
    const {controls,tables,snapshotId}=c.page;
+   if(site==='dmp'&&controls.some(c=>c.label==='市场行情')){
+    const item=controls.find(item=>!c.moves.some(move=>move.label===item.label));
+    if(item)return reply({action:'click',ref:item.ref});
+   }
+   if(site==='sycm'&&!tables.length&&controls.some(c=>c.label==='搜索关键词')){
+    emptySearch=true;
+    await writeFile(new URL('./empty-search',import.meta.url),'blocked');
+    return reply({action:'blocked',reason:'生意参谋搜索排行表中搜索词、搜索人气和支付转化率均为空，且未显示花洒类目或统计日期，无法核实任何相关数据行。2026-12-10至2026-12-14五个自然日的搜索需求数据均缺失，无法完成逐日交叉分析或增量入库。达摩盘及边界BI不在本次授权访问范围内。'});
+   }
    const row=tables[0]?.[1];
    if(row?.includes('165')||row?.some(cell=>cell==='近7天'||/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(cell))&&row.some(cell=>cell.startsWith('可调花洒'))){
     return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
@@ -639,6 +655,16 @@ function rankingTable(metric,value,daily,days){
 // The test never clicks, hovers or scrolls on a merchant tab.
 function dashboard(site,withPortal,variant){
  const {board,metric,value}=dashboards[site];
+ if(variant?.gaps&&site==='dmp')return merchant(`
+  history.replaceState(null,'','/index_new.html');
+  mount('<h2>市场排行</h2><button>市场行情</button><button>商品分析</button><button>热销榜单</button><button>市场趋势</button>');
+  for(const button of document.querySelectorAll('button'))button.onclick=()=>events.push(button.innerText);
+ `);
+ if(variant?.gaps&&site==='sycm')return merchant(`
+  history.replaceState(null,'','/mc/free/search_rank');
+  mount('<h2>搜索排行</h2><button>搜索关键词</button><table><tr><th>搜索词</th><th>搜索人气</th><th>支付转化率</th></tr>'+
+   '<tr><td>--</td><td>--</td><td>--</td></tr></table>');
+ `);
  const parameterized=variant&&site==='sycm';
  const menu=parameterized?'市场':dashboards[site].menu;
  const daily=parameterized&&variant==='extended';
@@ -835,7 +861,8 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  // The browser keeps its workspace, device and plugin consent.
  if(reconnect)await page.reload();
  let run,retried=false;
- for(let i=0;i<(extended?640:200);i++){
+ // The reader waits for late data after a click, even on menu-only screens.
+ for(let i=0;i<(extended?1000:300);i++){
   run=await getRun();
   if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status))){
    if(reconnect&&!retried&&run?.stage!=='review'){
@@ -941,11 +968,14 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
 });
 
-test('five-day sync seed persists three reports, then uses dated evidence with no new merchant tabs',async t=>{
- // The five completed days, independent of the CI host's local timezone.
+function completedDays(){
  const beijing=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
  const now=Date.now();
- const days=Array.from({length:5},(_,i)=>beijing.format(now-(i+1)*86400000));
+ return Array.from({length:5},(_,i)=>beijing.format(now-(i+1)*86400000));
+}
+
+test('five-day sync seed persists three reports, then uses dated evidence with no new merchant tabs',async t=>{
+ const days=completedDays();
  const setup=await connectedDashboards(t,true,{days});
  if(!setup)return;
  const {page,ctx,url,api,capture,errors,leaks,unexpected,root}=setup;
@@ -1057,4 +1087,55 @@ test('startup sync waits for the MuyaJu Chrome grant and submits the five-day ta
  await page.locator('[data-report-extension-connected]').first().waitFor();
  assert.equal((await api('goals')).length,1);
  for(const list of [errors,leaks,unexpected])assert.deepEqual(list,[]);
+});
+
+test('five-day gaps on DMP and SYCM still allow collection of authorized BI rows',async t=>{
+ const days=completedDays();
+ const setup=await connectedDashboards(t,true,{days,gaps:true});
+ if(!setup)return;
+ const {page,ctx,api,capture,errors,leaks,unexpected,root}=setup;
+ await page.locator('[data-site-initial]').click();
+ const goal=await page.locator('#goal').inputValue();
+ await page.locator('#submit-task').click();
+ let run,gather;
+ for(let i=0;i<300;i++){
+  run=(await api('goals')).find(g=>g.text===goal);
+  gather=run?.flow?.nodes.find(n=>n.capability==='browser.investigate');
+  if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+  await delay(250);
+ }
+ const status=JSON.stringify({nodes:run?.flow?.nodes.map(n=>[n.capability,n.status,n.error]),gaps:gather?.reportGaps});
+ const tab=site=>ctx.pages().find(p=>p.url().startsWith(new URL(reportEntries[site]).origin));
+ assert.deepEqual(await tab('dmp').evaluate(()=>window.events),['市场行情','商品分析','热销榜单','市场趋势'],status);
+ assert.equal(await readFile(root+'/empty-search','utf8'),'blocked');
+ assert(tab('bi'),status);
+ assert.deepEqual(await tab('bi').evaluate(()=>window.events),['竞店监控','scroll','竞店上新','fresh']);
+ assert.equal(gather.status,'succeeded',status);
+ const gaps=gather.reportGaps.join(' ');
+ assert.match(gaps,/达摩盘/);
+ assert.match(gaps,/生意参谋/);
+ const observations=run.artifacts.filter(a=>a.browserObservation);
+ assert.equal(observations.length,1,status);
+ const [{browserObservation:bi,evidence}]=observations;
+ assert.equal(bi.siteId,'agent-browser-bi');
+ assert.equal(evidence,new URL('/reports/rank',reportEntries.bi).href);
+ assert.equal(bi.sync.complete,true);
+ assert.equal(bi.sync.counts.inserted,5);
+ assert.deepEqual(bi.tables[0].slice(1),days.map((day,i)=>['可调花洒',day,String(169+i)]));
+ const {trace}=await api('runs/'+gather.runId);
+ assert(!sensitive.test(JSON.stringify([run,trace])));
+ assert.doesNotMatch(JSON.stringify([run,trace]),/不在本次授权访问范围内|五个自然日的搜索需求数据均缺失/);
+ assert.equal(run.stage,'review',status);
+ assert(run.flow.nodes.every(n=>n.status==='succeeded'),status);
+ assert.deepEqual(run.artifacts.find(a=>a.opportunity)?.opportunity.crossChecks,[]);
+ await page.getByText('交付物已就绪').first().waitFor();
+ const warning=page.locator('.chat-log').getByText(/不能视为跨站验证完成/).first();
+ await warning.waitFor();
+ await warning.evaluate(el=>el.scrollIntoView({block:'center'}));
+ assert.match(await warning.innerText(),/达摩盘.*生意参谋/s);
+ t.diagnostic(status);
+ await capture(page,'five-days-gaps');
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(leaks,[]);
+ assert.deepEqual(unexpected,[]);
 });

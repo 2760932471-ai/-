@@ -19,7 +19,7 @@ export function reportTables(raw,view,allowListings,custom,scan){
   const columns=[];
   for(const [i,label] of table[0].entries()){
    if(typeof label!=='string'||label.length>32)continue;
-   const header=label.replace(/\s+/g,'');
+   const header=label.replace(/\s+/g,'').replace(/^[\ue000-\uf8ff▲▼△▽⇅↕↑↓]+|[\ue000-\uf8ff▲▼△▽⇅↕↑↓]+$/gu,'');
    const name=header.replace(/[（(](?:元|件|天|人|次|%)[）)]$/,'');
    const numeric=metric.test(name)||custom&&businessMetric.test(name);
    // A wide table can have one ranking column per board, with or without
@@ -42,19 +42,36 @@ export function reportTables(raw,view,allowListings,custom,scan){
    if(!Array.isArray(row)||row.length!==table[0].length)continue;
    const cells=columns.map(({i,numeric,item,header})=>{
     if(typeof row[i]!=='string')return '';
-    const value=row[i].replace(/\s+/g,' ').trim();
+    let value=row[i].replace(/\s+/g,' ').trim();
+    if(/^(?:加载中|loading)[.…]*$/i.test(value)){if(scan)scan.pending=true;return '';}
+    if(/^(?:[-—–….*#\s•\ue000-\uf8ff]+|暂无(?:数据)?|待加载|未公开|已隐藏)$/i.test(value))return '';
+    if(numeric)value=value.replace(/[０-９，．]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xfee0));
     if(scan&&value.length>120)scan.truncated=true;
     if(!value||value.length>120||/(?:^|\D)1[3-9](?:[ -]?\d){9}(?:\D|$)/.test(value))return '';
     if(custom&&/(?:[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|[a-z0-9_-]{24,}|密钥|口令|姓名|客户编号|身份证|收货|卡号|手机号|api[_ -]?key|session|credential|passwd|access[_ -]?key|^sk-)/i.test(value))return '';
     if(item)return /^\d{1,22}$/.test(value)?value:'';
     if(/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s*(?:至|~|-|—)\s*\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)?$/.test(value)&&/日期|窗口|周期|上架时间|上新时间/.test(header))return value;
-    if(numeric)return !/\d{9,}/.test(value)&&/^[\d,.¥￥$%％+−\- 万千亿元人件次↑↓]+$/.test(value)&&/\d/.test(value)?value:'';
+    if(numeric){
+     // Keep only the primary measure if a separately labelled comparison
+     // follows it. Never concatenate a change percentage with a count.
+     value=value.replace(/(?:环比|同比|较昨日|较上期)\s*[:：]?\s*[↑↓+−-]?\s*[\d,.]+[%％]$/,'')
+      .replace(/^[\ue000-\uf8ff]+|[\ue000-\uf8ff]+$/gu,'').trim();
+     return !/\d{9,}/.test(value)&&/^[\d,.¥￥$%％+−\- 万千亿元人件次↑↓~～至—–]+$/.test(value)&&/\d/.test(value)?value:'';
+    }
     return /(?:[<>@:=：]|https?|www\.|[\d -]{9,}|密码|昵称|地址|账号|电话|微信|收件|订单|令牌|验证码|cookie|password|token|bearer|secret|authoriza)/i.test(value)?'':value;
    });
    if(selectedBoards&&board>=0&&!selectedBoards.has(cells[board].replace(/热门|明星|榜单|榜/g,'')))continue;
    if(selectedBoards&&board<0&&!columns.some((column,i)=>column.rank&&cells[i]))continue;
    const newListing=allowListings&&listing.every(i=>cells[i])&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
-   if(!newListing&&!cells.some((v,i)=>v&&columns[i].numeric))continue;
+   // Rank numbers may be rendered long before the search terms or
+   // products. A numbered skeleton is not evidence of a business result.
+   const hasMeasure=cells.some((v,i)=>v&&columns[i].numeric&&!/排名|名次/.test(columns[i].header));
+   const rankedItem=cells.some((v,i)=>v&&columns[i].numeric)&&cells.some((v,i)=>
+    v&&!columns[i].numeric&&!/日期|时间|窗口|周期|榜单|上架天数/.test(columns[i].header));
+   if(!newListing&&!hasMeasure&&!rankedItem){
+    if(scan)scan.tableShell=true;
+    continue;
+   }
    // The optional local digest sees exactly the same projected fields.
    // Its full input is never returned as part of a page snapshot.
    if(scan?.digest){
@@ -90,12 +107,14 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
  const visible=node=>node&&node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  const label=node=>node.innerText?.replace(/\s+/g,'');
- function text(cell){
+ function text(cell,header=false){
   const tree=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
   let value='';
   while(tree.nextNode()&&value.length<121){
    const parent=tree.currentNode.parentElement;
-   if(parent&&visible(parent)&&!parent.closest('script,style,button,[data-username],[data-nickname]'))value+=tree.currentNode.data;
+   if(!parent||!visible(parent)||parent.closest('script,style,svg,[role=img],.next-icon,.anticon,.iconfont,[data-username],[data-nickname]'))continue;
+   if(!header&&parent.closest('button'))continue;
+   value+=tree.currentNode.data;
   }
   return value.slice(0,121);
  }
@@ -111,12 +130,66 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
    }catch{}
   }
  }
+ const tableSelector='table,[role=table],[role=grid]';
+ const safeCell=cell=>visible(cell)&&!cell.querySelector('input,select,textarea,form,[contenteditable],table,[role=table],[role=grid]');
+ function headerSource(table){
+  // Some component libraries split their fixed header and scroll body
+  // into adjacent native tables. Never borrow headings from another panel.
+  if(!scan||!table.matches('table')||table.tHead||table.querySelector('th,[role=columnheader]'))return table;
+  const body=table.parentElement,head=body?.previousElementSibling;
+  if(!head||!visible(head)||body.querySelectorAll(tableSelector).length!==1||head.querySelectorAll(tableSelector).length!==1)return table;
+  const samePair=[['.ant-table-body','.ant-table-header'],['.next-table-body','.next-table-header'],['.el-table__body-wrapper','.el-table__header-wrapper']]
+   .some(([b,h])=>body.matches(b)&&head.matches(h));
+  const candidate=samePair&&head.querySelector('table');
+  return candidate?.tHead&&!candidate.querySelector('tbody tr')?candidate:table;
+ }
+ function headerNames(headers){
+  if(headers.length>4)return [];
+  const grid=headers.map(()=>[]);
+  for(const [i,row] of headers.entries()){
+   let x=0;
+   for(const cell of row.cells){
+    while(grid[i][x]!==undefined)x++;
+    const w=cell.colSpan,h=cell.rowSpan;
+    if(!h||i+h>grid.length||x+w>60)return [];
+    const name=safeCell(cell)?text(cell,true):'';
+    // Unknown group headings can change the period or meaning of every
+    // child metric. Project only standalone columns or explicit groups.
+    const group=w>1||i+h<grid.length;
+    const blocked=group&&!/^(?:搜索|交易|成交|支付|商品|货品|宝贝|市场|流量|排名|排行|转化)(?:指标|数据|概况|信息|表现|情况)?$/.test(name.trim());
+    for(let y=i;y<i+h;y++)for(let j=x;j<x+w;j++){
+     if(grid[y][j]!==undefined)return [];
+     grid[y][j]=blocked||i&&grid[i-1][j]===null?null:group?'':name;
+    }
+    x+=w;
+   }
+  }
+  if(grid.some(row=>row.length!==grid[0].length||row.includes(undefined)))return [];
+  return grid.at(-1).map(v=>v||'');
+ }
  function readTable(table){
   const rows=[],products=[];
+  const source=headerSource(table);
+  const headers=source.tHead?[...source.tHead.rows].filter(visible):[];
+  if(source.tHead&&!headers.length)return [];
+  if(headers.length){
+   const names=headerNames(headers);
+   if(!names.length)return [];
+   rows.push(names);
+   products.push('');
+  }
+
   for(const row of table.querySelectorAll('tr,[role=row]')){
+   if(headers.includes(row)||row.closest('thead'))continue;
    // Retain the matching header even once it has scrolled out of view.
    if(scan&&rows.length&&!scan.inView(row))continue;
-   if(!visible(row)||row.closest('table,[role=table],[role=grid]')!==table)continue;
+   if(!visible(row)||row.closest(tableSelector)!==table)continue;
+   if(row.matches('.ant-table-placeholder')){if(scan)scan.tableShell=true;continue;}
+   if(row.matches('[aria-busy=true],.ant-skeleton,.next-skeleton')||
+    [...row.querySelectorAll('[aria-busy=true],.ant-skeleton,.next-skeleton')].some(visible)){
+    if(scan)scan.pending=true;
+    continue;
+   }
    if(scan&&rows.length>=(scan.digest?3001:301)){scan.truncated=true;break;}
    const fields=row.querySelectorAll('td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]');
    if(scan&&fields.length>60)scan.truncated=true;
@@ -124,12 +197,12 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
    const values=[],ids=new Set();
    for(const cell of fields){
     if(cell.colSpan>1||cell.rowSpan>1||cell.closest('tr,[role=row]')!==row){values.length=0;break;}
-    const safe=visible(cell)&&!cell.querySelector('input,select,textarea,form,[contenteditable],table,[role=table],[role=grid]');
+    const safe=safeCell(cell);
     const header=rows[0]?.[values.length]?.replace(/\s+/g,'');
     if(!custom&&safe&&/^(?:天猫)?(?:产品|商品|宝贝|竞品)(?:名称|标题|信息|名|链接|详情)?$/.test(header)){
      collectItems(cell,ids);
     }
-    values.push(safe?text(cell):'');
+    values.push(safe?text(cell,!rows.length):'');
    }
    if(values.length){
     const given=rows[0]?.findIndex(h=>/^(?:天猫)?(?:商品|宝贝)(?:编号|ID)$/i.test(h.trim()));
@@ -210,9 +283,14 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   const raw=[];
   for(const table of root.querySelectorAll('table,[role=table],[role=grid]')){
-   if(!visible(table)||table.closest('[aria-busy=true]')||scan&&!scan.inView(table))continue;
+   if(!visible(table)||scan&&!scan.inView(table))continue;
+   if(table.closest('[aria-busy=true],.ant-spin-blur')||table.querySelector('tbody[aria-busy=true]')){
+    if(scan)scan.pending=true;
+    continue;
+   }
    if(scan&&raw.length===20){scan.truncated=true;break;}
    const rows=readTable(table);
+   if(scan&&rows.length<2&&!table.matches('.ant-table-header table,.next-table-header table,.el-table__header-wrapper table'))scan.tableShell=true;
    if(!rows.length||previous.size&&previous.has(signature(rows)))continue;
    if(tab&&view?.board&&!rows[0].some(h=>/^(?:来源)?榜单(?:名称|类型)?$/.test(h.replace(/\s+/g,''))))
     rows.forEach((row,i)=>row.push(i?tab:'榜单'));

@@ -108,8 +108,10 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const restart=recoverableReportStep(g,blocked);
   if(restart){
    badge='取数暂停';tone='attention';
-   title=restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
-   hint=(restart==='route'?'请先更新并重新加载 Chrome 插件 v1.13.3。':'')+'尚未取得报表证据。点击「重新取数并继续」或回复「继续」，总控会按当前授权重新规划取数。';
+   title=restart==='empty'?'三站报表尚未核实':
+    restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
+   const summary=restart==='empty'&&counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.4。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权重新规划取数。';
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';

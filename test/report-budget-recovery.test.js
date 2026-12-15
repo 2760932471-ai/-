@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTaskflowManager} from '../src/taskflows/manager.js';
-import {recoverableReportStep,supervisorVersion} from '../public/deliberation.js';
+import {initialReportGoal,recoverableReportStep,supervisorVersion} from '../public/deliberation.js';
 import {selectionOwnerId} from '../public/employee-categories.js';
 import {flowDefaults} from '../src/taskflows/catalog.js';
 import {goalContractVersion} from '../src/taskflows/contract.js';
@@ -17,10 +17,10 @@ function stopped(error='本轮浏览器调用预算已用完'){
  const g={id:'test',stage:'draft',mode:'flow',version:1,messages:[],artifacts:[],audit:[],text:'调研最近有哪些值得跟进的花洒新品，结合达摩盘、生意参谋、边界 BI 进行交叉分析。',
   flow:{version:1,plan:{dispatch:{reportSites}},nodes:[node,...Array.from({length:6},(_,i)=>({id:'analysis'+i,capability:'analysis.market_trend',status:'pending'}))],
    status:'blocked',calls:18,modelCalls:Array.from({length:9},()=>({status:'returned'})),policy:flowDefaults()}};
- const manager=createTaskflowManager({browserSites:()=>sites,event:(g,text)=>g.messages.push({text})});
+ const manager=createTaskflowManager({getData:()=>({runs:[]}),browserSites:()=>sites,event:(g,text)=>g.messages.push({text})});
  const send=text=>manager.action({},g,{kind:'message',intent:'blockedStatus',text,routedVersion:1});
  const retry=()=>manager.action({},g,{kind:'retry',nodeId:'gather',expectedVersion:1});
- return {node,g,sites,send,retry};
+ return {node,g,sites,send,retry,manager};
 }
 
 test('old 0/7 browser limit resumes the same goal once, preserving all original call receipts',async()=>{
@@ -158,6 +158,106 @@ test('SYCM migration excludes new or unrelated errors, partial deliveries and lo
   assert.equal(g.version,1);
   assert.equal(node.status,'needs_input');
   assert.equal(g.flow.calls,18);
+ }
+});
+
+function stoppedRead(){
+ const task=stopped('生意参谋搜索排行表中搜索词、搜索人气和支付转化率均为空，无法核实任何相关数据行。达摩盘及边界BI不在本次授权访问范围内。');
+ const {node,g,sites}=task;
+ g.text=initialReportGoal;
+ g.flow.supervisorVersion='0.53.4';
+ g.flow.plan.dispatch.sources='browser';
+ Object.assign(g.flow.policy,{guidedReports:true,watchReportProgress:true});
+ delete g.flow.policy.maxCalls;
+ Object.assign(node,{failureKind:'missing_input',dependsOn:[],missing:[node.error],browserVisits:{dmp:1,sycm:1},
+  reportGaps:['达摩盘 连续三次点击均未取得新内容。未读到匹配的报表数据行，需补充来源明确的导出表。']});
+ node.browserProgress.site='生意参谋';
+ node.browserProgress.monitor={rows:3};
+ for(const site of sites)site.monitored=true;
+ return task;
+}
+
+test('0.53.4 empty three-site reads can restart in the same task via chat or button, once on explicit request',async()=>{
+ for(const viaChat of [true,false]){
+  const {g,node,manager,send,retry}=stoppedRead();
+  if(!viaChat){
+   g.text='核对三站最近的厨房龙头市场数据。';
+   node.error='引用与已读取的报表数据行不符，未采纳本次判断。';
+   node.missing=[node.error];
+   node.reportGaps=[];
+  }
+  const original=g.text;
+  assert.equal(recoverableReportStep(g,node),'empty');
+  await send('卡在哪里？');
+  assert.match(g.messages.at(-1).text,/三站取数暂停.*继续/);
+  assert.equal(g.version,1);
+  assert.equal(node.status,'needs_input');
+  if(viaChat){
+   const request=await manager.routeMessage(g,{kind:'message',text:'继续',intent:'auto'});
+   assert.equal(request.intent,'blockedStatus');
+   await manager.action({},g,request);
+  }else await retry();
+  assert.equal(g.id,'test');
+  assert.equal(g.text,original);
+  assert.equal(g.version,2);
+  assert.equal(g.flow.status,'planning');
+  assert.equal(g.flow.supervisorVersion,supervisorVersion);
+  assert.equal(g.flow.calls,0);
+  assert.deepEqual(g.flow.nodes,[]);
+  assert.deepEqual(g.artifacts,[]);
+  const old=g.flow.history.at(-1);
+  assert.equal(old.calls,18);
+  assert.deepEqual(old.nodes[0].reportGaps,node.reportGaps);
+  assert.deepEqual(old.nodes[0].browserVisits,{dmp:1,sycm:1});
+  await assert.rejects(retry,/目标版本已更新/);
+ }
+});
+
+test('empty dashboard recovery never overrides an access challenge, delivery, explicit limit or unrelated failure',async()=>{
+ for(const change of [
+  ({g})=>g.flow.supervisorVersion='0.53.5',
+  ({g})=>g.flow.policy.watchReportProgress=false,
+  ({g})=>g.flow.policy.maxCalls=20,
+  ({g})=>g.flow.plan.dispatch.sources='files',
+  ({g})=>g.flow.plan.dispatch.reportSites.pop(),
+  ({g})=>g.flow.plan.dispatch.reportSites[2]=g.flow.plan.dispatch.reportSites[1],
+  ({g})=>g.artifacts.push({id:'part',version:1,status:'draft',partial:true}),
+  ({node})=>node.artifactIds.push('read'),
+  ({node})=>node.reportCoverage={runId:node.runId,summaries:['已核实 1 天']},
+  ({node})=>node.failureKind='authorization',
+  ({node})=>node.browserHandoffIssue='accountChoice',
+  ({node})=>node.browserHandoff='bi',
+  ({node})=>node.error='需要完成网站登录或验证。',
+  ({node})=>node.error='当前账号没有权限。',
+  ({node})=>node.error='请在 Chrome 确认店铺或切换店铺。',
+  ({node})=>{node.reportGaps=[];node.error='模型未连接';}
+ ]){
+  const task=stoppedRead();
+  change(task);
+  const {g,node,send}=task;
+  assert.equal(recoverableReportStep(g,node),undefined);
+  await send('继续');
+  assert.equal(g.version,1);
+  assert.equal(node.status,'needs_input');
+  assert.equal(g.flow.calls,18);
+ }
+});
+
+test('all three authorizations and endpoint revisions must still match during recovery',async()=>{
+ for(const [change,hint] of [
+  [s=>s[0].monitored=false,/Chrome 插件/],
+  [s=>s[1].loginRequired=true,/授权/],
+  [s=>s[2].supervised=false,/授权/],
+  [s=>s[2].revision++,/入口已变化/]
+ ]){
+  const {sites,g,send,retry}=stoppedRead();
+  change(sites);
+  await send('继续');
+  assert.match(g.messages.at(-1).text,hint);
+  await retry();
+  assert.match(g.messages.at(-1).text,hint);
+  assert.equal(g.version,1);
+  assert.equal(g.flow.status,'blocked');
  }
 });
 

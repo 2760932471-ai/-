@@ -209,8 +209,18 @@ function selectedReportDate(table,href){
  const selected=[...document.querySelectorAll('button,a,li,[role=button],[role=tab],[role=option],[role=radio],[aria-current=date]')]
   .filter(n=>screenVisible(n)&&(marked(n)||n.matches('[aria-checked=true],[aria-current=date]')));
  const matches=selected.filter(n=>groups[0].contains(n));
- if(matches.length!==1)return;
- const node=matches[0],label=node.innerText?.trim();
+ // A read-only date caption on SYCM may have no pressed button. Require
+ // the full visible caption under the report date label AND a matching
+ // single-day filter. Never read an input or infer a day from a URL.
+ const caption=groups[0];
+ const node=matches[0]||caption,label=node.innerText?.trim();
+ if(!matches.length){
+  const url=new URL(href);
+  if(url.hostname!=='sycm.taobao.com'||url.pathname!=='/mc/free/search_rank'||
+     !label||caption.querySelector('input,select,textarea,button,a,[role=option],[role=tab],[role=button]')||
+     caption.matches('input,select,textarea,button,a,[role=option],[role=tab],[role=button]')||
+     url.searchParams.get('dateType')!=='day'||url.searchParams.get('dateRange')!==label+'|'+label)return;
+ }else if(matches.length!==1)return;
  if(!navigationLabel(label)||node.matches('[aria-pressed=false],[aria-selected=false],[aria-checked=false]'))return;
  const parts=label.match(/^(\d{4})(?:-(\d\d)-(\d\d)|年(\d{1,2})月(\d{1,2})日)$/);
  if(!parts)return;
@@ -375,7 +385,10 @@ export async function observeScreen(site,entry,session,selector){
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.href,section])));
  if(location.href!==href||day&&day!==selectedReportDate(target,href))return {condition:'changed'};
  const scopeHash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
- return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale};
+ // Local settling hints for the extension. A stable empty shell is
+ // different from a report explicitly marked as still loading.
+ return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale,
+  ...(scan.pending?{loadingRows:true}:{}),...(scan.tableShell&&!tables.length?{tableShell:true}:{})};
 }
 
 export async function interactScreen(site,entry,session,ref,scroll){
@@ -411,6 +424,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
  if((node.closest(menuRegion)||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
   // Hover menus often use delegated mouseover or framework mouseenter.
   // If a submenu appears, give the new choices back before any further click.
+  const beforeHover=screenScroll().node;
   node.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,view:window}));
   node.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
   if(node.parentElement?.matches(menuTrigger+',[role=menuitem]')&&node.parentElement.querySelector('[role=menu],ul,ol'))
@@ -419,8 +433,12 @@ export async function interactScreen(site,entry,session,ref,scroll){
   if(state!==globalThis.muyajuScreen||state.href!==location.href||screenGate(site,entry))return 'changed';
   const next=screenActions(entry);
   if(next.condition)return next.condition;
-  if(next.items.some(candidate=>!items.some(i=>i.node===candidate.node&&i.label===candidate.label))||
-     screenScroll().node!==state.scroller)return 'acted';
+  // A framework may recreate unrelated controls on hover. Compare
+  // their semantics and the same menu scroller before/after hover.
+  // The actual click still requires the original live element below.
+  if(next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
+     i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
+     screenScroll().node!==beforeHover)return 'acted';
   if(!next.items.some(i=>i.node===node&&i.label===item.label&&i.href===item.href&&!i.selected))return 'changed';
  }
  const target=link?.getAttribute('target');

@@ -580,3 +580,40 @@ test('the monitor continues a cited single table when a unique next page is stil
  assert.deepEqual(result.reportGaps,[]);
  assert.equal(result.artifacts[0].browserObservation.tables[0].length,3);
 });
+
+test('an empty five-day investigation records each site and never infers a grant from a model disclaimer',async()=>{
+ const {run,closed}=watchedDashboards(Object.fromEntries(scenarios.map(s=>[s.site,[{menu:[s.menu]}]])),
+  ({siteQuestion})=>siteQuestion.includes('搜索词')?
+   {action:'blocked',reason:'搜索排行的搜索词均为空，无法核实相关数据行。达摩盘及边界BI不在本次授权访问范围内。'}:
+   {action:'no_data'});
+ const result=await run(compare+'，近5天逐日入库',{...watched,reportNow:Date.parse('2026-12-15T08:00Z')});
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.equal(result.status,'needs_input');
+ assert.deepEqual(result.artifacts,[]);
+ assert.deepEqual(result.trace.filter(t=>t.phase==='report_coverage').map(t=>[t.siteName,t.days,t.missingDays]),
+  scenarios.map(s=>[s.name,[],['2026-12-14','2026-12-13','2026-12-12','2026-12-11','2026-12-10']]));
+ assert.equal(result.reportGaps.length,3);
+ assert.doesNotMatch(result.summary,/不在本次授权/);
+});
+
+test('a real current-site permission problem still stops even alongside a cross-site disclaimer',async()=>{
+ const {run,closed}=watchedDashboards(Object.fromEntries(scenarios.map(s=>[s.site,[{menu:[s.menu]}]])),
+  ({siteQuestion})=>siteQuestion.includes('搜索词')?
+   {action:'blocked',reason:'未找到搜索排行，生意参谋权限不足。达摩盘及边界BI不在本次授权访问范围内。'}:
+   {action:'no_data'});
+ const result=await run(compare+'，近5天逐日入库',watched);
+ assert.deepEqual(closed,['dmp','sycm']);
+ assert.equal(result.status,'needs_input');
+ assert.match(result.summary,/权限不足/);
+ assert.equal(result.reportGaps.length,1);
+});
+
+test('the fourth distinct dashboard choice can reach data after three unchanged views',async()=>{
+ const menu=['销量明星','2026-12-13','市场榜单NEW','热销新品'];
+ const {run,actions}=watchedDashboards({dmp:[...menu.map(()=>({menu})),lastPage(scenarios[0])]},
+  ({page,moves})=>page.tables.length?cite(page):click(page,menu[moves.length]));
+ const result=await run('查达摩盘花洒市场排行',watched);
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,menu);
+ assert.equal(result.artifacts.length,1);
+});

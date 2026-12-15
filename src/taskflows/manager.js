@@ -263,11 +263,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.3。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.4。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
-  const why=reason==='route'?'旧版未识别生意参谋搜索排行的筛选地址。':reason==='limit'?'旧版将网页操作和模型决策合并计数，已达到本轮浏览上限。':'报表连接信息已更新。';
+  const why=reason==='empty'?'旧版未能核实报表数据，三站取数暂停。':
+   reason==='route'?'旧版未识别生意参谋搜索排行的筛选地址。':reason==='limit'?'旧版将网页操作和模型决策合并计数，已达到本轮浏览上限。':'报表连接信息已更新。';
   if(!resume){event(g,why+'尚未取得报表证据。回复「继续」后，总控会按当前授权重新规划取数。');return;}
   assertGrant(g);
   const bindings=previous.plan.dispatch.reportSites,sites=browserSites(g.id);
@@ -275,12 +276,13 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    event(g,why+'请先在当前工作空间连接 Chrome 插件，并确认已授权总控浏览任务所需的报表网站，再回复「继续」。');
    return;
   }
-  if(reason==='route'){
+  if(reason==='route'||reason==='empty'){
    if(!studySourcesCurrent({bindings},sites)){
     event(g,why+'报表授权或入口已变化，请核对当前网站和授权后再重新规划。');return;
    }
-   if(!sites.some(s=>s.id==='agent-browser-sycm'&&s.monitored)){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.3，刷新工作台后再回复「继续」。');return;
+   const required=reason==='empty'?bindings:bindings.filter(b=>b.id==='agent-browser-sycm');
+   if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.4，刷新工作台后再回复「继续」。');return;
    }
   }
   reset(g);sync(g);
