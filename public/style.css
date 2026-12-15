@@ -1335,6 +1335,8 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
 .selection-plan p strong{color:var(--muted);font-weight:500}
 .selection-plan p:first-child{color:var(--text);font-weight:600}
 .selection-plan p:first-child strong{color:var(--primary);font-weight:600}
+.selection-plan .research-progress{padding-bottom:9px;border-bottom:1px solid var(--border,#dce3f0)}
+.selection-plan .research-progress[data-state=partial] span{color:#90430c}
 @media(max-width:560px){.selection-plan p{grid-template-columns:1fr;gap:2px;margin:9px 0}}
 .selection-data{padding:20px 0;border-bottom:1px solid var(--line)}
 .selection-data summary{cursor:pointer}

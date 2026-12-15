@@ -29,7 +29,9 @@ test('only the bound employee offers editable, channel-neutral selection commiss
  const plans=await Promise.all(prompts.map(([,assignedEmployeeId,text])=>
   proposeSelection({assignedEmployeeId,text,flow:{policy:flowDefaults()}},{scope,data:{}})));
  assert.deepEqual(plans.map(p=>p.dispatch.muyajuProcess.path),['opportunity','upgrade']);
- assert.deepEqual(plans[0].dispatch.muyajuProcess.sources.map(s=>s.name),['达摩盘','生意参谋','边界 BI']);
+ assert.deepEqual(plans[0].dispatch.muyajuProcess.sources,[]);
+ assert(!plans[0].nodes.some(n=>n.capability==='browser.investigate'));
+ assert.match(plans[0].dispatch.muyajuProcess.gaps.join(''),/未确定/);
  assert.deepEqual(plans[1].dispatch.muyajuProcess.sources.map(s=>s.name),['天猫商品评价']);
  state.employeeId='flow-sourcing';
  assert.doesNotMatch(ui.employeesPage(),/data-employee-example/);
@@ -90,10 +92,10 @@ test('the employee example goes to a real workspace task and separates planned s
   assert.match(summary,/99.*199/);
   assert.match(summary,/尚未交办/);
   assert.match(summary,/规划时待补/);
-  for(const site of ['达摩盘','生意参谋','边界 BI'])assert(summary.includes(site),summary);
+  assert.doesNotMatch(summary,/达摩盘|生意参谋|边界 BI/);
+  assert.match(summary,/尚未确定可核对的资料/);
   assert.equal(await page.locator('.evidence-chain').count(),0);
-  await page.locator('[data-task-browser] [data-browser-boot]').waitFor();
-  await page.locator('[data-task-browser] [data-report-extension-connect]').waitFor();
+  assert.equal(await page.locator('[data-task-browser] [data-browser-boot]').count(),0);
   await capture('discussion');
   await page.locator('#task-tab-tasks').click();
   const details=page.locator('.selection-dispatch .selection-plan');

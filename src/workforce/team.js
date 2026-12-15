@@ -11,7 +11,7 @@ import {randomUUID} from 'node:crypto';
 import {createGoal} from '../goals.js';
 import {designRole,validateEmployee,validateCodeSource,employeeReadiness,workforceView} from './employees.js';
 import {validateModel,publicModel,requireChatModel} from './model.js';
-import {analysisMethodDefinitions} from './analysis-methods.js';
+import {analysisMethodDefinitions,isAnalysisMethod} from './analysis-methods.js';
 import {skillSample,skillDefinitions,skillInputHint} from './skills.js';
 import {financeFields,isSelectionGoal} from '../agents/builtins.js';
 import {ensureArtifactReviews,registerArtifact,reviewArtifact,supersedeArtifact,artifactAcceptanceSummary,assertArtifactsAccepted,checkArtifactCompletion} from '../artifact-reviews.js';
@@ -319,7 +319,7 @@ export function createTeamManager({getData,transaction,enqueue,inputs,event,sour
   source.resolvedTargets=[...new Set([...(source.resolvedTargets||[]),id])];
   let e;try{e=requireReady(d,id,chatModel);}catch(error){reportFailure(error);return;}
   if(!chatModel&&/你是谁|你能做什么|能做哪些|介绍一下自己|需要哪些资料/.test(source.text)){
-   const defs=[...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal)),...connectorDefinitions().filter(s=>s.id.startsWith('connector_tool_'))];
+   const defs=[...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal)),...connectorDefinitions().filter(s=>isAnalysisMethod(s)||s.id.startsWith('connector_tool_'))];
    const role=e.profile||{};
    const identity=['我是'+e.name+'。',role.position&&role.position!==e.name?'岗位定位：'+role.position:'',
     role.audience?'服务对象：'+role.audience:'',role.responsibilities?'职责：'+role.responsibilities:'',

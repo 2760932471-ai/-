@@ -9,6 +9,8 @@ import {selectionOwnerId} from '../public/employee-categories.js';
 import {basicFlow} from '../src/taskflows/planner.js';
 import {createTaskflowManager} from '../src/taskflows/manager.js';
 import {investigateMarket} from '../src/taskflows/market-study.js';
+import {acceptRequiredArtifacts} from './helpers/artifact-acceptance.js';
+import {researchProgress} from '../public/research-progress.js';
 import {reportSites} from '../src/browser/report-sites.js';
 import {biExportTask} from '../public/report-computer.js';
 
@@ -81,7 +83,7 @@ test('继续 re-observes old multi-entry stops on the same authorized site, neve
  }
 });
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
-async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review}={}){
+async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,judge,adjust}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];
  const browser=createBrowserService({computer,openSession:async(site,{directory})=>{
   const file=directory+'/'+site+'.bin';
@@ -108,6 +110,9 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],compu
    const c=JSON.parse(messages[1].content);
    calls.push(c);
    if(c.templates)return reply(basicFlow({text:c.goal}));
+   if(c.phase==='employee_proposal')return reply(employee?employee(c):null);
+   if(c.phase==='goal_review')return reply(judge?judge(c):{state:'enough',reason:'核对了本次引文与反例，仅回答已查部分。',refs:c.evidence.map(e=>e.ref)});
+   if(c.phase==='goal_replan')return reply(adjust?adjust(c):{skillId:null,source:null,reason:'没有补查所需的同口径证据。'});
    if(c.phase==='selection_research_review'&&review)return reply(review(c));
    if(['selection_dispatch','selection_research_repair'].includes(c.phase)&&planner)return reply(planner(c));
    if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'核对数据',skills:[],siteId:c.sourcePlan?'agent-browser-dmp':null});
@@ -163,7 +168,11 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],compu
   await p.action(g.id,{kind:'retry',nodeId:g.flow.nodes.find(n=>n.capability==='browser.investigate').id,expectedVersion:g.version});
   return pump(g.id);
  };
- return {enter,run,pump,opened,calls,agentBrowser,startAndRetry,request:msg=>p.browserSession(msg,'operator')};
+ const say=async(g,text)=>{
+  await p.action(g.id,{kind:'message',text,intent:'auto',requestId:randomUUID()});
+  return pump(g.id);
+ };
+ return {enter,run,pump,opened,calls,agentBrowser,startAndRetry,say,p,request:msg=>p.browserSession(msg,'operator')};
 }
 
 test('three requested dashboards pause independently, then feed the named analytics using real projected rows',async t=>{
@@ -292,7 +301,7 @@ test('direct dashboard reads do not need a model, unrelated and files-only work 
  await run('分析花洒市场趋势，不用浏览器');
  assert.deepEqual(opened,['sycm']);
  await run('做市场趋势分析，不要用达摩盘');
- assert.deepEqual(opened,['sycm','sycm']);
+ assert.deepEqual(opened,['sycm'],'排除达摩盘不代表自动指定另一个网站');
 });
 
 test('market study uses same-row labels, URL, date and snapshot for each registered dashboard, not a public snippet',async t=>{
@@ -352,7 +361,13 @@ test('short 1688 quote requests do not call market reports',()=>{
 const newProduct='帮慕雅居做花洒选品，价格带 99–199 元，找值得跟进的新款，说明依据和采购需要核实的事项。';
 const statusOf=g=>JSON.stringify([g.stage,g.flow.error,g.flow.nodes.map(n=>[n.capability,n.status,n.error])]);
 test('a plain selection brief delegates research across channels and gives the supervisor the actual records for comparison',async t=>{
- const {run,enter,opened,calls}=await setup(t,{withModel:true});
+ const {run,enter,opened,calls}=await setup(t,{withModel:true,planner:()=>{
+  const plan=researchAnswer(['dmp','sycm','bi'],{skill:'analysis.market_trend'});
+  plan.skills.push({id:'analysis.market_competition',question:'对照其他款式的供应差异'});
+  plan.research.sources[0].signals=['销量'];
+  Object.assign(plan.research.sources[1],{subject:'keyword',signals:['搜索人数']});
+  return plan;
+ }});
  for(const site of Object.keys(samples))await enter(site);
  const g=await run(newProduct);
  assert.equal(g.stage,'review',statusOf(g));
@@ -361,12 +376,13 @@ test('a plain selection brief delegates research across channels and gives the s
  assert.equal(dispatch.employeeId,selectionOwnerId);
  assert.equal(dispatch.muyajuProcess.category,'花洒');
  assert.match(dispatch.muyajuProcess.priceBand,/99–199/);
- assert.deepEqual(dispatch.autoReports,['dmp','sycm','bi']);
+ assert.equal(dispatch.autoReports,undefined);
+ assert.deepEqual(dispatch.muyajuProcess.research.sources.map(s=>s.id),['agent-browser-dmp','agent-browser-sycm','agent-browser-bi']);
  assert.deepEqual(g.flow.nodes.map(n=>n.capability),['browser.investigate','analysis.market_trend','analysis.market_competition','analysis.opportunity','result.compile']);
  assert(g.flow.nodes.slice(0,3).every(n=>n.assignment.employeeId===selectionOwnerId));
  assert(g.flow.nodes.slice(3).every(n=>n.assignment.employeeName==='目标总控'&&!n.assignment.employeeId));
  const inventory=calls.find(c=>c.phase==='selection_dispatch').sourcePlan.sources;
- assert.deepEqual(inventory.map(s=>s.site).filter(Boolean).sort(),[...dispatch.autoReports].sort());
+ assert.deepEqual(inventory.map(s=>s.site).filter(Boolean).sort(),['bi','dmp','sycm']);
  assert(inventory.some(s=>s.id==='tmall'));
  assert(!inventory.some(s=>s.required));
  const check=calls.find(c=>c.phase==='analysis.opportunity');
@@ -400,7 +416,7 @@ test('the bound role respects a restricted source and a workspace without the ro
 test('a compound selection and 1688 task retries employee research first, then reuses it in the market study',async t=>{
  const offers=[];
  const {run,startAndRetry,enter,pump,opened}=await setup(t,{withModel:true,ready:false,offers});
- let g=await run('帮慕雅居选一款花洒，再去1688查货源');
+ let g=await run('帮慕雅居结合达摩盘、生意参谋和边界 BI 选一款花洒，再去1688查货源');
  assert(g.flow.plan?.dispatch?.mixedSourcing,statusOf(g));
  assert.match(g.flow.plan.dispatch.reportIssue,/启动工作台浏览器/);
  assert.equal(offers.length,0);
@@ -416,13 +432,14 @@ test('a compound selection and 1688 task retries employee research first, then r
  assert.equal(step.assignment.employeeName,'目标总控');
  assert.equal(step.status,'succeeded',statusOf(g));
  assert.deepEqual(opened,['dmp','sycm','bi','1688']);
- assert.equal(step.marketBrief.rows.length,3);
+ assert.equal(step.marketBrief.rows.length,3,JSON.stringify([step.marketBrief,g.flow.plan.contract.decision.marketStudy]));
  assert.equal(step.marketBrief.query,'恒温花洒');
  assert.equal(offers.length,0); // The agent browser opened 1688 without an alternate search.
 });
 
 test('the employee selects distinct sources for extensions and leads, and respects excluded channels',async t=>{
- const {enter,run,opened}=await setup(t,{withModel:true});
+ let missions;
+ const {enter,run,opened}=await setup(t,{withModel:true,planner:()=>researchAnswer(missions)});
  for(const site of Object.keys(samples))await enter(site);
  for(const [text,path,expected] of [
   ['评估基础款花洒能不能加配件做衍生款','extension',['bi']],
@@ -430,12 +447,13 @@ test('the employee selects distinct sources for extensions and leads, and respec
   ['产品部推荐了一款花洒，值得跟吗','internal',['dmp','sycm','bi']],
   ['帮慕雅居做花洒选品，别查竞店','opportunity',['dmp','sycm']]
  ]){
+  missions=path==='opportunity'?[...expected,'bi']:expected;
   opened.length=0;
   const g=await run(text);
   const route=g.flow.plan?.dispatch;
   assert.equal(route?.muyajuProcess?.path,path,statusOf(g));
   assert.deepEqual(opened,expected,text);
-  if(['external','internal'].includes(path))assert(route.muyajuProcess.sources.some(s=>s.lead&&s.purpose.includes('天猫')));
+  assert.deepEqual(route.muyajuProcess.research.sources.map(s=>s.id),expected.map(site=>'agent-browser-'+site));
   if(path==='extension')assert(route.skills.some(s=>s.id==='analysis.product_styles'));
   if(text.includes('别查竞店'))assert(!route.skills.some(s=>s.id==='analysis.market_competition'));
  }
@@ -631,4 +649,119 @@ test('a mixed sourcing task can investigate just the selected retail question an
  assert.deepEqual(g.flow.plan.dispatch.muyajuProcess.reviews[0].skipped,['agent-browser-bi']);
  assert.equal(calls.filter(c=>c.phase==='selection_dispatch').length,1);
  assert.equal(g.flow.nodes.find(n=>n.capability==='evidence.collect').marketBrief.rows.length,1);
+});
+
+test('employee changes method, flags an objection and independent review triggers one authorized, non-repeating supplement',async t=>{
+ const {run,enter,opened,calls}=await setup(t,{withModel:true,
+  planner:()=>researchAnswer(['bi'],{skill:'analysis.market_trend'}),
+  employee:()=>({reason:'标价不足以判断成交，先看款式。',objection:'标价能反映销量吗？',
+   skills:[{id:'analysis.product_styles',question:'核对商品和价格'}]}),
+  judge:c=>c.evidence.some(e=>e.source==='agent-browser-dmp')?
+   {state:'enough',reason:'核实了当期销量和对应标价，无法据此推出增长。',refs:c.evidence.map(e=>e.ref),
+    objections:[{id:'o1',resolution:'价格不能替代交易记录，已另查销量。',refs:c.evidence.map(e=>e.ref)}]}:
+   {state:'missing',reason:'只有标价，缺少实际成交依据。',refs:c.evidence.map(e=>e.ref),focus:'该款是否有交易'},
+  adjust:()=>({reason:'核实成交与价格是否一致',skillId:'analysis.market_trend',question:'核对销量',
+   source:{id:'agent-browser-dmp',question:'同类商品销量',why:'标价仅为供应线索',signals:['销量'],subject:'product',comparison:'single',enoughWhen:'核实当期销量'}})});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('慕雅居做花洒选品，看看哪些款值得继续核实');
+ assert.equal(g.stage,'review',statusOf(g));
+ const state=g.flow.supervision;
+ assert.deepEqual(opened,['bi','dmp'],JSON.stringify([state,statusOf(g)]));
+ assert.equal(state.changes.length,1);
+ assert.equal(state.verdict.state,'enough',JSON.stringify(state.verdict));
+ assert.equal(state.verdict.responses[0].id,'o1');
+ assert.equal(state.verdict.citations.length,2);
+ assert.equal(state.work.filter(w=>w.findings).length,2);
+ assert.equal(calls.filter(c=>c.phase==='goal_review').length,2);
+ assert.deepEqual(calls.filter(c=>c.phase?.startsWith('analysis.')).map(c=>c.phase),
+  ['analysis.product_styles','analysis.market_trend','analysis.opportunity']);
+ assert.equal(calls.find(c=>c.phase==='analysis.market_trend').sharedContext.peerReports.length,1);
+ assert(!JSON.stringify(g).includes('hidden-account'));
+});
+
+test('an invalid independent citation cannot certify a study or grant a new site',async t=>{
+ const {run,enter,opened,calls,p}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi']),
+  judge:()=>({state:'enough',reason:'假装查到成交',refs:['invented']}),
+  adjust:()=>{throw Error('必须拒绝');}});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('帮慕雅居分析花洒选品，只看边界 BI');
+ assert.equal(g.stage,'review',statusOf(g));
+ assert.deepEqual(opened,['bi']);
+ assert.equal(g.flow.supervision.verdict.state,'partial');
+ assert.equal(calls.filter(c=>c.phase==='goal_replan').length,0);
+ assert.equal(g.artifacts.find(a=>a.opportunity).opportunity.decision,'verify');
+ assert.match(g.messages.at(-1).text,/阶段结论|验收/);
+ assert.equal(researchProgress(g).partial,true);
+ await assert.rejects(p.action(g.id,{kind:'complete',expectedVersion:g.version}),/独立复核/);
+});
+
+test('an objection cannot be dropped by a reviewer and the same evidence cannot keep a supervisor running',async t=>{
+ const {run,enter,opened,calls}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi']),
+  employee:()=>({reason:'核对标价和款式',skills:[{id:'analysis.product_styles',question:'核对报价'}],objection:'标价是否含配件'}),
+  adjust:()=>({reason:'没有新证据',skillId:'analysis.product_styles',question:'再看一次报价',source:null})});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('给慕雅居做花洒选品，判断这个品类');
+ assert.equal(g.stage,'review',statusOf(g));
+ assert.equal(g.flow.supervision.verdict.state,'partial');
+ assert.match(g.flow.supervision.verdict.issues.join(''),/含配件/);
+ assert.deepEqual(opened,['bi']);
+ assert.equal(calls.filter(c=>c.phase==='goal_replan').length,1);
+ assert.equal(g.flow.supervision.changes.length,0);
+});
+
+test('a second task can reuse prior experience, but previous quotations are not new evidence',async t=>{
+ const {run,enter,calls}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi'])});
+ await enter('bi');
+ const first=await run('慕雅居花洒选品，推荐两款');
+ const second=await run('给慕雅居做花洒选品，核查款式');
+ const previous=calls.filter(c=>c.phase==='selection_dispatch').at(-1).businessMemory;
+ assert.equal(previous.previous[0].goalId,first.id);
+ assert(!JSON.stringify(previous).includes('129'));
+ assert.equal(second.flow.supervision.verdict.evidenceCount,1);
+ assert.equal(second.flow.supervision.verdict.state,'enough',JSON.stringify(second.flow.supervision.verdict));
+ await run('仅用附件给慕雅居做花洒选品');
+ assert.equal(calls.filter(c=>c.phase==='selection_dispatch').at(-1).businessMemory,undefined);
+});
+
+test('business reminders are user-managed, survive a new task and cannot substitute for fresh evidence',async t=>{
+ const {run,enter,say,calls,opened,p}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi'])});
+ await enter('bi');
+ const first=await run('慕雅居花洒选品，推荐两款');
+ const note='按整套到货成本比较，先核实配件';
+ let g=await say(first,'记住，'+note);
+ assert.match(g.messages.at(-1).text,/已记录/);
+ g=await say(first,'记住，https://example.org/hidden');
+ assert.match(g.messages.at(-1).text,/只保留在讨论/);
+ g=await say(g,'查看业务记忆');
+ assert.match(g.messages.at(-1).text,/到货成本/);
+ assert.doesNotMatch(g.messages.at(-1).text,/hidden/);
+ assert.equal(g.version,first.version);
+ const next=await run('给慕雅居做花洒选品，核实报价');
+ assert.deepEqual(next.flow.supervision.memory.userNotes.map(n=>n.value),[note]);
+ const progress=researchProgress(next);
+ assert.match(progress.status,/复核通过/);
+ assert.match(JSON.stringify(progress),/参考 1 个同类任务和 1 条业务提醒/);
+ assert(!JSON.stringify(progress).includes(note));
+ g=await say(next,'清除本类目业务记忆');
+ assert.match(g.messages.at(-1).text,/已停止/);
+ assert.match((await say(g,'查看业务记忆')).messages.at(-1).text,/暂无/);
+ const third=await run('帮慕雅居做花洒选品，核实款式差异');
+ assert.deepEqual(calls.filter(c=>c.phase==='selection_dispatch').at(-1).businessMemory.userNotes,[]);
+ assert.deepEqual(opened,['bi','bi','bi']);
+ assert.equal(third.flow.supervision.verdict.evidenceCount,1);
+ const accepted=await acceptRequiredArtifacts(p,third);
+ assert.equal(accepted.stage,'completed',accepted.messages.at(-1).text);
+});
+
+test('a supervisor cannot use a supplemental investigation to override an explicit site restriction',async t=>{
+ const {run,enter,opened,calls}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi']),
+  judge:c=>({state:'missing',reason:'标价无法证明销量。',refs:c.evidence.map(r=>r.ref)}),
+  adjust:()=>({reason:'再看销量',skillId:'analysis.market_trend',question:'是否有销量',
+   source:{id:'agent-browser-dmp',signals:['销量'],why:'交叉核实',question:'核实销量',enoughWhen:'能查到当期成交'}})});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('慕雅居花洒选品，只用边界 BI 进行分析');
+ assert.deepEqual(opened,['bi']);
+ assert.equal(g.flow.supervision.verdict.state,'partial');
+ assert.equal(g.flow.supervision.changes.length,0);
+ assert.deepEqual(calls.find(c=>c.phase==='goal_replan')?.remaining,[]);
 });

@@ -44,7 +44,7 @@ export function matchCustomReport(sites,requested,urls=[]){
 }
 export function eligibleReport(site,excluded=''){
  return !/(?:^|，)(?:使用|调用|用|打开|查|看|访问|读取)?(?:工作台)?(?:浏览器|网站|业务报表)(?:了|$|，)/.test(excluded)&&
-  !(site.name&&excluded.includes(site.name))&&!reportRole(site)?.named.test(excluded);
+  !(site.name&&excluded.includes(site.name))&&!reportRole(site)?.alias.test(excluded);
 }
 
 // Never choose between multiple accounts by directory order. Prefer an
@@ -60,19 +60,4 @@ export function selectReports(sites,roles,requested){
   selected.push(matches[0]);
  }
  return {sites:selected};
-}
-
-const sources={
- 'analysis.market_trend':['dmp','sycm'],
- 'analysis.market_competition':['bi','dmp'],
- 'analysis.keyword_demand':['sycm'],
- 'analysis.product_styles':['bi','dmp']
-};
-export function defaultReports(sites,skills){
- const relevant=new Set(skills.flatMap(skill=>sources[skill.baseId||skill.id]||[]));
- const matches=sites.filter(s=>relevant.has(builtinReport(s.id)?.site));
- const authorized=matches.filter(s=>!s.loginRequired);
- // If no data is available, open one relevant login page. The sites have
- // separate sessions. Do not start a second login without a task asking for it.
- return authorized.length?authorized:matches.slice(0,1);
 }

@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {skillDefinitions,executeSkill} from './skills.js';
 import {publicModel} from './model.js';
 import {publicExternal,externalDefinitions} from './external.js';
+import {isAnalysisMethod} from './analysis-methods.js';
 import {employeeReadiness} from './employees.js';
 import {requestParts,serviceQuestionFromGoal,webSkillInput,workspaceSourcesOnly} from '../../public/goal-language.js';
 
@@ -21,7 +22,7 @@ export function validatePlan(value,employees){
  return {summary:value.summary.trim(),steps,notes:value.notes};
 }
 export function planningSignature(d,g){
- return JSON.stringify(g.members.map(id=>{const e=d.employees.find(e=>e.id===id);return [id,e?.revision,e?.enabled,e?.modelId?d.models.find(m=>m.id===e.modelId)?.revision:null,...(e?.skillIds||[]).filter(s=>s.startsWith('external_')).map(s=>[s,d.externalSkills.find(x=>x.id===s)?.revision]),...(e?.skillIds||[]).filter(s=>s.startsWith('connector_tool_')).map(s=>{const connector=(d.connectors||[]).find(c=>c.tools?.some(t=>t.id===s));return [s,connector?.revision,connector?.enabled];})];}));
+ return JSON.stringify(g.members.map(id=>{const e=d.employees.find(e=>e.id===id);return [id,e?.revision,e?.enabled,e?.modelId?d.models.find(m=>m.id===e.modelId)?.revision:null,...(e?.skillIds||[]).filter(s=>s.startsWith('analysis.custom_')).map(s=>[s,d.analysisMethods?.findLast(m=>m.id===s)?.version]),...(e?.skillIds||[]).filter(s=>s.startsWith('external_')).map(s=>[s,d.externalSkills.find(x=>x.id===s)?.revision]),...(e?.skillIds||[]).filter(s=>s.startsWith('connector_tool_')).map(s=>{const connector=(d.connectors||[]).find(c=>c.tools?.some(t=>t.id===s));return [s,connector?.revision,connector?.enabled];})];}));
 }
 export function assertPlanCurrent(d,g){
  if(g.executionPlan&&g.executionPlan.signature!==planningSignature(d,g))fail('员工或能力配置已变化，请重新生成并采用分工');
@@ -30,7 +31,7 @@ export function createPlanningManager({getData,transaction,inputs,modelCall,even
  const pending=new Set();
  const find=(d,id)=>d.goals.find(g=>g.id===id)||fail('目标不存在');
  const editable=(g,version)=>{if(g.mode!=='team'||g.stage!=='plan'||g.paused)fail('仅可为未暂停、待确认的团队目标生成分工');if(g.version!==version)fail('目标资料已更新，请重新生成分工');};
- function definitions(d){return [...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal)),...connectorDefinitions().filter(s=>s.id.startsWith('connector_tool_'))];}
+ function definitions(d){return [...skillDefinitions,...externalDefinitions(d.externalSkills.map(publicExternal)),...connectorDefinitions().filter(s=>isAnalysisMethod(s)||s.id.startsWith('connector_tool_'))];}
  async function propose(id,request){
   if(pending.has(id))fail('该目标正在生成分工，请稍候');
   pending.add(id);
@@ -79,6 +80,9 @@ export async function checkTeamInputs(d,g,steps,inputs,connectorDefinitions=[]){
      definition.requires.filter(key=>!args[key]?.trim()).map(key=>key==='url'?'公开网页链接':'公开搜索主题');
     list.push({...base,status:missing.length?'missing':'runtime',missing,detail:missing.length?missing.join('、'):'已找到输入，执行时核查网页是否可访问'});
     continue;
+   }
+   if(definition?.requiresModel&&skillId.startsWith('analysis.')){
+    list.push({...base,status:'runtime',missing:[],detail:'执行时由分析模型核对本次资料与原文。'});continue;
    }
    if(skillId==='service.evidence'){
     const missing=[];if(!input.serviceQuestion?.trim()&&!serviceQuestionFromGoal(input.goal))missing.push('客户问题');

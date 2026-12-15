@@ -101,7 +101,7 @@ function crossReview(rows,references){
 
 // Do not let the proposed checks hide a conflicting observation on the
 // same candidate, metric and period. Only compare cited structured cells.
-function omittedConflicts(checks,reasons,references){
+export function omittedConflicts(checks,reasons,references){
  const used=new Set([...checks,...reasons].flatMap(r=>r.citations));
  const candidates=new Map(),found=[];
  const keyOf=r=>[r.source,r.location,r.quote].join('\n');
@@ -167,12 +167,13 @@ function reviewHandoff(opportunity,process){
  if(!process.category)checks.push('需确认类目和实际经营范围。');
  if(!process.priceBand)checks.push('需确认供应可覆盖的目标售价区间，再核对商品成本及履约费用。');
  if(!links.length&&opportunity.competitors.length)checks.push('未引到具体天猫商品链接，对标款的主图、规格和价格仍需逐款核对。');
- if(opportunity.decision==='advance'&&(process.unverifiedPlan||reportGaps.length||opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
+ if(opportunity.decision==='advance'&&(process.independentReview?.state==='partial'||process.unverifiedPlan||reportGaps.length||opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
   opportunity.decision='verify';
   opportunity.proposedDirection=opportunity.direction;
   opportunity.direction='核对关键证据后再决定是否打样';
  }
  const coverage=reportGaps.length?['跨站核对不完整，本次判断仅限已引用的报表数据。',...reportGaps]:[];
+ if(process.independentReview?.state==='partial')checks.push('独立复核尚未通过，采购前须先解决 '+process.independentReview.issues.join('、'));
  const gaps=(process.gaps||[]).filter(gap=>process.research||process.unverifiedPlan||/授权|缺少|补证|未读到/.test(gap));
  if(process.sampleSources?.length)gaps.push(process.sampleSources.join('、')+' 仅核对了已读样本，未确认整表覆盖。');
  opportunity.limits=[...new Set([...coverage,...checks,...gaps,...opportunity.limits])];

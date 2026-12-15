@@ -107,7 +107,28 @@ export function fixtureModel(calls){
   calls.push(c);
   if(c.phase==='selection_dispatch')return reply({fit:'high',category:'花洒',reason:'在目标价格带内对照新品和在售款，核对使用问题后向采购交接。',skills:[
    'market_trend','market_competition','keyword_demand','product_styles','customer_feedback'
-  ].map(id=>({id:'analysis.'+id}))});
+  ].map(id=>({id:'analysis.'+id})),research:{
+   decision:'在目标价格带内判断哪款手持花洒值得打样。',outcome:'recommend',
+   hypothesis:'面盖可拆的款式在使用反馈和实际成交上都值得关注。',counterexample:'搜索热度没有转化，或原始成交记录互相冲突。',
+   finishWhen:'核实同款同周的成交记录、评价与已有款式，说明不足并给出采购待核问题。',
+   sources:[{id:'workspace',question:'对照本次附件中的实际成交和使用反馈',signals:['商品名称','销量'],subject:'product',comparison:'single',
+    why:'搜索热度无法单独证明实际成交。',enoughWhen:'找到带商品款号和统计周期的成交引文。'}]}});
+  if(c.phase==='employee_proposal')return reply({skills:c.assigned.map(s=>({id:s.id,question:'核对本人负责的原始记录，辨明对象和统计口径。'})),
+   reason:'按委托拆开核对搜索、成交和实际体验。',objection:'热度更高的款式，成交是否也更好？'});
+  if(c.phase==='goal_review'){
+   const refs=c.evidence.map(e=>e.ref);
+   const conflict=c.conflicts.length>0;
+   const sales=c.evidence.filter(r=>r.period===period&&r.fields&&Object.fromEntries(r.fields).计量单位==='件'&&Object.fromEntries(r.fields).销量);
+   const target=sales.filter(r=>r.variant==='A17');
+   const comparable=new Set(target.map(r=>r.document)).size>1;
+   const state=conflict?'conflict':comparable?'enough':'missing';
+   const current=sku=>sales.find(r=>r.variant===sku);
+   const units=sku=>Object.fromEntries(current(sku).fields).销量;
+   const resolution=state==='enough'&&current('B26')?'本周三挡款 B26 销量 '+units('B26')+' 件，可拆款 A17 销量 '+units('A17')+' 件。绝对销量与增速应分开判断。':'成交记录还不能相互验证，无法用搜索热度补齐缺口。';
+   return reply({state,refs,reason:conflict?'同款同期销量不一致，暂不主张采购。':!comparable?'缺少另一份同款、同周、按件统计的销量记录。':'两张表可对照本周销量，也有实际使用反馈。初筛可以结束，采购仍需核对样品和成本。',
+    objections:c.objections.map(o=>({id:o.id,resolution,refs:sales.map(r=>r.ref)}))});
+  }
+  if(c.phase==='goal_replan')return reply({reason:'本次仅允许用附件，需补充来源方的说明。',skillId:null,source:null});
   if(c.phase==='analysis.opportunity')return reply(decision(c));
   if(c.phase?.startsWith('analysis.'))return reply(report(c));
   if(c.phase?.startsWith('planning.'))return reply(proposal(c));

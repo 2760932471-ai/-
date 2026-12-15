@@ -90,6 +90,9 @@ article .link{margin-top:auto}
 .choices button[aria-pressed=true]{border-color:var(--primary)}
 .case{background:var(--surface-subtle);padding:24px;border-radius:var(--radius-control)}
 .case-heading{gap:12px}
+.review-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px 28px;margin-top:16px;padding-top:16px;border-top:1px solid var(--border,#dbe2eb)}
+.review-details b{font-size:14px;color:var(--primary)}
+.review-details p{margin-top:5px}
 .compared{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
 .compared div{background:white;padding:12px 16px;border-radius:var(--radius-control);display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .compared span{color:var(--muted);font-size:12px}
@@ -310,30 +313,59 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
    <article><b>体验</b><p>5 条使用评价中有 2 条提到内侧清洁，1 条偏好切换挡位。另有 2 条购前提问，已剔除 1 条重复评价。</p><button type="button" class="link" data-table="5">原始反馈 <span aria-hidden="true">↗</span></button></article>
   </div>
   <h3>换一组数据，总控还会推荐吗</h3>
+  <p class="caption"><b>本次停止条件</b>　核实同款同周的成交记录、评价与已有款式，说明不足并给出采购待核问题。</p>
   <p class="caption">以下是同一任务在不同输入下的实际校验结果。两张表可能共用底层交易数据，数值一致也不能证明热销。</p>
   <div class="choices" role="group" aria-label="切换核对情形"><button type="button" data-show="0" aria-pressed="true">记录一致</button><button type="button" data-show="1" aria-pressed="false">销量冲突</button><button type="button" data-show="2" aria-pressed="false">单位不同</button><button type="button" data-show="3" aria-pressed="false">周期错位</button><button type="button" data-show="4" aria-pressed="false">规格不同</button><button type="button" data-show="5" aria-pressed="false">缺少对照</button><button type="button" data-show="6" aria-pressed="false">增长转弱</button></div>
   <div aria-live="polite"><div class="case" data-case="0" >
    <div class="case-heading"><span class="tag advance">建议打样核实</span><strong>同款、同周、同单位。只建议拿样，需再核对交易口径。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div></div>
-   <p>达摩盘 × 生意参谋 · 相互支持。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 84 件，生意参谋 84 件。记录数值一致。</p></div><div class="case" data-case="1" hidden>
+   <p>达摩盘 × 生意参谋 · 相互支持。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 84 件，生意参谋 84 件。记录数值一致。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 本周三挡款 B26 销量 96 件，可拆款 A17 销量 84 件。绝对销量与增速应分开判断。</p></div>
+    <div><b>独立复核 · 依据足够</b><p>两张表可对照本周销量，也有实际使用反馈。初筛可以结束，采购仍需核对样品和成本。 </p></div>
+   </div></div><div class="case" data-case="1" hidden>
    <div class="case-heading"><span class="tag verify">先补证据</span><strong>回查退款和更新时间，不能取平均值。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>A17 · 54 件</b><span>2026-11-24至2026-11-30</span></div></div>
-   <p>达摩盘 × 生意参谋 · 存在冲突。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 84 件，生意参谋 54 件。同一指标的数值不一致，需要核实统计范围、更新时间和计量单位。</p></div><div class="case" data-case="2" hidden>
+   <p>达摩盘 × 生意参谋 · 存在冲突。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 84 件，生意参谋 54 件。同一指标的数值不一致，需要核实统计范围、更新时间和计量单位。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 成交记录还不能相互验证，无法用搜索热度补齐缺口。</p></div>
+    <div><b>独立复核 · 尚需补证</b><p>同款同期销量不一致，暂不主张采购。 </p></div>
+   </div></div><div class="case" data-case="2" hidden>
    <div class="case-heading"><span class="tag verify">先补证据</span><strong>一单可以买多件，先统一计量单位。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>A17 · 84 单</b><span>2026-11-24至2026-11-30</span></div></div>
-   <p>达摩盘 × 生意参谋 · 依据不足。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径不同。原始记录为达摩盘 销量 84 件，生意参谋 销量 84 单。商品、期间或口径尚未对齐，不能据此相互印证。</p></div><div class="case" data-case="3" hidden>
+   <p>达摩盘 × 生意参谋 · 依据不足。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径不同。原始记录为达摩盘 销量 84 件，生意参谋 销量 84 单。商品、期间或口径尚未对齐，不能据此相互印证。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 成交记录还不能相互验证，无法用搜索热度补齐缺口。</p></div>
+    <div><b>独立复核 · 尚需补证</b><p>缺少另一份同款、同周、按件统计的销量记录。 </p></div>
+   </div></div><div class="case" data-case="3" hidden>
    <div class="case-heading"><span class="tag verify">先补证据</span><strong>两份表跨周，不能当作同一周的印证。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>A17 · 60 件</b><span>2026-11-17至2026-11-23</span></div></div>
-   <p>达摩盘 × 生意参谋 · 依据不足。A17。商品规格相同，统计期不同，指标口径相同。销量为达摩盘 2026-11-24至2026-11-30 84 件，生意参谋 2026-11-17至2026-11-23 60 件。商品、期间或口径尚未对齐，不能据此相互印证。</p></div><div class="case" data-case="4" hidden>
+   <p>达摩盘 × 生意参谋 · 依据不足。A17。商品规格相同，统计期不同，指标口径相同。销量为达摩盘 2026-11-24至2026-11-30 84 件，生意参谋 2026-11-17至2026-11-23 60 件。商品、期间或口径尚未对齐，不能据此相互印证。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 成交记录还不能相互验证，无法用搜索热度补齐缺口。</p></div>
+    <div><b>独立复核 · 尚需补证</b><p>缺少另一份同款、同周、按件统计的销量记录。 </p></div>
+   </div></div><div class="case" data-case="4" hidden>
    <div class="case-heading"><span class="tag verify">先补证据</span><strong>名称相同也要落实到同一款号。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>A18 · 84 件</b><span>2026-11-24至2026-11-30</span></div></div>
-   <p>达摩盘 × 生意参谋 · 依据不足。2026-11-24至2026-11-30。商品规格不同，统计期相同，指标口径相同。销量为达摩盘 A17 84 件，生意参谋 A18 84 件。商品、期间或口径尚未对齐，不能据此相互印证。</p></div><div class="case" data-case="5" hidden>
+   <p>达摩盘 × 生意参谋 · 依据不足。2026-11-24至2026-11-30。商品规格不同，统计期相同，指标口径相同。销量为达摩盘 A17 84 件，生意参谋 A18 84 件。商品、期间或口径尚未对齐，不能据此相互印证。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 成交记录还不能相互验证，无法用搜索热度补齐缺口。</p></div>
+    <div><b>独立复核 · 尚需补证</b><p>缺少另一份同款、同周、按件统计的销量记录。 </p></div>
+   </div></div><div class="case" data-case="5" hidden>
    <div class="case-heading"><span class="tag verify">先补证据</span><strong>只有一张成交表，搜索热度无法代替成交。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 84 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>未提供成交表</b><span>无对应记录</span></div></div>
-   <p>缺少同款成交数据，暂时不能核实。</p></div><div class="case" data-case="6" hidden>
+   <p>缺少同款成交数据，暂时不能核实。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 成交记录还不能相互验证，无法用搜索热度补齐缺口。</p></div>
+    <div><b>独立复核 · 尚需补证</b><p>缺少另一份同款、同周、按件统计的销量记录。 </p></div>
+   </div></div><div class="case" data-case="6" hidden>
    <div class="case-heading"><span class="tag hold">暂缓打样</span><strong>两表都报 43 件，比上期 60 件少 17 件。先延长观察期。</strong></div>
    <div class="compared"><div><small>达摩盘</small><b>A17 · 43 件</b><span>2026-11-24至2026-11-30</span></div><div><small>生意参谋</small><b>A17 · 43 件</b><span>2026-11-24至2026-11-30</span></div></div>
-   <p>达摩盘 × 生意参谋 · 相互支持。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 43 件，生意参谋 43 件。记录数值一致。</p></div></div>
+   <p>达摩盘 × 生意参谋 · 相互支持。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 43 件，生意参谋 43 件。记录数值一致。</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>热度更高的款式，成交是否也更好？ 本周三挡款 B26 销量 96 件，可拆款 A17 销量 43 件。绝对销量与增速应分开判断。</p></div>
+    <div><b>独立复核 · 依据足够</b><p>两张表可对照本周销量，也有实际使用反馈。初筛可以结束，采购仍需核对样品和成本。 </p></div>
+   </div></div></div>
   <div class="alternatives"><p><b>销量冲突 · 先补证据</b>　回查退款和更新时间，不能取平均值。</p><p><b>单位不同 · 先补证据</b>　一单可以买多件，先统一计量单位。</p><p><b>周期错位 · 先补证据</b>　两份表跨周，不能当作同一周的印证。</p><p><b>规格不同 · 先补证据</b>　名称相同也要落实到同一款号。</p><p><b>缺少对照 · 先补证据</b>　只有一张成交表，搜索热度无法代替成交。</p><p><b>增长转弱 · 暂缓打样</b>　两表都报 43 件，比上期 60 件少 17 件。先延长观察期。</p></div>
  </section>
  <section id="costs" class="chapter">
@@ -362,7 +394,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
   <div class="head-actions"><h2><span class="num">04</span>从结论查到原始记录</h2><button id="export" type="button" class="secondary">导出证据链 ↓</button></div>
   <p class="sub">29 条结论，共 55 处引用。合并重复引用后，对应 25 条原表记录及回执事实。</p>
   <div class="appendix"><article><b>达摩盘 · 热销新品</b><p>第 4 行　面盖可拆手持花洒,A17,2026-11-24至2026-11-30,139,84,件,2026-11-11</p><p>第 5 行　三挡手持花洒,B26,2026-11-24至2026-11-30,119,96,件,2026-11-08</p><p>第 6 行　面盖可拆手持花洒,A17,2026-11-17至2026-11-23,139,60,件,2026-11-11</p><p>第 7 行　三挡手持花洒,B26,2026-11-17至2026-11-23,119,94,件,2026-11-08</p></article><article><b>生意参谋 · 商品成交</b><p>第 2 行　面盖可拆手持花洒,A17,2026-11-24至2026-11-30,139,84,件</p><p>第 3 行　三挡手持花洒,B26,2026-11-24至2026-11-30,119,96,件</p></article><article><b>生意参谋 · 搜索词</b><p>第 2 行　可拆洗花洒,2026-11-24至2026-11-30,560</p><p>第 3 行　三挡花洒,2026-11-24至2026-11-30,920</p></article><article><b>边界 BI · 竞店上新</b><p>第 2 行　演示甲店,面盖可拆手持花洒,竞品,A17,139,2026-11-11,面盖可拆,单头</p><p>第 3 行　演示乙店,三挡手持花洒,竞品,B26,119,2026-11-08,三挡切换,单头</p></article><article><b>本店 · 在售规格</b><p>第 2 行　演示自营店,三挡手持花洒,本店,M10,109,三挡切换,单头,固定</p></article><article><b>天猫 · 评价与问答</b><p>第 2 行　用久了想洗里面，面盖打不开。</p><p>第 3 行　接口接得上，三个挡都试过了。</p><p>第 4 行　小孔有水垢，想拆下来冲洗。</p><p>第 5 行　洗头喜欢切到柔一点的挡位。</p><p>第 7 行　我家水压低，出水有点弱。</p><p>第 8 行　面盖可以自己打开清洗吗？</p><p>第 9 行　原来的软管能接吗？</p></article><article><b>模拟采购回执 MYJ-11 · 仅用于演示</b><p>第 2 行　象牙白手持花洒</p><p>第 3 行　拆下后可冲洗内侧</p><p>第 4 行　单头装，不含软管和支架</p><p>第 5 行　单一出水模式</p><p>第 6 行　复装后需检查密封</p><p>第 7 行　面盖可拆</p><p>第 8 行　手持花洒 / 单头装</p></article><p>表头计第 1 行。上表列出被引原文或字段，详情见交互版「证据链」。</p></div>
-  <details class="workflow"><summary>查看 13 步任务分工</summary><ol><li><button type="button" class="link" data-jump="0">消费者洞察 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="6">市场趋势分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="10">市场竞争分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="12">品类款式分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="15">关键词需求分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="17">总控交叉分析与采购判断 <span aria-hidden="true">→</span></button><span>目标总控</span></li><li><button type="button" class="link" data-jump="22">产品核心定位 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="23">主图策划方案 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="24">详情页逐屏策划 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="26">SKU 表达方案 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="27">视频分镜方案 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="28">策划一致性复核 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><a href="#decision" class="link">策划交付汇总 ↑</a><span>目标总控</span></li></ol></details>
+  <details class="workflow"><summary>查看 13 步任务分工</summary><ol><li><button type="button" class="link" data-jump="0">消费者洞察 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="6">市场趋势分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="10">市场竞争分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="12">关键词需求分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="14">品类款式分析 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="17">总控交叉分析与采购判断 <span aria-hidden="true">→</span></button><span>目标总控</span></li><li><button type="button" class="link" data-jump="22">产品核心定位 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="23">主图策划方案 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="24">详情页逐屏策划 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="26">SKU 表达方案 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="27">视频分镜方案 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><button type="button" class="link" data-jump="28">策划一致性复核 <span aria-hidden="true">→</span></button><span>慕雅居选品负责人</span></li><li><a href="#decision" class="link">策划交付汇总 ↑</a><span>目标总控</span></li></ol></details>
   <div class="sources"><button type="button" class="link" data-table="0">达摩盘 · 热销新品 <span aria-hidden="true">↗</span></button><button type="button" class="link" data-table="1">生意参谋 · 商品成交 <span aria-hidden="true">↗</span></button><button type="button" class="link" data-table="2">生意参谋 · 搜索词 <span aria-hidden="true">↗</span></button><button type="button" class="link" data-table="3">边界 BI · 竞店上新 <span aria-hidden="true">↗</span></button><button type="button" class="link" data-table="4">本店 · 在售规格 <span aria-hidden="true">↗</span></button><button type="button" class="link" data-table="5">天猫 · 评价与问答 <span aria-hidden="true">↗</span></button></div>
   <div class="search"><input id="search" type="search" placeholder="搜索结论、SKU、来源或原话" aria-label="查找证据"><span role="status" id="matched">29 条</span></div>
   <details class="finding" id="finding-0"><summary><small>01　消费者洞察 · 2 处引用</small>
@@ -404,22 +436,22 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
    <div class="bounds"><strong>适用范围</strong><p>监测到上新和标价，缺少成交价与全市场分母。</p></div></div></details><details class="finding" id="finding-11"><summary><small>12　市场竞争分析 · 1 处引用</small>
    <b>演示乙店 的 B26 于 2026-11-08 上架，标价 119 元，三挡切换。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="3" data-line="3">边界 BI · 竞店上新 · 第 3 行 <span aria-hidden="true">↗</span></button>
    <p>演示乙店,三挡手持花洒,竞品,B26,119,2026-11-08,三挡切换,单头</p><small>字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装</small></div>
-   <div class="bounds"><strong>适用范围</strong><p>监测到上新和标价，缺少成交价与全市场分母。</p></div></div></details><details class="finding" id="finding-12"><summary><small>13　品类款式分析 · 1 处引用</small>
-   <b>M10 为固定面盖，已有三挡切换，标价 109 元。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="4" data-line="2">本店 · 在售规格 · 第 2 行 <span aria-hidden="true">↗</span></button>
-   <p>演示自营店,三挡手持花洒,本店,M10,109,三挡切换,单头,固定</p><small>字段 店铺,商品名称,归属,SKU,售价,功能,包装,面盖</small></div>
-   <div class="bounds"><strong>适用范围</strong><p>仅覆盖本次提交的款式清单。</p></div></div></details><details class="finding" id="finding-13"><summary><small>14　品类款式分析 · 1 处引用</small>
-   <b>A17 以单头出售，页面记录为面盖可拆。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="3" data-line="2">边界 BI · 竞店上新 · 第 2 行 <span aria-hidden="true">↗</span></button>
-   <p>演示甲店,面盖可拆手持花洒,竞品,A17,139,2026-11-11,面盖可拆,单头</p><small>字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装</small></div>
-   <div class="bounds"><strong>适用范围</strong><p>缺少内部结构和实物复核。</p></div></div></details><details class="finding" id="finding-14"><summary><small>15　品类款式分析 · 1 处引用</small>
-   <b>B26 以单头出售，页面记录为三挡切换。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="3" data-line="3">边界 BI · 竞店上新 · 第 3 行 <span aria-hidden="true">↗</span></button>
-   <p>演示乙店,三挡手持花洒,竞品,B26,119,2026-11-08,三挡切换,单头</p><small>字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装</small></div>
-   <div class="bounds"><strong>适用范围</strong><p>缺少内部结构和实物复核。</p></div></div></details><details class="finding" id="finding-15"><summary><small>16　关键词需求分析 · 1 处引用</small>
+   <div class="bounds"><strong>适用范围</strong><p>监测到上新和标价，缺少成交价与全市场分母。</p></div></div></details><details class="finding" id="finding-12"><summary><small>13　关键词需求分析 · 1 处引用</small>
    <b>「可拆洗花洒」当周有 560 人搜索。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="2" data-line="2">生意参谋 · 搜索词 · 第 2 行 <span aria-hidden="true">↗</span></button>
    <p>可拆洗花洒,2026-11-24至2026-11-30,560</p><small>字段 搜索词,统计周期,搜索人数</small></div>
-   <div class="bounds"><strong>适用范围</strong><p>搜索人数不能换算成销量，两组人群也可能重叠。</p><p>部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。</p></div></div></details><details class="finding" id="finding-16"><summary><small>17　关键词需求分析 · 1 处引用</small>
+   <div class="bounds"><strong>适用范围</strong><p>搜索人数不能换算成销量，两组人群也可能重叠。</p><p>部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。</p></div></div></details><details class="finding" id="finding-13"><summary><small>14　关键词需求分析 · 1 处引用</small>
    <b>「三挡花洒」当周有 920 人搜索。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="2" data-line="3">生意参谋 · 搜索词 · 第 3 行 <span aria-hidden="true">↗</span></button>
    <p>三挡花洒,2026-11-24至2026-11-30,920</p><small>字段 搜索词,统计周期,搜索人数</small></div>
-   <div class="bounds"><strong>适用范围</strong><p>搜索人数不能换算成销量，两组人群也可能重叠。</p><p>部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。</p></div></div></details><details class="finding" id="finding-17"><summary><small>18　总控交叉分析与采购判断 · 2 处引用</small>
+   <div class="bounds"><strong>适用范围</strong><p>搜索人数不能换算成销量，两组人群也可能重叠。</p><p>部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。</p></div></div></details><details class="finding" id="finding-14"><summary><small>15　品类款式分析 · 1 处引用</small>
+   <b>M10 为固定面盖，已有三挡切换，标价 109 元。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="4" data-line="2">本店 · 在售规格 · 第 2 行 <span aria-hidden="true">↗</span></button>
+   <p>演示自营店,三挡手持花洒,本店,M10,109,三挡切换,单头,固定</p><small>字段 店铺,商品名称,归属,SKU,售价,功能,包装,面盖</small></div>
+   <div class="bounds"><strong>适用范围</strong><p>仅覆盖本次提交的款式清单。</p></div></div></details><details class="finding" id="finding-15"><summary><small>16　品类款式分析 · 1 处引用</small>
+   <b>A17 以单头出售，页面记录为面盖可拆。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="3" data-line="2">边界 BI · 竞店上新 · 第 2 行 <span aria-hidden="true">↗</span></button>
+   <p>演示甲店,面盖可拆手持花洒,竞品,A17,139,2026-11-11,面盖可拆,单头</p><small>字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装</small></div>
+   <div class="bounds"><strong>适用范围</strong><p>缺少内部结构和实物复核。</p></div></div></details><details class="finding" id="finding-16"><summary><small>17　品类款式分析 · 1 处引用</small>
+   <b>B26 以单头出售，页面记录为三挡切换。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="3" data-line="3">边界 BI · 竞店上新 · 第 3 行 <span aria-hidden="true">↗</span></button>
+   <p>演示乙店,三挡手持花洒,竞品,B26,119,2026-11-08,三挡切换,单头</p><small>字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装</small></div>
+   <div class="bounds"><strong>适用范围</strong><p>缺少内部结构和实物复核。</p></div></div></details><details class="finding" id="finding-17"><summary><small>18　总控交叉分析与采购判断 · 2 处引用</small>
    <b>总控交叉分析　达摩盘 × 生意参谋 · 相互支持。A17 · 2026-11-24至2026-11-30。商品规格相同，统计期相同，指标口径相同。销量为达摩盘 84 件，生意参谋 84 件。记录数值一致。</b></summary><div class="inside"><div class="source"><button type="button" class="link" data-table="0" data-line="4">达摩盘 · 热销新品 · 第 4 行 <span aria-hidden="true">↗</span></button>
    <p>面盖可拆手持花洒,A17,2026-11-24至2026-11-30,139,84,件,2026-11-11</p><small>字段 商品名称,SKU,统计周期,售价,销量,计量单位,上架日期</small></div><div class="source"><button type="button" class="link" data-table="1" data-line="2">生意参谋 · 商品成交 · 第 2 行 <span aria-hidden="true">↗</span></button>
    <p>面盖可拆手持花洒,A17,2026-11-24至2026-11-30,139,84,件</p><small>字段 商品名称,SKU,统计周期,售价,销量,计量单位</small></div>
@@ -696,49 +728,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
 
 - 监测到上新和标价，缺少成交价与全市场分母。
 
-## 13. 品类款式分析
-
-**结论**　M10 为固定面盖，已有三挡切换，标价 109 元。
-
-### 依据 1 · 本店 · 在售规格（模拟）.csv
-
-取数表第 2 行 · 字段 店铺,商品名称,归属,SKU,售价,功能,包装,面盖 · 编号 e-35b8843aa850edfdcff2
-
-&gt; 演示自营店,三挡手持花洒,本店,M10,109,三挡切换,单头,固定
-
-**适用范围与限制**
-
-- 仅覆盖本次提交的款式清单。
-
-## 14. 品类款式分析
-
-**结论**　A17 以单头出售，页面记录为面盖可拆。
-
-### 依据 1 · 边界 BI · 竞店上新（模拟）.csv
-
-取数表第 2 行 · 字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装 · 编号 e-54e074adcc68c9aefe26
-
-&gt; 演示甲店,面盖可拆手持花洒,竞品,A17,139,2026-11-11,面盖可拆,单头
-
-**适用范围与限制**
-
-- 缺少内部结构和实物复核。
-
-## 15. 品类款式分析
-
-**结论**　B26 以单头出售，页面记录为三挡切换。
-
-### 依据 1 · 边界 BI · 竞店上新（模拟）.csv
-
-取数表第 3 行 · 字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装 · 编号 e-54e074adcc68c9aefe26
-
-&gt; 演示乙店,三挡手持花洒,竞品,B26,119,2026-11-08,三挡切换,单头
-
-**适用范围与限制**
-
-- 缺少内部结构和实物复核。
-
-## 16. 关键词需求分析
+## 13. 关键词需求分析
 
 **结论**　「可拆洗花洒」当周有 560 人搜索。
 
@@ -753,7 +743,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
 - 搜索人数不能换算成销量，两组人群也可能重叠。
 - 部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。
 
-## 17. 关键词需求分析
+## 14. 关键词需求分析
 
 **结论**　「三挡花洒」当周有 920 人搜索。
 
@@ -767,6 +757,48 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
 
 - 搜索人数不能换算成销量，两组人群也可能重叠。
 - 部分记录缺少对应售价或仅与目标价格带部分重叠，不能认定全部符合。
+
+## 15. 品类款式分析
+
+**结论**　M10 为固定面盖，已有三挡切换，标价 109 元。
+
+### 依据 1 · 本店 · 在售规格（模拟）.csv
+
+取数表第 2 行 · 字段 店铺,商品名称,归属,SKU,售价,功能,包装,面盖 · 编号 e-35b8843aa850edfdcff2
+
+&gt; 演示自营店,三挡手持花洒,本店,M10,109,三挡切换,单头,固定
+
+**适用范围与限制**
+
+- 仅覆盖本次提交的款式清单。
+
+## 16. 品类款式分析
+
+**结论**　A17 以单头出售，页面记录为面盖可拆。
+
+### 依据 1 · 边界 BI · 竞店上新（模拟）.csv
+
+取数表第 2 行 · 字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装 · 编号 e-54e074adcc68c9aefe26
+
+&gt; 演示甲店,面盖可拆手持花洒,竞品,A17,139,2026-11-11,面盖可拆,单头
+
+**适用范围与限制**
+
+- 缺少内部结构和实物复核。
+
+## 17. 品类款式分析
+
+**结论**　B26 以单头出售，页面记录为三挡切换。
+
+### 依据 1 · 边界 BI · 竞店上新（模拟）.csv
+
+取数表第 3 行 · 字段 店铺,商品名称,归属,SKU,售价,上架日期,功能,包装 · 编号 e-54e074adcc68c9aefe26
+
+&gt; 演示乙店,三挡手持花洒,竞品,B26,119,2026-11-08,三挡切换,单头
+
+**适用范围与限制**
+
+- 缺少内部结构和实物复核。
 
 ## 18. 总控交叉分析与采购判断
 
@@ -1086,7 +1118,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
 - 演示回执只用于测试。上线前需同款实拍、核对包装、实测复装密封并确认所投图位要求。
 </textarea>
  </section>
- <footer>慕雅居 · 选品流程演示　|　工作台 v0.53.9　|　仅限模拟数据</footer>
+ <footer>慕雅居 · 选品流程演示　|　工作台 v0.54.0　|　仅限模拟数据</footer>
 </main>
 <template id="table-0"><h3>达摩盘 · 热销新品（模拟）.csv</h3><div class="table-wrap" tabindex="0"><table>
    <thead><tr><th scope="col">行</th><th scope="col">商品名称</th><th scope="col">SKU</th><th scope="col">统计周期</th><th scope="col">售价</th><th scope="col">销量</th><th scope="col">计量单位</th><th scope="col">上架日期</th></tr></thead><tbody><tr data-tr="2"><th scope="row">2</th><td>全套恒温花洒</td><td>X90</td><td>2026-11-24至2026-11-30</td><td>799</td><td>921</td><td>件</td><td>2026-11-01</td></tr><tr data-tr="3"><th scope="row">3</th><td>厨房水龙头</td><td>Y10</td><td>2026-11-24至2026-11-30</td><td>149</td><td>680</td><td>件</td><td>2026-11-04</td></tr><tr data-tr="4"><th scope="row">4</th><td>面盖可拆手持花洒</td><td>A17</td><td>2026-11-24至2026-11-30</td><td>139</td><td>84</td><td>件</td><td>2026-11-11</td></tr><tr data-tr="5"><th scope="row">5</th><td>三挡手持花洒</td><td>B26</td><td>2026-11-24至2026-11-30</td><td>119</td><td>96</td><td>件</td><td>2026-11-08</td></tr><tr data-tr="6"><th scope="row">6</th><td>面盖可拆手持花洒</td><td>A17</td><td>2026-11-17至2026-11-23</td><td>139</td><td>60</td><td>件</td><td>2026-11-11</td></tr><tr data-tr="7"><th scope="row">7</th><td>三挡手持花洒</td><td>B26</td><td>2026-11-17至2026-11-23</td><td>119</td><td>94</td><td>件</td><td>2026-11-08</td></tr>

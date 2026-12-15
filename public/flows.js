@@ -1,3 +1,4 @@
+import {researchProgress as goalResearchProgress} from './research-progress.js';
 import {currentMainPlan} from './selection-design.js';
 import {imagePlan} from './image-routing.js';
 import {readAudienceRecords,readBusinessTable} from './business-csv.js';
@@ -330,7 +331,10 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    const files='<button class="secondary" data-tab="artifacts">查看交付物</button>';
    const receipt=nodes.find(n=>n.capability==='cdp.preview'&&n.status==='succeeded')?.cdpReceipt;
    const summary=receipt?`${receipt.connectionName} 预览人数为 ${receipt.count} 人。${receipt.dataUpdatedAt?'数据更新于 '+receipt.dataUpdatedAt+'。':'页面未提供数据更新时间。'}`:'';
-   current=g.stage==='review'?card('交付物待验收',summary||`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收',summary,files);
+   const independent=f.supervision?.verdict;
+   current=g.stage==='review'&&independent?.state==='partial'?
+    card('阶段报告待补证',independent.issues.join('。'),files+'<button class="text-button" data-tab="discussion">在讨论中补充资料</button>'):
+    g.stage==='review'?card('交付物待验收',summary||`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收',summary,files);
   }else{
    const next=active.length?active:nodes.filter(n=>n.status==='pending'&&n.dependsOn.every(id=>nodes.some(parent=>parent.id===id&&parent.status==='succeeded')));
    const researching=next.length===1&&researchProgress(next[0]);
@@ -667,10 +671,13 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const paths={opportunity:'寻找新款',upgrade:'在售款升级',extension:'基础款衍生',external:'站外机会验证',internal:'内部推品评估'};
   const scope=[paths[plan.path],plan.category,plan.priceBand].filter(Boolean).join(' · ');
   const line=(label,text)=>text?`<p><strong>${esc(label)}</strong><span>${esc(text)}</span></p>`:'';
+  const progress=goalResearchProgress(g);
   return '<section class="selection-plan" aria-label="本轮选品计划">'+
+   (progress?'<p class="research-progress" data-state="'+(progress.partial?'partial':'active')+'"><strong>总控进展</strong><span>'+esc(progress.status)+'</span></p>':'')+
    line('选品计划',scope||'按本次委托核对资料')+
+   (progress?progress.rows.map(([label,text])=>line(label,text)).join(''):'')+
    line('岗位分工',route.employeeId?route.employeeName+'分渠道取证并汇报。总控组织专项分析，交叉核对后决定是否交给采购。':'本轮由总控负责，尚未交办给选品岗位。')+
-   line('工作安排',(plan.steps||[]).join(' → '))+
+   (progress?'':line('工作安排',(plan.steps||[]).join(' → ')))+
    (plan.sources||[]).map(row=>line(row.name,row.purpose)).join('')+
    line('规划时待补',(plan.gaps||[]).join('　'))+
    '</section>';
@@ -826,13 +833,14 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const sourceStatus=!study?'':mode==='direct'?'按已有条件执行':study.review?.status==='rejected'?'未选定方向':
    study.tentative?'试样方向待验证':sources.size?'已核对 '+sources.size+' 个来源':evidence.marketBrief?'市场资料待核实':'资料待核实';
   const direct=g.flow.plan?.dispatch?.fitTarget==='常用网站'&&!g.flow.modelCalls?.length;
-  const status=direct?'浏览器直接读取 · 无需分析模型':[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
+  const progress=goalResearchProgress(g);
+  const status=progress?progress.status:direct?'浏览器直接读取 · 无需分析模型':[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>${g.flow.plan?.dispatch?.muyajuProcess?'选品计划':'深度分析'}</button>
    ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
    ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
    ${currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':''}
-   <span role="status" ${warning?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
+   <span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
    ${waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>

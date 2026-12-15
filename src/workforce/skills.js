@@ -30,6 +30,7 @@ const citations=input=>(input.references||[]).map(r=>`- ${r.title}（${r.sourceN
 const knowledgeCitations=input=>input.knowledgeRecall?(input.knowledgeRecall.hits.map(r=>`[${r.title} v${r.revision} · 切片 ${r.ordinal}] ${r.text}\n来源：${r.source}`).join('\n\n')||'未召回相关知识，不能据此补全未知事实'):'未启用知识库检索';
 const money=n=>Math.round((n+Number.EPSILON)*100)/100;
 export function skillSample(id){
+ if(id?.startsWith('analysis.custom_'))return {goal:'仅核查试跑表中的记录，指出任何缺失的必要字段。',table:{source:'虚构试跑资料',csv:'商品,规格,数量,日期\n样例甲,A,20,2026-01-02\n样例乙,B,30,2026-01-02'}};
  const analysis=analysisSample(id);
  if(analysis)return analysis;
  if(id==='browser.investigate')return {goal:'读取已授权入口上的榜单，记录可见的统计窗口与商品。'};

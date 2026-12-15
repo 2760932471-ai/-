@@ -1,4 +1,4 @@
-import {reportRoles,reportRole} from './report-routing.js';
+import {reportRole} from './report-routing.js';
 
 // Operational policy of the workspace-bound role. A source describes a
 // question to investigate. It cannot grant access to a website or an account.
@@ -11,7 +11,7 @@ const questions={
  [styles]:'对照候选链接、主图与 SKU 和本店基础款，逐项列已覆盖、重复或可能补足的功能与配件。缺图、缺自有款时明确说明。',
  [feedback]:'按实际商品链接、SKU 汇报重复问题、使用场景、原文和样本量。区分自家与竞品，区分使用评价和购买前提问。'
 };
-export const muyajuDuties='按天猫选品流程主动查证。先明确类目与我方能承接的价格带，找新品时以达摩盘热销新品、生意参谋市场洞察、边界 BI 竞店上新为互补线索。自有爆品升级先读本款反馈，基础款衍生看已有 SKU 和配件。站外或部门推品回到天猫核对。分渠道汇报原始记录、时间、口径和缺口。总控交叉复核，判断交采购、补证或暂缓。';
+export const muyajuDuties='按目标自主调查，以下方法仅供参考。先明确类目与我方能承接的价格带，找新品时以达摩盘热销新品、生意参谋市场洞察、边界 BI 竞店上新为互补线索。自有爆品升级先读本款反馈，基础款衍生看已有 SKU 和配件。站外或部门推品回到天猫核对。分渠道汇报原始记录、时间、口径和缺口。总控交叉复核，判断交采购、补证或暂缓。';
 export const muyajuIntent=/(?:找|挑|选|挖掘|发现|寻找|评估|跟进|跟做|做|开发|上|推).{0,14}(?:新品|新款|潜力款|机会款|新方向|选品机会)|(?:上新|新品|新款|爆品|爆款|推品|选品).{0,18}(?:机会|推荐|方向|升级|改进|值得|要不要|跟进|潜力)|(?:最近|近期|有什么).{0,16}(?:卖什么|适合卖|适合做|好卖|值得卖|值得跟)|(?:自家|本店|在售|自有|现有|慕雅居).{0,20}(?:升级|衍生|迭代)|(?:产品部|数据部).{0,8}(?:推品|推荐|推了)|(?:评估|看看|判断).{0,20}(?:能不能做|能不能跟|能否做|能否跟)/;
 
 const products=/恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴/;
@@ -29,11 +29,6 @@ function pathFor(request){
  if(/(?:产品部|数据部).{0,8}(?:推品|推荐|线索|推了)|供应商新品/.test(request))return 'internal';
  return 'opportunity';
 }
-const section={
- dmp:'热销新品优先，区分上架天数、成交窗口与历史排名。搜索热门、销量明星用于补证。',
- sycm:'市场洞察核对同类目、同价格带的交易总量、增速与买家规模。',
- bi:'查看对标店铺近期上新，追到具体商品、SKU、价格及配件组合。'
-};
 export function roleQuestion(id){return questions[id];}
 
 export function selectionContext(requested,choice){
@@ -42,51 +37,20 @@ export function selectionContext(requested,choice){
  return {path,category,priceBand};
 }
 
-export function selectionProcess({requested,excluded,local,material=[],roles=[],limit,choice,onlySkill,hasReviews,planning,selected=true,ids=[]}){
- const {path,category,priceBand}=selectionContext(requested,choice);
- const noRivals=/竞店|竞品|同行|对标|竞争|对手|竞对/.test(excluded);
- const market=!limit||roles.some(r=>r.site==='sycm'||r.site==='dmp');
- const rivals=!noRivals&&(!limit||roles.some(r=>r.site==='bi')||/竞店|竞品|对标|竞争/.test(requested));
- const feedbackOnly=onlySkill&&ids.length===1&&ids.includes(feedback)||(path==='upgrade'||hasReviews&&/评价|评论|反馈/.test(requested))&&!roles.length&&!/市场|榜单|竞品|竞店|对标|搜索|竞对|同类/.test(requested);
- const campaign=selected&&!onlySkill&&!feedbackOnly;
- const targetSkills=[];
- if(campaign){
-  if(market&&(path!=='extension'||/市场|榜单|新品|起量/.test(requested)))targetSkills.push(trend);
-  if(rivals)targetSkills.push(competition);
-  if(path!=='opportunity'||/自有|我方|已有|本店|现有|款式|配件|SKU/i.test(requested)||material.length)targetSkills.push(styles);
- }
- if((path==='upgrade'||feedbackOnly)&&!onlySkill)targetSkills.push(feedback);
- if(/搜索词|搜索需求|关键词|搜索排行|搜索排名|热搜词|搜索热词|搜索关键字/.test(requested)&&!onlySkill)targetSkills.push(keyword);
- const skills=new Set([...ids,...targetSkills]);
- let needed=[];
- if(!local&&!limit&&!roles.length&&!feedbackOnly){
-  if(skills.has(trend))needed.push('dmp','sycm');
-  if(skills.has(keyword))needed.push('sycm');
-  if(skills.has(competition)||skills.has(styles)&&path==='extension')needed.push('bi');
-  if(skills.has(styles)&&!needed.length)needed.push('dmp');
-  if(/搜索新品|单榜增长/.test(requested)&&!campaign)needed=['dmp'];
- }
- const purposes={...section};
- if(/搜索新品|搜索热门|搜索榜/.test(requested))purposes.dmp='从搜索热门发现新品，按同日商品编号核对销量和营销榜。默认阈值仅作候选筛查。';
- if(skills.has(keyword))purposes.sycm='核对搜索排行中的原词、统计期和指标口径，区分搜索人气、搜索人数、搜索次数和支付表现。'+(skills.has(trend)?section.sycm:'');
- const reports=local?[]:roles.length?roles:reportRoles.filter(r=>needed.includes(r.site)&&!r.named.test(excluded)&&
-  !(r.site==='bi'&&noRivals)&&!(r.site==='dmp'&&/榜单/.test(excluded))&&!(r.site==='sycm'&&/市场洞察/.test(excluded)));
+// A fallback can explain the user's explicit commission. An employee
+// profile must never expand that commission into a fixed list of sites.
+export function selectionProcess({requested,excluded,local,material=[],roles=[],choice,hasReviews,planning,ids=[]}){
+ const context=selectionContext(requested,choice);
+ const reports=local?[]:roles;
+ const sources=reports.map(r=>({name:r.name,site:r.site,required:true,
+  purpose:r.site==='sycm'&&ids.includes(keyword)?'按委托核对搜索排行，分别记录搜索人气、搜索人数或搜索次数。':
+   '按委托查证，分清对象、口径和统计时间。'}));
+ if(ids.includes(feedback))sources.push({name:local||hasReviews||/天猫/.test(excluded)?'评论与问答资料':'天猫商品评价',purpose:questions[feedback]});
  const gaps=[];
- const sources=reports.map(r=>({name:r.name,purpose:purposes[r.site],site:r.site}));
- if(material.length)sources.push({name:'本次提供的资料',purpose:'核对来源、统计期和已有商品资料，区分我方事实与参考款。'});
- if(skills.has(feedback)&&!/评价|评论|消费者洞察/.test(excluded))sources.push({
-  name:hasReviews||local||limit&&!/天猫/.test(limit)||/天猫/.test(excluded)?'评论与问答资料':'天猫商品评价',purpose:questions[feedback]});
- if(path==='external'||path==='internal'){
-  const leads=path==='internal'?['产品部或数据部推品']:['抖音','拼多多','小红书'].filter(name=>requested.includes(name));
-  for(const name of leads)sources.push({name,purpose:'仅作为发现线索，回到天猫核对同款、价格和需求。',lead:true});
- }
- if(!category)gaps.push('类目未明确，先从有来源的商品记录圈定候选。');
- if(!priceBand)gaps.push('未给出可做价格带，零售价与我方成本空间需另核。');
- if(selected&&!material.length)gaps.push('需核对本店在售 SKU、已有配件和供应条件。');
- const steps=['明确类目与可做价格带',path==='upgrade'?'核对自有款使用反馈':path==='extension'?'对照基础款与配件组合':'多渠道查找候选','员工逐项汇报原始依据与缺口'];
- if(selected)steps.push('总控交叉核对需求、竞品和我方供给','给出继续、补证或暂缓建议及采购核实项');
+ if(!sources.length&&!material.length)gaps.push('尚未确定可核对的资料，请重新生成调研方案或补充资料。');
+ const steps=[...sources.map(s=>s.purpose),'核对原始记录与业务限制'];
  if(planning)steps.push('以采购确认的我方产品事实进入策划');
- return {process:{path,category,priceBand,sources,gaps,steps},targetSkills,reports};
+ return {process:{...context,sources,gaps,steps},reports};
 }
 
 // An absent login is a data gap. Use available relevant sources first. If

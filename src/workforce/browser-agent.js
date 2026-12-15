@@ -252,8 +252,8 @@ export async function runBrowserAgent(input,options={}){
  return {status:'succeeded',summary:'已读取 '+artifacts.length+' 个天猫商品的可见评价样本，详见采集范围。',trace,artifacts,missing:[],metrics:{pages:artifacts.length}};
 }
 
-// Each report gets a separate browser session. Stop at the first login
-// challenge so the user can resume this step with that exact account.
+// Each report gets a separate browser session. Explicit commissions pause
+// on access challenges. A blocked fallback must not discard earlier evidence.
 async function readReports(input,options,reports){
  const trace=[],artifacts=[],reportGaps=[],reviews=[],evidence=[];
  let allowance=options.modelAllowance;
@@ -280,6 +280,7 @@ async function readReports(input,options,reports){
  // sources can be chosen. Every iteration permanently retires one source.
  const queue=reports.map((_,i)=>i);
  const adaptive=!!research&&optionalDays&&queue.every(missionAt);
+ const completedQuestions=[];
  let focus;
  while(queue.length){
   const i=queue.shift(),site=reports[i],mission=missionAt(i);
@@ -316,7 +317,14 @@ async function readReports(input,options,reports){
    const progress=reportBudget?.progress||{rows,subjects:0};
    await reportProgress(i,{...progress,status,summary});
   }
-  if(blocked)return stop(result);
+  if(blocked){
+   if(adaptive&&mission.ifNeeded&&!mission.required&&(artifacts.length||queue.length)&&
+    /登录|验证码|授权|权限|地区|区域/.test(result.summary)){
+    reportGaps.push(site.name+' 备选来源暂不可访问，本轮未用于判断。');
+    continue;
+   }
+   return stop(result);
+  }
   if(gap)reportGaps.push(site.name+' '+gap);
   if(result.status==='succeeded')artifacts.push(...files);
   if(!adaptive||!queue.length)continue;
@@ -325,8 +333,10 @@ async function readReports(input,options,reports){
   const pending=queue.map(missionAt);
   // A reviewer must cite the evidence that actually answers this question.
   // This also checks single-snapshot sources, which have no scrolling monitor.
-  const supportsRefs=referenceCheck(observed,{mission:task,site:builtin?.site,goal:query,category:input.muyajuProcess?.category,days});
-  const canFinish=!!observed.length&&!result.limitedEvidence&&!gap&&supportsRefs(observed.map(r=>r.ref));
+  const supported=referenceCheck(observed,{mission:task,site:builtin?.site,goal:query,category:input.muyajuProcess?.category,days});
+  completedQuestions.push({supported,missing:!!(result.limitedEvidence||gap),required:mission.required||!mission.ifNeeded});
+  const supportsRefs=refs=>supported(refs)&&completedQuestions.every(q=>!q.required||!q.missing&&q.supported(refs));
+  const canFinish=!!observed.length&&!result.limitedEvidence&&!gap&&supportsRefs(evidence.map(r=>r.ref));
   const review=await reviewResearch({plan:research,goal:query,pending,evidence,history:reviews,canFinish,supportsRefs,
     latest:{source:site.id,status,question:task.question,signals:task.signals,enoughWhen:task.enoughWhen,
      limitation:result.limitedEvidence||false,scope:summary}},options);

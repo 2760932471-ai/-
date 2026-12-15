@@ -650,7 +650,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
  $('#employee-custom-profile').open=!!(profile.persona||profile.strategy);
  $('#employee-execution').open=false;
  $('#employee-model').innerHTML='<option value="">尚未选择模型</option>'+data().models.map(m=>`<option value="${m.id}">${esc(m.name)} · ${m.lastTest?.status==='succeeded'?'已测试':'待测试'}</option>`).join('');$('#employee-model').value=item?.modelId||'';
- $('#employee-dialog .skill-options').innerHTML=data().skills.filter(s=>s.type!=='analysis_method'&&!s.id.startsWith('planning.')).map(s=>`<label><input type="checkbox" name="employee-skills" value="${s.id}"><span><strong>${esc(s.name)}${s.type==='external'?' · 外部':''}</strong><small>${esc(s.description)}${s.blockers?.length?' · '+s.blockers.map(esc).join('；'):''}</small></span></label>`).join('');
+ $('#employee-dialog .skill-options').innerHTML=data().skills.filter(s=>!s.id.startsWith('planning.')).map(s=>`<label><input type="checkbox" name="employee-skills" value="${s.id}"><span><strong>${esc(s.name)}${s.type==='external'?' · 外部':''}</strong><small>${esc(s.description)}${s.blockers?.length?' · '+s.blockers.map(esc).join('；'):''}</small></span></label>`).join('');
  const ids=item?.skillIds||role.defaultSkillIds||[];document.querySelectorAll('[name=employee-skills]').forEach(c=>c.checked=ids.includes(c.value));$('#employee-error').textContent='';modeHint();updateSkillSummary();if(proposed)render(true);else $('#employee-dialog').showModal();
  }
  let modelRouteKey='',modelDraft=null;

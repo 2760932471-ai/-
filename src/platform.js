@@ -1,5 +1,5 @@
 import {modelProfiles,addModelProfiles} from './workspace-models.js';
-import {analysisMethodDefinitions} from './workforce/analysis-methods.js';
+import {analysisMethodDefinitions,activeMethods} from './workforce/analysis-methods.js';
 import {createConnectorManager} from './connectors.js';
 import {createInitiativeManager} from './initiative/manager.js';
 import {createInitiativeConnectorReader} from './initiative/connector-evidence.js';
@@ -152,9 +152,10 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   }
  };
  const images=createImages({getData:()=>data,transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
- const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true})});
+ const employeeTools=()=>[...connectors.definitions({includeUnavailable:true}),...activeMethods(data)];
+ const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event,connectorDefinitions:employeeTools});
  const connectors=createConnectorManager({getData:()=>data,transaction,integrations,externalCall,request:connectorRequest});
- const capabilityDefinitions=()=>[...connectors.definitions(),...analysisMethodDefinitions(data).map(({history,...row})=>row)];
+ const capabilityDefinitions=()=>[...connectors.definitions(),...activeMethods(data)];
  const flowTemplatesManager=createFlowTemplateManager({getData:()=>data,transaction,capabilityDefinitions});
  const storeOperations=createStoreOperations({getData:()=>data,transaction,nativeStoreCall});
  const research=createResearchManager({getData:()=>data,transaction,sources,event,integrations});
@@ -187,7 +188,12 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    const modelId=Object.hasOwn(options,'model')?options.model?.id:analysisRoute(data).id;
    let model;
    try{model=requireChatModel(data,modelId,options.model?.revision);}catch{}
-   const check=()=>{options.check?.();if(model)requireChatModel(data,model.id,model.revision);};
+   const check=()=>{
+    options.check?.();
+    if(model)requireChatModel(data,model.id,model.revision);
+    if(options.methodVersion&&id.startsWith('analysis.custom_')&&activeMethods(data).find(s=>s.id===id)?.version!==options.methodVersion)
+     throw Error('分析技能版本已变化，停止本次调用');
+   };
    const browser=id==='browser.investigate'&&options.reviewMode==='tmall'?reviewBrowser(options.goalId):null;
    const reports=!browser&&id==='browser.investigate'?getBrowser()?.reports?.():null;
    return executeSkill(id,input,{...options,model,modelCall:options.modelCall||modelCall,check,reportStore,
@@ -256,7 +262,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    }
   }
  });
- const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,methodLibrary,connectorDefinitions:()=>connectors.definitions({includeUnavailable:true}),validateDelivery:validateDelivery});
+ const team=createTeamManager({getData:()=>data,transaction,enqueue,inputs,event,sources,knowledge,images,methodLibrary,connectorDefinitions:employeeTools,validateDelivery:validateDelivery});
  await transaction(async d=>{await team.syncPending(d);for(const g of d.goals)if(g.mode==='team'&&isResearchGoal(g)&&!g.research){g.research=collectResearch(d,g);if(['plan','draft'].includes(g.stage))g.researchRequest={id:randomUUID(),version:g.version,question:g.text};}});
  function enqueue(d,agentId,input,meta={},override){
   if(d.runs.filter(r=>['queued','running'].includes(r.status)).length>=100)throw new Error('运行队列已满，请稍后再试');
@@ -530,7 +536,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
       if(current&&(current.version!==run.goalVersion||current.paused))throw new Error('任务暂停或版本已变化，停止本轮执行');
       if(!data.employees.find(e=>e.id===run.agentId)?.enabled)throw new Error('数字员工已停用');
      };
-     result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments),{...options,model:run.config.model,check:checkSkillRun});const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
+     result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments),{...options,...(run.config.model?{model:run.config.model}:{}),check:checkSkillRun});const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
     }else if(run.config.externalTest){const current=data.externalSkills.find(s=>s.id===run.agentId);if(!current?.enabled||current.revision!==run.configVersion)throw new Error('外部配置已变化，请重新测试');result=await externalCall(run.config.external,run.input);}
     else if(run.config.modelDiagnostic){
      const selected=()=>data.models.find(m=>m.id===run.agentId&&m.revision===run.configVersion&&m.enabled!==false&&m.provider==='api');

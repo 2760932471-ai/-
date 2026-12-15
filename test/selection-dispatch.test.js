@@ -210,7 +210,16 @@ test('low fit creates a real scoped analysis skill after a successful trial, reu
  await p.pump();
  assert.equal(p.run(runInfo.id).status,'succeeded');
  assert.equal(p.run(runInfo.id).result.artifacts[0].methodVersion,2);
+ const worker={name:'接口分析员',mode:'skills',roleId:'analysis',enabled:true,instructions:'独立核查试跑表',skillIds:[first.id],maxSteps:3};
+ const specialist=await p.workforce.saveEmployee(null,worker);
+ const trial=await p.workforce.testEmployee(specialist.id);
+ await p.pump();
+ const completed=p.run(trial.id);
+ assert.equal(completed.status,'succeeded',completed.error||completed.result?.summary);
+ assert.equal(completed.result.artifacts[0].methodVersion,2);
+ assert.equal(completed.result.artifacts[0].skillId,first.id);
  const other=await configure('default');
+ await assert.rejects(other.workforce.saveEmployee(null,worker),/只能装配/);
  assert(!other.workforce.view().skills.some(x=>x.id===first.id));
  await assert.rejects(other.workforce.runSkill(first.id,{goal:'read',table}),/当前工作空间/);
  const loaded=await createWorkspaceManager(dir,{factory});

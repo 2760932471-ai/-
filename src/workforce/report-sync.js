@@ -64,7 +64,9 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
  }catch{/* A live read remains possible if local storage is unavailable. */}
  const completed=new Set(previous.map(r=>r.day));
  const missing=()=>days.filter(d=>!completed.has(d));
- const priorArtifacts=()=>previous.flatMap(r=>r.artifacts);
+ const priorArtifacts=()=>previous.flatMap(r=>r.artifacts).map(file=>({...file,browserObservation:{
+  ...file.browserObservation,sync:{...file.browserObservation.sync,fromStore:true,complete:true}
+ }}));
  const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,optionalDays?()=>[]:missing,selectDay,mission?.subject):null;
  const hints=resumeMenus(site,resumeTrace);
  function next(page){

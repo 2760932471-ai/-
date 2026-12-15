@@ -107,8 +107,22 @@ async function server(cleanup,root,sync,fault){
     const row=c.evidence.find(r=>r.source==='agent-browser-bi'&&r.fields.some(([name,value])=>name==='价格'&&value==='169'));
     if(row)return reply({state:'enough',refs:[row.ref],reason:'已定位原始标价，本题不推断成交价。',next:null});
    }
-   if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'按需查询',siteId:'agent-browser-'+site,
-    skills:c.sourcePlan&&/交叉分析/.test(c.goal)?['analysis.product_styles']:[]});
+   if(c.phase==='employee_proposal')return reply({reason:'分开核实价格、需求和竞争，最终按判断对象对照。',skills:c.assigned});
+   if(c.phase==='goal_review')return reply({state:'enough',reason:'样本支持核查，无法推断全类目趋势。',refs:c.evidence.map(e=>e.ref)});
+   if(c.phase==='goal_replan')return reply({skillId:null,reason:'没有可核实的新问题。'});
+   if(c.phase==='selection_dispatch'){
+    const joint=c.sourcePlan&&/交叉分析/.test(c.goal);
+    const skills=joint?['analysis.product_styles','analysis.market_trend','analysis.market_competition','analysis.keyword_demand']:[];
+    if(joint&&!fault&&!c.goal.includes('全量')){
+     const check=(site,signal)=>({id:'agent-browser-'+site,question:'核实可调花洒的'+signal,why:'获得直接依据',
+      subject:'product',signals:[signal],comparison:'single',enoughWhen:'可定位到原始数据行'});
+     return reply({fit:'high',reason:'验证可调花洒的候选机会',category:'花洒',
+      skills:skills.map((id,i)=>({id,question:['比较款式','核对销量','核对标价','核对搜索人数'][i]})),
+      research:{decision:'是否值得进一步核查',hypothesis:'花洒有需求',counterexample:'仅有标价没有交易',
+       finishWhen:'核对交易、搜索和竞品价格样本，说明不足',sources:[check('dmp','销量'),check('sycm','搜索人数'),check('bi','价格')]}});
+    }
+    return reply({fit:'high',reason:'按需查询',siteId:'agent-browser-'+site,skills});
+   }
    if(c.phase==='analysis.opportunity'){
     const citations=c.analyses.flatMap(a=>a.citations);
     if((emptySearch||c.goal.includes('标价抽查'))&&citations.length&&citations.every(r=>r.source.includes('ecbis.cn'))){
@@ -363,7 +377,12 @@ async function workbench(t,sites,render,sync=false,fault){
  const url=base+'/#ai-config/skills/browser.investigate';
  await page.goto(url);
  const capture=async(p,name)=>{if(shots)await p.screenshot({path:shots+'/chrome-'+name+'.png'});};
- await page.locator('[data-report-extension-connect]').first().waitFor();
+ try{await page.locator('[data-report-extension-connect]').first().waitFor();}
+ catch(error){
+  t.diagnostic(JSON.stringify({errors,unexpected,text:(await page.locator('body').innerText()).slice(0,350)}));
+  await capture(page,'load-failed');
+  throw error;
+ }
  const openedBy=async button=>{
   const [tab]=await Promise.all([ctx.waitForEvent('page'),button.click()]);
   return tab;
@@ -787,7 +806,7 @@ async function checkDailyReport(t,tab,artifact){
 
 async function connectedDashboards(t,withPortal=false,variant){
  const sites=Object.keys(dashboards);
- const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant),variant?.sync,variant?.faults);
+ const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant),variant?.sync,variant?.faults||(variant?.study?'sample':''));
  if(!setup)return;
  const {page,openedBy,installModel}=setup;
  // The joint task must use the unchanged workspace execution policy.
@@ -943,6 +962,12 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert.equal(gather.reportResearch.sites.length,3);
  assert(gather.reportResearch.sites.every(s=>s.rows>0&&s.summary&&!['reading','pending'].includes(s.status)),JSON.stringify(gather.reportResearch));
  assert.equal(run.flow.nodes.length,7,status);
+ if(!extended&&!faults){
+  assert.equal(run.flow.supervision.verdict.state,'enough',JSON.stringify(run.flow.supervision.verdict));
+  assert.equal(run.flow.supervision.verdict.evidenceCount,3);
+  assert.equal(run.flow.plan.dispatch.proposal?.employeeId,selectionOwnerId);
+  await page.locator('.analysis-bar [role=status]').filter({hasText:/复核通过.*3 条引文/}).waitFor();
+ }
  assert.equal(gather.assignment.employeeId,selectionOwnerId);
  assert.equal(run.flow.nodes.find(n=>n.capability==='analysis.opportunity')?.assignment.employeeName,'目标总控');
  assert.equal(run.stage,'review',status);
@@ -1352,6 +1377,7 @@ test('goal-directed Chrome research checks the price, reviews original rows and 
  assert.equal(browser.status,'succeeded',debug);
  assert.deepEqual(browser.reportResearch.sites.map(s=>s.status),['done','skipped'],debug);
  assert.match(browser.reportResearch.sites[0].review,/定位原始标价/);
+ assert.equal(g.flow.supervision.verdict.state,'enough',JSON.stringify(g.flow.supervision.verdict));
  assert.deepEqual(g.flow.plan.dispatch.skills.map(x=>x.id),['analysis.product_styles']);
  const {trace}=await api('runs/'+browser.runId);
  assert.deepEqual(trace.filter(e=>e.phase==='browser_site_selected').map(e=>e.siteId),['agent-browser-bi']);

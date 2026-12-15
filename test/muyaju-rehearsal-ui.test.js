@@ -102,6 +102,9 @@ test('offline selection report is self-contained, traceable and interactive on d
   assert.equal(await active.count(),1);
   assert.equal(await active.getAttribute('data-case'),String(i));
   assert(await active.locator('.'+scenario.decision).count());
+  const decision=await active.locator('.review-details').innerText();
+  assert.match(decision,/员工异议/);
+  assert.match(decision,scenario.verdict==='support'?/独立复核 · 依据足够/:/独立复核 · 尚需补证/);
   if(i===1){
    assert.match(await active.innerText(),/54 件/);
    await page.locator('#compare').evaluate(el=>el.scrollIntoView());
@@ -137,12 +140,10 @@ test('offline selection report is self-contained, traceable and interactive on d
  assert.deepEqual(external,[]);
 });
 
-test('production workbench reopens the selection, shows source-filtered evidence and links its separate demonstration',async t=>{
- if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
+async function openSample(t,options){
  const root=await mkdtemp(join(tmpdir(),'muyaju-rehearsal-ui-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
- const sample=await simulateSelection(root,{images:true});
- verifyDemo(sample);
+ const sample=await simulateSelection(root,options);
  const child=spawn(process.execPath,['src/server.js','--no-agent-browser'],{
   cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
   env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:root,IMAGE_SECRET_EXAMPLE:'demo-local-test',PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
@@ -157,10 +158,25 @@ test('production workbench reopens the selection, shows source-filtered evidence
  const page=await open(t);
  await page.addInitScript(id=>sessionStorage.setItem('workspaceId',id),sample.space.id);
  await page.goto(base+'/#overview/goal/'+sample.goal.id);
+ return {sample,page,base};
+}
+
+test('production workbench reopens the selection, shows source-filtered evidence and links its separate demonstration',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
+ const {sample,page,base}=await openSample(t,{images:true});
+ verifyDemo(sample);
  await page.locator('[data-evidence-jump]').waitFor();
  await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-image-thumbnail] img')).some(img=>img.naturalWidth===1086&&img.naturalHeight===1448));
  assert(await page.locator('.chat-log').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<3),'图片载入不应推走最后一条交付消息');
  await screenshot(page,'workbench');
+ assert.match(await page.locator('.analysis-bar [role=status]').innerText(),/复核通过/);
+ await page.locator('[data-analysis-jump]').click();
+ const supervision=page.locator('.analysis-summary .selection-plan');
+ await supervision.waitFor();
+ const verified=await supervision.innerText();
+ for(const item of ['要做的判断','停止条件','员工异议','独立复核','异议核对'])assert.ok(verified.includes(item),verified);
+ await fits(page);
+ await screenshot(page,'supervision');
  await page.locator('.chat-log .chat-picture').last().click();
  await page.locator('#image-result-dialog[open] img').waitFor();
  assert.match(await page.locator('#image-result-body').innerText(),/面盖可拆/);
@@ -250,4 +266,19 @@ test('production workbench reopens the selection, shows source-filtered evidence
  assert.match(await demo.locator('h1').innerText(),/可拆面盖/);
  assert.match(await demo.locator('#cost-result').innerText(),/¥11/);
  await demo.close();
+});
+
+test('a conflicting sample shows an actionable gap, not final acceptance, in the workbench',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
+ const {page}=await openSample(t,{secondUnits:54,decisionOnly:true});
+ const warning=page.locator('.analysis-bar [role=status]');
+ await warning.waitFor();
+ assert.match(await warning.innerText(),/阶段结论/);
+ const gaps=page.getByRole('button',{name:/查看缺口/}).first();
+ await gaps.click();
+ assert.match(await page.locator('.flow-current').first().innerText(),/待补证[\s\S]*冲突/);
+ await page.locator('.flow-current [data-tab=artifacts]').first().click();
+ assert.match(await page.locator('.artifact-review-summary').first().innerText(),/待补证[\s\S]*冲突/);
+ await fits(page);
+ await screenshot(page,'conflict');
 });

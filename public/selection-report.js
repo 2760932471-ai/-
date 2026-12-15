@@ -1,3 +1,4 @@
+import {researchProgress} from './research-progress.js';
 import {currentMainPlan,referencesPlan} from './selection-design.js';
 import {evidenceFindings} from './evidence-chain.js';
 import {safeEvidenceText} from './deliberation.js';
@@ -52,7 +53,8 @@ export async function selectionDocument(goal,{api}={}){
  const missingPicture=!!hero&&!picture;
  const samples=/模拟数据|演示数据|仅供演示/.test(goal.text)||items.some(item=>item.sources.some(s=>/（模拟）|模拟采购回执/.test(s.title+s.location)));
  const title=esc(scope.category||'商品')+'选品报告';
- const decision=decisions[o.decision];
+ const progress=researchProgress(goal);
+ const decision=decisions[progress?.partial&&o.decision==='advance'?'verify':o.decision];
  const refs=[],identity=new Map();
  const linkTo=source=>{
   // The planning step numbers its own "ref-1", "ref-2" etc. These are
@@ -107,7 +109,8 @@ ${hero?'<aside>'+(picture?esc(hero.imageReport||'使用前核实款号、文字�
 <section id="compare"><h2>总控交叉核对</h2>
 ${comparisons||'<p>尚缺同款、同期、同口径的对照。不能把单一来源视为交叉验证。</p>'}
 <p>同一底层数据可能出现在多张报表中。即使数值一致，仍需核对活动、退款与流量变化。</p>
-<h3>适用范围与限制</h3>${bullets(o.limits)}</section>
+<h3>适用范围与限制</h3>${bullets(o.limits)}
+${progress?'<h3>调研与复核记录</h3><p>'+esc(progress.status)+'</p>'+progress.rows.filter(([label])=>label!=='业务记忆').map(([label,value])=>'<p><b>'+esc(label)+'</b>　'+esc(value)+'</p>').join(''):''}</section>
 <section id="supply"><h2>产品方向与采购交接</h2>
 ${o.decision!=='advance'?'<p><mark>暂不推进采购</mark> 以下内容用于补查。</p>':''}
 <h3>我方现有商品</h3><p>${esc(o.ownFit)}</p>

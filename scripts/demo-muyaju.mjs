@@ -27,7 +27,9 @@ export async function demoReport(){
     sample=result;
     counts=verifyDemo(result);
    }else matchSources(result);
-   checks.push({name:scene.name,note:scene.note,decision:o.decision,
+   const review=result.goal.flow.supervision.verdict;
+   checks.push({name:scene.name,note:scene.note,decision:o.decision,review:review.reason,
+    state:review.state,answer:review.responses[0]?.resolution,stopReason:review.stopReason,
     reason:o.crossChecks[0]?.text||'缺少同款成交数据，暂时不能核实。',readings:[
      reading(files,'达摩盘','热销新品',r=>r[1]==='A17'&&r[2]===period),
      reading(files,'生意参谋','商品成交',r=>r[1]!=='B26')]});

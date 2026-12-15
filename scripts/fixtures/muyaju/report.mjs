@@ -55,6 +55,7 @@ function sheets(files){
 export async function renderReport(result,checks,counts){
  const {goal,files,visual}=result;
  const o=cardFor(goal).opportunity,items=goal.flow.evidenceChain.items;
+ const {supervision,plan}=goal.flow;
  const txt=async f=>get(f);
  const [client,css,theme,logo,white,hero]=await Promise.all([txt('report-ui.js'),txt('report.css'),txt('../../../public/style.css'),
   txt('../../../public/favicon.svg'),get('white.png','base64'),get('hero.png','base64')]);
@@ -79,7 +80,11 @@ export async function renderReport(result,checks,counts){
  const outcomes=checks.map((check,i)=>`<div class="case" data-case="${i}" ${i?'hidden':''}>
    <div class="case-heading">${status(check.decision)}<strong>${esc(check.note)}</strong></div>
    <div class="compared">${check.readings.map(r=>`<div><small>${esc(r.name)}</small><b>${esc(r.value)}</b><span>${esc(r.range)}</span></div>`).join('')}</div>
-   <p>${esc(check.reason)}</p></div>`).join('');
+   <p>${esc(check.reason)}</p>
+   <div class="review-details">
+    <div><b>员工异议</b><p>${esc(plan.dispatch.proposal.objection)} ${esc(check.answer)}</p></div>
+    <div><b>独立复核 · ${check.state==='enough'?'依据足够':'尚需补证'}</b><p>${esc(check.review)} ${esc(check.stopReason||'')}</p></div>
+   </div></div>`).join('');
  const scheme=goal.artifacts.filter(r=>r.planning);
  const costs={retail:'试售价',landed:'含包到仓',shipping:'出库履约',channel:'平台费用',returns:'售后预留',marketing:'获客费用',required:'目标结余'};
  const inputs=Object.entries(costs).map(([key,name])=>`<label>${name}<span><em>¥</em><input name="${key}" aria-label="${name}" type="number" value="${estimate[key]}" min="0" max="9999" step="0.01" required inputmode="decimal"></span></label>`).join('');
@@ -131,6 +136,7 @@ ${css}</style></head>
    <article><b>体验</b><p>5 条使用评价中有 2 条提到内侧清洁，1 条偏好切换挡位。另有 2 条购前提问，已剔除 1 条重复评价。</p>${tableLink(source('评价与问答'),'原始反馈')}</article>
   </div>
   <h3>换一组数据，总控还会推荐吗</h3>
+  <p class="caption"><b>本次停止条件</b>　${esc(supervision.finishWhen)}</p>
   <p class="caption">以下是同一任务在不同输入下的实际校验结果。两张表可能共用底层交易数据，数值一致也不能证明热销。</p>
   <div class="choices" role="group" aria-label="切换核对情形">${controls}</div>
   <div aria-live="polite">${outcomes}</div>

@@ -30,7 +30,8 @@ export async function simulateSelection(root,options={}){
   await p.workforce.testModel(model.id);await p.pump();
   await p.flows.saveSettings({...p.flows.view().settings,modelId:model.id});
   const attachments=asUploads(files);
-  const {id}=await p.create({text:sampleBrief,executionMode:'flow',requestId:randomUUID(),attachments});
+  const text=options.decisionOnly?sampleBrief.replace('，产品资料确认后再做产品策划。','。'):sampleBrief;
+  const {id}=await p.create({text,executionMode:'flow',requestId:randomUUID(),attachments});
   async function run(){
    for(let i=0;i<24;i++){
     await p.pump();
@@ -41,7 +42,7 @@ export async function simulateSelection(root,options={}){
   }
   const intake=await run();
   const opportunity=intake.artifacts.find(a=>a.opportunity);
-  const reply=opportunity?.opportunity.decision==='advance'&&!options.skipSupply&&sampleReply(opportunity.id,options.budget);
+  const reply=!options.decisionOnly&&opportunity?.opportunity.decision==='advance'&&!options.skipSupply&&sampleReply(opportunity.id,options.budget);
   let goal=intake;
   if(reply){
    await p.action(id,{kind:'inputs',expectedVersion:intake.version,data:{copyBrief:reply}});

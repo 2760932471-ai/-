@@ -20,6 +20,8 @@ test('six uploads run five skills through the human gate and six planning steps,
  const root=await temporary(t);
  const result=await simulateSelection(root,{images:true});
  const counts=verifyDemo(result);
+ assert.equal(result.goal.flow.supervision.verdict.state,'enough',JSON.stringify(result.goal.flow.supervision.verdict));
+ assert.equal(result.calls.filter(c=>c.phase==='goal_review').length,1);
  assert.deepEqual(counts,{items:29,references:55,distinct:25});
  const manager=await createWorkspaceManager(root);
  const p=await manager.get(result.space.id);
@@ -41,6 +43,11 @@ test('counterfactual uploads change the purchasing decision, not just the prose'
  for(const scene of scenarios.slice(1)){
   const data=await simulateSelection(await temporary(t),scene.params);
   checkScenario(data,scene);
+  if(scene.verdict==='conflict'){
+   const review=data.goal.flow.supervision.verdict;
+   assert.equal(review.state,'partial',JSON.stringify(review));
+   assert.match(review.issues.join(''),/冲突/);
+  }
   matchSources(data);
  }
 });

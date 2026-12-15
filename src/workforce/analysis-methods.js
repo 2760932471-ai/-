@@ -24,6 +24,12 @@ export function analysisMethodDefinitions(data){
  return [...latest.values()];
 }
 
+// One workspace registry for planning, worker tools and flow dispatch. History
+// stays in the catalog view and never travels with a model's tool schema.
+export const activeMethods=data=>analysisMethodDefinitions(data).map(({history,...item})=>item);
+export const isAnalysisMethod=item=>item?.type==='analysis_method'&&item.readOnly===true&&
+ /^analysis\.custom_[a-f0-9-]{36}$/.test(item.id)&&Number.isSafeInteger(item.version)&&item.version>0;
+
 export function draftAnalysisMethod(raw,definitions,{reviseId=null,baseId=null,reservedNames=[]}={}){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(k=>!['name','method','purpose','questions','baseId'].includes(k)))
   throw Error('分析技能只接受名称、用途、分析方法和核查问题');

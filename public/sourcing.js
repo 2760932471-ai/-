@@ -28,6 +28,10 @@ function sourcingClause(value){
  if(servicePurchase.test(value))return value;
  // Discard the whole instruction after a completion marker, including
  // temporal fillers. A noun before the marker is still a valid subject.
+ // A list of data sources can end in the same clause as the item.
+ // Only trim the lead-in of an explicit selection, never a literal query.
+ value=value.replace(/^.*(?:达摩盘|生意参谋|边界\s*BI)(?:报表)?\s*(?=(?:选|挑|找)(?:一款|两款|\d+款|一个))/i,'')
+  .replace(/^(?:再|然后)?(?:去|在|从)?(?:1688|阿里巴巴)(?:上)?(?:查|找|核实|核对)(?:货源|报价)$/,'');
  const output=value.search(deliverableAction);
  if(output>=0||/(?:作图|做图|出图|生图)/.test(value)){
   const prefix=output<0?value:value.slice(0,output);

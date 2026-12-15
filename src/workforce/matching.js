@@ -1,5 +1,6 @@
 import {isSelectionGoal} from '../agents/builtins.js';
-import {skillDefinitions} from './skills.js';
+import {activeMethods} from './analysis-methods.js';
+import {skillDefinitions as builtins} from './skills.js';
 import {employeeReadiness} from './employees.js';
 import {publicModel} from './model.js';
 import {publicExternal} from './external.js';
@@ -7,8 +8,9 @@ import {matchingRecipes} from './commerce.js';
 import {employeeProfileFit,resolveCatalogSkillRequests} from '../../public/goal-language.js';
 
 // Bounded local capability routing. No claim of semantic model reasoning or market access.
-export function matchingKey(d,g){return JSON.stringify([g.text,d.employees.map(e=>[e.id,e.revision,e.enabled,e.skillIds,e.modelId,e.mode]),d.models.map(m=>publicModel(m)),d.externalSkills.map(s=>publicExternal(s))]);}
+export function matchingKey(d,g){return JSON.stringify([g.text,d.employees.map(e=>[e.id,e.revision,e.enabled,e.skillIds,e.modelId,e.mode]),d.models.map(m=>publicModel(m)),d.externalSkills.map(s=>publicExternal(s)),activeMethods(d).map(s=>[s.id,s.version])]);}
 export function matchMembers(d,text){
+ const methods=activeMethods(d),skillDefinitions=[...builtins,...methods];
  const explicit=resolveCatalogSkillRequests(String(text||''),skillDefinitions);
  text=String(text||'').replace(/(?:不需要|不要|不做|无需|不用)[^，。；\n]*/g,'');
  const required=[],add=id=>{if(!required.includes(id))required.push(id);};
@@ -27,7 +29,7 @@ export function matchMembers(d,text){
  if(/合规|宣传审核|审核文案|检查文案/.test(text))add('content.review');
  for(const skill of explicit)add(skill.capability);
  const recognized=required.length>0;add('task.brief');
- const ready=d.employees.filter(e=>employeeReadiness(e,d.models.map(publicModel),d.externalSkills.map(publicExternal)).ready);
+ const ready=d.employees.filter(e=>employeeReadiness(e,d.models.map(publicModel),d.externalSkills.map(publicExternal),methods).ready);
  const steps=[],missing=[];
  for(const skillId of required){
   const definition=skillDefinitions.find(s=>s.id===skillId);

@@ -13,9 +13,11 @@ import {goalContractVersion} from './contract.js';
 import {reconcileFlow,validateFlow} from './planner.js';
 import {definiteRequests,sourceLimit} from './study-sources.js';
 import {researchInstruction,researchBookmarks,researchInventory,readResearchPlan,processForResearch,describeResearch} from '../workforce/research-plan.js';
+import {recallBusinessMemory} from './business-memory.js';
+import {employeeProposal} from './employee-proposal.js';
 import {reviewWorkspace} from '../workforce/research-review.js';
 import {selectionContext,selectionProcess,muyajuIntent,automaticReports,roleQuestion} from '../workforce/muyaju-process.js';
-import {reportRoles,namedReports,selectReports,defaultReports,eligibleReport,reportRole,matchCustomReport} from '../workforce/report-routing.js';
+import {reportRoles,namedReports,selectReports,eligibleReport,reportRole,matchCustomReport} from '../workforce/report-routing.js';
 
 const fitLevels=['high','partial','low'];
 const clean=(value,size=300)=>typeof value==='string'?value.trim().slice(0,size):'';
@@ -185,13 +187,15 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const inventory=researchInventory({available,requested,roles:local?[]:roles,bookmark:local?{}:bookmarks,hasWorkspaceData:hasWorkspaceData&&(!limit||/附件|工作空间|本地|知识库/.test(limit)),
   allowReviews:!sourcingOnly&&!local&&!/天猫|评价|评论/.test(excluded)&&(!limit||/天猫/.test(limit))&&!disabled.has(insight)});
  const planResearch=!writing&&(selected||analytical||businessData||wantsInsights||ranking||explicit.length);
+ const recallFor=category=>recallBusinessMemory(data,goal,{category,sites,allowed:!onlyFiles&&!limit&&!local&&!excluded});
+ const initialMemory=recallFor(selectionContext(requested).category);
  let choice,issue='',unverifiedPlan=false;
  if(model){
   try{
-   const roleGuide=sourcingOnly?' 本轮只设计在 1688 找货前需要的零售查证。货源、报价和采购验证由后续专门的流程负责。优先使用已有依据。':roleTask?' employee.method 提供经验参考。员工只取证并汇报，总控负责决定研究路径、交叉分析与采购判断。':'';
+   const roleGuide=sourcingOnly?' 本轮只设计在 1688 找货前需要的零售查证。货源、报价和采购验证由后续专门的流程负责。优先使用已有依据。':roleTask?' employee.method 提供经验参考。员工自主选法并报告有依据的异议，总控按目标决定是否补查、换方法或停止。':'';
    choice=parseChoice(await modelCall(model,[
     {role:'system',content:instruction+roleGuide+(planResearch?researchInstruction:'')},
-    {role:'user',content:JSON.stringify({phase:'selection_dispatch',goal:brief,employee:owner?{name:owner.name,duties:owner.profile.responsibilities,scope:owner.profile.boundaries,method:owner.profile.strategy,skillIds:owner.skillIds}:null,
+    {role:'user',content:JSON.stringify({phase:'selection_dispatch',goal:brief,businessMemory:initialMemory,employee:owner?{name:owner.name,duties:owner.profile.responsibilities,scope:owner.profile.boundaries,method:owner.profile.strategy,skillIds:owner.skillIds}:null,
      ...(planResearch?{[roleTask?'sourcePlan':'availableResearch']:{...selectionContext(requested),sources:inventory.sources,only:limit,excluded}}:{}),
      files,tableHeaders,local,hasWorkspaceData,workspaceTables:tableEvidenceSummary(material).map(s=>({
       ...s,columns:s.columns?.slice(0,32),missing:s.missing?.filter(c=>c.count).slice(0,32)})),knowledgeMatches:recall?.hits.map(r=>r.title),localFeedback:{reviews:localFeedback.reviews,questions:localFeedback.questions},hasReferences:!!goal.references?.length,planning,createOrAdapt:writing,
@@ -215,9 +219,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   }catch{issue='暂未取得可验证的新方法。';}
  }
  let research=planResearch&&readResearchPlan(choice?.research,inventory);
- // Old saved adapters may predate the research envelope. When an adapter
- // supplies one, a malformed response must not silently activate defaults.
- if(planResearch&&choice&&Object.hasOwn(choice,'research')){
+ // Adapters predating the research envelope may still answer explicit
+ // requests. They cannot certify a purchasing recommendation.
+ if(planResearch&&choice&&(Object.hasOwn(choice,'research')||!local&&inventory.reports.length&&!roles.length&&!wantsInsights&&!pinned.length)){
   const incomplete=p=>!p||p.sources.some(s=>s.required&&!s.signals.length)||
     !p.sources.length&&(choice.research?.sources?.length||!p.gaps.length);
   if(incomplete(research)&&model){
@@ -254,16 +258,25 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  }
  const useReviews=research?.sources?.some(s=>s.id==='tmall');
  const known=items=>items.filter(id=>methods.some(x=>x.id===id)&&!disabled.has(id));
- const recommended=known((choice?.skills||[]).map(x=>typeof x==='string'?x:x?.id))
-  .filter(id=>!roles.length||wantsInsights||useReviews||id!==insight);
+ const memory=recallFor(selectionContext(requested,choice).category);
  const direct=known(explicit.map(item=>item.id));
  const only=/(?:仅|只)(?:做|需|要|运行|调用|分析|使用|看)(?!附件|文件|上传|本地|导出|工作空间)/.test(requested);
+ const options=methods.filter(m=>!disabled.has(m.id)&&(!only||!direct.length||direct.includes(m.id))&&
+  (m.id!==insight&&!m.consumerEvidence||wantsInsights||useReviews||localFeedback.reviews>0));
+ let proposal;
+ if(roleTask&&research&&choice?.fit==='high'&&!choice.adaptedMethod&&!only){
+  const assigned=choice.skills.map(item=>typeof item==='string'?{id:item}:item);
+  proposal=await employeeProposal({owner,research,goal:brief,methods:options,assigned,mandatory:direct,tableHeaders,memory,model,modelCall});
+  if(proposal)choice.skills=[...proposal.skills,...assigned.filter(s=>!owner.skillIds.includes(s?.id))];
+ }
+ const recommended=known((choice?.skills||[]).map(x=>typeof x==='string'?x:x?.id))
+  .filter(id=>!roles.length||wantsInsights||useReviews||id!==insight);
  let ids=[...new Set([...direct,...(!only||!direct.length?recommended:[])])];
  if(!research&&roles.length&&analytical&&!writing&&!only){
   ids=[...new Set([...ids,...known(analysisSignals.filter(([test])=>test.test(requested)).map(([,id])=>id))])];
  }
  if(!ids.length)ids=known(fallbackIds(requested,explicit,disabled));
- if(ranking&&!disabled.has('analysis.market_trend')&&!writing){
+ if(!research&&ranking&&!disabled.has('analysis.market_trend')&&!writing){
   if(only&&!direct.length)ids=['analysis.market_trend'];
   else if(!ids.includes('analysis.market_trend'))ids.push('analysis.market_trend');
  }
@@ -294,12 +307,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    name:s.name,id:s.id,site:s.site,required:true,purpose:'核对用户指定的原始资料'})),
   steps:['仅核对现有资料与指定来源，标明判断依据的缺口'],gaps:[issue],unverifiedPlan:true
  }:spec?.process;
- if(spec){
-  const feedbackFocus=spec.targetSkills.includes(insight)&&!spec.reports.length&&!roles.length&&!/市场|竞店|对标|榜单|竞品|关键词/.test(requested);
-  const suggestedSkills=recommended.filter(id=>id!==insight||wantsInsights||process.path==='upgrade'||!!localFeedback.reviews);
-  if(!explicitScope)ids=known([...new Set([...direct,...spec.targetSkills,...(wantsInsights?[insight]:[]),...(feedbackFocus?[]:suggestedSkills)])]);
-  if(!ids.length)ids=known(fallbackIds(requested,explicit,disabled));
-  if(!ids.length)return null;
+ if(spec?.process&&planResearch&&!research){
+  spec.process.unverifiedPlan=true;
+  spec.process.gaps.push('未形成可独立复核的调研方案，先查阅阶段依据，不能据此确认采购方向。');
  }
  const chosen=ids.map(id=>trial?.id===id?trial:methods.find(row=>row.id===id)).filter(Boolean);
  const consumer=chosen.some(item=>item.id===insight||item.consumerEvidence);
@@ -313,9 +323,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const suggested=available.find(x=>x.id===choice?.siteId);
  const ambiguous=suggested?.custom&&!custom.site&&available.some(s=>s.id!==suggested.id&&new URL(s.endpoint).origin===new URL(suggested.endpoint).origin);
  const reviewOnly=chosen.every(item=>item.id===insight||item.consumerEvidence);
- const requiresTmall=!local&&consumer&&!/天猫/.test(excluded)&&(!limit||/天猫/.test(limit))&&(!research&&!unverifiedPlan||useReviews||wantsInsights)&&(!hasReviews||useReviews||urls.some(tmallProductUrl)||/去天猫|天猫.{0,8}实时|实时.{0,10}(?:天猫|评价|评论)/.test(requested));
+ const requiresTmall=!local&&consumer&&!/天猫/.test(excluded)&&(!limit||/天猫/.test(limit))&&(!research&&!unverifiedPlan||useReviews||/天猫/.test(requested))&&(!hasReviews||useReviews||urls.some(tmallProductUrl)||/去天猫|天猫.{0,8}实时|实时.{0,10}(?:天猫|评价|评论)/.test(requested));
  const businessSites=named.filter(s=>!isTmall(s));
- let reports=[],reportIssue='',autoReports;
+ let reports=[],reportIssue='';
  if((research||unverifiedPlan)&&!local){
   reportIssue=inventory.issue;
   const selectedSources=research?.sources||inventory.sources.filter(s=>s.required);
@@ -329,23 +339,10 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    reportIssue=picked.issue;
    if(!reportIssue&&custom.site)reports.push(custom.site);
   }else if(process){
-   // For an employee assignment, derive the investigation from the work
-   // requested, not from a model's single suggested site or an empty inbox.
-   const namedOther=businessSites.filter(s=>!reportRole(s));
-   if(!namedOther.length&&suggested?.custom&&!suggested.loginRequired&&choice.fit!=='low'&&!material.length)namedOther.push(suggested);
-   autoReports=spec.reports.map(r=>r.site);
-   for(const lead of process.sources.filter(r=>r.lead)){
-    const matches=available.filter(s=>!s.loginRequired&&s.name.includes(lead.name)&&!isTmall(s)&&!reportRole(s));
-    if(matches.length===1&&!namedOther.includes(matches[0]))namedOther.push(matches[0]);
-    if(!matches.length&&!material.length)process.gaps.push(lead.name+' 需要可核对的授权资料，不能据此推断天猫需求。');
-   }
-   const picked=automaticReports(available,spec.reports,{process,requested,hasMaterial:!!(material.length||namedOther.length)});
-   reportIssue=picked.issue;
-   reports=[...(picked.sites||[]),...namedOther];
+   reports=businessSites;
   }else if(businessSites.length===1)reports=businessSites;
   else if(!material.length||explicitWeb){
    if(suggested&&!isTmall(suggested)&&!suggested.loginRequired)reports=[suggested];
-   else if(owner&&!writing)reports=defaultReports(available,chosen);
   }
  }
  const report=reports.length>0||!!reportIssue;
@@ -370,7 +367,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    ...(handoff?{workspaceId:scope.id,bindingRevision:scope.bindingRevision}:{}),
    sources:needBrowser?'browser':onlyFiles?'files':'workspace',consumer,planning,requiresTmall,
    ...(process?{muyajuProcess:process}:{}),
-   ...(autoReports?.length?{autoReports}:{}),
+   ...(proposal?{proposal}:{}),
    ...(reports.length?{reportSites:reportBindings(reports)}:{}),
    ...(reportIssue?{reportIssue}:{}),...(limit&&report?{reportsOnly:true}:{}),
    ...(consumer&&needBrowser&&tmallSearchUrl(choice?.reviewQuery)&&requested.includes(choice.reviewQuery)?{reviewQuery:choice.reviewQuery}:{}),
@@ -399,9 +396,20 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const settings={...goal.flow.policy};
  if(trial)settings.capabilityDefinitions=[...settings.capabilityDefinitions.filter(x=>x.id!==trial.id),...analysisMethodDefinitions({analysisMethods:[trial]})];
  const name=opportunity?'选品与采购交接'+(planning?' · 产品策划':''):writing?'分析技能试跑':chosen.map(item=>item.name).join(' · ').slice(0,120);
- const plan=reconcileFlow(contract,{name,rationale:reason||'按本次问题选用现有技能。',nodes:[]},settings);
+ const plan=reconcileFlow(contract,{name,rationale:(reason||'按本次问题选用现有技能。').slice(0,2000),nodes:[]},settings);
+ // Freeze only the permitted, unambiguous bindings, never endpoints,
+ // credentials or an expansion to an excluded channel.
+ const adaptive=!!(research&&!writing&&!trial&&!reportIssue);
+ const supervision=adaptive?{
+  decision:research.decision,finishWhen:research.finishWhen,memory,
+  sources:local||limit||only?[]:reportBindings(inventory.reports.filter(s=>!s.loginRequired&&!reports.some(r=>r.id===s.id)&&
+   !research.workspaceReview?.skipped?.includes(s.id))),
+  methods:options.map(({id,name,version})=>({id,name,version:version||1})),
+  work:[],records:{},changes:[]
+ }:undefined;
  return attachAcceptanceChecks({...plan,contract,dispatch,source:'composed',planner:choice?'model':'rules',
-  deliberation:{mode:'direct',adaptive:false},corrections:[]},null,contract);
+  ...(supervision?{supervision}:{}),
+  deliberation:adaptive?{mode:'goal',adaptive:true}:{mode:'direct',adaptive:false},corrections:[]},null,contract);
 }
 
 // The operator may commission planning later, without paying to recollect
@@ -460,7 +468,7 @@ export async function delegateSourcingStudy(goal,plan,scope,sites=[],context){
     unverifiedPlan:true,gaps:['调研方案缺少核对依据，仅查看用户指定的报表。'],steps:[]};
  }else{
   ({process,reports}=selectionProcess({requested,excluded,roles,limit,choice:{category:study.subject}}));
-  if(!reports.length)return;
+  if(!reports.length){study.skipDefaultReports=true;return;}
   picked=roles.length?selectReports(available,roles,requested):automaticReports(available,reports,{requested,process});
  }
  const reportSites=reportBindings(picked.sites||[]).map((ref,i)=>({...ref,roleId:reportRole(picked.sites[i]).id}));

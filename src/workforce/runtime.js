@@ -1,3 +1,4 @@
+import {isAnalysisMethod} from './analysis-methods.js';
 import {codeDraftBlocker} from './employees.js';
 import {executeSkill,skillDefinitions} from './skills.js';
 import {prepareEmployeeSkill,selectEmployeeExperience} from './experience-use.js';
@@ -22,6 +23,7 @@ export async function runEmployee(employee,model,input,{modelCall=callModel,skil
    }
   }
   const definition=definitions.find(d=>d.id===id),parameterized=id.startsWith('connector_tool_');
+  if(id.startsWith('analysis.custom_')&&!isAnalysisMethod(definition))throw Error('本空间分析技能未装配或已移除');
   if(parameterized&&(!definition||definition.readOnly!==true||definition.blockers?.length))throw new Error('连接器工具尚未就绪或没有明确的只读声明');
   let toolInput;
   if(parameterized)toolInput=validateToolArguments(args??input.connectorInputs?.[id]??{},definition.inputSchema);
@@ -34,7 +36,7 @@ export async function runEmployee(employee,model,input,{modelCall=callModel,skil
   delete skillInput.employeeExperience;
   if(preferences&&!id.startsWith('external_'))skillInput.employeeProfile=preferences;
   const material=parameterized?null:await prepareEmployeeSkill(id,skillInput,experiences,employee.id,resolveExperience);
-  const output=parameterized?await skillCall(id,toolInput,{revision:definition.revision}):await skillCall(id,webSkillInput(id,input.question||input.goal,material));
+  const output=parameterized?await skillCall(id,toolInput,{revision:definition.revision}):await skillCall(id,webSkillInput(id,input.question||input.goal,material),isAnalysisMethod(definition)?{methodVersion:definition.version}:undefined);
   if(!output||!['succeeded','needs_input'].includes(output.status)||!Array.isArray(output.artifacts)||!Array.isArray(output.missing))throw new Error('Skill返回格式错误');
   const applied=[...new Set(output.artifacts.flatMap(a=>a.employeeExperienceIds||[]))];
   await record({phase:'verify',skillId:id,status:output.status,summary:output.summary,missing:output.missing,...(applied.length?{employeeExperienceIds:applied}:{})});
@@ -42,7 +44,7 @@ export async function runEmployee(employee,model,input,{modelCall=callModel,skil
  };
  if(employee.mode==='skills'){
   for(const id of employee.skillIds){const output=await use(id);if(output.status==='needs_input')return {...output,executionType:'rules',trace};}
-  return aggregate(outputs,`${employee.name}已完成 ${outputs.length} 项已装配能力；${employee.skillIds.some(id=>id.startsWith('external_'))?'包含外部服务调用，外部可能使用模型':'本地代码未调用大模型'}。`,'rules',trace);
+  return aggregate(outputs,`${employee.name}已完成 ${outputs.length} 项已装配能力；${employee.skillIds.some(id=>definitions.find(d=>d.id===id)?.requiresModel)?'包含模型分析':employee.skillIds.some(id=>id.startsWith('external_'))?'包含外部服务调用，外部可能使用模型':'本地代码未调用大模型'}。`,'rules',trace);
  }
  if(!model)throw new Error('缺少模型连接');
  const names=new Map(employee.skillIds.map(id=>[id.replaceAll('.','_'),id]));

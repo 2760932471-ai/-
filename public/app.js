@@ -105,10 +105,12 @@ function context(g){
 }
 let inboxFilter='all', historySearch='', historySort='updated', historyReturn=null;
 const blockedStep=n=>['needs_input','failed','needs_capability'].includes(n.status);
+const needsEvidence=g=>g.stage==='review'&&g.flow?.supervision?.verdict?.state==='partial';
 function goalInboxState(g){
  const status=g.flow?.status||g.stage;
  if(g.stage==='completed')return {label:'已完成',group:'done',tab:'artifacts',action:'查看成果'};
  if(g.paused)return {label:'已暂停',group:'paused',tab:'tasks',action:'查看断点'};
+ if(needsEvidence(g))return {label:'待补证',group:'attention',tab:'tasks',action:'查看缺口'};
  if(g.stage==='review')return {label:'待验收',group:'review',tab:'artifacts',action:'查看交付物'};
  if(status==='awaiting_context')return {label:'等你回复',group:'attention',tab:'discussion',action:'回复问题'};
  if(hasPartialFlowDelivery(g))return {label:'部分完成',group:'attention',tab:'tasks',action:'查看进度'};
@@ -179,7 +181,7 @@ function workspace(){
  const g=current();
  if(state.home||!g)return workspaceHome();
  const sections={discussion,tasks:goalTasks,artifacts:goalArtifacts,review:reviewView,facts:factsView,details:context};
- const status=g.paused?'已暂停':g.mode==='flow'?flowsUI.label(g.flow.status):stageNames[g.stage];
+ const status=g.paused?'已暂停':needsEvidence(g)?'待补证':g.mode==='flow'?flowsUI.label(g.flow.status):stageNames[g.stage];
  const tabs=Object.entries(tabNames).map(([key,label])=>{
   const selected=state.tab===key;
   return `<button role="tab" id="task-tab-${key}" aria-selected="${selected}" tabindex="${selected?0:-1}" aria-controls="task-section" class="${selected?'active':''}" data-tab="${key}">${label}${key==='artifacts'&&g.artifacts.length?' '+g.artifacts.length:''}</button>`;
@@ -211,6 +213,7 @@ function taskDestination(g){
  const base={title:task?.title||'执行计划',meta:tasks.length?`${completed} / ${tasks.length} 步完成`:'',tab:'tasks',focus:'action',icon:'task-list'};
  if(g.paused)return {...base,status:'已暂停',focus:'resume',label:'查看恢复选项',icon:'task-hold'};
  if(g.stage==='completed')return {...base,title:'交付已验收',tab:'review',focus:'section',label:'查看验收记录',icon:'check'};
+ if(needsEvidence(g))return {...base,title:'阶段报告已生成，仍需核实依据',status:'待补证',tab:'tasks',focus:'section',label:'查看缺口',icon:'task-review'};
  if(g.stage==='review')return {...base,title:'交付物已就绪',status:'待验收',tab:'artifacts',focus:'section',label:'验收交付物',icon:'task-review'};
  if(g.mode==='flow'){
   const flow=g.flow;

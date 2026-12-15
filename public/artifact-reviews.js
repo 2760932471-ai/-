@@ -22,6 +22,7 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const files=[...currentDeliveryFiles(goal),...goal.artifacts.filter(file=>artifactReviewState(goal,file).awaitingNewVersion&&file.requiredForAcceptance!==false)],passed=files.filter(file=>file.status==='accepted').length;
   let label='待逐份验收';
   if(goal.stage==='completed')label=files.length&&passed===files.length?'全部交付已验收':'任务已结束';
+  else if(goal.stage==='review'&&goal.flow?.supervision?.verdict?.state==='partial')label='待补证';
   else if(goal.deliveryReview?.status==='blocked')label='整体复核需要处理';
   else if(files.length&&passed===files.length)label='待总控复核';
   else if(files.some(file=>file.status==='revision_requested'||file.review?.decision==='revise'))label='部分文件待修改';
@@ -31,8 +32,9 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
  function summary(goal){
   const current=goal.artifacts.filter(file=>{const view=artifactReviewState(goal,file);return view.current||view.awaitingNewVersion;});
   const {passed,total,label}=progress(goal);
-  const blockers=Array.isArray(goal.deliveryReview?.blockers)?goal.deliveryReview.blockers:[];
-  return `<header class="artifact-review-summary"><div><h2>交付文件 <small>${current.length} 份</small></h2><p>每份文件单独验收；全部必需文件通过后，总控再复核整体目标。</p></div>
+  const blockers=label==='待补证'?goal.flow.supervision.verdict.issues:Array.isArray(goal.deliveryReview?.blockers)?goal.deliveryReview.blockers:[];
+  const instruction=label==='待补证'?'本轮可以查阅阶段报告。核实下列缺口并重新复核后，才能完成验收。':'每份文件单独验收，全部必需文件通过后，总控再复核整体目标。';
+  return `<header class="artifact-review-summary"><div><h2>交付文件 <small>${current.length} 份</small></h2><p>${instruction}</p></div>
    <div class="delivery-count" aria-live="polite"><strong>${passed} / ${total}</strong> 已通过 <span>${esc(label)}</span></div>
    ${blockers.length?`<ul class="artifact-review-blockers">${blockers.map(item=>'<li>'+esc(typeof item==='string'?item:item.message||item.reason||'有待处理事项')+'</li>').join('')}</ul>`:''}</header>`;
  }
@@ -64,7 +66,7 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const current=[],history=[];
   for(const file of goal.artifacts){const view=artifactReviewState(goal,file);(view.current||view.awaitingNewVersion?current:history).push(file);}
   const {total,passed,label}=progress(goal);
-  const footer=goal.stage==='completed'?'任务已结束，可查看各文件的验收结果。':total&&total===passed?label==='待总控复核'?'文件已全部通过，等待整体目标检查结果。':'查看上方的整体复核结果。':'内容发生变化的文件，需按新版本重新验收。';
+  const footer=label==='待补证'?'请先补充依据并重新复核。':goal.stage==='completed'?'任务已结束，可查看各文件的验收结果。':total&&total===passed?label==='待总控复核'?'文件已全部通过，等待整体目标检查结果。':'查看上方的整体复核结果。':'内容发生变化的文件，需按新版本重新验收。';
   return `<section class="delivery-sheet">${summary(goal)}<div class="delivery-rows">
    ${current.map(file=>row(goal,file)).join('')||'<p class="delivery-empty">暂无当前版本的交付文件。</p>'}</div>${current.length?`<footer>${footer}</footer>`:''}</section>
    ${history.length?`<details class="delivery-sheet delivery-history"><summary>历史版本 <small>${history.length} 份</small></summary><div class="delivery-rows">${history.map(file=>row(goal,file)).join('')}</div></details>`:''}`;

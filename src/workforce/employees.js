@@ -1,4 +1,4 @@
-import {analysisMethodDefinitions} from './analysis-methods.js';
+import {analysisMethodDefinitions,isAnalysisMethod} from './analysis-methods.js';
 import {draftRole} from './role-design.js';
 import {employeeCategories,employeeCategory} from '../../public/employee-categories.js';
 import {contentPacks} from './content.js';
@@ -15,7 +15,7 @@ const profileLimits={persona:300,strategy:800,position:120,audience:300,responsi
 const standardProfile={tone:'standard',channel:'general',...Object.fromEntries(Object.keys(profileLimits).map(k=>[k,'']))};
 const connectorSkills=definitions=>definitions.filter(d=>d?.type==='connector'&&d.id.startsWith('connector_tool_'));
 export function designRole(input,externals=[],definitions=[]){
- return draftRole(input,roleCatalog,[...skillDefinitions,...externalDefinitions(externals).filter(s=>!s.blockers?.length),...connectorSkills(definitions).filter(s=>s.readOnly&&!s.blockers?.length)],roleSkills);
+ return draftRole(input,roleCatalog,[...skillDefinitions,...definitions.filter(isAnalysisMethod),...externalDefinitions(externals).filter(s=>!s.blockers?.length),...connectorSkills(definitions).filter(s=>s.readOnly&&!s.blockers?.length)],roleSkills);
 }
 export function defaultEmployees(){
  const basics=['merchandise','creative','profit','coordination','research','selection','growth','campaign','supply','service','analysis','risk']
@@ -65,7 +65,7 @@ export function validateEmployee(input,previous,externals=[],definitions=[]){
   return {...common,mode:'code',codeLanguage,enabled:false,skillIds:[],modelId:null,maxSteps:1};
  }
  if(!['skills','model'].includes(input.mode))throw new Error('请选择模型驱动或规则试运行');
- if(!Array.isArray(input.skillIds)||input.skillIds.length>10||input.skillIds.some(id=>![...skillDefinitions,...externalDefinitions(externals),...connectorSkills(definitions)].some(s=>s.id===id)))throw new Error('只能装配已实现的 Skill，最多10项');
+ if(!Array.isArray(input.skillIds)||input.skillIds.length>10||input.skillIds.some(id=>![...skillDefinitions,...definitions.filter(isAnalysisMethod),...externalDefinitions(externals),...connectorSkills(definitions)].some(s=>s.id===id)))throw new Error('只能装配已实现的 Skill，最多10项');
  const maxSteps=Number(input.maxSteps);if(!Number.isInteger(maxSteps)||maxSteps<1||maxSteps>8)throw new Error('执行循环上限为1–8轮');
  if(typeof input.enabled!=='boolean')throw new Error('请选择员工启用状态');
  return {...common,recipeId:previous?.recipeId,specialty:previous?.specialty,mode:input.mode,modelId:input.modelId||null,skillIds:[...new Set(input.skillIds)],enabled:input.enabled,maxSteps};
@@ -74,6 +74,9 @@ export function employeeReadiness(employee,models,externals=[],definitions=[]){
  if(employee.mode==='code')return {ready:false,label:'源码草稿',blockers:[codeDraftBlocker]};
  const blockers=[];for(const id of employee.skillIds.filter(id=>id.startsWith('external_')))blockers.push(...externalBlockers(externals.find(s=>s.id===id)).map(b=>id+'：'+b));if(!employee.enabled)blockers.push('员工已停用');if(!employee.skillIds.length)blockers.push('未装配已实现的Skill');
  for(const id of employee.skillIds.filter(id=>id.startsWith('connector_tool_'))){const tool=connectorSkills(definitions).find(d=>d.id===id);if(!tool)blockers.push('连接器工具已移除或不属于当前工作空间');else{if(!tool.readOnly)blockers.push(tool.name+' 未明确声明只读');blockers.push(...(tool.blockers||[]).map(b=>tool.name+'：'+b));}}
+ for(const id of employee.skillIds.filter(id=>id.startsWith('analysis.custom_'))){
+  if(!definitions.some(s=>isAnalysisMethod(s)&&s.id===id))blockers.push('本空间分析技能不可用，请重新装配');
+ }
  if(employee.mode==='model'){
   const m=models.find(m=>m.id===employee.modelId);
   if(!m)blockers.push('尚未选择模型连接');
