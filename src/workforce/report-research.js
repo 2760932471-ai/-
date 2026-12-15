@@ -2,10 +2,10 @@ import {reportRowDay} from './report-store.js';
 
 // A request to reconcile or ingest a report needs proof of coverage. A
 // selection brief needs a reason to inspect another page of the same table.
-export function researchMode(request){
+export function researchMode(request,planned=false){
  if(/逐日|按天|每日|每天|日报|初始化|补齐日期|逐天/.test(request))return 'daily';
  if(/全量|全部|所有|全表|整表|全榜|逐条|逐行|遍历|读完|完整(?:采集|读取|报表|榜单|数据)|前\s*[一二三四五六七八九十百\d]+|top\s*\d|同步|增量入库|重新采集/i.test(request))return 'full';
- return /选品|调研|推荐|值得|跟进|新品机会|新款机会|潜力款|初筛|抽样|趋势分析|分析.{0,8}趋势|(?:看看|有哪些|有什么|找出?).{0,16}(?:新品|新款)/.test(request)?'study':'full';
+ return planned||/选品|调研|推荐|值得|跟进|新品机会|新款机会|潜力款|初筛|抽样|趋势分析|分析.{0,8}趋势|(?:看看|有哪些|有什么|找出?).{0,16}(?:新品|新款)/.test(request)?'study':'full';
 }
 
 const product=/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|款式|信息)?$/;
@@ -25,21 +25,137 @@ const requestedCount=text=>{
  return n?Number(n)||' 一二三四五六七八九十'.indexOf(n.replace('两','二')):1;
 };
 
+// Evaluate the current question independently from the navigator. Progress
+// is a new kind of evidence about this decision, never a new URL or row ID.
+// A new screen may test a missing fact once. Repeated unproductive scans of
+// that frontier must return control to the supervisor, even for a live feed.
+const informative=s=>!!s&&!/^(?:[-—–_/.\s*＊]+|暂无(?:数据)?|无数据|数据不足|不展示|无权限|未披露|加载中[.。…]*|\[已隐藏\]|未知|null|undefined|n\/a)$/i.test(s.trim());
+const identifierOrTime=/(?:编号|编码|名称|标题|型号|日期|时间|周期|id)$|^(?:商品|宝贝|产品|搜索词|关键词|类目|店铺|规格|sku)$/i;
+const canonical=s=>s.normalize('NFKC').replace(/\s/g,'').replace(/\((?:元|件|天|人|次|%)\)$/,'').toLowerCase();
+const unwindowed=name=>name.replace(/^(?:近?\d+[日天]|本周|上周|本期|上期|昨日|今日|累计)/,'');
+function questionCheck({mission,category,goal,days=[],site}){
+ const {question,signals,enoughWhen:criterion}=mission;
+ const terms=signals.map(s=>canonical(s).split('|').filter(Boolean));
+ const trend=mission.comparison?mission.comparison==='periods':/趋势|增速|同比|环比|增长|多期|变化/.test(question+criterion);
+ const compare=mission.comparison==='peers';
+ const count=mission.subject==='product'?requestedCount(goal):1;
+ const scope=category||'';
+ const facts=new Set(),subjects=new Set(),series=new Map(),peers=new Map(),seen=new Set();
+ let rows=0,summary='',pending,contributed=false,testing=false,exhausted=false;
+ function inspect(page,move){
+  const before=facts.size;
+  let visible=false;
+  for(const [header,...batch] of page.tables){
+   const names=header.map(canonical);
+   const matches=terms.map(choices=>names.map((name,i)=>choices.includes(name)||choices.includes(unwindowed(name))?i:-1).filter(i=>i>=0));
+   for(const cells of batch){
+    if(cells.length!==header.length||!cells.some(informative))continue;
+    const get=re=>cells[names.findIndex((h,i)=>re.test(h)&&informative(cells[i]))]||'';
+    const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
+    const item=get(product),word=get(term),label=item||word;
+    if(scope&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
+    const window=get(windowHeader)||page.market?.period;
+    const day=reportRowDay(header,cells,site)||(trend&&asDay(get(absoluteDate)));
+    if(days.length&&(day?!days.includes(day):!/^近(?:5|五)[日天]$/.test(window)))continue;
+    const owner=get(shop),id=mission.subject==='shop'?owner:
+     mission.subject==='category'?path:mission.subject==='keyword'?word:
+     mission.subject==='product'?get(ident)||item:get(ident)||label||owner||path;
+    // An unrelated table with the right header is still not evidence. In
+    // particular a shop ranking or search term is not a product observation.
+    if(mission.subject&&mission.subject!=='any'&&!id||scope&&!path&&!label)continue;
+    visible=true;
+    const fields=matches.map(indices=>indices.find(i=>informative(cells[i])));
+    const board=get(/^(?:来源)?榜单(?:名称|类型)?$/);
+    const valid=fields.map(i=>i!==undefined);
+    const key=JSON.stringify([path,header,cells,window]);
+    if(!seen.has(key)){
+     seen.add(key);
+     // Unrecognized columns still go to the model. This cheap check never
+     // treats the fact that a table exists as validation of a hypothesis.
+     facts.add('visible');
+     if(!fields.length||valid.some(Boolean)){
+      contributed=true;
+      if(id&&valid.every(Boolean)){
+       subjects.add(id);
+       if(subjects.size<=count)facts.add('requested:'+subjects.size);
+      }
+      if(day||window)facts.add('period');
+      if(path&&scope||label&&scope)facts.add('scope');
+      if(valid.length&&valid.every(Boolean)){
+       facts.add('paired');
+       if(compare&&id){
+        const group=JSON.stringify([path,board,header,day,window,page.scopeHash]);
+        if(peers.has(group)&&peers.get(group)!==id)facts.add('comparison');
+        else peers.set(group,id);
+       }
+      }
+      for(const [i,present] of valid.entries()){
+       if(!present)continue;
+       facts.add(i);
+       if(trend&&id&&day&&valid.every(Boolean)&&!identifierOrTime.test(names[fields[i]])&&numeric(cells[fields[i]])){
+        const seriesId=JSON.stringify([path,board,owner,id,names[fields[i]],asDay(window)===day?'':window]);
+        if(series.has(seriesId)&&series.get(seriesId)!==day)facts.add('series:'+i);
+        else series.set(seriesId,day);
+       }
+      }
+     }
+    }
+   }
+  }
+  const gained=facts.size>before;
+  const testingBatch=!!move&&!!page.tables.length&&(move.direction||page.scroll?.report||page.monitor.added);
+  if(gained)testing=false;
+  else if(testingBatch){
+   exhausted=testing;
+   testing=true;
+  }
+  const missing=signals.filter((_,i)=>!facts.has(i));
+  if(!missing.length&&!facts.has('paired'))missing.push('同一对象上能够一起核对的原始字段');
+  if(trend&&!signals.some((_,i)=>facts.has('series:'+i)))missing.push('同口径跨期依据');
+  if(compare&&!facts.has('comparison'))missing.push('同口径对照对象');
+  if(count>subjects.size&&count>1)missing.push('委托要求的候选数量');
+  pending=missing.length?'待核实 '+missing.join('、'):'核对反例及结束条件';
+  rows=page.monitor.rows;
+  summary=page.monitor.filterGap||page.monitor.stop||(exhausted?'新增记录没有补到本题所缺的依据，停止扩读。':
+   testing?'本批未新增判断依据。只检查能补足缺口的线索。':visible?pending:'查找与本题相关的资料。');
+  return {ready:visible||contributed,exhausted,criterion,summary,pending,
+   matched:signals.filter((_,i)=>facts.has(i)),testing,
+   limitation:missing.length?'尚未核实'+missing.join('、')+'，仅保留已读线索。':'引用行未覆盖本题必需的依据，仅保留已读线索。'};
+ }
+ function supports(used){
+  const replay=questionCheck({mission,category,goal,days,site});
+  for(const [page,refs] of used){
+   const tables=page.tables.map(([header,...batch],i)=>[header,...batch.filter((_,j)=>refs.some(r=>r.table===i+1&&r.row===j+1))]);
+   replay.inspect({...page,tables});
+  }
+  return replay.supported();
+ }
+ const supported=()=>contributed&&facts.has('paired')&&signals.length>0&&signals.every((_,i)=>facts.has(i))&&
+  (!trend||signals.some((_,i)=>facts.has('series:'+i)))&&(!compare||facts.has('comparison'))&&
+  (count===1||subjects.size>=count);
+ const progress=()=>({status:'reading',rows,subjects:subjects.size,summary,criterion,question});
+ return {inspect,supports,supported,progress};
+}
+
 // Only aggregate progress crosses into task state. Subject values, prices,
 // credentials and page text must never become part of an activity summary.
 export function createResearchCheck(options){
  const {mode,site,goal,category,days=[],strictDays}=options;
  const study=mode==='study';
+ if(study&&options.mission)return questionCheck(options);
  const fiveDayStudy=study&&days.length&&/(?:近|过去)\s*(?:5|五)\s*[天日]/.test(goal);
  const trend=/趋势|增长|增速|起量|环比|同比|涨幅|变化/.test(goal);
- const search=site==='sycm'&&(/搜索|关键词|热搜/.test(goal)||study&&!/交易|成交|销量|支付/.test(goal));
- const bi=site==='bi',dmp=site==='dmp';
- const requireNew=dmp&&/新品|新款|上架/.test(goal);
+ // Compatibility for older tasks created before a research plan was
+ // recorded. Interpret the requested evidence, never infer it from a host.
+ const intent=options.clause||goal;
+ const search=/搜索|关键词|热搜/.test(intent)&&!/竞店.{0,8}上新/.test(intent);
+ const launches=/竞店|竞品|同行/.test(intent)&&/上新|上架/.test(intent);
+ const requireNew=!launches&&!search&&/新品|新款|上架/.test(goal);
  const requested=requestedCount(goal);
  const need=trend&&!/推荐|选出|筛出/.test(goal)?requested:requested+1;
  const criterion=trend?'至少 '+need+' 个对象各有同一指标的两期数据':'至少 '+need+' 个同期可比对象，含 1 个对照';
  const target=category||goal.match(/花洒|水龙头|地漏|卫浴/)?.[0]||'';
- const scopeName=bi?'竞店、上新日期与商品':search?'搜索词与搜索指标':requireNew?'商品、上架依据与成交或排名':'商品与成交或排名';
+ const scopeName=launches?'竞店、上新日期与商品':search?'搜索词与搜索指标':requireNew?'商品、上架依据与成交或排名':'商品与成交或排名';
  const all=new Set();
  let scope,groups,periods,features,stale=0,ready=false,best=0,summary='',lastCount=0;
  function inspect(page,move){
@@ -54,7 +170,7 @@ export function createResearchCheck(options){
    const names=header.map(label=>label.replace(/\s/g,'').replace(/[（(].*$/,''));
    for(const cells of rows){
     const get=pattern=>cells[names.findIndex((name,i)=>pattern.test(name)&&cells[i])]||'';
-    const title=get(product),label=search?get(term):title||get(ident)||(!dmp&&!bi&&get(term));
+    const title=get(product),label=search?get(term):title||get(ident)||(!launches&&get(term));
     if(!label)continue;
     const path=get(/^(?:品类|类目|类目名称)$/)||page.market?.category;
     if(target&&!(path?path.includes(target):label.includes(target)))continue;
@@ -63,10 +179,10 @@ export function createResearchCheck(options){
     const day=reportRowDay(header,cells,site)||(trend&&!strictDays&&asDay(get(absoluteDate)));
     if(days.length&&(strictDays||day)&&!days.includes(day))continue;
     const owner=get(shop),newDate=get(listing);
-    const metric=names.findIndex((name,i)=>(bi?price:search?demand:sales).test(name)&&numeric(cells[i]));
-    const datedListing=bi&&owner&&!/^(?:本店|自家店铺|自营本店|我方店铺)$/.test(owner)&&asDay(newDate);
-    if(bi&&days.length&&!days.includes(datedListing))continue;
-    if(bi?!datedListing:metric<0)continue;
+    const metric=names.findIndex((name,i)=>(launches?price:search||get(term)?demand:sales).test(name)&&numeric(cells[i]));
+    const datedListing=launches&&owner&&!/^(?:本店|自家店铺|自营本店|我方店铺)$/.test(owner)&&asDay(newDate);
+    if(launches&&days.length&&!days.includes(datedListing))continue;
+    if(launches?!datedListing:metric<0)continue;
     const id=JSON.stringify([owner,search?label:get(ident)||label]);
     features.add('对象');
     const period=day||get(windowHeader)||page.market?.period;
@@ -74,14 +190,14 @@ export function createResearchCheck(options){
     features.add('时间');
     const board=get(/^(?:来源)?榜单(?:名称|类型)?$/);
     if(requireNew&&!(/热销新品/.test(board)||/^\d+(?:天)?$/.test(get(/^上架天数$/))||asDay(newDate)))continue;
-    if(bi&&/价格|售价|标价|价位/.test(goal)&&metric<0)continue;
-    if(bi&&/SKU|规格/i.test(goal)&&!get(/^(?:SKU(?:名称|规格)?|规格|型号)$/i))continue;
-    if(!bi&&/价格带|价位/.test(goal)&&!get(price)&&!get(/^价格(?:带|区间)$/))continue;
+    if(launches&&/价格|售价|标价|价位/.test(goal)&&metric<0)continue;
+    if(launches&&/SKU|规格/i.test(goal)&&!get(/^(?:SKU(?:名称|规格)?|规格|型号)$/i))continue;
+    if(!launches&&/价格带|价位/.test(goal)&&!get(price)&&!get(/^价格(?:带|区间)$/))continue;
     if(trend&&(!day||metric<0))continue;
     all.add(id);
     if(metric>=0)features.add(header[metric]);
     const window=get(windowHeader);
-    const basis=trend?(asDay(window)===day?'':window):bi&&days.length?'目标日期内上新':period;
+    const basis=trend?(asDay(window)===day?'':window):launches?(days.length?'目标日期内上新':'已注明上架日期的记录'):period;
     const group=JSON.stringify([board,path,header[metric],basis]);
     if(!groups.has(group))groups.set(group,new Set());
     const objects=groups.get(group);

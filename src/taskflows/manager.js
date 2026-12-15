@@ -248,17 +248,22 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
  // Existing manual limits and previous plugin generations stay bounded.
  function configureReportBudget(g,dispatch){
   const {policy,model}=g.flow,bindings=dispatch?.reportSites||(dispatch?.reportSite?[dispatch.reportSite]:[]);
-  if(!model||!bindings.length||bindings.length>3||new Set(bindings.map(b=>b.id)).size!==bindings.length||
+  if(!model||!bindings.length||new Set(bindings.map(b=>b.id)).size!==bindings.length||
      !policy||policy.guidedReports||settings().revision!==policy.revision)return;
   if(!(policy.monitorReports??(policy.revision===1&&policy.maxCalls===24)))return;
   const sites=browserSites(g.id);
-  if(!studySourcesCurrent({bindings},sites)||!supervisedReports(bindings,sites))return;
-  if(bindings.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
+  // Non-interactive bookmarks are single snapshots. They cannot inherit
+  // navigation permissions or disable monitoring of a paired dashboard.
+  const reports=bindings.filter(b=>!dispatch.muyajuProcess?.research||
+   !sites.some(s=>s.id===b.id&&s.custom&&s.scope==='website.read'&&!s.loginRequired));
+  if(!reports.length||!studySourcesCurrent({bindings},sites)||!supervisedReports(reports,sites))return;
+  if(reports.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
    policy.guidedReports=true;
    policy.watchReportProgress=true;
    delete policy.maxCalls;
-   return '调用、点击和滚动不设固定次数。选品调研按站核对候选与对照，能初筛就转站，缺证会列明范围。逐日入库和全量采集另行核实日期与表尾。';
+   return '调用、点击和滚动不设固定次数。总控按目标核对证据与反例。没有新增判断依据就停止扩读，报告已读范围和缺口。逐日入库和全量采集另行核实日期与表尾。';
   }
+  if(bindings.length!==reports.length)return;
   if(bindings.length>1){
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
@@ -846,11 +851,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const planModelCall=(...args)=>{planningCalls++;return propose(...args);};
   try{
    if(snapshot.initiative&&!initiativeEvidenceCurrent(snapshot.initiative.evidence))throw Error('立项时的调查依据已变化，需要重新核对资料');
-   proposed=await proposeSelection(snapshot,{scope:workspace(),data:getData(),sites:browserSites(snapshot.id),liveSites:()=>browserSites(snapshot.id),modelCall:planModelCall,knowledge,resolveReferences:g=>sources.resolve(g)});
+   const selectionContext={data:getData(),modelCall:planModelCall,knowledge,resolveReferences:g=>sources.resolve(g)};
+   proposed=await proposeSelection(snapshot,{...selectionContext,scope:workspace(),sites:browserSites(snapshot.id),liveSites:()=>browserSites(snapshot.id)});
    if(!proposed){
     previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));
     proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,planModelCall,getData().flowTemplates||[],previousMethods,getData().employees);
-    delegateSourcingStudy(snapshot,proposed,workspace(),browserSites(snapshot.id));
+    await delegateSourcingStudy(snapshot,proposed,workspace(),browserSites(snapshot.id),selectionContext);
    }
   }catch(e){error=String(e.message).slice(0,800);}
   await transaction(d=>{const g=find(d,id);if(g.version!==snapshot.version)return;
@@ -1054,7 +1060,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const prior=n.reportResumeRunId&&getData().runs.find(r=>r.id===n.reportResumeRunId&&r.goalId===g.id&&
      r.goalVersion===g.version&&r.flowNodeId===n.id&&r.status==='needs_input'&&r.result?.reportRetryable===true);
     report=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,reviewMode:'report',reportSites,...guided,
-     ...(prior?.trace?{resumeTrace:prior.trace}:{}),allowReportGaps:!!dispatch.autoReports?.length});
+     ...(prior?.trace?{resumeTrace:prior.trace}:{}),allowReportGaps:!!(dispatch.autoReports?.length||dispatch.muyajuProcess?.research)});
     if(report.status!=='succeeded'||!lookup||fromExport)return report;
     input.observations=[...input.observations,...report.artifacts];
    }
@@ -1066,7 +1072,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch?.reviewQuery||dispatch?.muyajuProcess?.category});
    if(!report)return result;
-   return {...result,reportGaps:report.reportGaps,trace:[...(report.trace||[]),...(result.trace||[])],artifacts:[
+   return {...result,reportGaps:report.reportGaps,researchReviews:report.researchReviews,trace:[...(report.trace||[]),...(result.trace||[])],artifacts:[
     ...report.artifacts.map(row=>result.status==='succeeded'?row:{...row,partial:true}),...result.artifacts]};
   }
   if(dispatch&&dispatch.skills.some(s=>s.id===n.capability)){
@@ -1403,7 +1409,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    const inquiry=g.flow.plan.contract?.decision?.inquiry;
    const rawStudy=inquiry||g.flow.plan.contract?.decision?.marketStudy;
    const study=dispatch?.mixedSourcing&&!inquiry&&rawStudy?{...rawStudy,research:true,
-    sites:dispatch.reportSites.map(ref=>ref.roleId)}:rawStudy;
+    sites:dispatch.reportSites.filter(ref=>!dispatch.muyajuProcess?.reviews?.some(r=>r.skipped?.includes(ref.id))).map(ref=>ref.roleId)}:rawStudy;
    const recall=await knowledge.search({...g.knowledge,...(workspaceOnly?{mode:'bm25'}:{}),query:study?.subject||action?.query||g.text,sku:''});let web=null,notice='';
    const plannedResearch=g.flow.nodes.some(step=>step.capability==='research.compare');
    const methodsOnly=g.flow.nodes.some(step=>step.capabilityProposal)&&g.flow.nodes.every(step=>
@@ -1958,10 +1964,17 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     if(result?.reportRetryable&&n.status==='needs_input')n.reportRetryable=true;
     if(n.status==='succeeded'){
      const research=n.reportResearch?.runId===n.runId&&n.reportResearch;
-     if(research?.mode==='study')event(g,'分站取证结束，开始核对各渠道依据。\n'+research.sites.map(s=>s.name+' · 已读 '+s.rows+' 行。'+s.summary).join('\n'));
+     if(research?.mode==='study')event(g,'分站取证结束，开始核对各渠道依据。\n'+research.sites.map(s=>s.name+(s.status==='skipped'?' · 本次未查。':' · 已读 '+s.rows+' 行。')+s.summary+(s.review||'')).join('\n'));
      const process=dispatch.muyajuProcess;
      if(process){
       const other=process.gaps.filter(gap=>!process.reportGaps?.includes(gap));
+      if(process.research){
+       process.reviews=result.researchReviews||[];
+       // A decision may be well supported by a sample. Persist that
+       // distinction in the input to the analyst as well as the progress UI.
+       process.sampleSources=[...new Set((result.artifacts||[]).map(a=>a.browserObservation)
+        .filter(o=>o?.siteName&&(o.snapshotOnly||o.supervised&&!o.sync?.complete)).map(o=>o.siteName))];
+      }
       process.reportGaps=n.reportGaps;
       process.gaps=[...new Set([...other,...n.reportGaps])];
      }

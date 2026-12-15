@@ -116,7 +116,7 @@ function dashboards(screens,decide,{monitored=false}={}){
    };
   }
  });
- return {api,actions,decisions,closed,run:(goal,options={})=>runBrowserAgent({goal},{...api,...options,model:{},
+ return {api,actions,decisions,closed,run:(goal,options={})=>runBrowserAgent({goal,muyajuProcess:options.muyajuProcess},{...api,...options,model:{},
   modelCall:async(_model,messages)=>{
    const context=JSON.parse(messages[1].content);
    decisions.push(context);
@@ -884,4 +884,138 @@ test('the last page can be fully read while its citations still lack a compariso
  assert.equal(result.artifacts[0].browserObservation.sync.complete,true);
  assert.equal(end.status,'gap');
  assert.match(end.summary,/引用未覆盖完整对照/);
+});
+
+const mission=(site,question,signals,extra={})=>({
+ id:'agent-browser-'+site,question,why:'核验能改变建议的证据',signals,enoughWhen:'直接核实委托要求的指标和统计范围',subject:'product',...extra
+});
+const studyWith=(...sources)=>({...watched,muyajuProcess:{category:'花洒',research:{
+ decision:'要不要继续跟进该款',hypothesis:'市场反馈能支撑继续跟进',counterexample:'如果同款退货集中则暂缓',finishWhen:'能判断是否值得跟进并列出未知风险',sources
+}}});
+const salesQuery=mission('dmp','核对花洒实际成交',['销量']);
+const returnQuery=mission('bi','检查同款退货率',['退货率'],{ifNeeded:'销量很高时检查质量风险'});
+const demandQuery=mission('sycm','查询购买意向',['加购人数']);
+const frame=(header,values,extra={})=>({tables:[[header,...values]],report:true,down:false,...extra});
+
+test('a goal-specific supervisor can stop on an exact lookup without a universal comparator or site-specific fields',async()=>{
+ const request=mission('dmp','核查这款的退货率',['退货率']);
+ const screens={dmp:[frame(['商品名称','退货率'],[['恒温花洒','4%']],{down:true,more:true})]};
+ const {run,actions,decisions}=watchedDashboards(screens,({page})=>cite(page));
+ const result=await run('在达摩盘调研花洒售后风险',studyWith(request));
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,[]);
+ assert.equal(decisions[0].siteQuestion,request.question);
+ assert.equal(decisions[0].research.mission.enoughWhen,request.enoughWhen);
+ assert.deepEqual(decisions[0].research.matched,['退货率']);
+ assert.equal(result.artifacts[0].browserObservation.sync.complete,false);
+ assert.match(result.artifacts[0].scope,/未核实整表/);
+ assert.deepEqual(result.reportGaps,[]);
+});
+
+test('the independent evidence check stops endless additions of fresh products, changes source and preserves original evidence',async()=>{
+ const screens={dmp:Array.from({length:12},(_,i)=>frame(['商品名称','销量'],[['花洒'+i,String(100+i)]],
+   {down:true,more:true,position:600*i,scopeHash:String(i).padStart(64,'0')})),
+   bi:[frame(['商品名称','退货率'],[['恒温花洒','4%']])]};
+ const request=mission('dmp','核查成交和退款风险',['销量','退货率']);
+ const {run,actions,closed,decisions}=watchedDashboards(screens,c=>{
+  if(c.phase==='selection_research_review')return {state:'missing',refs:[],reason:'销量无法说明售后风险。',next:returnQuery.id,focus:'补查退货率'};
+  if(c.page.scroll.down&&c.remaining!==0)return {action:'scroll',value:'down'};
+  return cite(c.page);
+ });
+ const result=await run('结合达摩盘和边界 BI 调研花洒',studyWith(request,returnQuery));
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(closed,['dmp','bi']);
+ assert(actions.length>0&&actions.length<screens.dmp.length-1);
+ const exit=decisions.find(c=>c.remaining===0);
+ assert(exit.research.exhausted);
+ assert.equal(exit.page.monitor.added,1);
+ assert.equal(decisions.at(-1).research.mission.focus,'补查退货率');
+ assert.equal(result.artifacts[0].browserObservation.sync.complete,false);
+ assert.match(result.artifacts[0].scope,/结束抽样/);
+ assert.equal(result.artifacts[1].browserObservation.quotes[0],'恒温花洒\t4%');
+});
+
+test('the first useful batch and a later counterexample are both considered, even on the same site',async()=>{
+ const screens={dmp:[
+  frame(['商品名称','销量','退货率'],[['花洒 A','100','']],{down:true}),
+  frame(['商品名称','销量','退货率'],[['花洒 B','150','']],{down:true,position:100}),
+  frame(['商品名称','销量','退货率'],[['花洒 C','300','32%']],{down:true,position:200})
+ ]};
+ const request=mission('dmp','查看退货风险',['销量','退货率']);
+ const {run,decisions}=watchedDashboards(screens,c=>c.research.matched.includes('退货率')?cite(c.page):{action:'scroll',value:'down'});
+ const result=await run('达摩盘调研花洒退货率',studyWith(request));
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(decisions.length,3);
+ assert(decisions[1].research.testing);
+ assert(!decisions[2].research.exhausted&&!decisions[2].research.testing);
+ assert.match(result.artifacts[0].browserObservation.quotes[0],/32%/);
+});
+
+test('post-source review may change which evidence to check next, then stop, but cannot drop a user obligation',async()=>{
+ for(const required of [false,true]){
+  const screens={dmp:[frame(['商品名称','销量'],[['恒温花洒','101']])],
+   sycm:[frame(['商品名称','加购人数'],[['恒温花洒','7']])],
+   bi:[frame(['商品名称','退货率'],[['恒温花洒','8%']])]};
+  const {run,closed,decisions}=watchedDashboards(screens,c=>{
+   if(c.phase!=='selection_research_review')return cite(c.page);
+   const refs=c.evidence.map(r=>r.ref);
+   return c.latest.source===salesQuery.id?
+    {state:'conflict',reason:'需排查高销量伴随的质量风险',refs,next:returnQuery.id,focus:'核对相同规格的售后风险'}:
+    {state:'enough',reason:'已能判断是否优先排查退货。',refs,next:null};
+  });
+  const result=await run('从达摩盘、生意参谋和边界 BI 调研花洒',
+   studyWith(salesQuery,{...demandQuery,required},returnQuery));
+  assert.equal(result.status,'succeeded',result.summary);
+  assert.deepEqual(closed,required?['dmp','bi','sycm']:['dmp','bi']);
+  const checkpoint=decisions.find(c=>c.phase==='selection_research_review');
+  assert.deepEqual(checkpoint.evidence[0].fields,[['商品名称','恒温花洒'],['销量','101']]);
+  assert.deepEqual(result.researchReviews.at(-1).skipped,required?[]:[demandQuery.id]);
+  assert.equal(result.trace.some(e=>e.progress?.status==='skipped'),!required);
+  assert.equal(result.reportGaps.length,0);
+ }
+});
+
+test('a supervisor that keeps requesting fresh rows after the evidence check cannot scroll forever or prevent another source',async()=>{
+ const screens={dmp:Array.from({length:16},(_,i)=>frame(['商品名称','销量'],[['花洒'+i,String(50+i)]],
+  {down:true,more:true,position:500*i})),bi:[frame(['商品名称','退货率'],[['恒温花洒','3%']])]};
+ const {run,actions,decisions,closed}=watchedDashboards(screens,c=>{
+  if(c.phase==='selection_research_review')return {state:'missing',reason:'成交记录未核实，另查退货风险',refs:[],next:returnQuery.id,focus:'退货风险'};
+  return c.page.scroll.down?{action:'scroll',value:'down'}:cite(c.page);
+ });
+ const result=await run('调研达摩盘和边界 BI 的成交与退货风险',studyWith(salesQuery,returnQuery));
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(closed,['dmp','bi']);
+ assert(decisions.some(c=>c.remaining===0));
+ assert.deepEqual(actions,['down','down']);
+ assert.equal(result.artifacts.length,1);
+ assert.match(result.reportGaps.join(''),/停止扩读|核对结束|未能核实|无法确认/);
+ assert.equal(result.artifacts[0].browserObservation.siteId,returnQuery.id);
+});
+
+test('a reviewer pointing only to one side of a price comparison cannot cancel the next planned source',async()=>{
+ const screens={dmp:[frame(['商品名称','价格'],[['花洒甲','129'],['花洒乙','179']])],
+  bi:[frame(['商品名称','退货率'],[['花洒甲','4%']])]};
+ const {run,closed,decisions}=watchedDashboards(screens,c=>{
+  if(c.phase==='selection_research_review'){
+   return {state:'enough',refs:[c.evidence[0].ref],reason:'从一条记录判断价格差异',next:null};
+  }
+  return {action:'finish',evidence:c.page.tables[0].slice(1).map((_,i)=>({snapshotId:c.page.snapshotId,table:1,row:i+1}))};
+ });
+ const result=await run('用达摩盘和边界 BI 比较花洒价格，核对退货风险',studyWith(
+  mission('dmp','两款花洒价差',['价格'],{comparison:'peers'}),{...returnQuery,ifNeeded:undefined}));
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(closed,['dmp','bi']);
+ assert.equal(decisions.find(c=>c.phase==='selection_research_review').canFinish,true);
+ assert(!result.researchReviews?.length);
+});
+
+test('explicitly unanswerable questions stop unnecessary acquisition with a gap instead of a successful completion claim',async()=>{
+ const screens={dmp:[frame(['商品名称','销量'],[['花洒 A','80']])],sycm:[frame(['商品名称','加购人数'],[['花洒 A','27']])]};
+ const {run,closed}=watchedDashboards(screens,c=>c.phase==='selection_research_review'?
+  {state:'missing',reason:'销量和加购均无法核实供应商的实际成本。',next:null,refs:[c.evidence[0].ref]}:cite(c.page));
+ const result=await run('参考达摩盘和生意参谋调研花洒成本',studyWith(salesQuery,demandQuery));
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(closed,['dmp']);
+ assert.match(result.reportGaps.join(''),/实际成本/);
+ assert.equal(result.researchReviews.at(-1).state,'missing');
 });

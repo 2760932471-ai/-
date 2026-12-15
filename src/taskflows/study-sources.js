@@ -195,7 +195,9 @@ export async function askStudy(ctx,call,phase,instruction,data,receipt={}){
 
 // Channel names describe tools. They do not grant access or count as evidence.
 // Both creative and buying decisions can choose zero to four independent checks.
-export const definiteRequests=request=>request.split('，').filter(c=>!/(?:可选|可做可|酌情|如果需要|如有需要|必要时|看情况|视情况|不强制|按需|有必要再)/.test(c)).join('，');
+export const definiteRequests=request=>request.split('，').filter(c=>
+ /必须|务必|一定要|指定|只(?:用|从|看|读|查)|仅(?:用|从|看|读|查)/.test(c)||
+ !/(?:可选|可做可|酌情|如果需要|如有需要|必要时|看情况|视情况|不强制|按需|有必要再|(?:也|都)?可以?(?:优先)?(?:参考|考虑|选择)|(?:优先|主要)(?:考虑|参考|查|看|用|选择|使用|来自)|不限于)/.test(c)).join('，');
 export const comparisonTopic=/(?:竞品|竞店|竞对|竞争对手|对标|同类(?:账号|作品|内容|商品)|同行|边界\s*BI)/i;
 const cleanText=(s,limit)=>typeof s==='string'&&s.trim().length<=limit?s.trim():'';
 export function studyText(value,limit=180){
@@ -205,7 +207,7 @@ export function studyText(value,limit=180){
 // Distinguish an exclusive source from an ordinary preference such as
 // “只看发货速度”. Registered sites can have arbitrary user-defined names.
 export function sourceLimit(request,sites=[]){
- for(const m of request.matchAll(/(?:只|仅)(?:允许|能|限)?(使用|从|查|看|用|参考|根据|依据)([^，]{2,60})/g)){
+ for(const m of request.matchAll(/(?:只|仅)(?:允许|能|限)?(使用|从|查看|查询|查|看|用|读取|读|访问|核对|参考|根据|依据)([^，]{2,60})/g)){
   const [,verb,value]=m;
   if(/^(?:报价|进价|供货价|1688|阿里巴巴|工作空间|附件|知识库|本地|已有|现有)/.test(value))continue;
   if(verb==='从'||/达摩盘|生意参谋|边界\s*BI|网站|报表|资料库|数据库|数据源|平台|系统|看板|仪表盘|排行榜|门户|后台|榜单|官网|[「『“]/i.test(value)||

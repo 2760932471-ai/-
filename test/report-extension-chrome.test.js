@@ -94,11 +94,24 @@ async function server(cleanup,root,sync,fault){
    if(c.templates)return reply(basicFlow({text:c.goal}));
    const site=c.page?.url?(/sycm/.test(c.page.url)?'sycm':/ecbis/.test(c.page.url)?'bi':'dmp'):
     /达摩盘/.test(c.goal)?'dmp':/生意参谋/.test(c.goal)?'sycm':'bi';
+   if(c.phase==='selection_dispatch'&&c.goal.includes('标价抽查')){
+    const ask=(site,signals,question,ifNeeded)=>({id:'agent-browser-'+site,signals,question,ifNeeded,
+     why:'仅核对当前问题',subject:'product',enoughWhen:'可定位到单款的原始记录'});
+    return reply({fit:'high',reason:'先查直接报价',category:'花洒',skills:['analysis.product_styles'],
+     research:{decision:'可调花洒是否有可核实的价格样本',hypothesis:'对标款有可见售价',counterexample:'仅有优惠券后虚拟价',
+      finishWhen:'能核实标价且明确不是成交价',sources:[
+       ask('bi',['价格'],'核对可调花洒标价'),ask('dmp',['成交价'],'查同款价格','缺可核实的商品价时再看')
+      ]}});
+   }
+   if(c.phase==='selection_research_review'&&c.goal.includes('标价抽查')){
+    const row=c.evidence.find(r=>r.source==='agent-browser-bi'&&r.fields.some(([name,value])=>name==='价格'&&value==='169'));
+    if(row)return reply({state:'enough',refs:[row.ref],reason:'已定位原始标价，本题不推断成交价。',next:null});
+   }
    if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'按需查询',siteId:'agent-browser-'+site,
     skills:c.sourcePlan&&/交叉分析/.test(c.goal)?['analysis.product_styles']:[]});
    if(c.phase==='analysis.opportunity'){
     const citations=c.analyses.flatMap(a=>a.citations);
-    if(emptySearch&&citations.length&&citations.every(r=>r.source.includes('ecbis.cn'))){
+    if((emptySearch||c.goal.includes('标价抽查'))&&citations.length&&citations.every(r=>r.source.includes('ecbis.cn'))){
      return reply({decision:'verify',path:'new',direction:'核查可调花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
       reasons:[{text:'仅有竞店标价，尚缺销量及搜索依据。',citationIds:[citations[0].id]}],requirements:['核实调节方式'],
       supplyChecks:['核实样品与到货成本'],limits:['仅有边界 BI 样本。'],crossChecks:[]});
@@ -872,7 +885,7 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  const reconnect=scenario.startsWith('reconnect');
  const extended=scenario==='extended navigation';
  const faults=scenario==='model correction',days=faults?completedDays():undefined;
- const question=faults?'按照慕雅居的选品流程，'+jointGoal:extended?jointGoal+'全量读取这些报表。':jointGoal;
+ const question=faults?'按照慕雅居的选品流程，'+jointGoal.replace('最近','近5天'):extended?jointGoal+'全量读取这些报表。':jointGoal;
  const setup=await connectedDashboards(t,true,extended?'extended':faults?{faults:'correction',days}:undefined);
  if(!setup)return;
  const {page,ctx,url,openedBy,capture,root,errors,leaks,unexpected,api}=setup;
@@ -926,7 +939,7 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert.equal(run.flow.plan.dispatch.employeeId,selectionOwnerId,status);
  const gather=run.flow.nodes.find(n=>n.capability==='browser.investigate');
  assert.equal(gather.title,'按选品方向分渠道取证',status);
- assert.equal(gather.reportResearch?.mode,extended?'daily':'study',status);
+ assert.equal(gather.reportResearch?.mode,extended?'full':'study',status);
  assert.equal(gather.reportResearch.sites.length,3);
  assert(gather.reportResearch.sites.every(s=>s.rows>0&&s.summary&&!['reading','pending'].includes(s.status)),JSON.stringify(gather.reportResearch));
  assert.equal(run.flow.nodes.length,7,status);
@@ -942,6 +955,7 @@ for(const scenario of ['default budget','reconnect','reconnect and website check
  assert.equal(observations.length,3,status);
  const {trace}=await api('runs/'+gather.runId);
  assert(!sensitive.test(JSON.stringify(trace)));
+ if(!faults)assert(!trace.some(e=>e.phase==='report_coverage'),'No daily coverage was commissioned.');
  if(faults){
   assert.deepEqual(trace.filter(e=>e.phase==='browser_recovery').map(e=>e.issue),['control','format','changed','evidence']);
   assert.deepEqual(gather.browserProgress.recoveries.map(r=>[r.issue,r.count]),[['control',1],['format',1],['changed',1],['evidence',1]]);
@@ -1315,5 +1329,35 @@ test('a selection study dismisses notices on three sites, cites a sample and con
  assert.equal(observation.sync.complete,false);
  assert.equal(observation.citations.length,2);
  assert.match(node.reportGaps.join(''),/未核实整表/);
+ assert.deepEqual([...errors,...unexpected,...leaks],[]);
+});
+
+test('goal-directed Chrome research checks the price, reviews original rows and skips unnecessary dashboards',async t=>{
+ const setup=await connectedDashboards(t,true,{study:true});
+ if(!setup)return;
+ const {page,ctx,api,capture,errors,unexpected,leaks}=setup;
+ const goal='按慕雅居选品流程做一次可调花洒标价抽查，给出一个有来源的样本。';
+ await page.locator('[data-site-joint]').click();
+ await page.locator('#goal').fill(goal);
+ await page.locator('#submit-task').click();
+ let g;
+ for(let i=0;i<240;i++){
+  g=(await api('goals')).find(item=>item.text===goal);
+  if(g?.stage==='review'||g?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+  await delay(250);
+ }
+ const browser=g.flow.nodes.find(n=>n.capability==='browser.investigate');
+ const debug=JSON.stringify([browser?.reportResearch,g.messages.at(-1)?.text]);
+ assert.equal(g.stage,'review',debug);
+ assert.equal(browser.status,'succeeded',debug);
+ assert.deepEqual(browser.reportResearch.sites.map(s=>s.status),['done','skipped'],debug);
+ assert.match(browser.reportResearch.sites[0].review,/定位原始标价/);
+ assert.deepEqual(g.flow.plan.dispatch.skills.map(x=>x.id),['analysis.product_styles']);
+ const {trace}=await api('runs/'+browser.runId);
+ assert.deepEqual(trace.filter(e=>e.phase==='browser_site_selected').map(e=>e.siteId),['agent-browser-bi']);
+ assert(!ctx.pages().some(p=>/https:\/\/(?:dmp|sycm)\.taobao\.com/.test(p.url())));
+ assert(g.artifacts.some(a=>a.browserObservation?.quotes?.some(q=>q.includes('169'))));
+ await page.getByText('交付物已就绪').first().waitFor();
+ await capture(page,'price-research');
  assert.deepEqual([...errors,...unexpected,...leaks],[]);
 });

@@ -332,7 +332,7 @@ export async function designMarket(ctx,correction){
  const autonomous=accepted&&['research','direct','sample'].includes(requested);
  // Prefer authorized in-workspace evidence for delegated selection. A
  // quote-only, local, named, optional or unrelated task keeps its scope.
- const proactive=ctx.preferReports&&!study.noResearch&&!ctx.workspaceOnly&&!study.only&&!study.sites.length&&!named.length&&
+ const proactive=ctx.preferReports&&!autonomous&&!study.skipDefaultReports&&!study.noResearch&&!ctx.workspaceOnly&&!study.only&&!study.sites.length&&!named.length&&
   !/可选|酌情|如有需要|必要时|按需|不强制/.test(ctx.request)&&!study.excluded?.match(/浏览器|网站|业务报表/);
  const defaults=proactive?ctx.sites.filter(s=>{
   const role=builtinReport(s.id);

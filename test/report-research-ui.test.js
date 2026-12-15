@@ -60,6 +60,16 @@ test('task browser separates sampling, complete reads, handoff and analysis for 
  assert.match(await list.innerText(),/本次新增 0 行/);
  assert.match(await list.innerText(),/待取数/);
  await capture('study');
+ const planned=[{...sites[0],question:'核对同款标价',review:'标价不能回答退货问题，转查售后记录。'},
+  {...sites[1],question:'同款退货率是否异常',criterion:'查到同一规格的退货分母'},
+  {...sites[2],status:'skipped',question:'是否需查销售额',summary:'已有所需依据，不再扩读。'}];
+ await paint({sites:planned});
+ assert.match(await info.innerText(),/按目标调研.*同款退货率.*退货分母/s);
+ assert.match(await list.innerText(),/标价不能回答退货问题.*本次未查.*不再扩读/s);
+ assert.doesNotMatch(await info.innerText(),/初筛|连续两批/);
+ await paint({status:'succeeded',sites:planned.map(s=>s.status==='reading'?{...s,status:'done'}:s)});
+ assert.match(await info.innerText(),/按目标调研已结束.*未确认整表覆盖/s);
+ await capture('goal-research');
  await paint({stop:'重复操作，未读到新数据。'});
  assert.match(await info.innerText(),/停止.*重复操作/s);
  assert.doesNotMatch(await list.innerText(),/核对中|正在核对/);

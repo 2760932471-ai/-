@@ -180,7 +180,9 @@ test('the inactivity clock is renewed by fresh rows and not by time spent on a h
  monitor.observe(page());
  for(let i=1;i<=4;i++){
   now+=29*60*1000;
-  const result=monitor.observe(page([], [['花洒',i]]),down);
+  const result=monitor.observe(page([], [['花洒',i]],{scroll:{report:true,down:false}}),down);
+  assert.equal(result.atEnd,true);
+  monitor.confirmedBoundary();
   assert.equal(result.added,1);
   assert.equal(result.stop,undefined);
  }
@@ -256,4 +258,61 @@ test('dynamic button counters and changing captions cannot mask empty scrolling'
   assert.match(result.stop,/滚动/);
   assert.equal(result.rows,inReport?1:0);
  }
+});
+
+test('a streaming table cannot keep its task alive by appending unique rows with no verifiable end',()=>{
+ let now=0;
+ const watch=createReportMonitor({clock:()=>now,timeoutMs:100});
+ const feed=()=>page([], [['新行',String(now)]],{scroll:{report:true,down:true,position:now}});
+ watch.observe(feed());
+ now=70;
+ assert(!watch.observe(feed(),down).stop);
+ watch.confirmedBoundary(); // no end was observed, cannot begin a new window
+ now=115;
+ const stopped=watch.observe(feed(),down);
+ assert.equal(stopped.added,1);
+ assert.match(stopped.stop,/未核实报表边界/);
+ assert.equal(stopped.atEnd,false);
+});
+
+test('a confirmed end allows a new reporting window, even across a long daily run',()=>{
+ let now=0;
+ const watch=createReportMonitor({clock:()=>now,timeoutMs:100});
+ for(let day=0;day<7;day++){
+  for(const downwards of [true,false]){
+   now+=80;
+   const current=watch.observe(page([], [['商品',String(now)]],{scroll:{report:true,down:downwards}}),down);
+   assert.equal(current.atEnd,!downwards);
+   assert.equal(current.stop,undefined);
+  }
+  watch.confirmedBoundary();
+ }
+});
+
+test('changing URLs, fresh rows and pagination controls without a scroll sensor cannot reset the stream watchdog',()=>{
+ let now=0;
+ const watch=createReportMonitor({clock:()=>now,timeoutMs:100});
+ const current=()=>({...page(['下一页'],[['新商品',String(now)]]),url:'https://example.org/list/'+now});
+ watch.observe(current());
+ now=60;
+ assert(!watch.observe(current(),click('下一页')).stop);
+ now=110;
+ const paused=watch.observe(current(),click('下一页'));
+ assert.equal(paused.rows,3);
+ assert.match(paused.stop,/未核实报表边界/);
+ assert.equal(paused.atEnd,false);
+});
+
+test('a new full screen on every click still has to be verified before another expansion',()=>{
+ let now=0;
+ const watch=createReportMonitor({clock:()=>now,timeoutMs:100});
+ watch.observe(table());
+ now=110;
+ const last=watch.observe(page([], [['花洒A','12']],{scroll:bottom}),click('另一个榜单'));
+ assert.equal(last.reviewDue,true);
+ assert.equal(last.atEnd,true);
+ assert(!last.stop);
+ assert.equal(watch.observe(page([], [['花洒B','13']],{scroll:bottom}),down).added,0);
+ watch.confirmedBoundary();
+ assert.equal(watch.observe(page([], [['花洒C','14']],{scroll:bottom}),down).reviewDue,undefined);
 });

@@ -17,7 +17,7 @@ const paths={upgrade:'自有款升级',extend:'基础款衍生',new:'新商品',
 const operatorGuide=[
  '你是目标总控。慕雅居选品负责人分渠道如实汇报，你负责交叉分析、最终判断和采购交接。请核对不同来源的同款或同规格、同统计期间、同指标口径。采集时间不能充当统计期间。只有三者均可比才能报相互支持。同一来源被多项分析引用仍只算一处。单一来源应明确未交叉验证，crossChecks 返回空数组。每项交叉核对引用两个或更多来源的原句编号，有矛盾必须解释和提出补查办法。',
  '按慕雅居选品流程作判断。muyajuProcess 是委托范围与取证计划，不能作为实际调查结果。sourceReports 记录员工读过的资料与缺口，只有本轮引文编号可作为依据。说明各渠道分别支持什么、是否矛盾、还缺什么。无需凑齐所有来源。',
- '先对齐类目、可做售价和成本空间。生意参谋看交易、增速和价带，达摩盘先看热销新品，搜索热门和销量明星作补充，边界 BI 看对标店铺上新。只讨论引文实际覆盖的字段。上架天数不能代替统计周期，搜索热度不能代替成交。起量原因没有对照时作为待验证假设。',
+ '优先回答委托的具体问题。对照 research 的判断和反例解释原始记录是否改变建议。计划和复核摘要不能作引文。平台名称不决定指标含义，只讨论引文实际覆盖的字段。上架天数不能代替统计周期，搜索热度不能代替成交。起量原因没有对照时作为待验证假设。',
  '从店铺落到具体商品、主图、SKU、功能和价格，对照我方已有款。分开写消费者在意什么、竞品哪里欠缺、我方有哪些已证实的能力。按场景和需求提出功能、款式与价带。将评价的实际体验和问大家的购买顾虑分开。',
  '只有引用了归属明确的自有 SKU 才能按自有款升级或基础款衍生交接。只见竞品反馈时提新商品机会或待核方向。站外热款、内部推品先核对天猫需求。不得编商品链接或把竞品能力当作我方承诺。供采购核对目标售价、可做成本、规格、样品验证和交期，实际产品资料回传后才可用于策划。'
 ].join(' ');
@@ -152,7 +152,7 @@ function reviewHandoff(opportunity,process){
  else if(weak)checks.push('交叉分析存在冲突或证据缺口，补查后再判断。');
  else if(!crossChecks.some(c=>c.verdict==='support'))checks.push('各渠道仅提供互补线索，尚未按同款、同期、同口径相互印证。');
  if(onlyLeads)checks.push('还缺可相互核对的正向成交记录或本店实际使用反馈。搜索、排名、标价和上新只能提示方向。');
- const notCited=(Array.isArray(process.sources)?process.sources:[]).filter(s=>s?.name&&(s.site||reportRoles.some(r=>r.named.test(s.name)))&&!sources.includes(channel({source:s.name}))).map(s=>s.name);
+ const notCited=(Array.isArray(process.sources)?process.sources:[]).filter(s=>s?.name&&(!process.research||s.required)&&(s.site||reportRoles.some(r=>r.named.test(s.name)))&&!sources.includes(channel({source:s.name}))).map(s=>s.name);
  if(notCited.length)checks.push('本次判断未引用'+notCited.join('、')+'的数据，不能据此判断这些渠道的表现。');
  if(!ownSkus.length){
   opportunity.ownFit='尚未核对自有 SKU。请提供本店款号、规格、价格和在售表现，对照同款与可加配件。';
@@ -167,13 +167,14 @@ function reviewHandoff(opportunity,process){
  if(!process.category)checks.push('需确认类目和实际经营范围。');
  if(!process.priceBand)checks.push('需确认供应可覆盖的目标售价区间，再核对商品成本及履约费用。');
  if(!links.length&&opportunity.competitors.length)checks.push('未引到具体天猫商品链接，对标款的主图、规格和价格仍需逐款核对。');
- if(opportunity.decision==='advance'&&(reportGaps.length||opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
+ if(opportunity.decision==='advance'&&(process.unverifiedPlan||reportGaps.length||opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
   opportunity.decision='verify';
   opportunity.proposedDirection=opportunity.direction;
   opportunity.direction='核对关键证据后再决定是否打样';
  }
  const coverage=reportGaps.length?['跨站核对不完整，本次判断仅限已引用的报表数据。',...reportGaps]:[];
- const gaps=(process.gaps||[]).filter(gap=>/授权|缺少|补证|未读到/.test(gap));
+ const gaps=(process.gaps||[]).filter(gap=>process.research||process.unverifiedPlan||/授权|缺少|补证|未读到/.test(gap));
+ if(process.sampleSources?.length)gaps.push(process.sampleSources.join('、')+' 仅核对了已读样本，未确认整表覆盖。');
  opportunity.limits=[...new Set([...coverage,...checks,...gaps,...opportunity.limits])];
  opportunity.supplyChecks=[...new Set([...opportunity.supplyChecks,'请按同一规格回传目标售价、到货成本、材质与配件、样品验证结果、起订量和交期。'])];
  opportunity.ownSkus=ownSkus;

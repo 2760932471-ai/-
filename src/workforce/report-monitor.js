@@ -41,12 +41,20 @@ export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
  const knownRows=new Map(),knownLabels=new Set(),frames=[];
  let clicks=0,scrolls=0,unchanged=0,staleClicks=0,staleScrolls=0;
  let previousDirection,previousTarget,reversals=0,stop;
- let lastRowAt=clock(),truncated=false,incomplete;
+ let lastRowAt=clock(),truncated=false,incomplete,openStreamAt,reviewDue=false;
+ // A dashboard can keep generating distinct records indefinitely. The
+ // inactivity window is also a watchdog for a stream with no verified end.
+ // Only a committed boundary can renew it, not a cursor or a new row.
+ const confirmedBoundary=()=>{
+  if(incomplete===undefined||incomplete)return;
+  openStreamAt=undefined;
+  reviewDue=false;
+ };
  const result=added=>({rows:knownRows.size,added,clicks,scrolls,...(stop?{stop}:{}),
-  atEnd:!incomplete,coverage:incomplete||'当前报表滚动区域已到底，未见翻页或加载更多的提示。'});
+  ...(reviewDue?{reviewDue:true}:{}),atEnd:!incomplete,coverage:incomplete||'当前报表滚动区域已到底，未见翻页或加载更多的提示。'});
 
  function observe(page,move){
-  if(stop)return result(0);
+  if(stop||reviewDue)return result(0);
   const before=knownRows.size,visible=new Set();
   // Titles, table order, scroll offsets and snapshot IDs are not evidence.
   // Store only numeric row IDs in the bounded route history.
@@ -93,7 +101,17 @@ export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
   frames.push({view,target});
   if(frames.length>8)frames.shift();
 
+  // A live board may expose only "next" links, or rotate among many
+  // individually short tables. A new page cannot reset the watchdog.
+  openStreamAt??=now;
   if(now-lastRowAt>=timeoutMs)stop='本站长时间未取得新的有效数据行，已暂停浏览。';
+  else if(now-openStreamAt>=timeoutMs){
+   if(incompleteReason(page,labels,visible.size,truncated||page.scroll?.truncated))
+    stop='持续读取仍未核实报表边界，已停止扩读。仅保留已读范围，不能视为完整。';
+   // An actual end can still be cited and committed. Do not let a model
+   // move into a fresh page until the current boundary is accounted for.
+   else reviewDue=true;
+  }
   else if(unchanged>=3)stop='连续三次点击同一入口均未取得新内容。';
   else if(!progress&&(reversals>=2||repeatingRoute(frames)))stop='在相同页面间重复往返，未发现新入口或新数据。';
   else if(staleScrolls>=scrollStall)stop='已滚动 '+scrollStall+' 次，仍未取得新数据。';
@@ -102,5 +120,5 @@ export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
   incomplete=incompleteReason(page,labels,visible.size,truncated,stop);
   return result(added);
  }
- return {observe};
+ return {observe,confirmedBoundary};
 }

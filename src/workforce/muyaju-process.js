@@ -36,9 +36,14 @@ const section={
 };
 export function roleQuestion(id){return questions[id];}
 
-export function selectionProcess({requested,excluded,local,material=[],roles=[],limit,choice,onlySkill,hasReviews,planning,selected=true,ids=[]}){
+export function selectionContext(requested,choice){
  const path=pathFor(requested),category=categoryOf(requested,choice?.category);
  const priceBand=requested.match(/(?:[¥￥]\s*)?\d{1,6}(?:\.\d+)?\s*元?\s*(?:至|到|[-–—~～])\s*[¥￥]?\s*\d{1,6}(?:\.\d+)?\s*(?:元|块)(?![天月])|(?:售价|价格带|价位|零售价|卖价|定价)\s*(?:为|在|是|约|[：:])?\s*[¥￥]?\s*\d{1,6}(?:\.\d+)?(?:\s*(?:至|到|[-–—~～])\s*\d{1,6}(?:\.\d+)?)?\s*元?/)?.[0]?.trim()||'';
+ return {path,category,priceBand};
+}
+
+export function selectionProcess({requested,excluded,local,material=[],roles=[],limit,choice,onlySkill,hasReviews,planning,selected=true,ids=[]}){
+ const {path,category,priceBand}=selectionContext(requested,choice);
  const noRivals=/竞店|竞品|同行|对标|竞争|对手|竞对/.test(excluded);
  const market=!limit||roles.some(r=>r.site==='sycm'||r.site==='dmp');
  const rivals=!noRivals&&(!limit||roles.some(r=>r.site==='bi')||/竞店|竞品|对标|竞争/.test(requested));

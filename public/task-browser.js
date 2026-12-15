@@ -53,7 +53,7 @@ const researchModes={
  daily:['逐日入库','逐日核对统计日期和表尾，跳过已核实的日期。汇总数据不能补齐日报。'],
  full:['完整读取','核实目标报表的最后一页和表尾。无法确认读完时，保留已读范围并列出缺口。']
 };
-const siteStates={pending:'待取数',reading:'核对中',sample:'已抽样',done:'已核对',gap:'有缺口',blocked:'待处理',paused:'已暂停'};
+const siteStates={pending:'待取数',skipped:'本次未查',reading:'核对中',sample:'已抽样',done:'已核对',gap:'有缺口',blocked:'待处理',paused:'已暂停'};
 function researchNode(g){
  const nodes=g.flow.nodes.filter(n=>n.capability==='browser.investigate'&&n.runId);
  const node=nodes.find(n=>n.status==='running')||nodes.at(-1);
@@ -75,16 +75,20 @@ function researchList(g,esc){
   const monitor=site.status==='reading'&&!paused&&latest?.runId===node.runId&&latest.site===site.name&&latest.monitor;
   const status=paused||monitor?.stop?'paused':site.status;
   const subjects=site.subjects?' · 有效对象 '+esc(site.subjects)+' 个':'';
-  const counts=status==='pending'?'':'<small>已读 '+esc(site.rows)+' 行'+subjects+'</small>';
-  const criterion=site.criterion&&['sample','gap'].includes(status)?'初筛条件为'+site.criterion+'。':'';
+  const counts=['pending','skipped'].includes(status)?'':'<small>已读 '+esc(site.rows)+' 行'+subjects+'</small>';
+  const criterion=site.criterion&&['sample','gap'].includes(status)?'核对条件为'+site.criterion+'。':'';
   const summary=status!=='paused'&&site.summary&&!coverage?.includes(site.name+' · '+site.summary)?'<p>'+esc(criterion+site.summary)+'</p>':'';
+  const question=site.question?'<p>'+esc(site.question)+'</p>':'';
+  const review=site.review?'<p>'+esc(site.review)+'</p>':'';
   const activity=monitor&&(monitor.clicks||monitor.scrolls)?
    '<p>点击 '+esc(monitor.clicks)+' 次 · 滚动 '+esc(monitor.scrolls)+' 次 · 本次新增 '+esc(monitor.added)+' 行</p>':'';
-  return '<li data-state="'+esc(status)+'"><div><b>'+esc(site.name)+'</b><span>'+esc(siteStates[status])+'</span>'+counts+'</div>'+summary+activity+'</li>';
+  return '<li data-state="'+esc(status)+'"><div><b>'+esc(site.name)+'</b><span>'+esc(siteStates[status])+'</span>'+counts+'</div>'+question+summary+review+activity+'</li>';
  }).join('')+'</ol>';
 }
 function researchInfo(g,node,final,counted){
- const {mode,sites}=node.reportResearch,[label,rule]=researchModes[mode];
+ const {mode,sites}=node.reportResearch;
+ const planned=mode==='study'&&sites.some(site=>site.question);
+ const [label,rule]=planned?['按目标调研','检查原始证据和反例。没有新增判断依据时停止扩读，说明范围和缺口。']:researchModes[mode];
  const site=sites.find(s=>s.status==='reading')||sites.find(s=>s.status==='pending');
  const gap=sites.some(s=>s.status==='gap')||node.reportGaps?.length;
  const sample=sites.some(s=>s.status==='sample');
@@ -93,7 +97,7 @@ function researchInfo(g,node,final,counted){
   const coverage=dailySummaries(node);
   const badge=coverage?(counted?'逐日数据已核实':'已复用报表库'):(sample?'抽样结束':'取证结束')+(gap?' · 有缺口':'');
   const title=label+'已结束'+(next?.title?' · 当前步骤为「'+next.title+'」':final?'，结果见讨论或交付物':'');
-  const hint=coverage?coverage.join('\n'):(sample?'仅依据已读样本初筛，未覆盖整张报表。':'')+
+  const hint=coverage?coverage.join('\n'):(sample?(planned?'依据已读样本分析，未确认整表覆盖。':'仅依据已读样本初筛，未覆盖整张报表。'):'')+
    (gap?'分析仅采用已核实的记录，具体缺口见下方或讨论。':'');
   return {badge,title,hint,tone:gap?'attention':''};
  }
@@ -105,7 +109,12 @@ function researchInfo(g,node,final,counted){
  const monitor=latest?.runId===node.runId&&latest.site===site.name&&latest.monitor;
  const stopped=monitor?.stop;
  const action=stopped?'已停止网页操作':site.status==='pending'?'准备取数':'正在核对';
- const badge=site.name+' · 第 '+(sites.indexOf(site)+1)+' / '+sites.length+' 站';
+ const checked=sites.filter(s=>['done','sample','gap'].includes(s.status)).length;
+ const badge=site.name+(planned?' · 已核对 '+checked+' 站':' · 第 '+(sites.indexOf(site)+1)+' / '+sites.length+' 站');
+ if(site.question){
+  const criterion=site.criterion?' 转站条件为'+site.criterion:'';
+  return {badge,title:'按目标调研 · '+action,hint:stopped||site.question+criterion,tone:stopped?'attention':'live'};
+ }
  const criterion=site.criterion?'本站需要'+site.criterion+'。':'';
  const issue=stopped||(monitor?.filterGap!==site.summary&&monitor?.filterGap)||'';
  return {badge,title:label+' · '+action,hint:issue+criterion+rule,tone:stopped?'attention':'live'};

@@ -29,10 +29,10 @@ const unique=(options,test)=>{
 // Resolve only unambiguous read-only choices supported by the current
 // filter panel. Free exploration remains with the supervisor. In particular,
 // the selected store in a DMP ranking is unrelated to the signed-in shop.
-export function createMarketTarget(goal,category,missing,selectDay){
+export function createMarketTarget(goal,category,missing,selectDay,requestedSubject){
  const target=subjectCategory(goal,category);
- const shopGoal=/(?:达摩盘|市场).{0,10}店铺(?:榜|排行|排名|销量)|店铺(?:榜|排行|排名)|榜单主体.{0,3}店铺/.test(goal);
- const itemGoal=!shopGoal&&!!(target||/选品|新品|商品|宝贝|单品/.test(goal));
+ const shopGoal=requestedSubject==='shop'||/(?:达摩盘|市场).{0,10}店铺(?:榜|排行|排名|销量)|店铺(?:榜|排行|排名)|榜单主体.{0,3}店铺/.test(goal);
+ const itemGoal=!shopGoal&&(requestedSubject?requestedSubject==='product':!!(target||/选品|新品|商品|宝贝|单品/.test(goal)));
  const attempts=new Set();
  const expanded=new Map();
  const boards=new Set();

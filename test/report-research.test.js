@@ -31,7 +31,7 @@ test('unsupported freshness, missing metrics, unmatched subjects and outdated co
  const dmp=control('调研花洒新品');
  assert(!dmp.inspect(page(id,['恒温花洒',days[1],'100'],['增压花洒',days[1],'200'])).ready);
  assert.equal(dmp.progress().subjects,0);
- const sycm=control('按慕雅居流程选品','sycm');
+ const sycm=control('按慕雅居流程选品，核实搜索需求','sycm');
  assert(!sycm.inspect(page(id,['恒温花洒',days[0],'100'],['增压花洒',days[0],'200'])).ready);
  assert(!sycm.inspect(page(['搜索词','统计日期','搜索人数'],['恒温花洒',days[0],'--'],['水槽',days[0],'80'])).ready);
  assert.equal(sycm.progress().subjects,0);
@@ -60,4 +60,75 @@ test('a rolling seven-day view cannot satisfy an explicit recent five-day compar
  const ready=check.inspect(period('近5天'));
  assert(ready.ready);
  assert.equal(ready.limitation,undefined);
+});
+
+const mission=(comparison,signals,subject='product')=>({
+ question:'待核验本次委托的事实',enoughWhen:'目标口径和范围可核实',comparison,signals,subject
+});
+const planned=(site,task,goal='花洒选品调研')=>createResearchCheck({mode:researchMode(goal,true),
+ site,category:'花洒',goal,mission:task});
+const cited=(p,...rows)=>new Map([[p,rows.map(row=>({table:1,row}))]]);
+test('the same task-specific proof works on any allowed host and a changed question changes the verdict',()=>{
+ const p=page(['商品名称','退货率','支付转化率'],['双头花洒','3%','8%']);
+ for(const site of ['dmp','sycm','bi']){
+  const afterSale=planned(site,mission('single',['退货率|退款率']));
+  const cash=planned(site,mission('single',['支付人数']));
+  assert.deepEqual(afterSale.inspect(p).matched,['退货率|退款率']);
+  assert(afterSale.supports(cited(p,1)));
+  assert(!cash.supports(cited(p,1)));
+  assert(!planned(site,mission('single',['销量'])).supports(cited(page(['商品名称','销量增速'],['花洒','60%']),1)));
+ }
+});
+test('comparing candidates and time series requires cited counterparts on the same basis',()=>{
+ const p=page(['商品名称','统计日期','退款率'],
+  ['恒温花洒',days[0],'3%'],['双头花洒',days[0],'5%'],['恒温花洒',days[1],'5%']);
+ const comparison=planned('sycm',mission('peers',['退款率']));
+ const trend=planned('bi',mission('periods',['退款率']));
+ assert(!comparison.supports(cited(p,1)));
+ assert(comparison.supports(cited(p,1,2)));
+ assert(!comparison.supports(cited(p,1,3)));
+ assert(!trend.supports(cited(p,1,2)));
+ assert(trend.supports(cited(p,1,3)));
+ assert(!planned('bi',mission('single',['退款率','支付人数'])).supports(cited(p,1,3)));
+ assert.equal(researchMode('帮我判断退款率',true),'study');
+ assert.equal(researchMode('请逐日分析花洒',true),'daily');
+ assert.equal(researchMode('完整读取花洒退款率',true),'full');
+});
+test('the analysis monitor tracks evidence types, not fresh text, and honors a requested candidate count',()=>{
+ const check=planned('bi',mission('peers',['价格']),'挑出7款花洒');
+ const batch=i=>({...page(['商品名称','价格'],['新品花洒'+i,'129']),url:'https://bi.example/'+i,scroll:{report:true}});
+ const pages=Array.from({length:12},(_,i)=>batch(i));
+ const used=new Map();
+ for(const p of pages.slice(0,7)){
+  assert(!check.inspect(p,{direction:'down'}).exhausted);
+  used.set(p,[{table:1,row:1}]);
+ }
+ assert(check.supports(used));
+ assert(check.inspect(pages[7],{direction:'down'}).testing);
+ assert(check.inspect(pages[8],{direction:'down'}).exhausted);
+});
+test('a planned lookup still checks the requested date window and category',()=>{
+ const check=createResearchCheck({site:'dmp',mode:'study',mission:mission('single',['退款率']),days,category:'花洒',goal:'看近5天花洒的退款率'});
+ const p=page(['商品名称','统计周期','退款率'],['厨房水槽','近5天','1%'],['花洒','近7天','2%'],['花洒','近5天','3%']);
+ assert(!check.supports(cited(p,1,2)));
+ assert(check.supports(cited(p,3)));
+});
+
+test('a product decision requires an actual product and associated metrics on the cited row',()=>{
+ const c=planned('dmp',mission('single',['销量','退货率']));
+ assert(!c.supports(cited(page(['店铺名称','类目','销量','退货率'],['甲','卫浴/花洒','100','7%']),1)));
+ assert(!c.supports(cited(page(['搜索词','销量','退货率'],['花洒','100','5%']),1)));
+ const p=page(['商品名称','销量','退货率'],['甲款花洒','200',''],['乙款花洒','','5%'],['丙款花洒','80','7%']);
+ assert(!c.supports(cited(p,1,2)));
+ assert(c.supports(cited(p,3)));
+});
+
+test('dates, placeholders, IDs and different ranking types do not establish a numeric time series',()=>{
+ const check=planned('dmp',mission('periods',['商品ID','统计日期','销量']));
+ const t=page(['商品名称','商品ID','榜单名称','统计日期','销量'],
+  ['花洒','123','销量榜',days[0],'数据不足'],['花洒','123','销量榜',days[1],'***'],
+  ['花洒','123','搜索榜',days[0],'100'],['花洒','123','销量榜',days[1],'110'],['花洒','123','销量榜',days[0],'98']);
+ assert(!check.supports(cited(t,1,2)));
+ assert(!check.supports(cited(t,3,4)));
+ assert(check.supports(cited(t,4,5)));
 });
