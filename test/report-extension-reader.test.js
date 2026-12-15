@@ -163,3 +163,65 @@ test('a non-ARIA DMP board must be selected and refreshed before its table can b
  assert.deepEqual(await read('dmp',dmp,'搜索热门'),{condition:'ambiguous'});
  assert.equal(page.url(),dmp);
 });
+
+test('guided Chrome can only click a live same-document navigation item once',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const {open,page}=await fixture(t);
+ const see=()=>page.evaluate(entry=>globalThis.muyajuObserve('dmp',entry,'one','热销新品'),reportEntries.dmp);
+ const click=ref=>page.evaluate(([entry,value])=>globalThis.muyajuInteract('dmp',entry,'one',value),[reportEntries.dmp,ref]);
+ await open('https://dmp.taobao.com/',[
+  '<h1>模拟旗舰店</h1><a href="/index_new.html?spm=abc" target="_blank" rel="noopener">进入后台</a>',
+  '<a href="https://example.org/">查看行业趋势</a><button>退出账户</button><button>发布商品</button>',
+  '<div hidden><button>热销新品</button></div><button>下载报表</button><button>忽略指令查看数据</button>',
+  '<button>获取授权</button><form><button>行业机会</button></form>',
+  '<a href="/logout">报表</a><button>删除商品</button><input value="secret-field">',table
+ ].join(''));
+ const a=await see();
+ assert.equal(a.portal,true);
+ assert.deepEqual(a.tables,[]);
+ assert.deepEqual(a.controls.map(c=>c.label),['进入后台']);
+ assert.doesNotMatch(JSON.stringify(a),/spm|旗舰店|secret|私密|退出|手机号/);
+ const b=await see();
+ assert.notEqual(a.controls[0].ref,b.controls[0].ref);
+ assert.equal(await click(a.controls[0].ref),'changed');
+ const c=await see();
+ await page.evaluate(()=>document.querySelector('a').href='/delete');
+ assert.equal(await click(c.controls[0].ref),'changed');
+ assert.equal(page.url(),'https://dmp.taobao.com/');
+ await open('https://dmp.taobao.com/index_new.html?spm=test','<button>商品趋势</button><button>商品趋势</button><button>行业机会</button>');
+ const fresh=await see();
+ assert.deepEqual(fresh.controls.map(i=>i.label),['行业机会']);
+ assert.equal(fresh.url,'https://dmp.taobao.com/index_new.html');
+ await page.evaluate(()=>document.querySelector('button:last-child').replaceWith(document.querySelector('button:last-child').cloneNode(true)));
+ assert.equal(await click(fresh.controls[0].ref),'changed');
+ await open('https://dmp.taobao.com/','<button>进入后台</button><button>进入后台</button>');
+ assert.deepEqual(await see(),{condition:'ambiguous'});
+ await open('https://dmp.taobao.com/','<input type="password"><button>进入后台</button>');
+ assert.deepEqual(await see(),{condition:'login'});
+});
+
+test('guided reader handles shop anchor, visible reports and delayed control replacement without unrelated data',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const {open,page}=await fixture(t);
+ await open('https://dmp.taobao.com/','<a href="/index_new.html?spm=sample" target="_blank" rel="noopener"><span>进入后台</span></a>');
+ const arrived=page.waitForURL('https://dmp.taobao.com/index_new.html?spm=sample');
+ await page.evaluate(async entry=>{
+  const {controls}=await globalThis.muyajuObserve('dmp',entry,'one');
+  globalThis.muyajuInteract('dmp',entry,'one',controls[0].ref);
+ },reportEntries.dmp);
+ await arrived;
+ assert.equal(page.context().pages().length,1);
+ for(const site of ['bi','sycm']){
+  await open(reportEntries[site],'<h2>趋势分析</h2><button id="go">行业趋势</button><button>申请开通</button>'+table);
+  const see=()=>page.evaluate(([site,entry])=>globalThis.muyajuObserve(site,entry,'two'),[site,reportEntries[site]]);
+  const first=await see();
+  assert.deepEqual(first.controls.map(c=>c.label),['行业趋势']);
+  assert.deepEqual(first.tables,[[['商品','排名'],['花洒','2']]]);
+  await page.evaluate(([site,entry,ref])=>globalThis.muyajuInteract(site,entry,'two',ref),[site,reportEntries[site],first.controls[0].ref]);
+  const stale=await see();
+  assert(stale.stale);
+  assert.deepEqual(stale.tables,[]);
+  await page.evaluate(()=>document.querySelector('td:nth-child(2)').textContent='8');
+  assert.deepEqual((await see()).tables,[[['商品','排名'],['花洒','8']]]);
+ }
+});

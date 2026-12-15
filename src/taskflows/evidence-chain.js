@@ -72,9 +72,15 @@ function offerFinding(pick,step,file){
 
 function reportFinding(file){
  const observation=file.browserObservation;
- if(!observation?.snapshotOnly)return;
+ if(!observation?.snapshotOnly&&!observation?.supervised)return;
  const tables=list(observation.tables);
- const sources=tables.flatMap((table,i)=>{
+ const sources=observation.supervised?list(observation.citations).flatMap(({table,row})=>{
+  const data=tables[table-1],cells=data?.[row];
+  if(!cells||!Number.isInteger(row)||row<1)return [];
+  return [{title:file.title,url:file.evidence,observedAt:observation.observedAt,
+   location:'取数表 '+table+' · 第 '+(row+1)+' 行（含表头）',
+   quote:cells.map((cell,j)=>cell?data[0][j]+' '+cell:'').filter(Boolean).join('，')}];
+ }):tables.flatMap((table,i)=>{
   const [header,first]=table;
   if(!first||!header)return [];
   return [{title:file.title,url:file.evidence,observedAt:observation.observedAt,
@@ -82,7 +88,7 @@ function reportFinding(file){
  });
  if(!sources.length)return;
  return {conclusion:'已读取'+file.title+'，共 '+tables.reduce((sum,t)=>sum+t.length-1,0)+' 条数据。',
-  sources,limitations:['仅为本次可见行的取数记录。此处列出各表首行，完整结果见该步交付物。']};
+  sources,limitations:[observation.supervised?'仅限本轮网页可见数据。引用行号按工作台收到的表格计算。':'仅为本次可见行的取数记录。此处列出各表首行，完整结果见该步交付物。']};
 }
 
 // Only successful, current producer runs are used. Replanning/invalidation
@@ -97,7 +103,7 @@ export function buildEvidenceChain(goal){
    const file=files.get(id);
    if(!file||file.runId!==step.runId||file.taskId!==step.id||file.goalId!==goal.id)continue;
    for(const [i,item] of list(file.evidenceItems).entries()){
-    const target=file.browserObservation?.snapshotOnly?snapshots:items;
+    const target=file.browserObservation?.snapshotOnly||file.browserObservation?.supervised?snapshots:items;
     target.push({...item,id:id+'-'+(i+1),step:clean(step.title||file.title,160)});
    }
   }

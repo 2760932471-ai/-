@@ -1,6 +1,7 @@
 // Read tables only from an approved entry or a preset SYCM destination.
 // DMP landing pages have their own navigation-only state checks.
 import {routeToMarket} from './dmp-route.js';
+import {explore,releaseScreen} from './report-explore.js';
 import {reportEntries,reportUrl,reportView,reportSelectors,dmpLocation,reportLoginUrl} from './report-sites.js';
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -227,15 +228,21 @@ async function read(ctx,state,cmd,{authorize=async()=>{},report=()=>{},signal}){
 
 export async function reportTabCommand(grant,command,options={}){
  const {op,site,session,selector,scroll}=command;
- if(!['check','read','scroll','release'].includes(op)||op!=='check'&&!uuid(session)||
+ const exploring=['observe','interact','signIn','signInCheck'].includes(op);
+ if((exploring?grant.supervised!==true:!['check','read','scroll','release'].includes(op))||op!=='check'&&!uuid(session)||
     ['read','scroll'].includes(op)&&!reportSelectors.includes(selector)||
     op==='scroll'&&!['up','down'].includes(scroll))invalid();
  const ctx=context(grant,site);
  return locked(ctx,async state=>{
   if(op==='release'){
    if(state.cursor?.session===session)delete state.cursor;
+   if(state.explore?.session===session){
+    await releaseScreen(ctx,state.explore,options.authorize).catch(()=>{});
+    delete state.explore;
+   }
    return {released:true};
   }
+  if(exploring)return explore(ctx,state,command,options.authorize);
   try{return await read(ctx,state,command,options);}
   catch{return {condition:'unavailable'};}
  });

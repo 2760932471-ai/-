@@ -856,6 +856,13 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const record=entry=>transaction(d=>{
    check();const run=d.runs.find(row=>row.id===n.runId);
    (run.trace??=[]).push(entry);
+   if(entry.navigation&&['browser_action','browser_observation'].includes(entry.phase)){
+    const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
+    const actions=current.browserProgress?.runId===n.runId?current.browserProgress.actions:[];
+    if(entry.label)actions.push({label:entry.label,site:entry.siteName});
+    current.browserProgress={runId:n.runId,site:entry.siteName,actions:actions.slice(-12),message:entry.label?
+     '总控选择了「'+entry.label+'」':('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};
+   }
    // Only projected study receipts go to the live discussion. Browser
    // snapshots, action inputs, model replies and the raw run trace stay out.
    if(entry.phase==='market_design'||entry.phase==='investigation_design'){
@@ -1293,7 +1300,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
       if(dispatch?.mixedSourcing)return blocked('员工本次未取得该站的有效记录。');
       return skillCall('browser.investigate',{goal:question,question,browserSiteId:site.id},{
        model:g.flow.model,modelCall:trackedCall(g,'只读调查 · '+site.name,n.runId),check,reserveCall,record,
-       executionKey:n.runId+'-'+role,maxActions:4,snapshotOnly:!g.flow.model});
+       executionKey:n.runId+'-'+role,maxActions:site.supervised?8:4,snapshotOnly:!g.flow.model});
      }
     });
     check();

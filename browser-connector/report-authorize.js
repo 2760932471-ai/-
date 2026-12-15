@@ -2,7 +2,7 @@ const id=new URLSearchParams(location.search).get('request');
 const approve=document.querySelector('#approve'),cancel=document.querySelector('#cancel');
 const status=document.querySelector('#status'),sites=document.querySelector('#sites');
 const send=(action,selected)=>new Promise((resolve,reject)=>{
- chrome.runtime.sendMessage({op:'reportApproval',id,action,sites:selected},reply=>{
+ chrome.runtime.sendMessage({op:'reportApproval',id,action,sites:selected,supervised:action==='approve'&&document.querySelector('#supervised')?.checked===true},reply=>{
   if(chrome.runtime.lastError||!reply)return reject(Error('扩展未响应，请回到工作台重试。'));
   if(reply.error)return reject(Error(reply.error));
   resolve(reply.value);

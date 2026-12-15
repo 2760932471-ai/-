@@ -82,7 +82,7 @@ export async function collectStudySources({study,local,sites,request,muyajuProce
    const observation=file.browserObservation;
    if(!observation?.snapshotId||typeof file.body!=='string')continue;
    if(file.partial)continue;
-   if(fixedReport(site)&&observation.snapshotOnly&&observation.siteId===site.id&&observation.tables){
+   if(fixedReport(site)&&(observation.snapshotOnly||observation.supervised)&&observation.siteId===site.id&&observation.tables){
     for(const {table,row,text} of reportRows(file,muyajuProcess)){
      collect(rows,study,{role:role.id,source:site.name,siteId:site.id,url:file.evidence,
       table,row,snapshotId:observation.snapshotId,observedAt:observation.observedAt},text);

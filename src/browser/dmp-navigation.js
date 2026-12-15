@@ -3,7 +3,7 @@ import {dashboardState} from './report-access.js';
 
 // Legacy Alibaba link buttons sometimes use a no-op href with an event
 // handler. Nothing else in a javascript: URL may be executed by a click.
-function dmpButtonLink(node){
+export function dmpButtonLink(node){
  const href=node.getAttribute('href')?.trim();
  return !href||href==='#'||/^javascript:\s*(?:void\s*\(\s*0\s*\))?\s*;?$/i.test(href);
 }
@@ -22,15 +22,18 @@ export function dmpStep(action='observe'){
   !el.closest('[hidden],[inert],[aria-hidden="true"],[disabled],[aria-disabled="true"],[contenteditable],form,fieldset,table,[role=grid],[role=table],[role=dialog],[download],footer')&&
   (el.checkVisibility?el.checkVisibility({opacityProperty:true,visibilityProperty:true}):
    getComputedStyle(el).visibility!=='hidden');
- const label=el=>(el.innerText||'').replace(/\s+/g,'');
+ const label=el=>(el.innerText||'').replace(/[\s\u200b-\u200d\ufeff]/g,'');
  const candidates=new Map();
  // Alibaba pages may have regular buttons, delegated actions on a div,
  // or links containing a labelled span. Keep the innermost matching node.
  const names=new Set(['进入后台','进入达摩盘','市场排行','市场排行榜','市场排名','竞争分析','竞争洞察','市场洞察','市场竞争']);
  for(const node of document.querySelectorAll('button,a,[role=button],[role=link],[role=menuitem],div,span,li,strong,b,i,p')){
   if(node.childElementCount>8||node.textContent.length>90)continue;
-  const title=node.textContent.replace(/\s+/g,'');
-  if(!names.has(title)||!visible(node)||label(node)!==title)continue;
+  // Hidden icon labels and tracking spans are common on the shop card.
+  // Only the complete visible label counts, never a substring match.
+  if(!/[进市竞]/.test(node.textContent)||!visible(node))continue;
+  const title=label(node);
+  if(!names.has(title))continue;
   const list=candidates.get(title)||[];
   if(list.length&&list.at(-1).contains(node))list.pop();
   list.push(node);

@@ -1,20 +1,20 @@
 // Only the installed Chrome extension can handle these messages. Each request
 // is rechecked against its workbench tab, workspace and approved endpoints.
 const id='mbbgfpiakdofbpceibocmbbnenocfdeb';
-const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.12.0，再点「重新检测」。';
+const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.13.0，再点「重新检测」。';
 const titles={dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'};
 export const siteLabels=sites=>sites.map(row=>titles[row.site]).filter(Boolean).join('、');
 export const reportIssues={
- login:'请在 Chrome 标签页完成登录或验证，再打开报表。',
+ login:'请在 Chrome 标签页完成登录或验证。',
  portal:'仍在达摩盘首页，未找到可用的市场排行入口。请核对店铺和权限，或手动进入市场排行后重试。',
- ambiguous:'无法确定唯一的店铺、后台或榜单。请在 Chrome 里选好目标报表，再点核对。',
+ ambiguous:'无法确定唯一的店铺、后台或榜单。请在 Chrome 里选好目标报表，再重试。',
  unapproved:'入口超出了已授权的报表路径。请核对网址，如有变更请在常用网站编辑入口并重新授权。',
- changed:'页面地址已变化或标签页已关闭。请点「打开报表」。若入口已更新，请在常用网站编辑网址。',
- loading:'报表仍在加载。请确认表格已显示后再核对。',
+ changed:'页面地址已变化或标签页已关闭。请重试。若入口已更新，请在常用网站编辑网址。',
+ loading:'报表仍在加载。请确认表格已显示后再重试。',
  permission:'当前账号没有访问权限，请在 Chrome 核对店铺和报表权限。',
  region:'网站限制当前网络访问。请在符合网站要求的网络下打开，或使用授权导出表。',
  empty:'未找到可核对的表格。请检查报表地址、筛选条件与表头。只有图表时可改用授权导出表。',
- unavailable:'暂时无法读取。请检查插件的网站访问权限，再重新打开报表。'
+ unavailable:'暂时无法读取。请检查插件的网站访问权限，再重试。'
 };
 export function pluginCall(p,action,fields={},timeout=6000){
  return new Promise((resolve,reject)=>{
@@ -57,9 +57,9 @@ export function pluginConsent({workspace,workspaceName,site,request,join,active,
  dialog.className='report-extension-dialog';
  dialog.setAttribute('aria-labelledby','plugin-title');
  dialog.innerHTML=`<h2 id="plugin-title">连接 Chrome 插件</h2>
-  <p>在平时登录商家网站的 Chrome 里操作。插件只读取所选网站的报表字段和来源，登录信息留在 Chrome。</p>
+  <p>在平时登录商家网站的 Chrome 里操作。授权后，总控可以查看所选网站的菜单和业务表格，选择只读入口。登录信息留在 Chrome。</p>
   <p role="status"></p>
-  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.12.0.zip">下载插件 v1.12.0 ↓</a> 并解压。</li>
+  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.13.0.zip">下载插件 v1.13.0 ↓</a> 并解压。</li>
   <li>打开 <code>chrome://extensions</code>，开启开发者模式，选择「加载已解压的扩展程序」。已有旧版可覆盖原文件夹并重新加载。</li>
   <li>选择包含 manifest.json 的目录，回到这里重新检测。</li></ol></div>
   <footer><button type="button" class="secondary" data-dismiss>取消</button><button type="button" class="primary" data-retry hidden>重新检测</button></footer>`;

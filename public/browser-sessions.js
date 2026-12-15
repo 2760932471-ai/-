@@ -76,7 +76,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const row=records.get(site),name=esc(siteInfo(site)?.name||reports[site].name);
   if(failed||['waiting','manual','busy'].includes(row?.state))
    return '<a class="text-button" href="#ai-config/connectors" data-report-login="'+site+'">'+(failed?'查看状态':labels[row.state])+' →</a>';
-  const label=computer.extension(site)?computer.granted(site)?'打开报表':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'登录';
+  const label=computer.extension(site)?computer.granted(site)?'登录':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'登录';
   return '<button type="button" class="text-button" data-browser-start="'+site+'" data-report-login="'+site+'" aria-label="'+label+name+'">'+label+'</button>';
  }
  function presetRows(){
@@ -135,7 +135,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    waiting?'请在原页面完成登录或验证，再继续任务。':
    row?.state==='manual'?'请在已打开的接管窗口中操作。':
    row?.state==='busy'?'当前空间有任务正在使用此浏览器。':
-   plugin?'在当前 Chrome 登录。授权后只读取已配置报表的可见字段。':
+   plugin?'直接发任务即可。需要登录或验证时，工作台会提醒你。':
    row?.state==='saved'?'上次保存 '+stamp+'。登录是否有效以网站返回为准。':
    (reports[site]?.scope||use+'。登录后，后续任务可复用本空间的会话。');
   const unavailable=clearing===site||row?.state==='busy'||row?.state==='manual';
@@ -144,7 +144,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    n.status==='needs_input'&&n.capability===(site==='1688'?'sourcing.1688':'browser.investigate'));
   const start=target&&node?button(site,target,node):
    '<button type="button" class="secondary" data-browser-start="'+site+'" '+(unavailable?'disabled':'')+'>'+
-   (waiting?'接管浏览器':plugin?computer.granted(site)?'打开报表':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
+   (waiting?'接管浏览器':plugin?computer.granted(site)?'登录':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'打开登录页')+'</button>';
   const clear=saved||row?.state==='saved'?'<button type="button" class="text-button" data-browser-clear="'+site+'" '+(unavailable?'disabled':'')+'>'+(clearing===site?'正在清除':plugin?'撤销网站授权':'清除会话')+'</button>':'';
   const alias=!enabled?'':site==='1688'?'data-search-connection':site==='tmall'?'data-tmall-card="list"':'';
   return '<div class="workspace-search compact browser-session-card" data-browser-card="'+site+'" data-browser-catalog-item="'+site+'" '+alias+'><div><h3>'+name+
@@ -490,101 +490,64 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   dialog.className='report-extension-dialog';
   dialog.setAttribute('aria-labelledby','report-tab-title');
   dialog.innerHTML=`<h2 id="report-tab-title"></h2><p role="status" data-tab-intro></p><p class="site-url" dir="ltr"></p>
-   <p data-tab-note>请在同一 Chrome 窗口核对店铺、筛选条件和表格。</p>
-   <p data-tab-update hidden>当前插件需手动进入报表。<a href="/cloud-browser.zip" download="chrome-connector-1.12.0.zip">下载支持自动导航的插件 ↓</a></p>
+   <p data-tab-note>请保持 Chrome 和工作台标签页打开。</p>
    <p role="alert" hidden></p><footer>
    <button type="button" class="text-button" data-browser-cancel>取消</button>
-   <button type="button" class="secondary" data-extension-open disabled>打开报表</button>
-   <button type="button" class="primary" data-extension-finish disabled></button></footer>`;
+   <button type="button" class="primary" data-extension-retry hidden>重试</button></footer>`;
   const find=s=>dialog.querySelector(s);
   const v=view={dialog,site,plugin:true,error:find('[role=alert]')};
-  const verify=find('[data-extension-finish]'),again=find('[data-extension-open]'),stop=find('[data-browser-cancel]');
-  const label=g?'核对并继续任务':'核对报表';
-  find('h2').textContent=info.name+' · Chrome 插件';
-  find('.site-url').textContent=info.endpoint;
+  const retry=find('[data-extension-retry]'),stop=find('[data-browser-cancel]');
+  find('h2').textContent=info.name+' · '+(g?'接管浏览器':'登录');
+  find('.site-url').textContent=new URL(info.endpoint).hostname;
   const intro=find('[data-tab-intro]');
-  intro.textContent='正在打开报表标签页…';
-  verify.textContent=label;
+  intro.textContent='正在连接 Chrome…';
   dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
   stop.onclick=()=>close(v);
-  const phases={
-   opening:'正在检查达摩盘页面…',enter:'正在进入当前店铺的后台…',
-   menu:'正在展开市场菜单…',rank:'正在打开市场排行…',
-   route:'正在转到已授权的市场排行地址…',table:'正在核对榜单和可见数据…'
-  };
-  async function progress(run){
-   if(!live(v)||!v.acting||v.finishing||run!==v.run)return;
-   const {phase}=await session(v,'progress').catch(()=>({}));
-   if(!live(v)||!v.acting||v.finishing||run!==v.run)return;
-   if(phases[phase])intro.textContent=phases[phase];
-   v.phaseTimer=setTimeout(()=>progress(run),850);
-  }
-  async function submit(action){
+  async function resume(reopen=false){
    if(!live(v)||v.acting)return;
    clearTimeout(v.follow);
-   const automatic=v.local.automatic,run=v.run=(v.run||0)+1;
-   v.acting=true;v.error.hidden=true;
-   verify.disabled=again.disabled=true;
+   v.acting=true;retry.hidden=v.error.hidden=true;
    try{
-    if(action==='open'){
-     await session(v,'landing');
-     if(!live(v)||!automatic)return;
-    }
-    let receipt,section;
-    if(automatic){
-     intro.textContent=phases.opening;
-     verify.textContent='正在核对…';
-     v.phaseTimer=setTimeout(()=>progress(run),350);
-     const result=await session(v,'auto');
-     if(!live(v))return;
-     if(!result.receipt){
-      if(result.condition==='login'){
-       intro.textContent='请在达摩盘标签页完成登录或验证，完成后插件会自动继续。';
-       v.follow=setTimeout(()=>submit('auto'),2500);
-       return;
-      }
-      throw Error(reportIssues[result.condition]||reportIssues.unavailable);
+    if(reopen)await session(v,'landing');
+    if(!live(v))return;
+    intro.textContent=v.local.supervised?'正在查看网站登录状态…':'正在查看可用报表…';
+    const result=await session(v,'auto');
+    if(!live(v))return;
+    if(!result.receipt){
+     if(result.condition==='login'){
+      intro.textContent='请在'+info.name+'标签页完成登录或验证，完成后自动继续。';
+      v.follow=setTimeout(()=>resume(),2500);
+      return;
      }
-     receipt=result.receipt;section=result.section;
-     intro.textContent=g?'已读到报表，正在继续原任务…':'已读到报表，正在确认…';
+     throw Error(reportIssues[result.condition]||reportIssues.unavailable);
     }
-    v.finishing=true;stop.disabled=true;
-    verify.textContent='正在核对…';
-    const answer=await session(v,'finish',{receipt,section});
+    v.finishing=stop.disabled=true;
+    intro.textContent=g?'正在继续原任务…':'正在返回工作台…';
+    const answer=await session(v,'finish',{receipt:result.receipt,section:result.section});
     if(!live(v))return;
     close(v,true);
-    if(automatic)paint();
-    toast(answer.message||'已核对报表。');update();
+    paint();toast(answer.message||'已连接。');update();
    }catch(err){
     if(!live(v))return;
-    intro.textContent='报表尚未核对，请检查 Chrome 中的页面。';
-    v.error.textContent=err.message;v.error.hidden=false;
+    intro.textContent='暂时无法继续。';
+    v.error.textContent=err.message;retry.hidden=v.error.hidden=false;
    }finally{
-    clearTimeout(v.phaseTimer);
-    v.acting=false;v.finishing=false;stop.disabled=verify.disabled=again.disabled=false;verify.textContent=label;
+    v.acting=v.finishing=stop.disabled=false;
    }
   }
-  verify.onclick=()=>submit('check');
-  again.onclick=()=>submit('open');
+  retry.onclick=()=>resume(true);
   document.body.append(dialog);dialog.showModal();
   try{
    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
    const lease=await computer.start(v,task);
    v.sessionId=lease.sessionId;
    if(!live(v)){cancel(v);return;}
-   v.timer=setTimeout(()=>{if(live(v)&&!v.finishing){close(v);toast('核对时间已到，请重新打开报表。');}},lease.ttlMs||300000);
-   if(v.local.automatic){
-    const board=lease.reportSelector==='首页'?'市场排行':lease.reportSelector&&lease.reportSelector!=='默认报表'?lease.reportSelector:'热销新品优先';
-    find('[data-tab-note]').textContent='目标为'+board+'。使用当前店铺、类目和时间范围。'+
-     (g?'读到可核对的表格后自动继续原任务。':'本次只核对报表。需要分析时请发起任务。');
-    return submit('auto');
-   }
-   find('[data-tab-update]').hidden=site!=='dmp'||!lease.reportSelector||!!v.local.peer.dmpNavigation;
-   intro.textContent='已打开报表。请在原网站完成登录，表格显示后回到这里核对。';
-   verify.disabled=again.disabled=false;
+   v.timer=setTimeout(()=>{if(live(v)&&!v.finishing){close(v);toast('登录时间已到，请重试。');}},lease.ttlMs||300000);
+   find('[data-tab-note]').textContent=g?'接管结束后，总控会从原任务继续查找资料。':'这里只连接网站。查资料请直接在任务里告诉总控你的目标。';
+   return resume();
   }catch(err){
    if(!live(v))return;
-   find('[data-tab-intro]').textContent='未能打开报表。';
+   find('[data-tab-intro]').textContent='未能连接网站。';
    v.error.textContent=err.message;v.error.hidden=false;
   }
  }

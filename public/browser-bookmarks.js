@@ -71,7 +71,7 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
   if(!available())return '';
   return '<section class="browser-bookmarks" data-browser-bookmarks aria-label="常用网站">'+
    '<div class="bookmark-head"><h3>常用网站</h3><button type="button" class="secondary" data-bookmark-add>＋ 添加网站</button></div>'+
-   (state.agentBrowserStatus?.reportExtension?'<p>Chrome 插件沿用当前登录，默认达摩盘会自动进入后台并核对榜单。其他报表显示后点「核对报表」。独立浏览器登录后点「保存会话」。</p>':
+   (state.agentBrowserStatus?.reportExtension?'<p>授权插件后可直接发任务。总控会根据页面查找资料，遇到登录或验证时再请你接管。</p>':
     state.agentBrowser?'<p>登录后回到业务页面，点「保存会话」。本空间的任务可复用登录状态，读取入口页的可见表格。</p>':
     '<p>可先添加或管理网址。启动工作台浏览器后，即可登录和读取报表。</p>')+
    '<input type="search" data-bookmark-search aria-label="搜索常用网站" placeholder="搜索网站名称、网址或用途" value="'+esc(query)+'">'+

@@ -227,8 +227,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      ['empty','未找到可核对的表格，请检查筛选条件、表头和入口。'],
      ['unavailable','暂时无法读取，请检查插件权限和报表地址。']
     ]).get(issue);
-    if(message)return name+' '+message+'点「接管浏览器」在 Chrome 中核对报表后继续。';
-    return name+' 需要核对登录状态或报表页面。请点「接管浏览器」，在 Chrome 打开报表，回工作台确认后继续。';
+    if(message)return name+' '+message+'点「接管浏览器」处理后自动继续。';
+    return name+' 需要你登录或验证。请点「接管浏览器」，在 Chrome 完成后自动继续。';
    }
    if(hostedBI(site))return '边界 BI 需要登录。请点「接管浏览器」，在能打开报表的电脑上连接 Chrome 插件或本机助手。';
    if(viaComputer(site)&&!link.state().connected)return name+' 已选择本机执行。请先连接本机浏览器，再接管并继续任务。';
@@ -402,7 +402,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(hostedBI(site)&&msg.reportLocation!=='server')bad('请先选择边界 BI 的登录位置。刷新工作台后重试。',409);
     if(viaComputer(site)){
      link.check(owner,msg.link);
-     if(viaExtension(site)&&!link.granted(site))bad('请先在 Chrome 插件中授权'+label(site)+'，再打开报表。',409);
+     if(viaExtension(site)&&!link.granted(site))bad('请先在 Chrome 插件中授权'+label(site)+'，再发起任务。',409);
     }else if(msg.link)bad('报表执行位置已改变，请刷新后重试。',409);
     const target=msg.goalId!==undefined?checkBrowserStep(getGoal(msg.goalId),site,msg):null;
     if(lease?.phase==='waiting'){
@@ -473,7 +473,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     const driver=lease.driver;
     const extension=viaExtension(site);
     if(driver.computer){
-     if(action!=='finish')bad(extension?'请在 Chrome 标签页登录并打开报表。':'请在本机完成登录操作。',409);
+     if(action!=='finish')bad(extension?'请在 Chrome 标签页完成登录。':'请在本机完成登录操作。',409);
      await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
     }else{
      if(action==='frame')return await picture(lease,msg.previousFrameId);
@@ -502,7 +502,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
     await release(slot,lease);
     if(!saved(slot))bad(extension?'插件未能确认报表，请检查 Chrome 连接。':'会话没有保存成功，请检查浏览器登录状态。',409);
-    const confirmed=extension?'Chrome 插件已核对报表。':'会话已保存。';
+    const confirmed=extension?link.supervised(site)?'Chrome 网站已连接。':'Chrome 插件已核对报表。':'会话已保存。';
     if(!lease.target)return {saved:true,resumed:false,message:extension?confirmed:confirmed+'网站访问权限将在任务读取时核对。'};
     try{
      await resume(site,lease.target,driver.computer?link.serverTransition(owner,lease.link):undefined);
@@ -521,7 +521,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   }
   const supply=createAgent1688({openSession:automatic});
   function reports(extensionOnly=false){
-   return createAgentReports({openSession:automatic,customSites:()=>extensionOnly?[]:bookmarks.list(),
+   return createAgentReports({openSession:automatic,supervised:site=>viaExtension(site)&&link.supervised(site),customSites:()=>extensionOnly?[]:bookmarks.list(),
     preset:site=>slots.get(site)?.profile,revision,
     enabled:site=>slots.has(site)&&(!extensionOnly||viaExtension(site)),loginRequired:site=>!saved(slots.get(site))});
   }

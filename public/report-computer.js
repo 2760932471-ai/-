@@ -28,6 +28,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  const extension=site=>uses(site)&&!!state.extension;
  const interrupted=site=>extension(site)?'Chrome 插件已断开，请在当前工作空间重新连接。':offline;
  const granted=site=>!!peer?.extension&&peer.sites.some(row=>row.site===site);
+ const supervised=site=>granted(site)&&peer.sites.some(row=>row.site===site&&row.supervised);
  const read=()=>{try{return JSON.parse(sessionStorage.getItem(slot));}catch{return null;}};
  function remember(p){
   try{
@@ -43,7 +44,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   const label=connected?peer?plugin?'Chrome 插件已连接':'本机已连接':'其他标签页已连接':
    local?plugin?'Chrome 插件待连接':'本机待连接':serverReady()?'服务器':'未连接';
   const hint=plugin?connected&&peer?
-    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+'用当前 Chrome 登录，读取时请保持工作台标签页打开。':
+    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
     connected?'请在已连接的标签页操作。':'请在日常登录报表的 Chrome 中重新连接插件。':
    connected?peer?'生意参谋、达摩盘和边界 BI 使用这台电脑登录和取数。请保持助手和本标签页打开。':
    '请在连接助手的工作台标签页中登录这三个报表网站。':local?
@@ -78,13 +79,14 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    body:JSON.stringify({action:'computerDisconnect',link:p.link})}).catch(()=>{});
  }
  async function relay(p,command){
-  if(!current(p)||!['read','scroll','confirm','release','configure'].includes(command.op))return;
+  if(!current(p)||!['read','scroll','confirm','release','configure'].includes(command.op)&&!(p.extension&&['observe','interact'].includes(command.op)))return;
   let result;
   try{
    const local=p.extension?await pluginCommand(p,command):await desktop(p,'command',command,48000);
    if(command.op==='configure'){result={sites:local.sites};if(p.extension)paint();}
    else if(command.op==='confirm')result={savedAt:local.savedAt};
    else if(command.op==='release')result={released:true};
+   else if(['observe','interact'].includes(command.op))result={condition:local.condition,tables:local.tables,url:local.url,section:local.section,controls:local.controls,portal:local.portal};
    else result={condition:local.condition,tables:local.tables,url:local.url,section:local.section};
   }catch{result={failed:true};}
   if(current(p))await request('computerReply',{link:p.link,id:command.id,result}).catch(()=>{});
@@ -172,7 +174,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
     if(!ok||!active())return;
     update();
     if(site&&!granted(site)){toast('当前网站未勾选，可在「管理插件授权」中添加。');return;}
-    toast('Chrome 插件已连接。请在普通标签页完成网站登录。');
+    toast(peer?.sites.some(row=>row.supervised)?'总控浏览已授权，可以直接发任务。':'Chrome 插件已连接，当前为固定报表模式。');
     after?.();
    }
   });
@@ -314,8 +316,8 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    if(p.extension){
     if(!v.dialog.isConnected)throw Error('核对窗口已关闭。');
     const {sessionId:id,reportSelector:selector}=lease;
-    const opened=await pluginCall(p,'open',{site:v.site,lease:id,selector});
-    v.local={peer:p,id,selector,automatic:v.site==='dmp'&&opened.automatic===true};
+    const opened=await pluginCall(p,'open',{site:v.site,lease:id,selector,supervised:supervised(v.site)});
+    v.local={peer:p,id,selector,automatic:true,progress:opened.automatic===true,supervised:opened.supervised===true};
     return lease;
    }
    const local=await desktop(p,'manual',{action:'start',site:v.site,includeFrame:true,lease:lease.sessionId,entry:options.entry},70000);
@@ -331,8 +333,8 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(action!=='cancel'&&!current(p))throw Error(interrupted(v.site));
   if(p.extension){
    const {site}=v,{selector,automatic}=v.local;
-   const params={site,lease:id,selector};
-   if(action==='cancel')return automatic?pluginCommand(p,{site,op:'cancelCheck',lease:id}):undefined;
+   const params={site,lease:id,selector,supervised:v.local.supervised};
+   if(action==='cancel')return v.local.progress?pluginCommand(p,{site,op:'cancelCheck',lease:id}):undefined;
    if(action==='landing')return pluginCall(p,'open',params);
    if(automatic&&action==='progress')return pluginCommand(p,{site,op:'progress',lease:id});
    if(automatic&&action==='auto')return pluginCommand(p,{...params,op:'check'});
@@ -341,8 +343,8 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    if(!result.receipt)throw Error(reportIssues[result.condition]||reportIssues.unavailable);
    if(!current(p)||v.sessionId!==id||!v.dialog.isConnected)throw Error(interrupted(site));
    const answer=await request('finish',{site,sessionId:id,receipt:result.receipt},20000);
-   if(automatic&&answer.saved&&current(p)){
-    p.checked={site,section:result.section||'市场排行',time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})};
+   if(automatic&&!v.local.supervised&&answer.saved&&current(p)){
+    p.checked={site,section:result.section||'可见表格',time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})};
    }
    return answer;
   }
@@ -355,7 +357,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   if(action==='finish'&&current(p))
    return request('finish',{site:v.site,sessionId:v.sessionId,receipt:v.receipt},60000);
  }
- return {panel,status,restore,prompt,start,manual,uses,extension,granted,connectPlugin,
+ return {panel,status,restore,prompt,start,manual,uses,extension,granted,supervised,connectPlugin,
   checked:site=>granted(site)&&peer.checked?.site===site?peer.checked:null,hosted:()=>!!state?.hosted,
   connected:()=>!!peer,available:()=>!!state,headed:()=>peer?.headed};
 }

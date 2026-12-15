@@ -32,7 +32,7 @@ export async function reportMessage(cmd,sender){
  if(['authorize','revoke'].includes(cmd.action))return grant;
  if(cmd.action==='status')return {
   dmpNavigation:true,pending:grant.pending,device:grant.device,approval:grant.approval,
-  sites:grant.sites.map(({site})=>({site,savedAt:grant.authorizedAt}))
+  sites:grant.sites.map(({site})=>({site,savedAt:grant.authorizedAt,...(grant.supervised?{supervised:true}:{})}))
  };
  const {site,command}=cmd;
  if(!valid(grant,site)||cmd.approval!==grant.approval)denied();
@@ -43,6 +43,9 @@ export async function reportMessage(cmd,sender){
   if(!valid(current,site)||current.approval!==grant.approval)denied();
  };
  if(cmd.action==='open'){
+  if(grant.supervised&&cmd.supervised===true&&uuid(cmd.lease)){
+   return reportTabCommand(grant,{op:'signIn',site,session:cmd.lease},{authorize:verify});
+  }
   const answer=await openReportTab(grant,site);
   if(!dmp)return answer;
   await verify();
@@ -73,7 +76,9 @@ export async function reportMessage(cmd,sender){
  }
  if(op==='check'&&!uuid(lease))denied();
  let result;
- if(dmp&&op==='check'){
+ if(op==='check'&&command.supervised===true&&grant.supervised){
+  result=await reportTabCommand(grant,{op:'signInCheck',site,session:lease},{authorize:verify});
+ }else if(dmp&&op==='check'){
   const job=opening.get(key)||begin(grant,command,key,verify);
   if(job.lease&&job.lease!==lease)denied();
   result=await job.done;

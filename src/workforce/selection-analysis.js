@@ -52,7 +52,7 @@ export function analysisEvidence(input,sourceLines) {
     if(row.partial||(row.evidenceItems&&!row.browserObservation)||row.skillId||row.planning||row.opportunity)continue;
     // A table's raw text is the same record, not a second independent source.
     const snapshot=row.browserObservation;
-    if(!snapshot?.reviewOnly&&!(snapshot?.snapshotOnly&&snapshot.tables?.length))
+    if(!snapshot?.reviewOnly&&!((snapshot?.snapshotOnly||snapshot?.supervised)&&snapshot.tables?.length))
       add(row.title,row.body,row.evidence,'document',snapshot);
     for(const [i,table] of (row.browserObservation?.tables||[]).entries()){
       const csv=table.map(cells=>cells.map(cell=>'"'+String(cell).replaceAll('"','""')+'"').join(',')).join('\n');

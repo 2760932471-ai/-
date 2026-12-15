@@ -113,7 +113,8 @@ export async function reportGrant(cmd,sender){
  }
  if(!sites.length)return {sites:[],...review};
  await verify(grant);
- return {...grant,...review,sites,device:record.device,approval:record.approval,authorizedAt:record.authorizedAt};
+ return {...grant,...review,sites,device:record.device,approval:record.approval,authorizedAt:record.authorizedAt,
+  ...(record.supervised===true?{supervised:true}:{})};
 }
 
 export async function reportApproval(cmd,sender){
@@ -144,7 +145,7 @@ export async function reportApproval(cmd,sender){
    const grantName=key(request);
    const previous=(await chrome.storage.local.get(grantName))[grantName];
    await chrome.storage.local.set({[grantName]:{sites,device:previous?.device||crypto.randomUUID(),
-    authorizedAt:new Date().toISOString(),approval:id}});
+    authorizedAt:new Date().toISOString(),approval:id,supervised:cmd.supervised===true}});
   }
   await forgetRequest(request);
   try{await chrome.tabs.update(request.tabId,{active:true});}catch{}

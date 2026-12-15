@@ -69,7 +69,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const ready=!!state.agentBrowser||extension(planned)||!!handoff&&canConnect;
   const retry=ready&&!waiting&&!g.paused&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')&&
    !(g.flow.calls>=g.flow.policy?.maxCalls)&&g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget');
-  const launch=site=>!enabled(site)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
+  const launch=site=>!enabled(site)||extension(site)&&g.flow.nodes.some(n=>n.browserProgress?.runId&&n.browserProgress.runId===n.runId)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
   const connect=canConnect?'<button type="button" class="secondary" data-report-extension-connect>连接 Chrome 插件</button>':'';
   const quick=!ready?connect+startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
@@ -79,7 +79,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    '<div class="tb-body" id="task-browser-body"><div class="tb-location"></div>'+
    '<button type="button" class="tb-screen" data-task-browser-zoom aria-label="放大浏览器画面" hidden>'+
    '<img data-task-browser-frame alt="本次任务的浏览器画面"><span>'+expand+'放大</span></button>'+
-   '<div class="tb-info"><strong></strong><p></p></div>'+
+   '<div class="tb-info"><strong></strong><p></p></div><ol class="tb-steps" aria-label="本轮总控浏览记录" hidden></ol>'+
    (waiting&&handoff?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
    '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>':'')+quick+
    '<a href="#ai-config/connectors">'+(ready?'管理登录':'查看启动方式')+'</a></div></div></aside>';
@@ -96,6 +96,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const running=!!record&&!ended;
   const final=['completed','review'].includes(g.stage);
   let badge,title,hint,tone='';
+  const progress=g.flow.nodes.filter(n=>n.browserProgress&&n.browserProgress.runId===n.runId);
+  const latest=progress.find(n=>n.status==='running')?.browserProgress;
   const plugin=extension(site)||!state.agentBrowser&&handoff&&reportSites.includes(site)&&state.agentBrowserStatus?.reportExtension;
   if(!state.agentBrowser&&!plugin){
    ({title,hint}=startup());
@@ -107,13 +109,15 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    title=blocked?.browserHandoff?'需要你完成登录或验证':'网页采集尚未完成';
    hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
    if(plugin){
-    title='请在 Chrome 中核对'+name+'报表';
-    hint=handoff==='dmp'?'点「接管浏览器」。新版插件会自动进入达摩盘后台，登录后核对并继续任务。遇到多个入口时请先选定店铺。':
-     '点「接管浏览器」，在同一 Chrome 窗口完成登录并打开表格，再回来点「核对并继续任务」。';
+    title='请在 Chrome 中处理'+name+'登录或访问问题';
+    hint='点「接管浏览器」，完成登录或验证后，工作台会自动继续原任务。';
    }
+  }else if(plugin&&latest&&!blocked&&!final){
+   badge=latest.site+' · Chrome 插件';tone='live';title='总控正在浏览网页';
+   hint=latest.message;
   }else if(plugin&&!final&&!blocked&&!counted&&!el.querySelector('[data-flow-retry]')){
-   badge=name+' · Chrome 插件';title='在 Chrome 标签页查看报表';
-   hint='取数期间请保持工作台和报表标签页打开。需要登录或核对时，请按提示接管浏览器。';
+   badge=name+' · Chrome 插件';title='正在访问网站';
+   hint='请保持工作台与 Chrome 标签页打开。遇到登录或验证时会提醒你。';
   }else if(el.querySelector('[data-flow-retry]')){
    badge='已启动';title='可以继续读取报表';hint='点击「从此步继续」重试。遇到登录或验证时，请接管浏览器。';
   }else if(v.error){
@@ -155,7 +159,10 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   if(!show||!open)img.removeAttribute('src');
   el.querySelector('.tb-info strong').textContent=title;
   el.querySelector('.tb-info p').textContent=hint;
-  for(const link of el.querySelectorAll('[data-browser-entry]'))link.hidden=running||g.paused;
+  const steps=el.querySelector('.tb-steps'),moves=progress.flatMap(n=>n.browserProgress.actions||[]).slice(-12);
+  steps.hidden=!moves.length;
+  if(moves.length)steps.innerHTML=moves.map((m,i)=>'<li><span>'+(i+1)+'</span><b>'+esc(m.label)+'</b><small>'+esc(m.site)+'</small></li>').join('');
+  for(const link of el.querySelectorAll('[data-browser-entry]'))link.hidden=running||g.paused||!!latest;
   if(zoom){
    if(!show||!open)zoom.close();
    else{

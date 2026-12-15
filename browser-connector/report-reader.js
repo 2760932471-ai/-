@@ -218,15 +218,18 @@ function dmpStep(action='observe'){
   !el.closest('[hidden],[inert],[aria-hidden="true"],[disabled],[aria-disabled="true"],[contenteditable],form,fieldset,table,[role=grid],[role=table],[role=dialog],[download],footer')&&
   (el.checkVisibility?el.checkVisibility({opacityProperty:true,visibilityProperty:true}):
    getComputedStyle(el).visibility!=='hidden');
- const label=el=>(el.innerText||'').replace(/\s+/g,'');
+ const label=el=>(el.innerText||'').replace(/[\s\u200b-\u200d\ufeff]/g,'');
  const candidates=new Map();
  // Alibaba pages may have regular buttons, delegated actions on a div,
  // or links containing a labelled span. Keep the innermost matching node.
  const names=new Set(['进入后台','进入达摩盘','市场排行','市场排行榜','市场排名','竞争分析','竞争洞察','市场洞察','市场竞争']);
  for(const node of document.querySelectorAll('button,a,[role=button],[role=link],[role=menuitem],div,span,li,strong,b,i,p')){
   if(node.childElementCount>8||node.textContent.length>90)continue;
-  const title=node.textContent.replace(/\s+/g,'');
-  if(!names.has(title)||!visible(node)||label(node)!==title)continue;
+  // Hidden icon labels and tracking spans are common on the shop card.
+  // Only the complete visible label counts, never a substring match.
+  if(!/[进市竞]/.test(node.textContent)||!visible(node))continue;
+  const title=label(node);
+  if(!names.has(title))continue;
   const list=candidates.get(title)||[];
   if(list.length&&list.at(-1).contains(node))list.pop();
   list.push(node);
@@ -380,7 +383,7 @@ function reportTables(raw,view,allowListings,custom){
 // Prefer a linked ARIA panel. The DMP plugin also recognizes a small set
 // of sibling board controls on the exact market-rank page. A menu may
 // only identify a preset route. Never submit forms or run task text.
-async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board}={}){
+async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board,observeOnly}={}){
  const visible=node=>node&&node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  const label=node=>node.innerText?.replace(/\s+/g,'');
@@ -511,7 +514,7 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   const tables=project(raw,view,allowListings,custom);
   // Allow delayed navigation controls to appear before using an already
   // populated landing page. Do not attribute a fallback to the desired tab.
-  if(tables.length&&(tab||!view||pass>=3)||pass===14)return {tables,url,tab};
+  if(observeOnly||tables.length&&(tab||!view||pass>=3)||pass===14)return {tables,url,tab};
   await wait();
  }
  return {tables:[],url:canonical(entry,location.href)};
@@ -561,6 +564,172 @@ async function inspectReportPage(site,entry,selector,scroll,cancelled){
   return {condition:'ok',url:page.url,tables:page.tables,section:page.tab||''};
  }catch{return {condition:'unavailable'};}
 }
-globalThis.muyajuDmpStep=dmpStep;
+// Shared by the isolated reader and the workbench. A guided grant covers
+// read-only navigation on the approved origin, not arbitrary outbound links.
+// Only a stable route can become a citation. Never return query values.
+function navigationUrl(entry,href){
+ try{
+  const u=new URL(href);
+  if(u.origin!==new URL(entry).origin||u.protocol!=='https:'||u.username||u.password||
+    [...u.searchParams.keys()].some(k=>!['spm','scm'].includes(k)))return '';
+  if(u.hash&&!/^#!?\//.test(u.hash))return '';
+  const path=u.pathname+u.hash;
+  if(path.length>240||!/^[a-z0-9._/-]+(?:#!?\/[a-z0-9._/-]*)?$/i.test(path)||
+     /\d{6}|[a-z0-9]{32}|(?:logout|login|token|secret|session|auth|account|password|payment|purchase|charge|delete|remove|submit|write|create|modify|update|export|download|publish|settings|admin|callback|redirect|checkout|unsubscribe|subscribe|disable|enable|edit|reset|invite|bind|refund|transfer|register|buy|cancel|save|adduser|signout|upload)/i.test(path))return '';
+  u.search='';
+  return u.href;
+ }catch{return '';}
+}
+
+// A safety boundary on what the planner may see and operate. It does
+// not prescribe a route or the order of the decisions.
+function navigationLabel(label){
+ if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||
+   /\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|订阅|寄送|令牌|转发|cookie|token|secret|password/i.test(label))return false;
+ return /进入|后台|首页|概览|总览|看板|工作台|报表|数据|洞察|分析|趋势|潜力|机会|概况|画像|概述|行业|商品|货品|产品|市场|行情|竞争|竞品|竞店|对比|品牌|店铺|类目|品类|细分|榜|排行|排名|热销|畅销|上新|新品|爆款|搜索|热搜|热门|关键词|流量|访客|成交|交易|销量|转化|价格|人群|消费|渠道|地域|来源|监控|详情|明细|更多|展开|查看|下一页|上一页|近\d{1,3}天|本月|上月|本周|上周|昨日|今日/.test(label);
+}
+
+// Brief, read-only feedback on the actual merchant tab. A closed shadow
+// tree keeps the message out of the page projection and the model context.
+function screenStatus(text){
+ const last=globalThis.muyajuStatus;
+ clearTimeout(last?.timer);
+ last?.host.remove();
+ if(!text)return;
+ const host=document.createElement('div');
+ host.style.cssText='position:fixed;right:20px;bottom:22px;pointer-events:none;z-index:2147483647';
+ const note=document.createElement('div');
+ note.setAttribute('role','status');
+ note.style.cssText='font:14px/1.6 system-ui,sans-serif;color:white;background:#16315a;padding:9px 16px;border-radius:10px;box-shadow:0 4px 18px #00173424';
+ note.textContent='工作台 · '+text;
+ host.attachShadow({mode:'closed'}).append(note);
+ document.documentElement.append(host);
+ globalThis.muyajuStatus={host,timer:setTimeout(()=>host.remove(),15000)};
+}
+function screenFeedback(session,done){
+ const state=globalThis.muyajuScreen;
+ if(!state||state.session!==session||state.href!==location.href)return;
+ if(done){
+  delete globalThis.muyajuScreen;
+  screenStatus('本轮浏览结束，结果请看工作台');
+ }else screenStatus('总控正在查看此页 · '+state.refs.size+' 个可用入口');
+}
+
+// Only the isolated world retains DOM nodes. A handle is valid for one
+// observation, for the same exact document, href and visible control.
+const screenVisible=node=>node?.getClientRects().length&&
+ !node.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true],[disabled],[contenteditable],form,fieldset,dialog,[role=dialog],footer')&&
+ (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
+const screenLabel=node=>node.innerText?.replace(/[\s\u200b-\u200d\ufeff]+/g,'').trim()||'';
+const marked=node=>node.matches('[aria-selected=true],[aria-pressed=true],[aria-current=page],[data-active=true]')||
+ /(?:^|[\s_-])(?:selected|active|current|on|cur)(?:$|[\s_-])/i.test(node.className);
+const surfaceTargets='button,a,[role=button],[role=tab],[role=link],[role=menuitem],[mx-click],[data-action],[onclick]';
+
+function screenActions(entry){
+ const groups=new Map();
+ for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
+  if(el.childElementCount>8||el.textContent.length>75||!screenVisible(el))continue;
+  const node=el.closest(surfaceTargets)||el;
+  if(!node.matches(surfaceTargets+',li')&&getComputedStyle(node).cursor!=='pointer'&&!node.closest('nav,[role=navigation],[role=tablist]'))continue;
+  if(!screenVisible(node)||node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset]')||
+     node.querySelector('input,select,textarea,form,[contenteditable],button,a')||getComputedStyle(node).pointerEvents==='none')continue;
+  const label=screenLabel(node);
+  if(!navigationLabel(label)||label!==screenLabel(el))continue;
+  const link=node.closest('a[href]');
+  if(link&&(!['','_self','_blank'].includes(link.target.toLowerCase())||
+     !dmpButtonLink(link)&&!navigationUrl(entry,link.href)))continue;
+  const list=groups.get(label)||[];
+  if(list.some(item=>item.node===node||item.node.contains(node)))continue;
+  list.push({node,label,href:link?.href,link,selected:marked(node)});
+  groups.set(label,list);
+  if(groups.size>=100)break;
+ }
+ const items=[];
+ for(const [name,choices] of groups){
+  if(choices.length===1)items.push(choices[0]);
+  else if(/^进入/.test(name))return {condition:'ambiguous'};
+ }
+ return {items:items.slice(0,60)};
+}
+
+function screenGate(site,entry){
+ if(window!==window.top)return 'changed';
+ const state=dashboardState(site);
+ if(state==='account'||state==='login')return 'login';
+ if(['loading','permission','region'].includes(state))return state;
+ if(!['ready','dmpPortal'].includes(state))return 'unavailable';
+ if(!navigationUrl(entry,location.href))return 'unapproved';
+}
+
+async function observeScreen(site,entry,session,selector){
+ const problem=screenGate(site,entry);
+ if(problem)return {condition:problem};
+ const url=navigationUrl(entry,location.href),href=location.href;
+ const {items,condition}=screenActions(entry);
+ if(condition)return {condition};
+ const portal=dashboardState(site)==='dmpPortal'||site==='dmp'&&location.pathname==='/'&&!location.hash;
+ const headings=[...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(screenVisible).map(screenLabel).filter(navigationLabel).slice(0,4);
+ const active=items.filter(i=>i.selected).map(i=>i.label);
+ const board=active.filter(label=>/^(热销新品榜?|搜索热门榜?|搜索榜|销量明星榜?|销量榜|营销明星榜?|营销榜)$/.test(label));
+ const section=active.concat(headings).slice(0,5);
+ let tables=[];
+ if(!portal){
+  const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true});
+  tables=page.tables||[];
+ }
+ if(location.href!==href||screenGate(site,entry))return {condition:'changed'};
+ const previous=globalThis.muyajuScreen;
+ const signature=JSON.stringify(tables);
+ // A tab may be highlighted before its previous rows are replaced.
+ const pending=previous?.session===session?previous.pending:null;
+ const stale=pending===signature&&tables.length;
+ if(stale)tables=[];
+ if(site==='dmp'&&board.length===1&&tables.length===1){
+  const rows=tables[0];
+  if(rows[0].length<12&&!rows[0].some(name=>/榜单/.test(name)))rows.forEach((row,i)=>row.push(i?board[0]:'榜单'));
+ }
+ // The selector is a projection constraint only. It cannot select or
+ // click a menu. Suppress other boards before sending data off the tab.
+ const requested=reportView(site,selector);
+ if(requested?.explicit)tables=reportTables(tables,requested,false,false);
+ const controls=[];
+ const refs=new Map();
+ for(const item of items){
+  if(item.selected)continue;
+  const ref=crypto.randomUUID();
+  refs.set(ref,item);
+  controls.push({ref,label:item.label,actions:['click']});
+ }
+ globalThis.muyajuScreen={session,refs,href,signature,pending:stale||signature==='[]'?pending:null};
+ return {condition:'ok',url,section,controls,tables,portal,stale:!!stale};
+}
+
+function interactScreen(site,entry,session,ref,scroll){
+ const state=globalThis.muyajuScreen;
+ const problem=screenGate(site,entry);
+ if(problem)return problem;
+ if(!state||state.session!==session||state.href!==location.href)return 'changed';
+ const item=state.refs.get(ref);
+ state.refs.clear();
+ if(!ref&&['up','down'].includes(scroll)){
+  window.scrollBy({top:scroll==='up'?-600:600,behavior:'instant'});
+  return 'acted';
+ }
+ if(!item||scroll)return 'changed';
+ const {items,condition}=screenActions(entry);
+ if(condition)return condition;
+ const current=items.find(i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href);
+ if(!current)return 'changed';
+ screenStatus('总控选择了「'+current.label+'」');
+ state.pending=state.pending||state.signature;
+ const {node,link}=current;
+ const target=link?.getAttribute('target');
+ // Keep ordinary links in the task tab even when the page uses noopener.
+ if(target?.toLowerCase()==='_blank')link.setAttribute('target','_self');
+ try{node.click();}
+ finally{if(target?.toLowerCase()==='_blank')link.setAttribute('target',target);}
+ return 'acted';
+}
+globalThis.muyajuFeedback=screenFeedback;globalThis.muyajuObserve=observeScreen;globalThis.muyajuInteract=interactScreen;globalThis.muyajuDmpStep=dmpStep;
 globalThis.muyajuReadReport=inspectReportPage;
 })();

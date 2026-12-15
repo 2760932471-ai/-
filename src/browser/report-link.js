@@ -82,6 +82,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
  function receiveStatus(connection,sites){
   if(link!==connection||!Array.isArray(sites))fail(offline());
   connection.grants=new Set(sites.map(row=>row?.site).filter(site=>reportIds.includes(site)));
+  connection.supervised=new Set(sites.filter(row=>config.extension&&row.supervised===true).map(row=>row.site));
   connection.saved.clear();
   for(const row of sites)if(reportIds.includes(row?.site)&&asDate(row.savedAt))markSaved(row.site,row.savedAt);
  }
@@ -185,11 +186,12 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    computer:true,
    async open(){},
    async blocked(){return !bound()||!authorized;},
-   async localSnapshot({goal,scroll}){
+   async localSnapshot({goal,scroll,supervised,ref}){
     if(!bound()||!authorized)fail(offline());
-    const op=scroll?'scroll':'read';
+    if(supervised&&!connection.supervised.has(site))fail(offline());
+    const op=supervised?(started?'interact':'observe'):scroll?'scroll':'read';
     started=true;
-    const response=await send({op,site,session,selector:reportSelector(site,goal),...(scroll?{scroll}:{})});
+    const response=await send({op,site,session,selector:reportSelector(site,goal),...(ref?{ref}:{}),...(scroll?{scroll}:{})});
     if(!bound())fail(offline());
     // Keep the task resumable even when only a portal or a blank dashboard loaded.
     if(config.extension&&['portal','ambiguous','unapproved','changed','loading','region','permission','empty','unavailable'].includes(response.condition))
@@ -206,6 +208,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   };
  }
  return {state,savedAt,changed,exchange,check,driver,close:offlineLink,
+  supervised:site=>!!active()?.supervised?.has(site),
   granted:site=>!!active()&&(!config.extension||link.grants.has(site)),
   uses:site=>reportIds.includes(site)&&config.mode==='computer',
   serverTransition(owner,token){

@@ -1,3 +1,4 @@
+import {navigationUrl,navigationLabel} from './report-navigation.js';
 import {randomUUID} from 'node:crypto';
 import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
 import {browserTools} from './protocol.js';
@@ -5,14 +6,14 @@ import {reportSites as reports,reportUrl,reportView} from './report-sites.js';
 import {readReport,reportTables} from './report-page.js';
 
 const toolsFor=report=>browserTools.map(tool=>({
- id:report.id+'-'+tool.name,toolName:tool.name,name:tool.name,description:tool.name==='workbench_browser_action'?'滚动已核实的报表入口。':tool.description,
+ id:report.id+'-'+tool.name,toolName:tool.name,name:tool.name,description:tool.name==='workbench_browser_action'?'在最新页面按编号点击已授权的只读导航项或滚动查看。':tool.description,
  connectorId:report.id,type:'connector',inputSchema:tool.inputSchema,outputSchema:tool.outputSchema,
  revision:1,version:1,blockers:[],readOnly:true
 }));
 const token=/^[a-zA-Z0-9_:-]{1,200}$/;
 const fixedEntry=(entry,href)=>entry===href?entry:'';
 
-export function createAgentReports({openSession,enabled,revision=()=>1,loginRequired=()=>false,customSites=()=>[],preset=()=>null}){
+export function createAgentReports({openSession,enabled,supervised=()=>false,revision=()=>1,loginRequired=()=>false,customSites=()=>[],preset=()=>null}){
  let session,busy=false;
  // Whitelist the public fields. Login addresses and the SSO allowlist belong
  // to the driver and must not reach the task, planner or evidence record.
@@ -34,7 +35,7 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
  function sites(){
   return directory().flatMap(row=>{
    const {site,...r}=row,version=current(row,true);
-   return version?[{...r,executorId:r.id,ready:true,loginRequired:loginRequired(site),scope:'website.read',revision:version,executorRevision:version,blockers:[]}]:[];
+   return version?[{...r,...(supervised(site)?{supervised:true}:{}),executorId:r.id,ready:true,loginRequired:loginRequired(site),scope:'website.read',revision:version,executorRevision:version,blockers:[]}]:[];
   });
  }
  function owner(id){
@@ -61,8 +62,10 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
    if(session||args.reviewMode||args.entryUrl!==report.endpoint)throw Error('仅支持指定的报表入口。');
   }else if(session?.id!==args.sessionId||session.report.id!==report.id)throw Error('报表浏览器会话不匹配。');
   else if(!release&&(session.snapshotId!==args.snapshotId||!token.test(args.commandId)||
-    session.commands.has(args.commandId)||session.commands.size>=12||args.action!=='scroll'||args.ref!==undefined||
-    !['up','down'].includes(args.value)))throw Error('只允许按最新报表快照滚动页面。');
+    session.commands.has(args.commandId)||session.commands.size>=12||
+    !(args.action==='scroll'&&args.ref===undefined&&['up','down'].includes(args.value))&&
+    !(session.supervised&&args.action==='click'&&args.value===undefined&&session.refs.has(args.ref))))
+    throw Error('只允许按最新报表快照滚动页面。已授权总控时可点击当前导航项。');
   const output=value=>({status:'succeeded',structuredContent:validateToolOutput(value,tool.outputSchema)});
   busy=true;
   try{
@@ -71,26 +74,41 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
    const version=current(report);
    if(!version||options.revision!==undefined&&options.revision!==version||session&&(session.version!==version||session.report.endpoint!==report.endpoint))throw Error();
    if(snapshot){
-    session={id:args.sessionId,report,version,driver:await openSession(report.site),commands:new Set(),
+    session={id:args.sessionId,report,version,supervised:options.supervised===true&&supervised(report.site),refs:new Set(),driver:await openSession(report.site),commands:new Set(),
      // A workspace-specific report is already the operator's chosen page.
      // Never leave it for a built-in menu or tab.
-     view:reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal):undefined,
+     view:options.supervised===true||reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal):undefined,
      entry:report.endpoint,section:'',reportGoal:options.reportGoal};
     if(current(report)!==version)throw Error();
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],url=session.entry,extensionIssue;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue;
+   if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
    if(driver.localSnapshot&&!await driver.blocked()&&!loginRequired(report.site)){
-    // No arbitrary URLs, clicks, screenshots or scripts cross the local link.
+    // Only opaque handles to the latest visible navigation items cross the link.
     // As for a server-side read, recheck the report, route and columns here.
-    const page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value});
+    const page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value,...(session.supervised?{supervised:true,ref:args.ref}:{})});
     if(current(report)!==version)throw Error();
     if(!snapshot)session.commands.add(args.commandId);
     extensionIssue=page.extensionIssue;
-    if(page.condition==='ok'){
+    if(page.condition==='ok'&&session.supervised){
+     url=navigationUrl(report.endpoint,page.url);
+     if(!url||!supervised(report.site)||loginRequired(report.site)||!Array.isArray(page.controls)||page.controls.length>60)throw Error();
+     session.refs.clear();
+     for(const {ref,label} of page.controls){
+      if(!navigationLabel(label)||typeof ref!=='string'||!/^[a-f0-9-]{36}$/.test(ref)||session.refs.has(ref))throw Error();
+      session.refs.add(ref);
+      controls.push({ref,label,actions:['click']});
+     }
+     session.section=page.portal?'网站首页':(Array.isArray(page.section)?page.section.filter(navigationLabel).slice(0,4).join(' · '):'')||'浏览中';
+     // Only a business table can support a claim. An explicit board
+     // requires the right column or verified active tab even in guided mode.
+     if(!page.portal)tables=reportTables(page.tables,session.view,report.site==='bi',false);
+     if(!controls.length&&!tables.length)blocked='未找到可核对的可见报表或可用的导航项，请检查页面和权限。';
+    }else if(page.condition==='ok'){
      const view=session.view;
      const route=snapshot?view?.routes?.find(r=>reportUrl(r.url,page.url)):undefined;
      const entry=route?.url||session.entry;
@@ -138,14 +156,14 @@ export function createAgentReports({openSession,enabled,revision=()=>1,loginRequ
     }
    }
    if(current(report)!==version)throw Error();
-   if(!blocked&&!tables.length){
+   if(!blocked&&!tables.length&&!controls.length){
     blocked=report.name+' 需要登录或验证，请接管浏览器后继续。';
     await driver.handoff(blocked,extensionIssue);
    }
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url,title:report.name+' · '+(session.section||'可见报表'),blocked,text,tables,controls:[]});
+    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls});
    if(blocked)await close();
    return result;
   }catch(error){

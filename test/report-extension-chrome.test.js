@@ -36,8 +36,9 @@ const merchantScript=`
    events.push('menu');
    document.querySelector('#sub').hidden=false;
   };
-  document.querySelector('#market').onclick=()=>{
-   events.push('market');
+  document.querySelector('#market').onclick=()=>{events.push('market');showBoard();};
+ }
+ function showBoard(){
    history.replaceState(null,'','/index_new.html#!/compete/market-rank');
    mount('<h2>市场排行</h2><input value="secret-field"><ul><li class="active">搜索热门</li><li id="hot"><span>热销新品</span></li></ul>'+
     ${JSON.stringify(tableBody.replace('165','9999').replace('可调花洒','过期搜索数据'))});
@@ -50,7 +51,6 @@ const merchantScript=`
      events.push('fresh');
     },550);
    };
-  };
  }
  function portal(popup){
   history.replaceState(null,'','/');
@@ -74,8 +74,28 @@ async function server(cleanup,root){
   await writeFile(new URL('./unexpected',import.meta.url),'remote');throw Error('Unexpected remote browser');
  }}};`);
  await writeFile(root+'/provision.mjs','export const supportsPortable=()=>false;export async function provisionBrowser(){return {};}');
+ // A local test model must choose from the actual controls observed by the
+ // plugin. No selector, menu path or target URL is supplied to the plugin.
+ await writeFile(root+'/model.mjs',`import {createPlatform as platform} from '${new URL('src/platform.js',source).href}';
+ import {basicFlow} from '${new URL('src/taskflows/planner.js',source).href}';
+ const reply=obj=>({message:{content:JSON.stringify(obj)}});
+ export function createPlatform(dir,opts){
+  return platform(dir,{...opts,modelCall:async(_,messages)=>{
+   if(messages.length===1)return reply('ok');
+   const c=JSON.parse(messages[1].content);
+   if(c.templates)return reply(basicFlow({text:c.goal}));
+   if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'按需查询',skills:[],siteId:'agent-browser-dmp'});
+   if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
+   const {controls,tables,snapshotId}=c.page;
+   const row=tables[0]?.[1];
+   if(row?.includes('165'))return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
+   const next=controls.find(item=>['进入后台','行业机会','新品观察榜','热销新品'].includes(item.label));
+   return reply(next?{action:'click',ref:next.ref}:{action:'blocked',reason:'未发现可用入口'});
+  }});
+ }`);
  await writeFile(root+'/hook.mjs',`export function resolve(name,context,next){
   if(context.parentURL?.endsWith('/src/server.js')){
+   if(name==='./platform.js')return {shortCircuit:true,url:new URL('./model.mjs',import.meta.url).href};
    if(name==='./browser/provision.js')return {shortCircuit:true,url:new URL('./provision.mjs',import.meta.url).href};
    if(name==='./browser/agent-browser.js')return {shortCircuit:true,url:new URL('./driver.mjs',import.meta.url).href};
   }
@@ -84,7 +104,7 @@ async function server(cleanup,root){
  await writeFile(root+'/preload.mjs',`import {register} from 'node:module';register('./hook.mjs',import.meta.url);globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
  const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY?[]:['--agent-browser']),'--init-muyaju'],{
   cwd:source,stdio:['ignore','pipe','inherit'],
-  env:{PATH:process.env.PATH,HOME:root,DATA_DIR:root+'/data',PORT:'0',CODESPACES:'true',NODE_ENV:'test',WORKSPACE_ACCESS:''}
+  env:{PATH:process.env.PATH,HOME:root,DATA_DIR:root+'/data',PORT:'0',CODESPACES:'true',NODE_ENV:'test',WORKSPACE_ACCESS:'',MODEL_SECRET_GUIDED:'stub'}
  });
  cleanup.push(async()=>{if(child.exitCode===null&&child.signalCode===null){child.kill();await once(child,'exit');}});
  for await(const line of createInterface({input:child.stdout})){
@@ -238,7 +258,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
    if(sensitive.test(request.postData()||''))leaks.push(url.pathname);
    return route.continue();
   }
-  if(url.origin===new URL(reportEntries.dmp).origin&&url.pathname==='/index_new.html'){
+  if(url.origin===new URL(reportEntries.dmp).origin&&['/index_new.html','/'].includes(url.pathname)){
    return route.fulfill({contentType:'text/html;charset=utf-8',body:merchant(merchantMode)});
   }
   if(!native&&url.origin===origin&&/^\/report-authorize\.(js|html)$/.test(url.pathname)){
@@ -265,12 +285,13 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  await consent.locator('[data-report-site="dmp"]').waitFor();
  for(const site of ['dmp','sycm','bi'])await consent.locator('[data-report-site="'+site+'"]').setChecked(site==='dmp');
  await capture(consent,'consent');
+ await consent.locator('#supervised').uncheck(); // compatibility for fixed-only grants
  await consent.locator('[data-report-approve]').click();
  const connected=page.locator('[data-report-extension-connected]').first();
  await connected.waitFor();
  await capture(page,'connected');
  const dmp=await openedBy(page.locator('[data-report-login=dmp]').first());
- const dialog=page.locator('.report-extension-dialog'),finish=page.locator('[data-extension-finish]');
+ const dialog=page.locator('.report-extension-dialog');
  await dialog.waitFor();
  await capture(page,'handoff');
  await dmp.waitForFunction(()=>window.events?.includes('fresh'));
@@ -284,7 +305,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  // a timer on the hidden tab may click it or submit a confirmation.
  await dmp.setContent('<h1>市场排行</h1><div id="late">等待条件</div>');
  await page.locator('[data-report-login=dmp]').first().click();
- await finish.filter({hasText:'正在核对'}).waitFor();
+ await dialog.locator('[data-tab-intro]').filter({hasText:'正在查看'}).waitFor();
  await delay(300);
  await page.bringToFront();
  await dialog.locator('[data-browser-cancel]').click();
@@ -305,10 +326,9 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  const alert=dialog.locator('[role=alert]');
  await alert.filter({hasText:'唯一'}).waitFor();
  await dmp.close();
- await finish.click();
- await alert.filter({hasText:'标签页已关闭'}).waitFor();
+ assert.equal(await dialog.locator('[data-extension-open],[data-extension-finish]').count(),0);
  await capture(page,'closed');
- const report=await openedBy(page.locator('[data-extension-open]'));
+ const report=await openedBy(page.locator('[data-extension-retry]'));
  await report.waitForFunction(()=>window.events?.includes('fresh'));
  await dialog.waitFor({state:'detached'});
  await page.bringToFront();
@@ -324,7 +344,7 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  const takeover=page.locator('[data-task-browser] [data-browser-start=dmp][data-browser-goal]').first();
  await takeover.waitFor();
  const originalId=await takeover.getAttribute('data-browser-goal');
- await page.locator('[data-task-browser] .tb-info').filter({hasText:'核对并继续任务'}).waitFor();
+ await page.locator('[data-task-browser] .tb-info').filter({hasText:'自动继续原任务'}).waitFor();
  await takeover.click();
  await dialog.locator('[data-tab-intro]').filter({hasText:'完成登录或验证'}).waitFor();
  await capture(page,'login');
@@ -388,6 +408,66 @@ test('Chrome report extension approval, DMP merchant tab and task evidence',asyn
  const quotes=unattended.flow.evidenceChain.items.flatMap(i=>i.sources).filter(s=>s.url===reportEntries.dmp).map(s=>s.quote);
  assert(quotes.some(s=>s.includes('165')&&s.includes('热销新品')));
  assert(!sensitive.test(JSON.stringify(unattended)));
+ // Upgrade only after the original no-model and fixed-grant cases.
+ await direct.close();
+ const api=async(path,body,method=body?'POST':'GET')=>{
+  const response=await fetch(base+'/api/'+path,{method,headers:{'x-workspace-id':workspace,'content-type':'application/json'},body:JSON.stringify(body)});
+  const data=await response.json();
+  assert(response.ok,JSON.stringify(data));
+  return data;
+ };
+ const model=await api('models',{name:'测试总控',provider:'api',model:'test',secretEnv:'MODEL_SECRET_GUIDED',endpoint:'https://model.example.com/v1/chat/completions'});
+ await api('models/'+model.id+'/test',{});
+ await delay(600);
+ await api('flows/settings',{...(await api('flows')).settings,modelId:model.id},'PUT');
+ await page.goto(url);
+ await connected.waitFor();
+ const consent2=await openedBy(page.locator('[data-report-extension-connect]').first());
+ await consent2.locator('#supervised').check();
+ await consent2.locator('[data-report-approve]').click();
+ await page.getByText(/直接发任务，总控会根据页面/).first().waitFor();
+ // Storefront, two new menus unknown to the fixed DMP navigator, and a
+ // delayed refresh. The site itself supplies the tracking parameter.
+ merchantMode=`portal(false);
+ document.querySelector('#enter').onclick=()=>{
+  events.push('enter');
+  history.replaceState(null,'','/index_new.html?spm=simulated');
+  mount('<button id="a">行业机会</button><button>品牌分析</button>');
+  document.getElementById('a').onclick=()=>{
+   events.push('industry');
+   mount('<button id="b">新品观察榜</button>');
+   document.getElementById('b').onclick=()=>{
+    events.push('board');
+    showBoard();
+   };
+  };
+ };`;
+ await page.locator('[data-browser-catalog-item=dmp] [data-seed]').click();
+ const goal='用浏览器读取达摩盘热销新品榜的商品和销量';
+ await page.locator('#goal').fill(goal);
+ const guided=await openedBy(page.locator('#submit-task'));
+ await page.locator('.tb-steps li').filter({hasText:'热销新品'}).first().waitFor({timeout:22000});
+ await capture(page,'supervised-steps');
+ let run;
+ for(let i=0;i<125;i++){
+  run=(await api('goals')).find(g=>g.text===goal);
+  if(run?.flow?.nodes.some(n=>n.capability==='browser.investigate'&&['succeeded','failed','needs_input'].includes(n.status)))break;
+  await delay(200);
+ }
+ const steps=await guided.evaluate(()=>window.events);
+ const status=run?.flow?.nodes.map(n=>[n.capability,n.status,n.error,n.browserProgress]);
+ assert.deepEqual(steps,['enter','industry','board','hot','fresh'],JSON.stringify(status));
+ assert(run.artifacts.some(row=>row.browserObservation?.supervised&&row.body.includes('165')),JSON.stringify(status));
+ assert(!sensitive.test(JSON.stringify(run)));
+ assert(run.flow.evidenceChain.items.flatMap(i=>i.sources).some(s=>s.url===reportEntries.dmp&&s.quote.includes('165')));
+ const log=run.flow.nodes.find(n=>n.capability==='browser.investigate').browserProgress;
+ assert.deepEqual(log.actions.map(a=>a.label),['进入后台','行业机会','新品观察榜','热销新品']);
+ await page.locator('[data-evidence-jump]').first().click();
+ const sourceRow=page.locator('.evidence-finding').filter({hasText:'165'}).first();
+ await sourceRow.waitFor();
+ if(await sourceRow.getAttribute('open')===null)await sourceRow.locator('summary').click();
+ await page.locator('.evidence-finding blockquote').filter({hasText:'165'}).first().waitFor();
+ await capture(page,'supervised');
  assert.deepEqual(errors,[]);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(unexpected,[]);

@@ -62,7 +62,7 @@ export function reportTables(raw,view,allowListings,custom){
 // Prefer a linked ARIA panel. The DMP plugin also recognizes a small set
 // of sibling board controls on the exact market-rank page. A menu may
 // only identify a preset route. Never submit forms or run task text.
-export async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board}={}){
+export async function readReport(entry,project,canonical,view,allowListings,custom,{guard,scroll,board,observeOnly}={}){
  const visible=node=>node&&node.getClientRects().length&&!node.closest('[hidden],[aria-hidden="true"]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
  const label=node=>node.innerText?.replace(/\s+/g,'');
@@ -193,7 +193,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   const tables=project(raw,view,allowListings,custom);
   // Allow delayed navigation controls to appear before using an already
   // populated landing page. Do not attribute a fallback to the desired tab.
-  if(tables.length&&(tab||!view||pass>=3)||pass===14)return {tables,url,tab};
+  if(observeOnly||tables.length&&(tab||!view||pass>=3)||pass===14)return {tables,url,tab};
   await wait();
  }
  return {tables:[],url:canonical(entry,location.href)};

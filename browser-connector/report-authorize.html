@@ -30,9 +30,10 @@
 <body>
  <main>
   <h1>连接 Chrome 报表</h1>
-  <p>勾选允许当前工作空间读取的网站。任务可在这台电脑的 Chrome 中打开对应报表，读取可见的业务表格，将数据和来源返回工作台。</p>
+  <p>授权总控在勾选的网站里按任务查找资料。插件会把可见的导航项和筛选后的业务表格交给工作台及分析模型。总控可选择同一域名内的只读菜单、榜单和翻页控件。</p>
   <dl><dt>工作台</dt><dd id="scope" dir="ltr">正在核对连接请求…</dd><dt>工作空间</dt><dd id="workspace">—</dd></dl>
-  <fieldset id="sites"><legend>允许读取的报表</legend></fieldset>
+  <fieldset id="sites"><legend>允许访问的网站</legend></fieldset>
+  <label><input type="checkbox" id="supervised" checked><span><strong>允许总控根据任务浏览所选网站</strong><small>仅限所选域名。取消勾选时沿用固定报表模式。</small></span></label>
   <p>请在网站中自行登录。扩展不会导出密码或 Cookie。Chrome 将请求访问工作台和所选网站，便于核对当前空间和读取报表。</p>
   <small>本次选择会替换该空间原有的报表授权。取消勾选后，该空间将停止读取对应网站。</small>
   <p id="status" role="status"></p>
