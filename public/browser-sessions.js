@@ -581,7 +581,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(!validId(site)||!active()||view||clearing||!canOpen(site))return;
   // A direct task link can be opened before the workspace site list arrives.
   if(site==='bi'||!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
-  if(reports[site])await computer.restore();
+  if(reports[site])await computer.restore(true);
   if(!active()||view||clearing||!canOpen(site))return;
   const info=siteInfo(site);
   if(!info){toast(failed?'网站列表暂时无法读取，请重试。':'该网站已移除，请检查常用网站。');return;}
@@ -708,5 +708,6 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  });
  window.addEventListener('pagehide',()=>{if(view)close(view);});
  window.addEventListener('hashchange',()=>{if(view)close(view);});
- return {card,cards,enabled,bootPanel,reportTools,button,tick,open,panel:taskBrowser.panel};
+ return {card,cards,enabled,bootPanel,reportTools,button,tick,open,panel:taskBrowser.panel,
+  restoreReports:()=>computer.restore(true)};
 }

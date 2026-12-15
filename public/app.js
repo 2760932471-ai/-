@@ -67,7 +67,16 @@ function canEnter(health){
  }
  return !locked;
 }
-const post=(route,input)=>api(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+async function post(route,input){
+ const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)};
+ if(route==='goals'||/^goals\/[^/]+\/actions$/.test(route)&&(
+    ['replan','retry'].includes(input.kind)||input.kind==='message'&&/^(?:请|那就)?(?:继续|接着做|重试)/.test(input.text.trim()))){
+  const space=browserWorkspace();
+  await browserSessions.restoreReports?.();
+  if(space!==browserWorkspace())throw Error('工作空间已切换，请在当前空间重新提交。');
+ }
+ return api(route,options);
+}
 const current=()=>state.goals.find(g=>g.id===state.goal);
 const agentName=id=>state.workforce?.employees.find(e=>e.id===id)?.name||state.agents.find(a=>a.id===id)?.name||'数字员工';
 const shortName=id=>agentName(id).replace(' Agent','');

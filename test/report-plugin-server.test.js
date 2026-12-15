@@ -4,12 +4,13 @@ import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createBrowserService} from '../src/browser/browser-sessions.js';
 import {reportEntries} from '../src/browser/report-sites.js';
+import {reportLink} from '../src/browser/report-link.js';
 import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 
 test('the plugin pairs and confirms a Chrome report without starting Chromium, unless browser access was explicitly disabled',async t=>{
@@ -108,7 +109,12 @@ test('the plugin pairs and confirms a Chrome report without starting Chromium, u
  await ask('computerDisconnect',{link});
  assert.equal((await ask('start',{site,link},409)).browserHandoffIssue,'disconnected');
  assert.equal((await health()).agentBrowser,false);
+ const info=await ask('computerInfo');
+ const fresh=await ask('computerJoin',{...joinRequest,extension:true,revision:info.revision});
+ const poll=ask('computerNext',{link:fresh.link});
+ await delay(120);
  await stop();
+ assert.equal((await poll).ended,true,'restarting the server must release a pending plugin poll');
  base=await launch('--no-agent-browser');
  assert.equal((await health()).agentBrowserStatus.reportExtension,false);
  await ask('computerInfo',{},409);
@@ -204,6 +210,14 @@ test('a guided DMP handoff preserves the exact Chrome problem through the task v
   assert.equal(row.browserHandoffIssue,result.browserHandoffIssue);
   assert.match(row.reason,pattern);
   assert.doesNotMatch(JSON.stringify([row,result]),/unexpected-private-data/);
+  if(condition==='login'){
+   // A stale tab probing for a reconnect must not clear this user's handoff.
+   const {plan,revision}=await ask('computerInfo');
+   await assert.rejects(ask('computerJoin',{extension:true,resume:true,device,revision,key:plan.key,sites:[]}),/其他标签页/);
+   const held=(await ask('status')).sites.find(row=>row.site===site);
+   assert.equal(held.state,'waiting');
+   assert.equal(held.goalId,goal.id);
+  }
   await ask('computerDisconnect',{link});
   link=await connect();
  }
@@ -236,4 +250,92 @@ test('a guided DMP handoff preserves the exact Chrome problem through the task v
  assert.deepEqual(resumes,[]);
  assert.equal((await confirm({savedAt:new Date().toISOString()})).resumed,true);
  assert.deepEqual(resumes,[{site,target}]);
+});
+
+test('Chrome can resume after reload and restart, but cannot displace another tab or undo a deliberate disconnect',async t=>{
+ const base=await mkdtemp(join(tmpdir(),'report-rejoin-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const config=join(base,'report-location.json');
+ const profiles=()=>[{site:'bi',endpoint:reportEntries.bi}];
+ const open=()=>reportLink({base,profiles});
+ let server=open();
+ const ask=(action,params={},owner='operator')=>server.exchange({action,...params},owner);
+ const {plan,revision}=await ask('computerInfo');
+ const grant={extension:true,key:plan.key,device:randomUUID(),approval:randomUUID(),
+  sites:[{site:'bi',supervised:true,savedAt:new Date().toISOString()}]};
+ const first=await ask('computerJoin',{...grant,revision});
+ const resume={...grant,resume:true,revision:first.revision};
+ assert.equal(server.state().reconnectable,false);
+ const persisted=await readFile(config,'utf8');
+ assert.ok(!persisted.includes(grant.approval)&&!persisted.includes(first.link));
+ assert.match(JSON.parse(persisted).approvalHash,/^[a-f0-9]{64}$/);
+ assert.ok(!JSON.stringify(await ask('computerInfo')).includes('approval'));
+ await assert.rejects(ask('computerJoin',resume),/其他标签页/);
+ await assert.rejects(ask('computerJoin',{...resume,link:first.link},'someone-else'),/另一位操作人/);
+ const own=await ask('computerJoin',{...resume,link:first.link});
+ assert.notEqual(own.link,first.link);
+ await assert.rejects(ask('computerDisconnect',{link:first.link}));
+ const unloaded=await ask('computerDisconnect',{link:own.link,unloading:true});
+ assert.equal(unloaded.reconnectable,true);
+ for(const stale of [
+  {device:randomUUID()},{key:'another-workspace'},{revision},{extension:false},
+  {approval:undefined},{approval:randomUUID()},{approval:'invalid'}
+ ])await assert.rejects(ask('computerJoin',{...resume,...stale}));
+ const second=await ask('computerJoin',resume);
+ assert.equal(second.revision,first.revision);
+ server.close();
+ server=open();
+ assert.equal(server.state().reconnectable,true);
+ const restarted=await ask('computerJoin',resume);
+ assert.equal(restarted.revision,first.revision);
+ await ask('computerDisconnect',{link:restarted.link});
+ server=open();
+ assert.equal(server.state().reconnectable,false);
+ await assert.rejects(ask('computerJoin',resume),/手动断开/);
+ const renewed=await ask('computerJoin',{...resume,approval:randomUUID(),resume:false});
+ await ask('computerDisconnect',{link:renewed.link,unloading:true});
+ assert.equal(server.state().reconnectable,true);
+ await assert.rejects(ask('computerJoin',resume),/授权已更改/);
+ const moved=await ask('computerServer',{revision:renewed.revision});
+ assert.equal(moved.extension,undefined);
+ assert.equal(JSON.parse(await readFile(config,'utf8')).approvalHash,undefined);
+});
+
+test('legacy Chrome pairing pins its first approval, and an expired interaction is never replayed on resume',async t=>{
+ const base=await mkdtemp(join(tmpdir(),'report-poll-expiry-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ let now=Date.now();
+ const site='sycm',device=randomUUID(),approval=randomUUID(),revision=2;
+ await writeFile(join(base,'report-location.json'),JSON.stringify({id:randomUUID(),epochs:{},mode:'computer',extension:true,device,revision}));
+ const server=reportLink({base,clock:()=>now,profiles:()=>[{site,endpoint:reportEntries[site]}]});
+ const ask=(action,params={})=>server.exchange({action,...params},'operator');
+ const {plan,reconnectable}=await ask('computerInfo');
+ assert.equal(reconnectable,true);
+ const resume={extension:true,resume:true,key:plan.key,revision,device,
+  sites:[{site,supervised:true,savedAt:new Date().toISOString()}]};
+ const legacy=await ask('computerJoin',resume);
+ await ask('computerDisconnect',{link:legacy.link,unloading:true});
+ const {link}=await ask('computerJoin',{...resume,approval});
+ async function observe(link,driver){
+  const pending=driver.localSnapshot({supervised:true});
+  const {command}=await ask('computerNext',{link});
+  assert.equal(command.op,'observe');
+  await ask('computerReply',{link,id:command.id,result:{condition:'ok'}});
+  await pending;
+  return command.session;
+ }
+ const old=server.driver(site);
+ const previous=await observe(link,old);
+ const click=old.localSnapshot({supervised:true,ref:randomUUID()});
+ const {command}=await ask('computerNext',{link});
+ assert.equal(command.op,'interact');
+ now+=31000;
+ assert.equal(server.state().reconnectable,true);
+ await assert.rejects(click,{browserHandoffIssue:'disconnected'});
+ await assert.rejects(ask('computerJoin',resume),/授权已更改/);
+ const fresh=await ask('computerJoin',{...resume,approval});
+ await assert.rejects(ask('computerReply',{link,id:command.id,result:{condition:'ok'}}));
+ await assert.rejects(old.localSnapshot({supervised:true}),{browserHandoffIssue:'disconnected'});
+ assert.notEqual(await observe(fresh.link,server.driver(site)),previous);
+ server.close();
 });

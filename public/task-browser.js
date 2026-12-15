@@ -1,4 +1,4 @@
-import {interruptedReport,legacyMenuStop} from './deliberation.js';
+import {interruptedReport,legacyMenuStop,recoverableReportStep} from './deliberation.js';
 import {reportIssues} from './report-extension.js';
 // This panel follows only the task on screen. Browser pixels live outside the
 // application state, discussion history, draft capture and diagnostic export.
@@ -69,7 +69,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   if(!state.agentBrowser&&!planned&&!choose)return '';
   const canConnect=reportSites.includes(planned)&&state.agentBrowserStatus?.reportExtension;
   const ready=!!state.agentBrowser||extension(planned)||!!handoff&&canConnect;
-  const retry=ready&&!g.paused&&!(g.flow.calls>=g.flow.policy?.maxCalls)&&
+  const restart=g.flow.nodes.find(n=>recoverableReportStep(g,n));
+  const retry=restart||ready&&!g.paused&&!(g.flow.calls>=g.flow.policy?.maxCalls)&&
    g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget'&&
     (!waiting&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')||
      (!waiting||waiting===n)&&canConnect&&interruptedReport(g,n)));
@@ -85,8 +86,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    '<img data-task-browser-frame alt="本次任务的浏览器画面"><span>'+expand+'放大</span></button>'+
    '<div class="tb-info"><strong></strong><p></p></div><ol class="tb-steps" aria-label="本轮总控浏览记录" hidden></ol>'+
    (waiting&&handoff&&!(retry&&legacyMenuStop(waiting))?'<div class="tb-handoff">'+button(handoff,g,waiting)+'</div>':'')+
-   '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>':'')+quick+
-   '<a href="#ai-config/connectors">'+(ready?extension(planned)?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div></div></aside>';
+   '<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">'+(restart?'重新取数并继续':'从此步继续')+'</button>':'')+(restart?(ready?'':connect):quick)+
+   '<a href="#ai-config/connectors">'+(restart?'检查插件与网站':ready?extension(planned)?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div></div></aside>';
  }
  function connected(v){return v===current&&active()&&v.el.isConnected&&!document.hidden;}
  function paint(v){
@@ -103,7 +104,15 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const progress=g.flow.nodes.filter(n=>n.browserProgress&&n.browserProgress.runId===n.runId);
   const latest=progress.find(n=>n.status==='running')?.browserProgress;
   const plugin=extension(site)||reportSites.includes(site)&&(!!blocked?.browserHandoffIssue||!state.agentBrowser&&handoff&&state.agentBrowserStatus?.reportExtension);
-  if(!state.agentBrowser&&!plugin){
+  const restart=recoverableReportStep(g,blocked);
+  if(restart){
+   badge='取数暂停';tone='attention';
+   title=restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
+   hint='尚未取得报表证据。点击「重新取数并继续」或回复「继续」，总控会按当前授权重新规划取数。';
+  }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
+   badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
+   hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
+  }else if(!state.agentBrowser&&!plugin){
    ({title,hint}=startup());
    badge=title.replace('工作台浏览器','');tone='attention';
   }else if(g.paused){
@@ -123,7 +132,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    }
   }else if(plugin&&latest&&!blocked&&!final){
    badge=latest.site+' · Chrome 插件';tone='live';title='总控正在浏览网页';
-   hint=latest.message;
+   const actions=latest.actions?.filter(step=>step.site===latest.site).length||0;
+   hint=latest.message+(g.flow.policy?.guidedReports?'。本站网页操作 '+actions+' / 12 次，本轮调用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次。':'');
   }else if(plugin&&!final&&!blocked&&!counted&&!el.querySelector('[data-flow-retry]')){
    badge=name+' · Chrome 插件';title='正在访问网站';
    hint='请保持工作台与 Chrome 标签页打开。遇到登录或验证时会提醒你。';
@@ -138,6 +148,10 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    hint=custom(site)?'正在读取授权入口的可见表格。只在接管时显示网页。':record.image?'画面随网页操作更新。需要验证时可以接管。':'等待网页画面，登录和验证页面会单独提示。';
   }else if(record?.status==='unavailable'){
    badge='打开失败';tone='attention';title='未能打开'+name;hint='请查看执行步骤，核对网站访问和网络状态。';
+  }else if(g.flow.nodes.some(n=>n.reportGaps?.length)){
+   const report=g.flow.nodes.find(n=>n.reportGaps?.length);
+   badge='报表取数有缺口';tone='attention';title=report.status==='succeeded'?'已取到部分报表数据':'尚未完成报表取数';
+   hint=report.reportGaps.join(' ');
   }else if(ended||counted){
    badge=(!record&&list.length>1?'':name+' · ')+'浏览已结束';title=record?.image?'最后画面':'本次浏览已结束';
    hint=(counted?'访问记录 · '+counted+'。':'')+(record?.image?'画面仅短时保留。':'结果请见讨论或执行步骤。');

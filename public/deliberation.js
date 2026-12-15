@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.53.2';
+export const supervisorVersion='0.53.3';
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.
@@ -55,6 +55,18 @@ export function modelCallDetail(call,{verbose=false}={}){
 // Old readers used the same issue for ordinary menus and shop selection.
 export function legacyMenuStop(node){
  return node?.browserHandoffIssue==='ambiguous'&&node.error?.includes('多个候选入口');
+}
+// Only restart an empty, pre-upgrade first read on an explicit request.
+// Never replace a partially delivered task, a user limit or a login challenge.
+export function recoverableReportStep(g,n){
+ const f=g.flow,bindings=f?.plan?.dispatch?.reportSites;
+ if(!n||n.capability!=='browser.investigate'||n.status!=='needs_input'||n.question||n.browserHandoff||n.browserHandoffIssue||
+    g.paused||g.stage==='completed'||f.status!=='blocked'||f.refreshNodes?.length||f.policy?.guidedReports||
+    f.plan?.contract?.decision?.sources==='workspace'||f.nodes.some(other=>other!==n&&other.status!=='pending'||other.artifactIds?.length)||
+    g.artifacts?.some(file=>file.version===g.version&&file.status!=='superseded')||
+    !bindings?.length||!bindings.every(s=>/^agent-browser-(dmp|sycm|bi)$/.test(s.id)&&s.executorId===s.id))return;
+ if(n.error==='报表网站或执行浏览器已变化，请重新规划。')return 'changed';
+ if(bindings.length>1&&f.policy?.revision===1&&f.policy.maxCalls===24&&/^本轮浏览器调用预算已用完。?$/.test(n.error))return 'limit';
 }
 // A direct browser task may have no selection dispatch. Use the recorded
 // handoff, or the exact old transport error together with a matching visit.

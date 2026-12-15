@@ -134,6 +134,7 @@ function omittedConflicts(checks,reasons,references){
 // establish ownership. Only the referenced source rows can supply these.
 function reviewHandoff(opportunity,process){
  const {crossChecks}=opportunity;
+ const reportGaps=list(process.reportGaps);
  const refs=[...opportunity.reasons,...crossChecks].flatMap(reason=>reason.citations);
  const sources=channels(refs);
  const links=[...new Set(refs.map(productLink).filter(Boolean))];
@@ -166,13 +167,14 @@ function reviewHandoff(opportunity,process){
  if(!process.category)checks.push('需确认类目和实际经营范围。');
  if(!process.priceBand)checks.push('需确认供应可覆盖的目标售价区间，再核对商品成本及履约费用。');
  if(!links.length&&opportunity.competitors.length)checks.push('未引到具体天猫商品链接，对标款的主图、规格和价格仍需逐款核对。');
- if(opportunity.decision==='advance'&&(opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
+ if(opportunity.decision==='advance'&&(reportGaps.length||opportunity.path==='unknown'||missingMarketCheck||weak||onlyLeads)){
   opportunity.decision='verify';
   opportunity.proposedDirection=opportunity.direction;
   opportunity.direction='核对关键证据后再决定是否打样';
  }
+ const coverage=reportGaps.length?['跨站核对不完整，本次判断仅限已引用的报表数据。',...reportGaps]:[];
  const gaps=(process.gaps||[]).filter(gap=>/授权|缺少|补证|未读到/.test(gap));
- opportunity.limits=[...new Set([...checks,...gaps,...opportunity.limits])];
+ opportunity.limits=[...new Set([...coverage,...checks,...gaps,...opportunity.limits])];
  opportunity.supplyChecks=[...new Set([...opportunity.supplyChecks,'请按同一规格回传目标售价、到货成本、材质与配件、样品验证结果、起订量和交期。'])];
  opportunity.ownSkus=ownSkus;
  opportunity.productLinks=links;
@@ -196,12 +198,14 @@ function briefReport(opportunity,heading,process){
  const problem=crossChecks.find(c=>['conflict','insufficient'].includes(c.verdict));
  const concise=(s,n)=>s.length<=n?s:s.slice(0,n-1)+'…';
  const scope=[process.category,process.priceBand].filter(Boolean).join(' · ');
- const next=decision==='advance'?opportunity.supplyChecks[0]:problem?.followUp||limits[0]||'核对原始资料后再判断。';
+ const missing=list(process.reportGaps).length;
+ const next=decision==='advance'?opportunity.supplyChecks[0]:problem?.followUp||
+  (missing?'补齐缺失渠道的报表，再核对商品规格、统计期和指标口径。':limits[0])||'核对原始资料后再判断。';
  return [heading,scope?'本次范围　'+scope:'',
   ...reasons.slice(0,4).map((r,i)=>(i+1)+'. '+concise(r.text,115)),
   (problem||crossChecks[0])?.text,
   '下一步　'+concise(next,155),
-  '判断边界　'+concise(limits.slice(0,2).join(' '),180),
+  '判断边界　'+concise(limits.slice(0,missing?missing+1:2).join(' '),180),
   '原始记录见选品交接单和证据链。尚未对外发送或下单。'].filter(Boolean).join('\n');
 }
 
@@ -210,6 +214,8 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
  if(!reports.length)return analysisBlocked('还没有经核对的分析依据，请先补充资料完成相关分析。');
  if(!model||!modelCall)return analysisBlocked('需要连接可用分析模型才能判断产品方向。');
  const process=input.muyajuProcess;
+ const instructions=process?operatorGuide+(list(process.reportGaps).length?
+  '本次报表取数有缺口。请指出未核实的渠道及影响，只能给出 verify 或 hold，不能宣称已完成全部渠道核对。':''):'';
  const references=new Map();
  const analyses=reports.map(row=>({name:row.title,summary:row.body.slice(0,3600),
   ...(process?{sourceReports:row.sourceReports?.slice(0,20)}:{}),
@@ -220,7 +226,7 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   })}));
  check();
  const reply=await modelCall(model,[
-  {role:'system',content:(process?operatorGuide:'')+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?crossFields:'')+'}。每项理由须给原句编号。'},
+  {role:'system',content:instructions+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?crossFields:'')+'}。每项理由须给原句编号。'},
   {role:'user',content:JSON.stringify({phase:'analysis.opportunity',goal:input.goal,question:input.question,analyses,
     ...(process?{muyajuProcess:process}:{}),
     supplyFeedback:input.supplyFeedback||null,profile:input.employeeProfile,feedback:input.revisionFeedback})}

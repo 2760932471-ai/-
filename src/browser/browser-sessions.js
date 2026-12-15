@@ -333,6 +333,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      return result;
     }
     if(['computerJoin','computerServer'].includes(action)){
+     if(action==='computerJoin')link.validateJoin(msg,owner);
      const dashboards=[...slots.values()].filter(s=>reportIds.includes(s.site));
      if(dashboards.some(s=>s.queue||s.current&&s.current.phase!=='waiting'))busy();
      // A held server login cannot be handed to a newly paired machine.
@@ -473,6 +474,9 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(lease.target&&!sameStep(lease.target,checkBrowserStep(getGoal(lease.target.goalId),site,lease.target)))changed();
     const driver=lease.driver;
     const extension=viaExtension(site);
+    // Inspecting an already connected website is not a new login. A task
+    // handoff or a fresh login still invalidates the old revision.
+    const inspecting=extension&&!lease.target&&link.supervised(site)&&!!saved(slot);
     if(driver.computer){
      if(action!=='finish')bad(extension?'请在 Chrome 标签页完成登录。':'请在本机完成登录操作。',409);
      await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
@@ -495,7 +499,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      if(lease.expired)expired();
      if(await driver.save()===false)bad('未检测到可保存的网站会话，请先登录。',409);
     }
-    if(isReport(site)){
+    if(isReport(site)&&!inspecting){
      const next=Math.max(clock(),revision(site)+1);
      privateFolder(base);
      privateFolder(slot.directory);

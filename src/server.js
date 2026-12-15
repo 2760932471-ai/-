@@ -106,6 +106,12 @@ async function body(req, maxBytes) {
   try { return JSON.parse(raw); } catch { throw new Error('请求 JSON 无效'); }
 }
 const server = http.createServer(async (req, res) => {
+  // An open workbench can otherwise keep issuing plugin polls on the
+  // same socket after Ctrl+C, so the port never becomes available again.
+  if(!server.listening){
+    res.setHeader('Connection','close');
+    return json(res,503,{error:'工作台正在停止，请稍后刷新。'});
+  }
   try {
     const url = new URL(req.url, 'http://localhost');
     if(url.pathname.startsWith('/api/')||url.pathname==='/demo/muyaju'){
@@ -367,5 +373,13 @@ const timer = setInterval(async () => {
   finally { ticking = false; }
 }, 600);
 server.listen(Number(process.env.PORT || 3000), access.host, () => console.log('AI数字员工协作工作台 · port ' + server.address().port + ' · access: ' + access.mode + ' · 总控 v' + supervisorVersion + (access.mode==='codespaces'?' · Codespaces 端口请保持 Private（私有）':'')));
-function shutdown() { clearInterval(pushTimer);clearInterval(timer); server.close(async()=>{await siteDirectory.close();process.exit(0);}); }
+function shutdown() {
+  if(!server.listening)return;
+  clearInterval(pushTimer);
+  clearInterval(timer);
+  const closed=new Promise(resolve=>server.close(resolve));
+  // Closing the relay resolves outstanding long polls. Allow all other
+  // in-flight HTTP requests to finish before exiting.
+  void Promise.all([closed,siteDirectory.close()]).then(()=>process.exit(0));
+}
 process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);

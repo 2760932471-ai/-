@@ -99,22 +99,22 @@ function dashboards(screens,decide){
   openSession:async site=>{
    let handles=new Map(),index=0;
    return {
-    async open(){},async blocked(){return false;},async close(){closed.push(site);},
+    async open(){},async blocked(){return false;},async handoff(){},async close(){closed.push(site);},
     async localSnapshot({ref,scroll}){
      if(ref||scroll){
       actions.push(scroll||handles.get(ref));
       index++;
      }
-     const {menu=[],section=[],tables=[],position=0,down=false}=screens[site][index];
+     const {condition='ok',menu=[],section=[],tables=[],position=0,down=false}=screens[site][index];
      handles=new Map(menu.map(label=>[randomUUID(),label]));
-     return {condition:'ok',url:reportEntries[site],section,tables,
+     return {condition,url:reportEntries[site],section,tables,
       controls:[...handles].map(([ref,label])=>({ref,label})),
       scroll:{position,up:position>0,down}};
     }
    };
   }
  });
- return {actions,decisions,closed,run:(goal,options={})=>runBrowserAgent({goal},{...api,...options,model:{},
+ return {api,actions,decisions,closed,run:(goal,options={})=>runBrowserAgent({goal},{...api,...options,model:{},
   modelCall:async(_model,messages)=>{
    const context=JSON.parse(messages[1].content);
    decisions.push(context);
@@ -251,4 +251,151 @@ test('an upward search continues across an empty viewport without snapping back 
  const result=await run('查边界 BI 花洒上新');
  assert.equal(result.status,'succeeded',result.summary);
  assert.deepEqual(actions,['up','up','竞店上新']);
+});
+
+const compare='对比达摩盘、生意参谋和边界 BI 的花洒数据';
+test('guided sites have separate local action limits, and every decision including a retry is charged',async()=>{
+ const screens=Object.fromEntries(scenarios.map(s=>[s.site,[
+  ...Array.from({length:11},(_,i)=>({down:true,position:i*500})),
+  {menu:[s.board,'其他榜单']},boardPage(s)
+ ]]));
+ let charged=0;
+ const {run,decisions,actions}=dashboards(screens,({page,feedback})=>{
+  if(page.tables.length)return cite(page);
+  return feedback?click(page,page.controls[0].label):{action:'blocked',reason:'多个榜单'};
+ });
+ const result=await run(compare,{guidedReports:true,modelAllowance:9,reserveCall:async()=>++charged<=9});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(result.artifacts.length,3);
+ assert.equal(actions.length,36);
+ assert.equal(charged,9);
+ assert.deepEqual(decisions.map(d=>d.modelRemaining),[2,1,0,2,1,0,2,1,0]);
+});
+
+test('three ineffective clicks separated by a scroll leave a gap, not a blocker for later sites',async()=>{
+ const same={menu:['销量明星','商品排行','市场趋势'],down:true};
+ const scrolled={...same,position:550};
+ const {run,actions,closed}=dashboards({
+  dmp:[same,same,scrolled,scrolled,scrolled],
+  sycm:[boardPage(scenarios[1])],bi:[boardPage(scenarios[2])]
+ },({page,moves})=>{
+  if(page.tables.length)return cite(page);
+  if(moves.length===1)return {action:'scroll',value:'down'};
+  return click(page,page.controls[[0,null,1,2][moves.length]].label);
+ });
+ const result=await run(compare,{guidedReports:true,modelAllowance:18});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['销量明星','down','商品排行','市场趋势']);
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.match(result.reportGaps[0],/达摩盘.*连续三次/);
+ assert.deepEqual(result.artifacts.map(a=>a.browserObservation.siteId),['agent-browser-sycm','agent-browser-bi']);
+});
+
+test('a difficult site cannot exhaust the allowance reserved for subsequent evidence',async()=>{
+ const {run,decisions,closed}=dashboards({
+  dmp:[{menu:['市场']},{menu:['市场排行']},{menu:['销量明星']}],
+  sycm:[{menu:['市场洞察']},boardPage(scenarios[1])],
+  bi:[{menu:['竞店上新']},boardPage(scenarios[2])]
+ },({page})=>page.tables.length?cite(page):click(page,page.controls[0].label));
+ let charges=0;
+ const result=await run(compare,{guidedReports:true,modelAllowance:6,reserveCall:async()=>++charges<=6});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.deepEqual(decisions.map(d=>d.modelRemaining),[1,0,1,0,1,0]);
+ assert.equal(charges,6);
+ assert.match(result.reportGaps[0],/达摩盘.*模型判断/);
+ assert.equal(result.artifacts.length,2);
+});
+
+test('unused allowance passes to later sites, and an empty final dashboard cannot erase earlier evidence',async()=>{
+ const {run,decisions}=dashboards({
+  dmp:[boardPage(scenarios[0])],
+  sycm:[{menu:['市场洞察']},{menu:['搜索分析']},boardPage(scenarios[1])],
+  bi:[{}]
+ },({page})=>page.tables.length?cite(page):click(page,page.controls[0].label));
+ const result=await run(compare,{guidedReports:true,modelAllowance:6});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(decisions.map(d=>d.modelRemaining),[1,2,1,0]);
+ assert.equal(result.artifacts.length,2);
+ assert.match(result.reportGaps[0],/边界 BI.*未读到/);
+});
+
+test('an action cap or missing data across all sites reports the gaps and produces no evidence',async()=>{
+ const {run,actions,closed}=dashboards({
+  dmp:Array.from({length:13},(_,i)=>({position:i*300,down:true})),
+  sycm:[{}],bi:[{}]
+ },()=>assert.fail('no decisions expected'));
+ const result=await run(compare,{guidedReports:true,modelAllowance:9,maxActions:24});
+ assert.equal(result.status,'needs_input');
+ assert.deepEqual(closed,['dmp','sycm','bi']);
+ assert.equal(actions.length,12);
+ assert.equal(result.reportGaps.length,3);
+ assert.match(result.reportGaps[0],/动作上限/);
+ assert.deepEqual(result.artifacts,[]);
+});
+
+test('authentication and grant failures stop immediately even with optional dashboards',async()=>{
+ for(const condition of ['login','ok']){
+  const {run,closed}=dashboards({
+   dmp:[boardPage(scenarios[0])],sycm:[{menu:['搜索分析'],condition}],bi:[boardPage(scenarios[2])]
+  },({page})=>page.tables.length?cite(page):{action:'blocked',reason:'未找到匹配的可见报表，权限不足'});
+  const result=await run(compare,{guidedReports:true,allowReportGaps:true,modelAllowance:9});
+  assert.equal(result.status,'needs_input');
+  assert.match(result.summary,/登录|权限/);
+  assert.deepEqual(closed,['dmp','sycm']);
+  assert.deepEqual(result.reportGaps,[]);
+  assert.equal(result.artifacts.length,1);
+  assert.equal(result.artifacts[0].partial,true);
+ }
+});
+
+test('an explicit shared budget still charges local actions and stops when denied',async()=>{
+ const {run,actions,closed}=dashboards({
+  dmp:[{menu:['市场排行']},boardPage(scenarios[0])],
+  sycm:[boardPage(scenarios[1])],bi:[boardPage(scenarios[2])]
+ },({page})=>page.tables.length?cite(page):click(page,'市场排行'));
+ let calls=0;
+ const result=await run(compare,{guidedReports:false,modelAllowance:12,reserveCall:async()=>++calls<=2});
+ assert.equal(result.status,'needs_input');
+ assert.match(result.summary,/预算已用完/);
+ assert.deepEqual(actions,[]);
+ assert.deepEqual(closed,['dmp']);
+ assert.equal(calls,3);
+});
+
+test('zero-row completion cannot become evidence and an explicit smaller local limit is respected',async()=>{
+ const {run,actions}=dashboards({
+  dmp:[{menu:['市场排行']}],
+  sycm:[{menu:['市场洞察']},{menu:['搜索分析']}],
+  bi:[boardPage(scenarios[2])]
+ },({page})=>page.controls[0]?.label==='市场洞察'?click(page,'市场洞察'):cite(page));
+ const result=await run(compare,{guidedReports:true,modelAllowance:9,maxActions:1});
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.deepEqual(actions,['市场洞察']);
+ assert.equal(result.reportGaps.length,2);
+ assert.equal(result.artifacts.length,1);
+ assert.equal(result.artifacts[0].browserObservation.siteId,'agent-browser-bi');
+});
+
+test('legacy help links are excluded and a lost supervised grant cannot downgrade to a fixed read',async()=>{
+ const {api,run,actions,decisions,closed}=dashboards({
+  dmp:[{menu:['市场排行']},boardPage(scenarios[0])],sycm:[boardPage(scenarios[1])],bi:[boardPage(scenarios[2])]
+ },({page})=>page.tables.length?cite(page):click(page,page.controls[0].label));
+ const reportSites=['dmp','sycm'].map(site=>api.sites().find(s=>s.id==='agent-browser-'+site)).map(({id,revision,executorRevision,executorId,name})=>
+  ({id,revision,executorRevision,executorId,name}));
+ const result=await run(compare,{
+  guidedReports:true,modelAllowance:8,reportSites,
+  sites:()=>api.sites().map(s=>s.id.endsWith('-sycm')?{...s,supervised:false}:s),
+  invoke:async(...args)=>{
+   const response=await api.invoke(...args);
+   response.structuredContent.controls?.unshift({ref:randomUUID(),label:'品牌与单品榜单差异',actions:['click']});
+   return response;
+  }
+ });
+ assert.equal(result.status,'needs_input');
+ assert.match(result.summary,/授权/);
+ assert.deepEqual(actions,['市场排行']);
+ assert.deepEqual(decisions[0].page.controls.map(c=>c.label),['市场排行']);
+ assert.deepEqual(closed,['dmp']);
+ assert.equal(result.artifacts[0].partial,true);
 });

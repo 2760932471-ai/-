@@ -5,7 +5,8 @@ const base='http://127.0.0.1:17361/v1/';
 const reports=['sycm','dmp','bi'];
 export const biExportTask='只用附件中的边界 BI 竞店上新报表做市场竞争分析。列出统计期间、店铺、商品、上新时间、价格和销量，引用文件名和来源行，说明缺失数据及判断依据。';
 const offline='本机助手连接已断开，请重新连接。';
-const transient=error=>error.retryable||['busy','timeout'].includes(error.browserHandoffIssue);
+const expiredLease=()=>Object.assign(Error(reportIssues.lease),{browserHandoffIssue:'lease'});
+const transient=error=>error.retryable||['busy','timeout','pluginMissing'].includes(error.browserHandoffIssue);
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const instructions='无法连接本机助手。请确认助手在这台电脑上运行，使用 Chrome 打开工作台，并允许工作台访问本地网络。';
 async function desktop(peer,path,body={},timeout=60000,keepalive=false){
@@ -25,6 +26,7 @@ async function desktop(peer,path,body={},timeout=60000,keepalive=false){
 export function createReportComputer({workspace,workspaceName,request,active,update,toast,canUse,serverReady=canUse}){
  const slot='reportComputer:'+workspace;
  let state,peer,restoring,modal,busy=false,unloading=false,stopping=false;
+ let retryAfter=0,paused=false;
  const current=p=>peer===p&&active()&&!unloading;
  const uses=site=>reports.includes(site)&&state?.mode==='computer';
  const extension=site=>uses(site)&&!!state.extension;
@@ -32,9 +34,12 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  const granted=site=>!!peer?.extension&&peer.sites.some(row=>row.site===site);
  const supervised=site=>granted(site)&&peer.sites.some(row=>row.site===site&&row.supervised);
  const read=()=>{try{return JSON.parse(sessionStorage.getItem(slot));}catch{return null;}};
+ const credentials=p=>({key:p.key,space:p.space,link:p.link,extension:p.extension,
+  ...(p.extension?{device:p.device,approval:p.approval}:{})});
  function remember(p){
+  paused=!p;
   try{
-   if(p)sessionStorage.setItem(slot,JSON.stringify({key:p.key,space:p.space,link:p.link,extension:p.extension}));
+   if(p)sessionStorage.setItem(slot,JSON.stringify(credentials(p)));
    else sessionStorage.removeItem(slot);
   }catch{} // Storage may be disabled. This tab still works until reload.
  }
@@ -71,15 +76,18 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  }
  function status(next){
   if(!next||next.revision<state?.revision)return;
-  const changed=state?.mode!==next.mode||state.connected!==next.connected||state.revision!==next.revision||state.extension!==next.extension;
+  const changed=state?.mode!==next.mode||state.connected!==next.connected||state.revision!==next.revision||state.extension!==next.extension||state.reconnectable!==next.reconnectable;
   state=next;
   if(changed)paint();
+  // A status call may be older than the latest join. Recheck the server
+  // before replacing a live link or acting on a new passive recovery offer.
+  if(!next.connected&&(peer?.extension||changed&&next.reconnectable))void restore(true);
  }
- function leave(p){
+ function leave(p,unloading=false){
   if(!p?.link)return;
   void fetch('/api/browser-sessions',{method:'POST',credentials:'same-origin',keepalive:true,
    headers:{'Content-Type':'application/json','X-Workspace-ID':workspace},
-   body:JSON.stringify({action:'computerDisconnect',link:p.link})}).catch(()=>{});
+   body:JSON.stringify({action:'computerDisconnect',link:p.link,...(unloading?{unloading:true}:{})})}).catch(()=>{});
  }
  async function relay(p,command){
   if(!current(p)||!['read','scroll','confirm','release','configure'].includes(command.op)&&!(p.extension&&['observe','interact'].includes(command.op)))return;
@@ -99,43 +107,63 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
     else result.condition=condition;
    }
   }
-  if(current(p))await request('computerReply',{link:p.link,id:command.id,result}).catch(()=>{});
+  // The server accepts an issued command ID only once. Retry delivery of
+  // its result on network errors, never the command on the merchant page.
+  const reply=()=>request('computerReply',{link:p.link,id:command.id,result});
+  if(current(p))try{await reply();}catch(error){
+   if(p.extension&&error.retryable&&current(p))await reply().catch(()=>{});
+  }
  }
  async function pump(p){
-  let failures=0;
+  let failures=0,recover=false;
   while(current(p)){
    try{
     const next=await request('computerNext',{link:p.link},22000);
-    if(!current(p)||next.ended)break;
+    if(!current(p))return;
+    if(next.ended){recover=!!p.extension;break;}
     // The next request must be able to deliver a login confirmation for
     // another site while a business page is still rendering.
     if(next.command)void relay(p,next.command);
     else if(p.extension){
      const info=await pluginInfo(p);
-     if(info.approval!==p.approval||siteLabels(info.sites)!==siteLabels(p.sites))break;
+     if(info.device!==p.device||info.approval!==p.approval||siteLabels(info.sites)!==siteLabels(p.sites))break;
     }else await desktop(p,'status',{},5000);
     failures=0;
    }catch(error){
     // Re-poll for pending work on this link. Never replay a merchant click.
-    if(!p.extension||!transient(error)||failures>=2)break;
-    failures++;
+    if(!p.extension)break;
+    if(error.browserHandoffIssue==='disconnected'){recover=true;break;}
+    if(!transient(error))break;
+    failures=Math.min(8,failures+1);
+    if(failures>=3&&error.browserHandoffIssue==='pluginMissing'){
+     leave(p,true);recover=true;break;
+    }
+    if(failures===3)await restore(true);
     await pause(350*failures);
    }
   }
   if(current(p)&&!stopping){
-   peer=null;remember(null);leave(p);
+   peer=null;
    state={...state,connected:false};
+   if(recover){
+    // Keep the original grant during temporary network or worker outages.
+    // An explicit disconnect must never be sent for an interrupted poll.
+    paint();
+    await restore(true);
+    return;
+   }
+   remember(null);leave(p);
    paint();toast(p.extension?'Chrome 插件已断开，请重新连接。':offline);update();
   }
  }
  async function joinPeer(p,info,config,resume=false){
   if(!active()||unloading||info.key!==config.plan.key)throw Error('网站已变更，请重新连接。');
   const previous=peer;
-  if(p.extension){p.sites=info.sites;p.approval=info.approval;p.pluginVersion=info.pluginVersion;}
-  const joined=await request('computerJoin',{...(p.extension?{extension:true}:{}),device:info.device,key:info.key,sites:info.sites,
+  if(p.extension){p.sites=info.sites;p.approval=info.approval;p.device=info.device;p.pluginVersion=info.pluginVersion;}
+  const joined=await request('computerJoin',{...(p.extension?{extension:true,approval:info.approval}:{}),device:info.device,key:info.key,sites:info.sites,
    revision:config.revision,...(resume?{resume:true,link:p.link}:{})});
   p.link=joined.link;p.headed=info.headed;
-  if(!active()||unloading){leave(p);return;}
+  if(!active()||unloading){leave(p,true);return;}
   peer=p;remember(p);
   if(previous&&!previous.extension)void desktop(previous,'disconnect',{},8000).catch(()=>{});
   const {link,...location}=joined;
@@ -144,13 +172,34 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   void pump(p);
  }
  async function resume(saved,attempt=0){
+  const before=peer;
   try{
-   const info=await request('computerInfo');
-   if(info.mode!=='computer'||info.plan.id!==saved.space||!!info.extension!==!!saved.extension)throw Error();
-   if(saved.extension){
-    const p={...saved,plan:info.plan,workspace};
+   const info=await request('computerInfo',{},6000);
+   if(!active()||unloading||peer!==before||busy)return;
+   const {plan,...location}=info;
+   state=location;
+   const same=saved&&info.mode==='computer'&&plan.id===saved.space&&!!info.extension===!!saved.extension;
+   if(info.connected&&before&&same){paint();return;}
+   if(before){peer=null;paint();}
+   if(saved&&!same)throw Error();
+   if(!saved&&(!info.extension||info.mode!=='computer'||!info.reconnectable||info.connected)){paint();return;}
+   if(info.extension){
+    // A cloned tab can inherit sessionStorage. Never displace a connected
+    // tab. Let a slow pagehide release its link before attempting resume.
+    if(info.connected){
+     paint();
+     if(!attempt){
+      await pause(300);
+      if(active()&&!unloading&&!peer&&!busy)return resume(saved,attempt+1);
+     }
+     return;
+    }
+    if(info.reconnectable===false)throw Error();
+    const p={...saved,extension:true,space:plan.id,plan,workspace};
     const grant=await pluginInfo(p);
-    if(!grant.sites.length)throw Error();
+    if(!active()||unloading||peer||busy)return;
+    if(!grant.sites.length||!grant.approval||!grant.device||
+       saved?.approval&&grant.approval!==saved.approval||saved?.device&&grant.device!==saved.device)throw Error();
     await joinPeer(p,grant,info,true);
     return;
    }
@@ -160,18 +209,22 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    await joinPeer(saved,local,info,true);
   }catch(error){
    if(!active()||unloading||peer)return;
-   if(saved.extension&&transient(error)&&attempt<3){
+   if((!saved||saved.extension)&&transient(error)){
+    if(attempt>=3)return;
     await pause(500*(attempt+1));
     if(active()&&!unloading&&!peer)return resume(saved,attempt+1);
     return;
    }
-   remember(null);
+   remember(null);paint();
   }
  }
- function restore(){
-  if(restoring||peer||busy||!canUse()||!active()||unloading)return restoring;
-  const saved=read();
-  if(saved)restoring=resume(saved).finally(()=>{restoring=null;});
+ function restore(force=false){
+  if(restoring||busy||modal||paused||!canUse()||!active()||unloading||
+     peer&&(!force||!peer.extension)||!force&&Date.now()<retryAfter)return restoring;
+  const saved=peer?credentials(peer):read();
+  if(!saved&&(!globalThis.chrome?.runtime?.sendMessage||!force&&state&&!state.reconnectable))return;
+  retryAfter=Date.now()+5000;
+  restoring=resume(saved).finally(()=>{restoring=null;});
   return restoring;
  }
  async function connect(code){
@@ -327,9 +380,11 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  });
  window.addEventListener('pagehide',()=>{
   unloading=true;
-  leave(peer);peer=null;
+  leave(peer,true);peer=null;
  });
- window.addEventListener('pageshow',()=>{unloading=false;void restore();});
+ window.addEventListener('pageshow',()=>{unloading=false;void restore(true);});
+ window.addEventListener('online',()=>{void restore(true);});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void restore(true);});
 
  async function start(v,options){
   const p=uses(v.site)?peer:null;
@@ -355,7 +410,9 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  }
  async function manual(v,action,extra){
   const {peer:p,id}=v.local;
-  if(action!=='cancel'&&!current(p))throw Error(interrupted(v.site));
+  // A recovered link cannot finish a receipt issued to the old one. The
+  // retry button must start a new lease instead of resending that receipt.
+  if(action!=='cancel'&&!current(p))throw p.extension?expiredLease():Error(interrupted(v.site));
   if(p.extension){
    const {site}=v,{selector,automatic}=v.local;
    const params={site,lease:id,selector,supervised:v.local.supervised};
@@ -366,7 +423,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    if(action!=='finish')throw Error('请直接操作 Chrome 中的报表。');
    const result=automatic&&extra.receipt?extra:await pluginCommand(p,{...params,op:'check'});
    if(!result.receipt)throw Error(reportIssues[result.condition]||reportIssues.unavailable);
-   if(!current(p)||v.sessionId!==id||!v.dialog.isConnected)throw Error(interrupted(site));
+   if(!current(p)||v.sessionId!==id||!v.dialog.isConnected)throw expiredLease();
    const answer=await request('finish',{site,sessionId:id,receipt:result.receipt},20000);
    if(automatic&&answer.saved&&current(p)){
     p.checked={site,section:v.local.supervised?'':result.section||'可见表格',time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})};

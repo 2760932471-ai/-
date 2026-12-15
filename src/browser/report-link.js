@@ -55,6 +55,8 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    const info=JSON.parse(readFileSync(file,'utf8'));
    if(!uuid(info.id)||!['computer','server'].includes(info.mode)||!Number.isSafeInteger(info.revision)||
      !info.epochs||!Object.entries(info.epochs).every(([key,v])=>reportIds.includes(key)&&uuid(v))||
+     info.reconnectable!==undefined&&typeof info.reconnectable!=='boolean'||
+     info.approvalHash!==undefined&&(typeof info.approvalHash!=='string'||!/^[a-f0-9]{64}$/.test(info.approvalHash))||
      info.mode==='computer'&&!uuid(info.device))throw Error();
    if(info.previousServer&&(!Object.entries(info.previousServer).every(([key,v])=>
      reportIds.includes(key)&&Number.isSafeInteger(v)&&v>0&&v<info.revision)||info.mode!=='computer'))throw Error();
@@ -64,11 +66,11 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
  let config=load(),link=null,updating=false;
  const offline=()=>config.extension?pluginIssues.disconnected:desktopOffline;
  // A location change must supersede even a login saved in this same millisecond.
- function move(mode,device,extension=false){
+ function move(mode,device,extension=false,approvalHash){
   const prior=revisions();
   const revision=Math.max(clock(),Math.max(config.revision,...Object.values(prior))+1);
   if(!Number.isSafeInteger(revision))fail('报表授权版本无效，请检查本空间浏览器目录。');
-  persist({mode,device,revision,extension,previousServer:mode==='computer'&&
+  persist({mode,device,revision,extension,approvalHash,reconnectable:extension||undefined,previousServer:mode==='computer'&&
    (config.mode==='server'||extension!==!!config.extension)?prior:undefined});
  }
  function persist(change){
@@ -106,7 +108,9 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   return link;
  }
  function state(){
-  return {mode:config.mode,connected:!!active(),hosted,revision:config.revision,...(config.extension?{extension:true}:{})};
+  const connected=!!active();
+  return {mode:config.mode,connected,hosted,revision:config.revision,
+   ...(config.extension?{extension:true,reconnectable:config.mode==='computer'&&!connected&&config.reconnectable!==false}:{})};
  }
  function savedAt(site){return active()?.saved.get(site);}
  function markSaved(site,value){
@@ -151,6 +155,24 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    target.waiter({command:pending.command});
   }
  }
+ // Check before releasing a held dashboard, then again after that async
+ // cleanup. Resuming a tab must never displace a different live link.
+ function validateJoin(msg,owner){
+  if(updating||!uuid(msg.device)||msg.key!==plan().key||msg.revision!==config.revision||!Array.isArray(msg.sites))fail('网站或执行位置已更改，请重新连接。');
+  const extension=msg.extension===true;
+  const switching=config.mode!=='computer'||config.device!==msg.device||extension!==!!config.extension;
+  if(msg.resume&&switching)fail('执行位置已改变，请重新连接。');
+  if(extension&&msg.approval!==undefined&&!uuid(msg.approval))fail('插件授权无效，请重新连接。');
+  const approvalHash=extension&&msg.approval?hash(msg.approval):undefined;
+  if(msg.resume&&extension){
+   if(config.reconnectable===false)fail('Chrome 插件已手动断开，请重新连接。');
+   if(config.approvalHash&&approvalHash!==config.approvalHash)fail('Chrome 插件授权已更改，请重新连接。');
+  }
+  const current=active();
+  if(current&&msg.resume&&current.token!==msg.link)fail('已在其他标签页连接。请回到该标签页。');
+  if(current&&current.owner!==owner)fail('另一位操作人已连接本机浏览器，请先断开原连接。');
+  return {extension,switching,approvalHash};
+ }
  async function exchange(msg,owner){
   if(msg.action==='computerInfo'){
    if(!existsSync(file))persist({});
@@ -163,13 +185,13 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    return state();
   }
   if(msg.action==='computerJoin'){
-   if(updating||!uuid(msg.device)||msg.key!==plan().key||msg.revision!==config.revision||!Array.isArray(msg.sites))fail('网站或执行位置已更改，请重新连接。');
-   const extension=msg.extension===true;
-   const switching=config.mode!=='computer'||config.device!==msg.device||extension!==!!config.extension;
-   if(msg.resume&&switching)fail('执行位置已改变，请重新连接。');
-   if(active()&&msg.resume&&link.token!==msg.link)fail('已在其他标签页连接。请回到该标签页。');
-   if(active()&&link.owner!==owner)fail('另一位操作人已连接本机浏览器，请先断开原连接。');
-   if(switching)move('computer',msg.device,extension);
+   const {extension,switching,approvalHash}=validateJoin(msg,owner);
+   if(switching)move('computer',msg.device,extension,approvalHash);
+   // Older pairings have no approval fingerprint. Pin the first one the
+   // plugin supplies, without changing the report revision on a reconnect.
+   else if(extension&&(config.reconnectable!==true||approvalHash&&approvalHash!==config.approvalHash)){
+    persist({reconnectable:true,approvalHash:approvalHash??config.approvalHash});
+   }
    offlineLink();
    link={owner,extension,token:randomUUID(),seen:clock(),saved:new Map(),requests:new Map()};
    receiveStatus(link,msg.sites);
@@ -177,6 +199,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
   }
   const target=check(owner,msg.link);
   if(msg.action==='computerDisconnect'){
+   if(target.extension&&msg.unloading!==true)persist({reconnectable:false});
    offlineLink();
    return state();
   }
@@ -257,7 +280,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    }
   };
  }
- return {state,savedAt,changed,exchange,check,driver,close:offlineLink,
+ return {state,savedAt,changed,exchange,check,validateJoin,driver,close:offlineLink,
   supervised:site=>!!active()?.supervised?.has(site),
   granted:site=>!!active()&&(!config.extension||link.grants.has(site)),
   uses:site=>reportIds.includes(site)&&config.mode==='computer',

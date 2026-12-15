@@ -43,6 +43,43 @@ test('the supervisor checks cited channels, not the planned list, and binds each
  assert.match(evidenceItems[0].limitations[0],/补查上周/);
 });
 
+test('matching results on two sites cannot override a missing requested dashboard',async()=>{
+ const gap='边界 BI 本站模型判断次数已用完，未取得可核对的数据行。';
+ const route={...plan,reportGaps:[gap]};
+ const {opportunity,body,evidenceItems,system}=await run({route});
+ assert.match(system,/只能给出 verify 或 hold/);
+ assert.equal(opportunity.crossChecks[0].verdict,'support');
+ assert.equal(opportunity.decision,'verify');
+ assert.equal(opportunity.proposedDirection,answer.direction);
+ assert.ok(opportunity.limits.includes(gap));
+ for(const text of [opportunity.briefing,body]){
+  assert.match(text,/跨站核对不完整/);
+  assert.ok(text.includes(gap));
+  assert.doesNotMatch(text,/建议交采购核实/);
+ }
+ assert.ok(evidenceItems.every(item=>item.status==='unverified'&&item.limitations.includes(gap)));
+ for(const decision of ['hold','verify']){
+  const result=await run({route,choice:{decision}});
+  assert.equal(result.opportunity.decision,decision);
+  assert.equal(result.opportunity.direction,answer.direction);
+ }
+ const complete=await run({route:{...plan,reportGaps:[]}});
+ assert.equal(complete.opportunity.decision,'advance');
+ assert.doesNotMatch(complete.opportunity.briefing,/跨站核对不完整/);
+});
+
+test('one available report names both gaps without manufacturing a cross-check',async()=>{
+ const reportGaps=['生意参谋 未读到匹配的报表数据行。','边界 BI 已达到本站网页动作上限。'];
+ const {opportunity,body}=await run({refs:[dmp],route:{...plan,reportGaps,gaps:reportGaps},choice:{crossChecks:[]}});
+ assert.equal(opportunity.decision,'verify');
+ assert.deepEqual(opportunity.crossChecks,[]);
+ assert.match(body,/单一来源，未交叉验证/);
+ for(const gap of reportGaps){
+  assert.ok(opportunity.briefing.includes(gap));
+  assert.equal(opportunity.limits.filter(text=>text===gap).length,1);
+ }
+});
+
 test('a repeated channel or an unbound reference cannot turn an upgrade request into a verified in-house SKU',async()=>{
  for(const refs of [[dmp],[dmp,{...dmp,source:'达摩盘导出.csv',id:'r-other'}]]){
   const {body,opportunity,evidenceItems}=await run({refs,route:{...plan,path:'upgrade'},choice:{path:'upgrade'}});
