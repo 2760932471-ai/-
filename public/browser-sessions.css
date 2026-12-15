@@ -135,7 +135,7 @@
 .tb-steps li small {margin-left:auto;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .tb-info strong {font-weight:600;font-size:15px}
 .tb-info {margin:10px 0}
-.tb-info p {margin:4px 0 0;color:var(--muted);font-size:13px}
+.tb-info p {margin:4px 0 0;color:var(--muted);font-size:13px;white-space:pre-line}
 .tb-actions {gap:16px;flex-wrap:wrap;min-height:32px}
 .tb-actions .text-button,.tb-actions a,.tb-head .text-button {color:var(--primary);font-size:13px;padding:0;text-decoration:none}
 .tb-actions a:hover {text-decoration:underline}

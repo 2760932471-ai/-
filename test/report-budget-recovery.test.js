@@ -380,8 +380,8 @@ test('invalid decision recovery will not quietly overwrite work, change limits o
 });
 
 test('new, explicitly marked all-gap reads retry the existing first step without a new plan or a silent retry',async()=>{
- for(const viaChat of [true,false]){
-  const {g,node,send,retry}=brokenDecision(supervisorVersion);
+ for(const version of new Set(['0.53.6',supervisorVersion]))for(const viaChat of [true,false]){
+  const {g,node,send,retry}=brokenDecision(version);
   node.reportGaps=['达摩盘','生意参谋','边界 BI'].map(s=>s+' 未取得可核实的行。');
   node.error=node.reportGaps.join(' ');
   node.missing=[node.error];
@@ -398,6 +398,7 @@ test('new, explicitly marked all-gap reads retry the existing first step without
   assert.equal(g.flow.nodes.length,7);
   assert.equal(node.status,'pending');
   assert.equal(node.reportRetryable,undefined);
+  assert.equal(node.reportResumeRunId,'old');
   assert.equal(node.reportGaps,undefined);
   assert.equal(node.error,null);
  }

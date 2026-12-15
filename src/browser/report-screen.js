@@ -1,5 +1,6 @@
 import {reportView} from './report-sites.js';
 import {navigationLabel,navigationUrl} from './report-navigation.js';
+import {dmpMarketControls} from './dmp-filters.js';
 import {dmpButtonLink} from './dmp-navigation.js';
 import {readReport,reportTables} from './report-page.js';
 import {dashboardState} from './report-access.js';
@@ -98,9 +99,10 @@ function screenMore(){
 // or the content pane. Publish only progress, never a selector or DOM path.
 function screenScroll(scan){
  const root=document.scrollingElement||document.documentElement;
- const report=!!scan?.targets.size;
+ const report=!!scan?.targets.size&&!scan?.filterPane;
  let node=root,score=root.scrollHeight>root.clientHeight+1?innerWidth*innerHeight:0;
- if(report){
+ if(scan?.filterPane)node=scan.filterPane.node;
+ else if(report){
   // When a projected table is visible, its own pane takes priority over
   // unrelated sidebars. Multiple grids can each have their own scrollbar.
   const panes=new Set();
@@ -123,6 +125,7 @@ function screenScroll(scan){
  }
  const position=Math.max(0,Math.min(10000000,Math.round(node.scrollTop)));
  const info={up:position>0||!!scan?.offset,down:!!scan?.next||node.scrollHeight-node.clientHeight>node.scrollTop+1,position};
+ if(scan?.filterPane)info.filter=scan.filterPane.kind;
  if(report)info.report=true;
  if(scan?.truncated)info.truncated=true;
  if(report&&node!==root){
@@ -141,9 +144,15 @@ function menuContext(node){
  return /^(?:市场|行业|交易|成交|销量|销售|搜索|热搜|热销|新品|商品|货品|竞店|竞品|品牌|品类|类目|机会|价格|需求|店铺|流量|人群|营销|洞察|分析|排行|趋势|监控|上新|热门|榜单|榜){1,5}$/.test(title)?title:'';
 }
 
-function screenActions(entry){
+function screenActions(entry,site){
+ const filters=site==='dmp'?dmpMarketControls(screenVisible,screenLabel,marked):{};
  const groups=new Map();
  const shopCards=new Set();
+ for(const [node,item] of filters.targets||[]){
+  const list=groups.get(item.label)||[];
+  if(!list.some(other=>other.node.contains(node)))list.push({node,...item});
+  groups.set(item.label,list);
+ }
  for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
   if(el.childElementCount>8||el.textContent.length>75||!screenVisible(el))continue;
   let node=el.closest(surfaceTargets)||el;
@@ -155,7 +164,7 @@ function screenActions(entry){
   if(!screenVisible(node)||node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset]')||
      node.querySelector('input,select,textarea,form,[contenteditable],button,a')||getComputedStyle(node).pointerEvents==='none')continue;
   const text=screenLabel(node);
-  if(text!==screenLabel(el))continue;
+  if(text!==screenLabel(el)||filters.targets?.has(node)||filters.targets?.has(el))continue;
   const category=node.matches('[role=option],[role=treeitem],li')&&node.closest('[role=listbox],[role=tree]');
   const label=category&&/^(?:商品|行业)?(?:类目|品类)(?:筛选|选择)?$/.test(category.getAttribute('aria-label'))&&
     /^[\u4e00-\u9fff]{2,10}$/.test(text)?'类目 · '+text:text;
@@ -188,7 +197,7 @@ function screenActions(entry){
    if(item.selected||viewport(item.node))items.push(item);
   }
  }
- return {items:items.slice(0,60)};
+ return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane};
 }
 
 function screenGate(site,entry){
@@ -202,30 +211,31 @@ function screenGate(site,entry){
 
 // Only a selected full date in a uniquely labelled report filter can
 // supply a missing column. URL filters may veto it, never supply it.
-function selectedReportDate(table,href){
+function selectedReportDate(table,href,marketDay){
  if(!table||document.querySelectorAll('table,[role=table],[role=grid]').length!==1)return;
  const groups=[...document.querySelectorAll('[aria-label="统计日期"],[aria-label="报表统计日期"],[aria-label="榜单日期"]')].filter(screenVisible);
- if(groups.length!==1||groups[0].closest('table,[role=grid],[role=table],[aria-busy=true]'))return;
+ if(groups.length>1||!groups.length&&!marketDay||groups[0]?.closest('table,[role=grid],[role=table],[aria-busy=true]'))return;
  const selected=[...document.querySelectorAll('button,a,li,[role=button],[role=tab],[role=option],[role=radio],[aria-current=date]')]
   .filter(n=>screenVisible(n)&&(marked(n)||n.matches('[aria-checked=true],[aria-current=date]')));
- const matches=selected.filter(n=>groups[0].contains(n));
+ const matches=selected.filter(n=>groups[0]?.contains(n));
  // A read-only date caption on SYCM may have no pressed button. Require
  // the full visible caption under the report date label AND a matching
  // single-day filter. Never read an input or infer a day from a URL.
  const caption=groups[0];
- const node=matches[0]||caption,label=node.innerText?.trim();
- if(!matches.length){
+ const node=matches[0]||caption,label=node?node.innerText?.trim():marketDay;
+ if(caption&&!matches.length){
   const url=new URL(href);
   if(url.hostname!=='sycm.taobao.com'||url.pathname!=='/mc/free/search_rank'||
      !label||caption.querySelector('input,select,textarea,button,a,[role=option],[role=tab],[role=button]')||
      caption.matches('input,select,textarea,button,a,[role=option],[role=tab],[role=button]')||
      url.searchParams.get('dateType')!=='day'||url.searchParams.get('dateRange')!==label+'|'+label)return;
- }else if(matches.length!==1)return;
- if(!navigationLabel(label)||node.matches('[aria-pressed=false],[aria-selected=false],[aria-checked=false]'))return;
+ }else if(caption&&matches.length!==1)return;
+ if(!navigationLabel(label)||node?.matches('[aria-pressed=false],[aria-selected=false],[aria-checked=false]'))return;
  const parts=label.match(/^(\d{4})(?:-(\d\d)-(\d\d)|年(\d{1,2})月(\d{1,2})日)$/);
  if(!parts)return;
  const day=[parts[1],(parts[2]||parts[4]).padStart(2,'0'),(parts[3]||parts[5]).padStart(2,'0')].join('-');
- for(const control of [node,groups[0]]){
+ if(marketDay&&day!==marketDay)return;
+ for(const control of [node,groups[0]].filter(Boolean)){
   const id=control.getAttribute('aria-controls');
   if(id&&!document.getElementById(id)?.contains(table))return;
  }
@@ -317,7 +327,7 @@ export async function observeScreen(site,entry,session,selector){
  const problem=screenGate(site,entry);
  if(problem)return {condition:problem};
  const url=navigationUrl(entry,location.href),href=location.href;
- const {items,condition}=screenActions(entry);
+ const {items,condition,market,marketDay,filterPane}=screenActions(entry,site);
  if(condition)return {condition};
  const portal=dashboardState(site)==='dmpPortal'||site==='dmp'&&location.pathname==='/'&&!location.hash;
  const headings=[...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(screenVisible).map(screenLabel).filter(navigationLabel).slice(0,4);
@@ -327,9 +337,9 @@ export async function observeScreen(site,entry,session,selector){
  const previous=globalThis.muyajuScreen;
  const resume=previous?.session===session&&previous.href===href&&previous.scroller?.scrollTop===previous.top&&
   previous.scan?.offset&&[...previous.scan.targets].every(table=>table.isConnected);
- const scan={offset:resume?previous.scan.offset:0,elements:[],targets:new Set(),inView:viewport};
+ const scan={offset:resume&&!filterPane?previous.scan.offset:0,elements:[],targets:new Set(),inView:viewport,filterPane};
  let tables=[];
- if(!portal){
+ if(!portal&&!filterPane){
   const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
   tables=page.tables||[];
  }
@@ -337,7 +347,9 @@ export async function observeScreen(site,entry,session,selector){
  const signature=JSON.stringify(tables);
  // A tab may be highlighted before its previous rows are replaced.
  const target=scan.targets.size===1?[...scan.targets][0]:null;
- const selectedDay=selectedReportDate(target,href);
+ // A highlighted DMP period end is still part of an aggregate. A date
+ // printed in each source row is handled independently by reportRowDay.
+ const selectedDay=market?.period&&!marketDay?undefined:selectedReportDate(target,href,marketDay);
  const same=previous?.session===session;
  const dayChanged=same&&selectedDay&&selectedDay!==previous.selectedDay;
  const pending=same&&(previous.pending||(dayChanged?previous.signature:null));
@@ -372,7 +384,9 @@ export async function observeScreen(site,entry,session,selector){
  const {node:scroller,info:scroll}=screenScroll(scan);
  if(!portal&&screenMore())scroll.more=true;
  await staticReportDigest({entry,site,board,requested,scroller,scroll,tables,day}).catch(()=>{});
- globalThis.muyajuScreen={session,refs,href,selectedDay,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
+ const anchored=scroll.report&&(!scroll.up||same&&previous.anchored&&previous.scroller===scroller&&
+  previous.selectedDay===selectedDay&&JSON.stringify(previous.market)===JSON.stringify(market));
+ globalThis.muyajuScreen={session,refs,href,selectedDay,market,marketDay,anchored,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
  // Scope stored rows by the actual filters without disclosing their values.
  const scope=new URL(href);
  const [route,fragmentQuery]=scope.hash.split('?');
@@ -382,12 +396,18 @@ export async function observeScreen(site,entry,session,selector){
   params.sort();
  }
  scope.hash=route+(filters.size?'?'+filters:'');
- const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([scope.href,section])));
- if(location.href!==href||day&&day!==selectedReportDate(target,href))return {condition:'changed'};
+ const parts=[scope.href,section];
+ if(market)parts.push(market);
+ const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts)));
+ if(location.href!==href||day&&day!==selectedReportDate(target,href,marketDay))return {condition:'changed'};
+ if(market){
+  const latest=dmpMarketControls(screenVisible,screenLabel,marked);
+  if(JSON.stringify(latest.market)!==JSON.stringify(market)||latest.day!==marketDay||latest.pane?.node!==filterPane?.node)return {condition:'changed'};
+ }
  const scopeHash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
  // Local settling hints for the extension. A stable empty shell is
  // different from a report explicitly marked as still loading.
- return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale,
+ return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale,...(market?{market}:{}),
   ...(scan.pending?{loadingRows:true}:{}),...(scan.tableShell&&!tables.length?{tableShell:true}:{})};
 }
 
@@ -399,12 +419,23 @@ export async function interactScreen(site,entry,session,ref,scroll){
  const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
+  if(state.market){
+   const live=dmpMarketControls(screenVisible,screenLabel,marked);
+   if(JSON.stringify(live.market)!==JSON.stringify(state.market)||live.day!==state.marketDay||live.pane?.node!==state.scan.filterPane?.node)return 'changed';
+  }
   // Scrolling a previous day's rows must not masquerade as a data refresh.
   if(state.selectedDay&&state.pending===state.signature&&state.signature!=='[]')return 'changed';
   const {node,info}=screenScroll(state.scan);
   if(state.scroller!==node||!info[scroll]||state.top!==node.scrollTop)return 'changed';
   // Drain the current viewport first. Repeated observations from the
   // worker's stability check must never advance a batch on their own.
+  // On a resumed DMP ranking the first upward command seeks the start
+  // of the selected pane. Subsequent scrolls still overlap the viewport.
+  if(scroll==='up'&&state.market&&info.report&&!state.anchored){
+   state.scan.offset=0;
+   node.scrollTo({top:0,behavior:'instant'});
+   return 'acted';
+  }
   if(scroll==='down'&&state.scan.next){state.scan.offset=state.scan.next;return 'acted';}
   if(scroll==='up'&&state.scan.offset){state.scan.offset=0;return 'acted';}
   state.scan.offset=0;
@@ -413,15 +444,16 @@ export async function interactScreen(site,entry,session,ref,scroll){
   return 'acted';
  }
  if(!item||scroll)return 'changed';
- const {items,condition}=screenActions(entry);
+ const {items,condition,market,marketDay}=screenActions(entry,site);
  if(condition)return condition;
+ if(JSON.stringify(state.market)!==JSON.stringify(market)||marketDay!==state.marketDay)return 'changed';
  const current=items.find(i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href);
  if(!current)return 'changed';
  screenStatus('总控选择了「'+current.label+'」');
  state.pending=state.pending||state.signature;
  state.scan.offset=0;
  const {node,link}=current;
- if((node.closest(menuRegion)||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
+ if((node.closest(menuRegion)||current.label.startsWith('类目 · ')||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
   // Hover menus often use delegated mouseover or framework mouseenter.
   // If a submenu appears, give the new choices back before any further click.
   const beforeHover=screenScroll().node;
@@ -431,7 +463,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
    node.parentElement.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
   await new Promise(resolve=>setTimeout(resolve,160));
   if(state!==globalThis.muyajuScreen||state.href!==location.href||screenGate(site,entry))return 'changed';
-  const next=screenActions(entry);
+  const next=screenActions(entry,site);
   if(next.condition)return next.condition;
   // A framework may recreate unrelated controls on hover. Compare
   // their semantics and the same menu scroller before/after hover.

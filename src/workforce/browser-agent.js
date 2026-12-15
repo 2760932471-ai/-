@@ -298,7 +298,7 @@ async function readReports(input,options,reports){
  return {status:'succeeded',summary:'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,artifacts,reportGaps,metrics:{pages:artifacts.length}};
 }
 
-async function runSession(input,{model,modelCall,definitions,invoke,reportStore,sites=()=>[],check=()=>{},record=async()=>{},product=null,search=null,reviewMode=null,
+async function runSession(input,{model,modelCall,definitions,invoke,reportStore,resumeTrace,sites=()=>[],check=()=>{},record=async()=>{},product=null,search=null,reviewMode=null,
   reserveCall=async()=>true,executionKey=randomUUID(),maxActions=12,snapshotOnly=false}={},reportBudget=null){
   const {requested,excluded}=requestParts(input.goal);
   if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
@@ -364,8 +364,8 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const sessionId=executionKey,trace=[],pages=[];
   const monitor=reportBudget?.monitored?createReportMonitor():null;
   const days=reportBudget?.days||[],verified=new Map(),collected=[],limits=new Set();
-  const sync=monitor&&createReportSync(reportStore,site,requested,input.muyajuProcess?.category,days);
-  let scanId=0,interruptedScan;
+  const sync=monitor&&createReportSync(reportStore,site,requested,input.muyajuProcess?.category,days,resumeTrace);
+  let scanId=0,interruptedScan,filterChoice,marketStart;
   const checkTarget=()=>{
    check();
    if(site){
@@ -409,6 +409,20 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       tables:rows.length?[[['评价内容','SKU','日期'],...rows.map(row=>[row.text,row.sku,row.date])]]:[]};
     }
     if(site&&!page.blocked&&new URL(page.url).origin!==new URL(site.endpoint).origin)throw Error('页面已离开所选网站，请核对登录或跳转结果');
+    // Suppress incompatible rows before the monitor, model and evidence
+    // history see them. Only use handles from this observation.
+    if(monitor){
+     filterChoice=sync.market?.inspect(page);
+     if(sync.market&&page.market&&page.tables.length&&page.scroll?.report&&marketStart!==scanId&&!page.blocked){
+      marketStart=scanId;
+      if(page.scroll.up&&!filterChoice&&!reread){
+       // A retained tab may be at the bottom of a previous session. Its
+       // tail must not become the first evidence batch of the new scan.
+       filterChoice={action:'scroll',value:'up',label:scrollLabel('up')};
+       page.tables=[];page.text='';
+      }
+     }
+    }
     const entry={phase:'browser_observation',connectorId:chosen.connectorId,revision:chosen.revision,
       toolName:tool.toolName,url:page.url,snapshotId:page.snapshotId,at:page.observedAt,
       ...(supervised?{navigation:true,siteName:site.name,items:page.controls.length,rows:page.tables.reduce((n,t)=>n+t.length-1,0)}:{})};
@@ -427,6 +441,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
      }
      page.monitor=monitor.observe(page,moves.at(-1));
      if(prior)page.monitor.coverage='已核对静态表内容摘要，与上次读至表尾的 '+prior.rows.length+' 行一致。';
+     if(sync.market?.gap())page.monitor.filterGap=sync.market.gap();
      entry.monitor=page.monitor;
     }
     trace.push(entry);await record(entry);
@@ -439,6 +454,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const done=async()=>{
    checkTarget();
    const coverage=sync.coverage();
+   if(sync.market?.gap()&&(coverage.missingDays?.length||!collected.length))limits.add(sync.market.gap());
    const artifacts=[...collected,...sync.priorArtifacts()];
    const analysisGap=reportAnalysisGap(artifacts);
    if(analysisGap)limits.add(analysisGap);
@@ -552,8 +568,8 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       };
       // A table batch can advance while the physical scroll offset is unchanged.
       // No model call is needed to expose the next verified, read-only batch.
-      const focus=monitor&&!verifyOnly&&sync.focusDay(page);
-      const scan=monitor&&!verifyOnly&&!focus&&page.scroll?.report&&page.scroll.down;
+      const focus=monitor&&!verifyOnly&&(filterChoice||sync.focusDay(page));
+      const scan=monitor&&!verifyOnly&&!focus&&!sync.market?.gap()&&page.scroll?.report&&page.scroll.down;
       const replay=monitor&&!verifyOnly&&!focus&&!scan&&sync.next(page);
       let decision=scan?{action:'scroll',value:'down',label:scrollLabel('down')}:focus||replay||
        (supervised?await guideReport(page,attempted,decide,moves,pages,!!reportBudget,reviewOnly,recover):await decide());
@@ -581,7 +597,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
          const entry={phase:'report_sync',siteName:site.name,monitor:page.monitor,...update};
          trace.push(entry);await record(entry);
          collected.push(...artifacts);
-         const next=!verifyOnly&&sync.selectDay(page);
+         const next=!verifyOnly&&sync.followingDay(page);
          if(!next)return await done();
          decision=next;
         }else return {status:'succeeded',summary:'总控已在'+site.name+'查到可核对的报表数据。',trace,missing:[],
@@ -644,8 +660,8 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     }
     // Record zero-day coverage too, without fabricating an artifact. Only
     // the known empty-report condition can set a gap on a blocked page.
-    if(monitor&&reportGap&&(days.length||collected.length||sync.priorArtifacts().length)){
-     limits.add(reportGap);
+    if(monitor&&reportGap&&(days.length||collected.length||sync.priorArtifacts().length||sync.market?.gap())){
+     if(!sync.market?.gap()||reportGap!==noRows)limits.add(reportGap);
      return await done();
     }
   }catch(error){reason=String(error.message||error).slice(0,400);}

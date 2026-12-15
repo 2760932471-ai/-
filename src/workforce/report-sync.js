@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {reportSelector} from '../browser/report-sites.js';
-import {navigationLabel} from '../browser/report-navigation.js';
+import {navigationLabel,navigationUrl} from '../browser/report-navigation.js';
+import {createMarketTarget} from './report-market.js';
 import {reportRowDay} from './report-store.js';
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -17,9 +18,38 @@ function dateOf(label,days){
  return reportRowDay(['日期'],[label]);
 }
 
+// An empty attempt has no report_paths entry. On explicit resume only,
+// use the previous run's successful menu transitions as hints. Never
+// replay a filter, date, pagination, scroll, stale ref or guessed URL.
+function resumeMenus(site,trace){
+ if(!Array.isArray(trace))return [];
+ const readOnly={
+  'agent-browser-dmp':/^(?:进入后台|进入达摩盘|市场|市场分析|市场榜单|市场排行|市场排名)(?:NEW)?$/,
+  'agent-browser-sycm':/^(?:市场|市场洞察|搜索排行|搜索分析|搜索词分析)(?:NEW)?$/,
+  'agent-browser-bi':/^(?:竞店监控|竞店上新监控|上新监控|竞店上新|竞品分析)(?:NEW)?$/
+ }[site.id];
+ if(!readOnly)return [];
+ let bound=false;
+ const route=[];
+ for(const [i,step] of trace.entries()){
+  if(step.phase==='browser_site_selected'){
+   bound=step.siteId===site.id&&step.siteRevision===site.revision&&step.connectorId===site.executorId&&step.entryUrl===site.endpoint;
+   continue;
+  }
+  if(!bound||step.phase!=='browser_action'||step.action!=='click'||step.siteName!==site.name||
+     !navigationLabel(step.label)||!readOnly.test(step.label))continue;
+  const from=trace[i-1],to=trace[i+1];
+  if(from?.phase!=='browser_observation'||from.snapshotId!==step.snapshotId||from.siteName!==site.name||
+     to?.phase!=='browser_observation'||to.siteName!==site.name||to.outcome!=='observed'||
+     !navigationUrl(site.endpoint,from.url)||!navigationUrl(site.endpoint,to.url))continue;
+  if(!route.some(item=>item.label===step.label))route.push({url:from.url,label:step.label});
+ }
+ return route;
+}
+
 // No raw URLs, credential material, control handles or model text are stored
 // as navigation hints. A saved step is usable only on a matching live screen.
-export function createReportSync(store,site,goal,category,days=[]){
+export function createReportSync(store,site,goal,category,days=[],resumeTrace){
  const selector=reportSelector(site.id.slice('agent-browser-'.length),goal,true);
  const key=digest([site.id,site.revision,site.executorId,site.executorRevision,site.endpoint,
   selector,category||'',goal.replace(/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/g,'')
@@ -35,7 +65,23 @@ export function createReportSync(store,site,goal,category,days=[]){
  const completed=new Set(previous.map(r=>r.day));
  const missing=()=>days.filter(d=>!completed.has(d));
  const priorArtifacts=()=>previous.flatMap(r=>r.artifacts);
+ const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,missing,selectDay):null;
+ const hints=resumeMenus(site,resumeTrace);
  function next(page){
+  if(page.blocked||page.market||page.tables.length||page.scroll?.report){
+   hints.length=0;cached=null;return;
+  }
+  // An existing tab may already be halfway through the same route.
+  for(let i=hints.length-1;i>=0;i--){
+   const {url,label}=hints[i];
+   if(url!==page.url)continue;
+   const controls=page.controls.filter(c=>c.label===label&&c.actions.includes('click'));
+   if(controls.length!==1)continue;
+   hints.splice(0,i+1);
+   cached=null;reused++;
+   return {action:'click',ref:controls[0].ref,label};
+  }
+  hints.length=0;
   const step=cached?.[route.length];
   if(!step||page.blocked||page.tables.length||signature(page)!==step.signature||datedLabel(step.label)){
    cached=null;return;
@@ -51,6 +97,7 @@ export function createReportSync(store,site,goal,category,days=[]){
   cached=null;
  }
  function interrupt(){
+  hints.length=0;
   cached=null;
   route.length=0;
   interrupted=true;
@@ -149,5 +196,8 @@ export function createReportSync(store,site,goal,category,days=[]){
   return {days:covered,missingDays:absent,cachedDays:previous.map(r=>r.day),gap,
    summary:'近 5 日已核实 '+covered.length+' 天'+(covered.length?'（'+covered.join('、')+'）':'')+'，其中复用 '+previous.length+' 天。'+gap};
  }
- return {next,note,interrupt,commit,coverage,missing,priorArtifacts,unchanged,expand,selectDay,focusDay};
+ function followingDay(page){
+  return market&&page.market?market.nextDay(page):selectDay(page);
+ }
+ return {next,note,interrupt,commit,coverage,missing,priorArtifacts,unchanged,expand,followingDay,focusDay,market};
 }

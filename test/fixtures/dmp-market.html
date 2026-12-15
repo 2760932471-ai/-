@@ -1,0 +1,69 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>达摩盘市场榜单 · 隔离测试页</title>
+<style>
+body{font:16px/2.1 sans-serif;padding:20px;background:#f4f6fb;color:#222}
+section{margin:12px 0;padding:10px 20px;background:white;border-radius:6px}
+button,[mx-click]{appearance:none;display:inline-block;border:0;font:inherit;padding:0 10px;background:#eef2ff;cursor:pointer}
+.active,[aria-checked=true]{background:#3e56ce;color:white}table{width:100%;text-align:left}
+.hidden,[hidden]{display:none}td{border-top:1px solid #eee}
+</style>
+<nav>市场　人群　货品　经营</nav>
+<section>
+ <div><span>分析类目</span> <button id="category">家装主材/厨房/水槽套餐</button></div>
+ <div><span>分析周期</span> <button id="period">近7天</button> <button id="endpoint">2025-06-13</button>
+ <span id="caption">分析周期：2025-06-07~2025-06-13</span> <span>对比周期：2025-05-31~2025-06-06</span></div>
+ <div role="tree" aria-label="分析类目" id="categories" hidden>
+  <span role="treeitem" id="parentCategory">卫浴</span>
+  <span role="treeitem" hidden id="shower">花洒</span>
+  <span role="treeitem" id="unrelated">水龙头</span>
+  <span role="treeitem">删除类目</span>
+ </div>
+ <div role="listbox" aria-label="分析周期" id="periods" hidden>
+  <button role="option" id="single">单日</button><button role="option">近30天</button>
+ </div>
+ <div class="calendar" id="days" hidden></div>
+ <button id="subscribe">订阅市场资讯</button>
+</section>
+<section>
+ <h2>市场榜单</h2>
+ <div><span>榜单主体</span> <div role="group" style="display:inline"><span class="active" id="shop" mx-click>店铺</span>
+ <span mx-click id="product">宝贝</span></div></div>
+ <div><span>榜单类型</span> <button class="active">销量明星</button> <button>搜索热门</button><button>营销明星</button></div>
+ <div id="panel"></div>
+</section>
+<button>品牌与单品榜单差异</button>
+<script>
+let writes=0,selected=false;
+document.addEventListener('click',event=>{
+ if(event.target.matches('#subscribe,#unrelated,.follow'))writes++;
+});
+const update=()=>{
+ const daily=period.innerText==='单日';
+ if(daily)caption.innerText='分析周期：'+endpoint.innerText+'~'+endpoint.innerText;
+ const dimension=selected?'宝贝名称':'店铺名称';
+ const name=selected?(category.innerText.includes('花洒')?'花洒测试样本':'水槽样本'):'测试门店';
+ const count=daily?String(Number(endpoint.innerText.slice(-2))+50):'2500~5000';
+ panel.innerHTML='<table><thead><tr><th>排名</th><th>'+dimension+'</th><th>成交件数</th><th>浏览量</th><th>浏览量环比</th><th>操作</th></tr></thead><tbody>'+
+  '<tr><td>1 <span>上升2名</span></td><td>'+name+'</td><td>'+count+'</td><td>25万~50万</td><td>+80%~90%</td><td><button class="follow">添加关注</button></td></tr></tbody></table>';
+};
+category.onclick=()=>categories.hidden=false;
+parentCategory.onclick=()=>shower.hidden=false;
+shower.onclick=()=>{category.innerText='家装主材/卫浴/花洒';categories.hidden=true;update();};
+product.onclick=()=>{product.className='active';shop.className='';selected=true;update();};
+period.onclick=()=>periods.hidden=false;
+single.onclick=()=>{period.innerText='单日';periods.hidden=true;update();};
+endpoint.onclick=()=>days.hidden=false;
+const calendarDays=window.testDays||[11,12,13,14,15].map(d=>'2025-06-'+d);
+if(window.testDays){
+ endpoint.innerText=calendarDays[2];
+ caption.innerText='分析周期：'+calendarDays[4]+'~'+calendarDays[2];
+}
+for(const date of calendarDays){
+ const button=document.createElement('button');
+ button.title=date;
+ button.innerText=Number(date.slice(-2));
+ button.onclick=()=>{endpoint.innerText=button.title;days.hidden=true;update();};
+ days.appendChild(button);
+}
+update();
+</script></html>

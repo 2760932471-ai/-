@@ -1,3 +1,4 @@
+import {marketFilters} from './dmp-filters.js';
 import {navigationUrl,navigationLabel} from './report-navigation.js';
 import {randomUUID} from 'node:crypto';
 import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
@@ -85,7 +86,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable,market;
    if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
@@ -123,7 +124,8 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
       if(typeof up!=='boolean'||typeof down!=='boolean'||!Number.isInteger(position)||position<0||position>10000000)throw Error();
       const {contentHash,contentRows}=page.scroll;
       const digest=typeof contentHash==='string'&&/^[0-9a-f]{64}$/.test(contentHash)&&Number.isSafeInteger(contentRows)&&contentRows>0;
-      scroll={up,down,position,...(digest?{contentHash,contentRows}:{}),...(page.scroll.report===true?{report:true}:{}),...(page.scroll.more===true?{more:true}:{}),...(page.scroll.truncated===true?{truncated:true}:{})};
+      const filter=report.site==='dmp'&&!page.scroll.report&&['category','period'].includes(page.scroll.filter)?page.scroll.filter:null;
+      scroll={up,down,position,...(filter?{filter}:{}),...(digest?{contentHash,contentRows}:{}),...(page.scroll.report===true?{report:true}:{}),...(page.scroll.more===true?{more:true}:{}),...(page.scroll.truncated===true?{truncated:true}:{})};
      }
      session.refs.clear();
      for(const {ref,label} of page.controls){
@@ -132,6 +134,10 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
       controls.push({ref,label,actions:['click']});
      }
      session.section=page.portal?'网站首页':(Array.isArray(page.section)?page.section.filter(navigationLabel).slice(0,4).join(' · '):'')||'浏览中';
+     if(report.site==='dmp'&&!page.portal){
+      market=marketFilters(page.market);
+      if(market)session.section=[session.section,market.category,market.subject,market.period].filter(Boolean).join(' · ');
+     }
      // Only a business table can support a claim. An explicit board
      // requires the right column or verified active tab even in guided mode.
      if(!page.portal)tables=reportTables(page.tables,session.view,report.site==='bi',false);
@@ -191,7 +197,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
+    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(market?{market}:{}),...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
    if(blocked)await close();
    // Local metadata only, never taken from an untrusted plugin payload.
    return reportRecovery?{...result,reportRecovery,reportUnavailable}:result;

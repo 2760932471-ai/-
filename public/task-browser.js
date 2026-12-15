@@ -111,8 +111,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    title=restart==='decision'?'旧版未能匹配当前网页的操作或引用':
     restart==='recheck'?'本轮未取得可核实的数据行':restart==='empty'?'三站报表尚未核实':
     restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
-   const summary=restart==='recheck'?blocked.reportGaps.join(' '):counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
-   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.4。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新查看网页。':'重新规划取数。');
+   const summary=restart==='recheck'?blocked.reportGaps.join('\n')+'\n已核实的历史日报会保留。':counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.5。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
@@ -141,9 +141,11 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    const activity=monitor?'点击 '+monitor.clicks+' 次 · 滚动 '+monitor.scrolls+' 次 · 去重后 '+monitor.rows+' 行（本次新增 '+monitor.added+' 行）':
     '本站网页操作 '+actions+' / 12 次';
    hint=latest.message+(g.flow.policy?.guidedReports?'。'+activity+' · 本轮已调用 '+g.flow.calls+' 次。':'');
-  }else if(coverage&&!blocked&&!counted&&!running&&!g.flow.nodes.some(n=>n.reportGaps?.length)){
-   badge='已复用报表库';title='已从报表库读取核实过的数据';
-   hint=coverage.summaries.join(' ');
+   if(monitor?.filterGap)hint+=monitor.filterGap;
+  }else if(coverage&&!blocked&&!running&&!record?.image&&!g.flow.nodes.some(n=>n.reportGaps?.length)){
+   badge=counted?'逐日数据已核实':'已复用报表库';
+   title=counted?'报表库 · 本轮逐日覆盖情况':'已从报表库读取核实过的数据';
+   hint=coverage.summaries.join('\n');
   }else if(plugin&&!final&&!blocked&&!counted&&!el.querySelector('[data-flow-retry]')){
    badge=name+' · Chrome 插件';title='正在访问网站';
    hint='请保持工作台与 Chrome 标签页打开。遇到登录或验证时会提醒你。';

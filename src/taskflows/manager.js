@@ -263,7 +263,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.4。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.5。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -283,17 +283,18 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.4，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.5，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
    const node=previous.nodes.find(n=>recoverableReportStep(g,n)==='recheck');
    if(!node)return;
    node.status='pending';node.error=null;node.missing=[];
+   node.reportResumeRunId=node.runId;
    delete node.reportRetryable;
    delete node.reportGaps;
    sync(g);
-   event(g,why+'正在按原任务重新读取已授权的页面。');
+   event(g,why+'正在按原任务核对已授权的页面，复用已核实的日期，继续查找缺少的数据。');
    return;
   }
   reset(g);sync(g);
@@ -1040,7 +1041,10 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const guided=g.flow.policy.watchReportProgress?{guidedReports:true,watchReportProgress:true}:
      g.flow.policy.guidedReports?{guidedReports:true,modelAllowance:Math.max(0,
      g.flow.policy.maxCalls-g.flow.calls+1-pendingCalls(g.flow,n.id))}:{};
-    report=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,reviewMode:'report',reportSites,...guided,allowReportGaps:!!dispatch.autoReports?.length});
+    const prior=n.reportResumeRunId&&getData().runs.find(r=>r.id===n.reportResumeRunId&&r.goalId===g.id&&
+     r.goalVersion===g.version&&r.flowNodeId===n.id&&r.status==='needs_input'&&r.result?.reportRetryable===true);
+    report=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,reviewMode:'report',reportSites,...guided,
+     ...(prior?.trace?{resumeTrace:prior.trace}:{}),allowReportGaps:!!dispatch.autoReports?.length});
     if(report.status!=='succeeded'||!lookup||fromExport)return report;
     input.observations=[...input.observations,...report.artifacts];
    }
@@ -1939,6 +1943,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    if(result)for(const key of ['browserHandoff','browserHandoffIssue','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    if(n.capability==='browser.investigate'&&dispatch?.reportSites?.length){
+    delete n.reportResumeRunId;
     n.reportGaps=result?.reportGaps||[];
     if(result?.reportRetryable&&n.status==='needs_input')n.reportRetryable=true;
     if(n.status==='succeeded'){

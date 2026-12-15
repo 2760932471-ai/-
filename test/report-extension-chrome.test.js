@@ -120,7 +120,7 @@ async function server(cleanup,root,sync,fault){
    }
    if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
    const {controls,tables,snapshotId}=c.page;
-   if(fault==='all-gaps'&&++attempts[site]<=2)return reply({action:'click',ref:'D0-999'});
+   if((fault==='all-gaps'||fault==='menu-gaps'&&(site!=='dmp'||c.moves.length>=2))&&++attempts[site]<=2)return reply({action:'click',ref:'D0-999'});
    if(fault==='correction'&&!c.feedback){
     if(site==='dmp'&&c.moves.length===2)return reply({action:'click',ref:'D2-1'});
     if(site==='sycm'&&!c.moves.length)return {message:{content:'{"action":'}};
@@ -663,6 +663,7 @@ function rankingTable(metric,value,daily,days){
 // The test never clicks, hovers or scrolls on a merchant tab.
 function dashboard(site,withPortal,variant){
  const {board,metric,value}=dashboards[site];
+ if(site==='dmp'&&variant?.market)return variant.market;
  if(variant?.gaps&&site==='dmp')return merchant(`
   history.replaceState(null,'','/index_new.html');
   mount('<h2>市场排行</h2><button>市场行情</button><button>商品分析</button><button>热销榜单</button><button>市场趋势</button>');
@@ -1083,14 +1084,12 @@ test('five-day sync seed persists three reports, then uses dated evidence with n
    await message.waitFor();
    await message.scrollIntoViewIfNeeded();
   }
-  if(cached){
-   await page.locator('.tb-status').filter({hasText:'已复用报表库'}).waitFor();
-   const toggle=page.locator('[data-task-browser-toggle]');
-   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
-   const panel=page.locator('.tb-body');
-   await panel.waitFor();
-   for(const c of coverage)assert((await panel.innerText()).includes(c.siteName+' · '+c.summary));
-  }
+  await page.locator('.tb-status').filter({hasText:cached?'已复用报表库':'逐日数据已核实'}).waitFor();
+  const toggle=page.locator('[data-task-browser-toggle]');
+  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+  const panel=page.locator('.tb-body');
+  await panel.waitFor();
+  for(const c of coverage)assert((await panel.innerText()).includes(c.siteName+' · '+c.summary));
   await capture(page,cached?'five-days-cached':'five-days-synced');
   t.diagnostic('近 5 天任务调用 '+run.flow.calls+'，打开商家标签 '+opened.length+' 个');
   previous=run.id;
@@ -1175,13 +1174,14 @@ test('five-day gaps on DMP and SYCM still allow collection of authorized BI rows
  assert.deepEqual(unexpected,[]);
 });
 
-test('three rejected decisions leave a retryable task and never require a second selection plan',async t=>{
- const setup=await connectedDashboards(t,true,{faults:'all-gaps',days:completedDays()});
+for(const partial of [false,true])test(partial?'empty market attempt resumes its verified DMP menus on a newly opened tab':
+ 'three rejected decisions leave a retryable task and never require a second selection plan',async t=>{
+ const setup=await connectedDashboards(t,true,{faults:partial?'menu-gaps':'all-gaps',days:completedDays()});
  if(!setup)return;
  const {api,page,openedBy,capture,errors,leaks,unexpected}=setup;
  await page.locator('[data-site-joint]').click();
  await page.locator('#goal').fill(jointGoal);
- await openedBy(page.locator('#submit-task'));
+ const tab=await openedBy(page.locator('#submit-task'));
  async function settle(previous){
   for(let i=0;i<300;i++){
    const g=(await api('goals')).find(g=>g.text===jointGoal);
@@ -1195,11 +1195,15 @@ test('three rejected decisions leave a retryable task and never require a second
  assert.equal(step.status,'needs_input');
  assert.equal(step.reportRetryable,true);
  assert.equal(step.reportGaps.length,3);
- assert.deepEqual(step.browserProgress.actions,[]);
+ assert.deepEqual(step.browserProgress.actions.map(a=>a.label),partial?['进入后台','市场']:[]);
+ if(partial){
+  assert.equal(new URL(tab.url()).hostname,'dmp.taobao.com');
+  await tab.close();
+ }
  const button=page.getByRole('button',{name:'重新取数并继续',exact:true});
  await button.waitFor({state:'attached'});
  if(!await button.isVisible())await page.locator('[data-task-browser-toggle][aria-expanded=false]').click();
- await capture(page,'empty-before');
+ await capture(page,partial?'resume-before':'empty-before');
  await button.click();
  const after=await settle(step.runId);
  assert.equal(after.id,before.id);
@@ -1210,9 +1214,59 @@ test('three rejected decisions leave a retryable task and never require a second
  assert.equal(after.artifacts.filter(a=>a.browserObservation).length,3);
  assert.deepEqual(after.flow.nodes[0].reportGaps,[]);
  assert.equal(after.flow.nodes[0].reportRetryable,undefined);
+ if(partial){
+  const {trace}=await api('runs/'+after.flow.nodes[0].runId);
+  const replay=trace.filter(s=>s.phase==='browser_action'&&s.reused);
+  assert.deepEqual(replay.map(s=>s.label),['进入后台','市场']);
+  assert(replay.every(s=>s.siteName==='达摩盘'));
+ }
  assert.equal(after.stage,'review');
  await page.getByText('交付物已就绪').first().waitFor();
- await capture(page,'empty-after');
+ await capture(page,partial?'resume-after':'empty-after');
+ assert.deepEqual(unexpected,[]);
+ assert.deepEqual(leaks,[]);
+ assert.deepEqual(errors,[]);
+});
+
+test('DMP default sink shop and rolling period are corrected through the Chrome link before the three-site daily read',async t=>{
+ const days=completedDays();
+ const market=(await readFile(new URL('./fixtures/dmp-market.html',import.meta.url),'utf8'))
+  .replace('<script>','<script>history.replaceState(null,"","/index_new.html#!/compete/market-rank");window.testDays='+JSON.stringify(days)+';')
+  .replace('花洒测试样本','可调花洒');
+ const setup=await connectedDashboards(t,true,{market,days});
+ if(!setup)return;
+ const {page,ctx,api,capture,errors,leaks,unexpected}=setup;
+ const seed=page.locator('[data-site-initial]');
+ const goal=await seed.getAttribute('data-seed');
+ await seed.click();
+ await page.locator('#submit-task').click();
+ let run;
+ for(let i=0;i<420;i++){
+  run=(await api('goals')).find(g=>g.text===goal);
+  if(run?.stage==='review'||run?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+  await delay(300);
+ }
+ const gather=run?.flow?.nodes.find(n=>n.capability==='browser.investigate');
+ const status=JSON.stringify({messages:run?.messages.slice(-4).map(m=>m.text),actions:gather?.browserProgress?.actions});
+ assert.equal(run?.stage,'review',status);
+ assert.deepEqual(gather.reportGaps,[],status);
+ const {trace}=await api('runs/'+gather.runId);
+ const actions=trace.filter(e=>e.phase==='browser_action'&&e.siteName==='达摩盘').map(e=>e.label);
+ assert.deepEqual(actions.slice(0,6),['分析类目','类目 · 卫浴','类目 · 花洒','榜单主体 · 宝贝','分析周期','分析周期 · 单日']);
+ assert.deepEqual(actions.filter(l=>days.includes(l)),days.filter(d=>d!==days[2]));
+ assert.equal(trace.filter(e=>e.phase==='report_coverage'&&e.days.length===5).length,3);
+ const rows=run.artifacts.filter(a=>a.browserObservation?.siteId==='agent-browser-dmp');
+ assert.equal(rows.length,5);
+ for(const {browserObservation:o} of rows){
+  assert.equal(o.tables[0][1][1],'可调花洒');
+  assert.equal(o.quotes[0],o.tables[0][1].join('\t'));
+  assert(o.sync.complete);
+ }
+ assert.doesNotMatch(JSON.stringify(run.artifacts),/测试门店|水槽样本|2500~5000/);
+ const dmp=ctx.pages().find(tab=>tab.url().startsWith('https://dmp.taobao.com/'));
+ assert.equal(await dmp.evaluate(()=>writes),0);
+ await page.getByText('交付物已就绪').first().waitFor();
+ await capture(page,'dmp-five-days');
  assert.deepEqual(unexpected,[]);
  assert.deepEqual(leaks,[]);
  assert.deepEqual(errors,[]);
