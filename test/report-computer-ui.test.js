@@ -44,8 +44,14 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
    async close(){}
   };
  }});
- await writeFile(root+'/driver.mjs',`export async function startAgentBrowser(){
-  return {async openSession(){throw Error('A paired task must not use the server browser');}};
+ await writeFile(root+'/driver.mjs',`import {writeFile} from 'node:fs/promises';
+ export async function startAgentBrowser(){
+  return {async openSession(site){
+   if(site!=='bi')throw Error('A paired task must not use the server browser');
+   await writeFile(new URL('./cloud-opened',import.meta.url),'bi');
+   return {async interactive(){},async frame(){return {width:640,height:360,image:${JSON.stringify(image)},
+    host:'muyajuweiyu.ecbis.cn',condition:'region',problem:'地区受限'};},async close(){}};
+  }};
  }`);
  await writeFile(root+'/provision.mjs',`export const supportsPortable=()=>false;
   export async function provisionBrowser(){return {};}`);
@@ -60,7 +66,7 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
   globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
  child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js','--agent-browser'],{
   cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
-  env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:root+'/workspaces',PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
+  env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:root+'/workspaces',PORT:'0',CODESPACES:'true',NODE_ENV:'test',WORKSPACE_ACCESS:''}
  });
  let base;
  for await(const line of createInterface({input:child.stdout})){
@@ -104,7 +110,9 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  const dialog=page.locator('#browser-session-dialog');
  const finish=dialog.locator('[data-browser-finish]');
  await page.locator('[data-report-login=bi]').click();
- await dialog.locator('[data-browser-progress]').filter({hasText:'中国大陆'}).waitFor();
+ await dialog.locator('[data-browser-progress]').filter({hasText:'DOMAIN-SUFFIX,ecbis.cn,DIRECT'}).waitFor();
+ assert.equal(await dialog.locator('[data-bi-check]').getAttribute('href'),reportEntries.bi);
+ assert.equal(existsSync(root+'/cloud-opened'),false);
  assert(await finish.isDisabled());
  assert.match(await dialog.locator('h2').innerText(),/本机/);
  region=false;
@@ -170,9 +178,42 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
   }catch{await route.abort().catch(()=>{});}
  });
  await hosted.goto(pageUrl.replace(base,remote));
- await hosted.locator('[data-computer-connect]').click();
+ // A hosted BI login offers the local route before any cloud navigation.
+ const choice=hosted.locator('#report-computer-dialog');
+ await hosted.locator('[data-report-login=bi]').click();
+ await choice.locator('[data-computer-workspace]').filter({hasText:'我的工作空间'}).waitFor();
+ const direct=choice.locator('[data-bi-direct]');
+ assert.equal(await direct.getAttribute('href'),reportEntries.bi);
+ assert.equal(await direct.getAttribute('rel'),'noopener noreferrer');
+ assert.equal(await direct.getAttribute('target'),'_blank');
+ assert.equal(existsSync(root+'/cloud-opened'),false);
+ await choice.locator('.bi-network summary').click();
+ assert.equal(await choice.locator('code').textContent(),'DOMAIN-SUFFIX,ecbis.cn,DIRECT');
+ if(shots)await choice.screenshot({path:shots+'/bi-options.png'});
+ await hosted.setViewportSize({width:390,height:780});
+ assert(await choice.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await hosted.setViewportSize({width:1280,height:920});
+ const chooser=hosted.waitForEvent('filechooser');
+ await choice.locator('[data-bi-import]').click();
+ await (await chooser).setFiles({name:'竞店上新.csv',mimeType:'text/csv',
+  buffer:Buffer.from('店铺,商品名称,价格,销量\n甲,花洒,29,45')});
+ await hosted.locator('#task-attachments-picker li').filter({hasText:'竞店上新.csv'}).waitFor();
+ assert.match(await hosted.locator('#goal').inputValue(),/^只用附件中的边界 BI/);
+ assert.equal(existsSync(root+'/cloud-opened'),false);
+ await hosted.goto(pageUrl.replace(base,remote));
+ await hosted.locator('[data-report-login=bi]').click();
+ await choice.locator('[data-bi-server]').click();
+ const biDialog=hosted.locator('#browser-session-dialog');
+ await biDialog.locator('h2').filter({hasText:'服务器'}).waitFor();
+ await biDialog.locator('[data-browser-progress]').filter({hasText:'服务器访问受限'}).waitFor();
+ assert.equal(existsSync(root+'/cloud-opened'),true);
+ assert(await biDialog.locator('[data-browser-finish]').isDisabled());
+ await biDialog.locator('[data-switch-local]').click();
  await hosted.locator('[data-computer-code]').fill(code);
  await hosted.locator('[data-computer-submit]').click();
+ await biDialog.locator('h2').filter({hasText:'本机'}).waitFor();
+ await biDialog.locator('[data-browser-frame]').waitFor();
+ await biDialog.locator('[data-browser-cancel]').click();
  await hosted.locator('[data-computer-panel]').getByText('本机已连接',{exact:true}).waitFor();
  await hosted.locator('[data-report-login=bi]').filter({hasText:/^登录$/}).waitFor();
  await hosted.locator('[data-computer-stop]').click();

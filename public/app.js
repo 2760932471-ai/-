@@ -1103,7 +1103,13 @@ const attachmentUI=createTaskAttachmentUI({api,esc,icon,toast});
 const createFiles=attachmentUI.picker($('#task-attachments-picker'));
 const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attachmentUI});
 const browserWorkspace=()=>sessionStorage.getItem('workspaceId')||'default';
-const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast});
+const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast,
+ importBiReport(text,file){
+  if(state.creating||submittingCreate)return;
+  openCreate(text);
+  createFiles.restore([file]);
+ }
+});
 const browserCards=()=>browserSessions.cards?.()||'<p class="field-hint">静态预览无法启动浏览器。请打开服务端工作台。</p>';
 const switchWorkspace=async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();};
 const recordUI=createRecordUI({state,api,esc,refresh:()=>{changeEpoch++;return refresh();},toast,go,currentWorkspace:browserWorkspace,switchWorkspace});

@@ -49,6 +49,18 @@ async function fixture(t){
  return {root,main,ws,owner,cloud,start,ask,opts,localVisits,server:()=>serverOpens,advance:n=>clock+=n};
 }
 
+test('a hosted BI read and a stale login client cannot start the cloud browser without a grant or an explicit choice',async t=>{
+ const {ask,server,ws}=await fixture(t);
+ const site='bi';
+ await assert.rejects(ask('start',{site}),/选择边界 BI 的登录位置/);
+ const reports=ws.reports();
+ const result=await reports.invoke('agent-browser-bi-workbench_browser_snapshot',
+  {sessionId:randomUUID(),entryUrl:reportEntries.bi},{reportGoal:'竞店上新'});
+ assert.match(result.structuredContent.blocked,/登录或验证/);
+ assert.equal(server(),0);
+ await reports.close();
+});
+
 test('the paired computer alone handles login and approved table reads and keeps inputs, sessions and other columns off the cloud',async t=>{
  const {ws,root,ask,server,start,localVisits,owner,main,cloud}=await fixture(t);
  const info=await ask('computerInfo');

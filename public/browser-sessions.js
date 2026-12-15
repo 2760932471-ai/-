@@ -18,8 +18,9 @@ const labels={empty:'未保存会话',saved:'会话已保存',busy:'正在执行
 const builtin=id=>Object.hasOwn(sites,id);
 const custom=id=>typeof id==='string'&&/^custom-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 
-export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,toast}){
+export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,toast,importBiReport}){
  const workspace=currentWorkspace();
+ const workspaceName=()=>state.workspaces?.find(w=>w.id===workspace)?.name||(workspace==='default'?'我的工作空间':'当前工作空间');
  const active=()=>currentWorkspace()===workspace;
  let view=null,checking=null,checkAfter=0,clearing='',failed=false,booting=false;
  const records=new Map(),removed=new Map();
@@ -30,7 +31,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
  });
  const bookmarks=createBrowserBookmarks({state,request,esc,open,toast,update,active});
- const computer=createReportComputer({workspace,request,active,update,toast,canUse:()=>state.agentBrowser&&!state.connectors?.previewOnly});
+ const computer=createReportComputer({workspace,workspaceName,request,active,update,toast,canUse:()=>state.agentBrowser&&!state.connectors?.previewOnly});
  const enabled=id=>!removed.has(id);
  const siteInfo=id=>!enabled(id)?null:builtin(id)?records.get(id)?.preset?records.get(id):sites[id]:custom(id)?bookmarks.get(id):null;
  const validId=id=>builtin(id)||custom(id);
@@ -210,7 +211,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(v.local)void computer.manual(v,'cancel',{}).catch(()=>{});
   const fields={site:v.site,sessionId:v.sessionId};
   v.sessionId=null;
-  if(active())void request('cancel',fields).catch(()=>{});
+  if(active())return request('cancel',fields).catch(()=>{});
   // The workspace switcher sets the new workspace ID before unloading the
   // current document. A late cancellation still belongs to the original one.
   else void fetch('/api/browser-sessions',{method:'POST',credentials:'same-origin',keepalive:true,
@@ -219,7 +220,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  function clearFrame(v){
   v.image.removeAttribute('src');v.image.hidden=true;v.frame=null;
   v.text.value='';v.pointer=null;v.pendingScroll=null;v.host.textContent='';
-  v.progress.textContent='';v.loadingSince=null;v.problem='';v.resource='';v.loginRequired=false;
+  v.progress.textContent='';v.loadingSince=null;v.problem='';v.resource='';v.loginRequired=false;v.region=false;
  }
  function close(v,finished=false){
   if(view!==v)return;
@@ -227,10 +228,11 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   clearTimeout(v.timer);clearInterval(v.clock);
   clearFrame(v);
   v.dialog.close();v.dialog.remove();
-  if(!finished&&!v.finishing)cancel(v);
+  const released=!finished&&!v.finishing?cancel(v):null;
   checkAfter=0;
   taskBrowser.tick();
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
+  return released;
  }
  function controls(v){
   const blocked=v.acting||!v.sessionId||!!v.receipt;
@@ -249,9 +251,14 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const message=v.problem||missing+(waiting?(['dmp','sycm'].includes(v.site)&&v.host.textContent==='login.taobao.com'?
    '若已扫码，可点「返回网站」。未显示二维码可重开登录页。':v.taobao?'报表还在加载。可点「淘宝独立登录」后返回网站。':'若仍在转圈，请点「前往登录页」。'):
    v.loadingSince!==null?'页面加载中…':v.loginRequired?'等待登录或验证，完成后请返回网站。':'');
-  (v.taobao||v.login).classList.toggle('login-alternative',!!(waiting||v.problem));
+  (v.taobao||v.login).classList.toggle('login-alternative',!v.region&&!!(waiting||v.problem));
   v.progress.classList.toggle('login-warning',!!(waiting||v.problem));
-  if(v.switchLocal)v.switchLocal.hidden=!(waiting||v.problem);
+  if(v.switchLocal){
+   v.switchLocal.hidden=!(waiting||v.problem);
+   v.switchLocal.classList.toggle('primary',!!v.region);
+   v.switchLocal.classList.toggle('text-button',!v.region);
+  }
+  if(v.direct)v.direct.hidden=!v.region;
   if(v.homepage)v.homepage.hidden=!(waiting||v.problem||v.triedHome);
   if(message!==v.progress.textContent)v.progress.textContent=message;
  }
@@ -295,6 +302,10 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    v.unchanged=0;
   }
   v.problem=typeof frame.problem==='string'?frame.problem.slice(0,120):'';
+  v.region=v.site==='bi'&&frame.condition==='region';
+  if(v.region)v.problem=v.local?
+   '本机访问仍受限。若在中国大陆使用 Clash，请将 DOMAIN-SUFFIX,ecbis.cn,DIRECT 放在规则顶部，重载后点「返回网站」。':
+   '服务器访问受限。请改用能访问报表的电脑，或直接在新标签页打开并导出报表。';
   v.resource=typeof frame.resource==='string'?frame.resource.slice(0,88):'';
   v.loginRequired=frame.loginRequired===true;
   v.failures=0;
@@ -436,16 +447,30 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   v.stop.onclick=()=>close(v);
   v.dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
  }
- async function open(site,g,n,entry='login'){
+ function biAccess(info){
+  try{
+   const url=new URL(info.endpoint);
+   if(url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&!url.search&&
+      /(^|\.)ecbis\.cn$/.test(url.hostname))return {url,importFile:importBiReport};
+  }catch{}
+ }
+ async function open(site,g,n,entry='login',server=false){
   if(!validId(site)||!active()||view||clearing||!state.agentBrowser)return;
   // A direct task link can be opened before the workspace site list arrives.
-  if(!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
+  if(site==='bi'||!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
   if(reports[site])await computer.restore();
   if(!active()||view||clearing||!state.agentBrowser)return;
   const info=siteInfo(site);
   if(!info){toast(failed?'网站列表暂时无法读取，请重试。':'该网站已移除，请检查常用网站。');return;}
   const local=computer.uses(site);
-  if(local&&!computer.connected()){computer.prompt(()=>void open(site,g,n,entry));return;}
+  const bi=site==='bi'&&biAccess(info);
+  if(site==='bi'&&(failed||!bi||!computer.available())){
+   toast('无法核对边界 BI 的入口和执行位置，请刷新工作台后重试。');return;
+  }
+  const connect=()=>computer.prompt(()=>void open(site,g,n,entry),{
+   bi,server:bi&&!local&&computer.hosted()&&!server?()=>void open(site,g,n,entry,true):null
+  });
+  if(local&&!computer.connected()||bi&&!local&&computer.hosted()&&!server){connect();return;}
   const dialog=document.createElement('dialog');
   dialog.id='browser-session-dialog';dialog.setAttribute('aria-labelledby','browser-session-title');
   const name=esc(info.name);
@@ -454,7 +479,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const loginHint=taobao?'请核对淘宝登录域名 login.taobao.com，扫码后等页面返回'+name+'再保存。':
    info.custom?'请先核对网站域名。登录后如未自动跳转，请点「返回网站」，回到'+name+'再保存。':
    '请先核对网站域名。可扫码登录，也可直接在画面上点击、拖动或滚动。'+(reports[site]?'登录后请等页面回到'+name+'再保存。':'');
-  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}${local?' · 本机':''}</h2>
+  dialog.innerHTML=`<header><div><h2 id="browser-session-title">${name} · ${g?'接管浏览器':entry==='landing'?'网站浏览':'独立登录'}${local?' · 本机':bi?' · 服务器':''}${bi?' · '+esc(workspaceName()):''}</h2>
    <p>${local&&computer.headed()?'可在弹出的本机浏览器或下方画面登录。回到报表后在此保存。':loginHint}</p>${local?'':fontWarning()}</div>
    <span data-browser-time></span></header>
    <div class="session-tools"><div><strong data-browser-host dir="ltr"></strong><span data-browser-progress aria-live="polite"></span></div>
@@ -473,6 +498,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    </div>
    <p class="session-error" role="alert" hidden></p>
    <footer><p>${local?'本机助手直接处理输入和登录画面。保存后，本空间可读取授权报表字段与来源。':'请仅在可信环境登录。Codespaces 端口应保持私有。输入经服务转发，保存即授权本空间任务使用此会话读取网页。'}</p>
+    ${bi?'<a href="'+esc(bi.url.href)+'" target="_blank" rel="noopener noreferrer" data-bi-check hidden>本机新标签页打开 ↗</a>':''}
     ${!local&&reports[site]&&computer.available()?'<button type="button" class="text-button" hidden data-switch-local>改用本机</button>':''}
     <button type="button" class="text-button" data-browser-cancel>取消</button>
     <button type="button" class="primary" data-browser-finish>${g?'保存并继续任务':'保存会话'}</button></footer>`;
@@ -483,10 +509,12 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    progress:find('[data-browser-progress]'),loadingSince:performance.now(),unchanged:0,failures:0,acting:false,finishing:false};
   v.finishLabel=v.finish.textContent;
   v.homepage=find('[data-browser-homepage]');
+  v.direct=find('[data-bi-check]');
   v.switchLocal=find('[data-switch-local]');
-  if(v.switchLocal)v.switchLocal.onclick=()=>{
+  if(v.switchLocal)v.switchLocal.onclick=async()=>{
    if(v.acting||v.finishing)return;
-   close(v);computer.prompt(()=>void open(site,g,n,entry));
+   await close(v);
+   if(active()&&!view)connect();
   };
   taskBrowser.tick();
   if(active()&&state.agentBrowser&&queryPage())bookmarks.filter();
@@ -494,7 +522,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   document.body.append(dialog);dialog.showModal();
   try{
    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
-   const start=await computer.start(v,{...task,...(entry==='landing'?{entry}:{})});
+   const start=await computer.start(v,{...task,...(entry==='landing'?{entry}:{}),...(bi&&server&&!local?{reportLocation:'server'}:{})});
    v.sessionId=start.sessionId;
    v.fastFrames=start.fastFrames===true;
    if(!live(v)){cancel(v);return;}

@@ -573,20 +573,37 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   closeBrowser:()=>getBrowser()?.close?.(),
   browserSession:(request,owner)=>(requireActive(),getSiteDirectory()).exchange(request,{
    owner,getGoal:id=>data.goals.find(g=>g.id===id),
-   resume:(site,target)=>transaction(async d=>{
+   resume:(site,target,transition)=>transaction(async d=>{
     const g=findGoal(d,target.goalId);
     getBrowser().checkBrowserStep(g,site,target);
     // An explicit handback can renew this run's report authorization.
     // Previously collected evidence in other tasks stays bound to its version.
     const dispatch=g.flow.plan?.dispatch;
     if(dispatch&&(['bi','dmp','sycm'].includes(site)||site.startsWith('custom-'))){
-     const current=reviewSites(null).find(s=>s.id==='agent-browser-'+site);
+     const sites=reviewSites(null);
+     const current=sites.find(s=>s.id==='agent-browser-'+site);
      if(!current)throw Error('报表授权已变更。');
      if(dispatch.siteId===current.id)dispatch.siteRevision=current.revision;
      const report=dispatch.reportSites?.find(ref=>ref.id===current.id)||dispatch.reportSite;
      if(report?.id===current.id)Object.assign(report,{
       revision:current.revision,executorRevision:current.executorRevision
      });
+     // A challenged multi-report read discards its partial results and starts
+     // again at the first dashboard. Only renew siblings whose sole change
+     // was this move from the server to the newly paired computer.
+     const step=g.flow.nodes.find(n=>n.id===target.nodeId);
+     if(transition&&step?.capability==='browser.investigate'&&step.browserHandoff===site&&
+        dispatch.reportSites?.includes(report)&&!step.artifactIds?.length&&
+        !g.artifacts.some(a=>a.version===g.version&&a.status!=='superseded'&&a.browserObservation)){
+      for(const [id,prior] of Object.entries(transition.previous)){
+       if(id===site)continue;
+       const ref=dispatch.reportSites.find(r=>r.id==='agent-browser-'+id);
+       if(!ref||ref.executorId!==ref.id||ref.revision!==prior||ref.executorRevision!==prior)continue;
+       const next=sites.find(s=>s.id===ref.id&&s.ready&&s.executorId===ref.executorId);
+       if(next?.revision===transition.revision&&next.executorRevision===transition.revision)
+        Object.assign(ref,{revision:next.revision,executorRevision:next.executorRevision});
+      }
+     }
     }
     await flows.action(d,g,{kind:'retry',nodeId:target.nodeId,expectedVersion:target.version});
     event(g,'已交还浏览器，将继续「'+g.flow.nodes.find(n=>n.id===target.nodeId).title+'」。');

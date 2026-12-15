@@ -79,8 +79,10 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    slots.set(site,{site,directory,jar,current:null,queue:0,profile,bookmark:profile.custom?profile:undefined});
   }
   for(const row of fixedReports||bookmarks.profiles())register(row);
-  const link=computer&&reportLink({...computer,clock,base,profiles:()=>[...slots.values()].map(s=>s.profile)});
+  const link=computer&&reportLink({...computer,clock,base,profiles:()=>[...slots.values()].map(s=>s.profile),
+   revisions:()=>Object.fromEntries(reportIds.filter(id=>slots.has(id)).map(id=>[id,revision(id)]))});
   const viaComputer=site=>link&&link.uses(site);
+  const hostedBI=site=>site==='bi'&&link?.state?.().hosted&&!viaComputer(site);
   const isReport=site=>Object.hasOwn(reportEntries,site)||!!slots.get(site)?.bookmark;
   const label=site=>slots.get(site)?.profile.name||labels[site];
   function saved(slot){
@@ -163,16 +165,19 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     finally{slot.queue--;}
    }
    const lease=reserve(slot,'automatic',context?.target);
-   try{await launch(slot,lease);}
+   // With no server grant, pause before creating a cloud browser. The
+   // operator can choose the computer from the very first task handoff.
+   const chooseLocation=hostedBI(site)&&!saved(slot);
+   try{if(!chooseLocation)await launch(slot,lease);}
    catch(e){await release(slot,lease);throw e;}
    const driver=lease.driver;
    // A new workspace has no report grant. Avoid booting a dashboard only
    // to throw its page away and wait on an unrelated sign-in redirect.
-   const deferLogin=!!context&&isReport(site)&&!saved(slot)&&!!(driver.interactive||driver.computer);
+   const deferLogin=chooseLocation||!!context&&isReport(site)&&!saved(slot)&&!!(driver.interactive||driver.computer);
    if(deferLogin)lease.needsLogin=true;
    let closed=false;
    return viewer.track(deferLogin?null:context,site,{
-    ...(driver.computer?{localSnapshot:args=>driver.localSnapshot(args)}:{}),
+    ...(driver?.computer?{localSnapshot:args=>driver.localSnapshot(args)}:{}),
     preview:slot.bookmark||isReport(site)&&!saved(slot)?undefined:driver.preview?.bind(driver),
     open:url=>deferLogin?undefined:driver.open(url),evaluate:expr=>driver.evaluate(expr),scroll:direction=>driver.scroll(direction),
     blocked:()=>deferLogin||driver.blocked({forRead:true}),
@@ -204,7 +209,9 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
        !result.marketBrief?.rows?.length&&!result.decisionBrief?.rows?.length);
     if(!required&&result.status!=='needs_input')return result;
     const {site}=challenge;
-    const message=viaComputer(site)&&!link.state().connected?
+    const message=hostedBI(site)?
+     '边界 BI 需要登录。请点「接管浏览器」，在能打开报表的电脑上连接本机并保存会话。':
+     viaComputer(site)&&!link.state().connected?
      label(site)+' 已选择本机执行。请先连接本机浏览器，再接管并继续任务。':
      label(site)+' 需要登录或验证。请点「接管浏览器」，完成后从此步继续。';
     // No control tokens, page data or cookies in the node or audit log.
@@ -357,6 +364,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     finally{await release(slot,clearing);}
    }
    if(action==='start'){
+    if(hostedBI(site)&&msg.reportLocation!=='server')bad('请先选择边界 BI 的登录位置。刷新工作台后重试。',409);
     if(viaComputer(site))link.check(owner,msg.link);
     else if(msg.link)bad('报表执行位置已改变，请刷新后重试。',409);
     const target=msg.goalId!==undefined?checkBrowserStep(getGoal(msg.goalId),site,msg):null;
@@ -454,7 +462,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(!saved(slot))bad('会话没有保存成功，请检查浏览器登录状态。',409);
     if(!lease.target)return {saved:true,resumed:false,message:'会话已保存。网站访问权限将在任务读取时核对。'};
     try{
-     await resume(site,lease.target);
+     await resume(site,lease.target,driver.computer?link.serverTransition(owner,lease.link):undefined);
      return {saved:true,resumed:true,message:'会话已保存，原任务将从刚才的步骤继续。'};
     }catch{
      return {saved:true,resumed:false,message:'会话已保存。原任务状态发生变化，请回到任务确认进度。'};

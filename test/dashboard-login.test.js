@@ -23,10 +23,12 @@ test('Havana is an authentication host, dashboard assets do not become task or c
   const allow=args[args.indexOf('--allowed-domains')+1].split(',');
   assert.equal(allow.includes('havanalogin.taobao.com'),site!=='bi');
   assert(!allow.includes('*')&&!allow.includes('*.taobao.com'));
-  if(site==='sycm'||site==='dmp'){
-   const home=presetFor(site).endpoint;
+  if(['sycm','dmp','bi'].includes(site)){
    assert(!Object.keys(options.env).some(k=>/proxy/i.test(k)));
    assert(args.includes('--no-proxy-server'));
+  }
+  if(site==='sycm'||site==='dmp'){
+   const home=presetFor(site).endpoint;
    await assert.rejects(driver.open('https://havanalogin.taobao.com/example'));
    await assert.rejects(driver.open('https://other.alimama.com/admin'));
    await driver.interactive('taobao');

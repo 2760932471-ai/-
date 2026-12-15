@@ -13,7 +13,7 @@ const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3
 const asDate=v=>typeof v==='string'&&v.length<=30&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():undefined;
 export const computerActions=['computerInfo','computerJoin','computerNext','computerReply','computerDisconnect','computerServer'];
 
-export function reportLink({base,profiles,clock=Date.now,pollMs=10000,timeoutMs=50000,hosted=false}){
+export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,pollMs=10000,timeoutMs=50000,hosted=false}){
  const file=join(base,'report-location.json');
  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
  function load(){
@@ -24,11 +24,19 @@ export function reportLink({base,profiles,clock=Date.now,pollMs=10000,timeoutMs=
    if(!uuid(info.id)||!['computer','server'].includes(info.mode)||!Number.isSafeInteger(info.revision)||
      !info.epochs||!Object.entries(info.epochs).every(([key,v])=>reportIds.includes(key)&&uuid(v))||
      info.mode==='computer'&&!uuid(info.device))throw Error();
+   if(info.previousServer&&(!Object.entries(info.previousServer).every(([key,v])=>
+     reportIds.includes(key)&&Number.isSafeInteger(v)&&v>0&&v<info.revision)||info.mode!=='computer'))throw Error();
    return info;
   }catch{fail('报表执行位置无法读取，请检查本空间浏览器目录。');}
  }
  let config=load(),link=null,updating=false;
- const latest=()=>Math.max(clock(),config.revision+1);
+ // A location change must supersede even a login saved in this same millisecond.
+ function move(mode,device){
+  const prior=revisions();
+  const revision=Math.max(clock(),Math.max(config.revision,...Object.values(prior))+1);
+  if(!Number.isSafeInteger(revision))fail('报表授权版本无效，请检查本空间浏览器目录。');
+  persist({mode,device,revision,previousServer:mode==='computer'&&config.mode==='server'?prior:undefined});
+ }
  function persist(change){
   const next={...config,...change};
   try{
@@ -106,7 +114,7 @@ export function reportLink({base,profiles,clock=Date.now,pollMs=10000,timeoutMs=
   }
   if(msg.action==='computerServer'){
    if(msg.revision!==config.revision||updating)fail('执行位置已改变，请刷新后重试。');
-   persist({mode:'server',device:undefined,revision:latest()});
+   move('server');
    offlineLink();
    return state();
   }
@@ -115,7 +123,7 @@ export function reportLink({base,profiles,clock=Date.now,pollMs=10000,timeoutMs=
    if(msg.resume&&(config.mode!=='computer'||config.device!==msg.device))fail('执行位置已改变，请重新连接。');
    if(active()&&msg.resume&&link.token!==msg.link)fail('已在其他标签页连接。请回到该标签页。');
    if(active()&&link.owner!==owner)fail('另一位操作人已连接本机浏览器，请先断开原连接。');
-   if(config.mode!=='computer'||config.device!==msg.device)persist({mode:'computer',device:msg.device,revision:latest()});
+   if(config.mode!=='computer'||config.device!==msg.device)move('computer',msg.device);
    offlineLink();
    link={owner,token:randomUUID(),seen:clock(),saved:new Map(),requests:new Map()};
    receiveStatus(link,msg.sites);
@@ -191,6 +199,10 @@ export function reportLink({base,profiles,clock=Date.now,pollMs=10000,timeoutMs=
  }
  return {state,savedAt,changed,exchange,check,driver,close:offlineLink,
   uses:site=>reportIds.includes(site)&&config.mode==='computer',
+  serverTransition(owner,token){
+   check(owner,token);
+   if(config.previousServer)return {previous:config.previousServer,revision:config.revision};
+  },
   async confirm(site,owner,token,receipt,lease){
    const target=check(owner,token);
    if(!uuid(receipt))fail('请先在本机浏览器保存登录。');

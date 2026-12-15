@@ -9,6 +9,7 @@ import {selectionOwnerId} from '../public/employee-categories.js';
 import {basicFlow} from '../src/taskflows/planner.js';
 import {investigateMarket} from '../src/taskflows/market-study.js';
 import {reportSites} from '../src/browser/report-sites.js';
+import {biExportTask} from '../public/report-computer.js';
 
 const samples={
  dmp:[['商品名称','近30天销量(件)','账号'],['恒温花洒','611','hidden-account']],
@@ -17,9 +18,9 @@ const samples={
 };
 const all='结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争';
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
-async function setup(t,{withModel=false,ready=true,assigned=true,offers=[]}={}){
+async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];
- const browser=createBrowserService({openSession:async(site,{directory})=>{
+ const browser=createBrowserService({computer,openSession:async(site,{directory})=>{
   const file=directory+'/'+site+'.bin';
   return {
    authed:existsSync(file),
@@ -91,13 +92,13 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[]}={}){
   for(let i=0;i<8;i++)await p.pump();
   return p.goals().find(g=>g.id===id);
  };
- const run=async text=>pump((await p.create({requestId:randomUUID(),executionMode:'flow',text})).id);
+ const run=async (text,attachments)=>pump((await p.create({requestId:randomUUID(),executionMode:'flow',text,attachments})).id);
  const startAndRetry=async g=>{
   ready=true;
   await p.action(g.id,{kind:'retry',nodeId:g.flow.nodes.find(n=>n.capability==='browser.investigate').id,expectedVersion:g.version});
   return pump(g.id);
  };
- return {enter,run,pump,opened,calls,agentBrowser,startAndRetry};
+ return {enter,run,pump,opened,calls,agentBrowser,startAndRetry,request:msg=>p.browserSession(msg,'operator')};
 }
 
 test('three requested dashboards pause independently, then feed the named analytics using real projected rows',async t=>{
@@ -130,6 +131,67 @@ test('three requested dashboards pause independently, then feed the named analyt
  assert.equal(calls.filter(c=>c.phase==='selection_dispatch').length,1);
 });
 
+async function resumeOnComputer(t,change){
+ const {enter,run,pump,opened,request}=await setup(t,{withModel:true,computer:{hosted:true,pollMs:400,timeoutMs:3000}});
+ await enter('dmp');
+ await enter('sycm');
+ const goal=await run(all);
+ const step=goal.flow.nodes.find(n=>n.capability==='browser.investigate');
+ assert.equal(step.browserHandoff,'bi');
+ assert.equal(goal.artifacts.length,0);
+ assert.deepEqual(opened,['dmp','sycm']);
+ if(change==='login')await enter('dmp');
+ const {revision,plan}=await request({action:'computerInfo'});
+ const savedAt=new Date().toISOString();
+ const {link}=await request({action:'computerJoin',revision,key:plan.key,device:randomUUID(),
+  sites:[{site:'dmp',savedAt},{site:'sycm',savedAt}]});
+ const reads=[];
+ const relay=(async()=>{
+  for(;;){
+   const {command,ended}=await request({action:'computerNext',link});
+   if(ended)break;
+   if(!command)continue;
+   const {site,op,id}=command;
+   if(op==='read')reads.push(site);
+   const result=op==='read'?{condition:'ok',tables:[samples[site]],url:plan.sites.find(r=>r.site===site).endpoint}:
+    op==='confirm'?{savedAt}:{released:true};
+   await request({action:'computerReply',link,id,result});
+  }
+ })();
+ try{
+  if(change==='config'){
+   const row=(await request({action:'status'})).sites.find(s=>s.site==='dmp');
+   await request({action:'editSite',site:row.site,configRevision:row.configRevision,name:'达摩盘新入口名称',endpoint:row.endpoint,loginUrl:row.loginUrl});
+  }
+  const {sessionId,computer}=await request({action:'start',site:'bi',link,goalId:goal.id,nodeId:step.id,version:goal.version,runId:step.runId});
+  assert.ok(computer);
+  const done=await request({action:'finish',site:'bi',sessionId,receipt:randomUUID()});
+  assert.equal(done.resumed,true,done.message);
+  opened.length=0;
+  const result=await pump(goal.id);
+  assert.deepEqual(opened,[]);
+  return {result,reads};
+ }finally{
+  await request({action:'computerDisconnect',link});
+  await relay;
+ }
+}
+
+test('saving the challenged BI login after pairing restarts the three-source step entirely on the computer',async t=>{
+ const {result,reads}=await resumeOnComputer(t);
+ assert.equal(result.stage,'review',statusOf(result));
+ assert.deepEqual(reads,['dmp','sycm','bi']);
+ assert.equal(result.artifacts.filter(a=>a.browserObservation?.tables.length).length,3);
+});
+
+test('pairing cannot renew a sibling login changed before pairing or a site edited after pairing',async t=>{
+ for(const change of ['login','config']){
+  const {result,reads}=await resumeOnComputer(t,change);
+  assert.match(result.flow.nodes.find(n=>n.capability==='browser.investigate').error,/已变化/);
+  assert.deepEqual(reads,[]);
+ }
+});
+
 test('an initial missing browser can bind requested sites on retry without a new plan',async t=>{
  const {run,startAndRetry,opened}=await setup(t,{ready:false});
  const g=await run(all);
@@ -140,6 +202,17 @@ test('an initial missing browser can bind requested sites on retry without a new
  assert.equal(resumed.flow.plan.dispatch.reportIssue,undefined);
  assert.deepEqual(resumed.flow.plan.dispatch.reportSites.map(s=>s.id),['agent-browser-dmp','agent-browser-sycm','agent-browser-bi']);
  assert.equal(resumed.flow.nodes.find(n=>n.capability==='browser.investigate').browserHandoff,'dmp');
+});
+
+test('the BI export shortcut cites the provided file and never sends a task to a dashboard',async t=>{
+ const {run,opened}=await setup(t,{withModel:true,computer:{hosted:true}});
+ const name='ecbis-竞店上新.csv';
+ const g=await run(biExportTask,[{name,base64:Buffer.from('店铺,商品名称,价格,销量\n甲,恒温花洒,129,45').toString('base64')}]);
+ assert.deepEqual(opened,[]);
+ assert.equal(g.flow.plan.dispatch.sources,'files');
+ assert(!g.flow.nodes.some(n=>n.capability==='browser.investigate'));
+ assert.equal(g.stage,'review',statusOf(g));
+ assert(g.flow.evidenceChain.items.some(item=>item.sources.some(s=>s.title.includes(name)&&s.quote.includes('恒温花洒'))));
 });
 
 test('direct dashboard reads do not need a model, unrelated and files-only work never uses them',async t=>{
