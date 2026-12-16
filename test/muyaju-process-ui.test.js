@@ -21,6 +21,8 @@ test('only the bound employee offers editable, channel-neutral selection commiss
  const prompts=[...owner.matchAll(/data-employee-example="([^"]+)" data-prompt="([^"]+)"/g)];
  assert.equal(prompts.length,3);
  assert.match(owner,/主办调研/);
+ assert.match(owner,/智能体运行机制.*Agent Runtime/);
+ assert.match(owner,/暂无主办或咨询委托记录/);
  for(const [,id,prompt] of prompts){
   assert.equal(id,selectionOwnerId);
   assert.doesNotMatch(prompt,/达摩盘|生意参谋|天猫|边界/);
@@ -35,10 +37,46 @@ test('only the bound employee offers editable, channel-neutral selection commiss
  assert.match(plans[0].dispatch.muyajuProcess.gaps.join(''),/未确定/);
  assert.deepEqual(plans[1].dispatch.muyajuProcess.sources.map(s=>s.name),['天猫商品评价']);
  state.employeeId='flow-sourcing';
- assert.doesNotMatch(ui.employeesPage(),/data-employee-example/);
+ assert.doesNotMatch(ui.employeesPage(),/data-employee-example|智能体运行机制/);
  state.flows.employees=workspaceFlowEmployees({id:'other',name:'慕雅居'});
  state.employeeId=selectionOwnerId;
- assert.doesNotMatch(ui.employeesPage(),/data-employee-example/);
+ assert.doesNotMatch(ui.employeesPage(),/data-employee-example|智能体运行机制/);
+});
+
+test('岗位概览按当前工作空间和绑定版本展示委托，区分主办、咨询和总控自办',t=>{
+ const before=globalThis.document;
+ globalThis.document={addEventListener(){}};
+ t.after(()=>{if(before===undefined)delete globalThis.document;else globalThis.document=before;});
+ const employees=workspaceFlowEmployees({id:'here',name:'慕雅居',bindingRevision:3,employeeBindings:[selectionOwnerId]});
+ const state={employeeId:selectionOwnerId,goals:[],runs:[],flows:{employees,modelReady:true},agents:[]};
+ const ui=createWorkforceUI({state,esc:value=>String(value).replaceAll('<','&lt;')});
+ const job={mode:'lead',employeeId:selectionOwnerId,revision:3,goal:'判断<花洒>打样方向',completionCriteria:'区分单品和店铺'};
+ const dispatch={workspaceId:'here',bindingRevision:3,commission:job,employeeId:selectionOwnerId,skills:[{name:'市场趋势分析'}],
+  muyajuProcess:{sources:[{name:'生意参谋',url:'https://hidden.invalid'}]}};
+ const supervision={finishWhen:'已找到可比窗口',memory:{previous:[{text:'private memory'}],userNotes:[]}};
+ const goal={id:'a',createdAt:'2026-01-01',flow:{plan:{dispatch},supervision}};
+ state.goals=[goal,...[{workspaceId:'other'},{bindingRevision:4},{commission:{...job,mode:'self'}}].map(change=>({
+  id:'skip',createdAt:'2026-01-02',flow:{plan:{dispatch:{...dispatch,...change}}}
+ }))];
+ const page=ui.employeesPage();
+ assert.match(page,/最近委托 · 主办/);
+ assert.match(page,/#overview\/goal\/a"/);
+ assert.match(page,/判断&lt;花洒>打样方向/);
+ assert.match(page,/本轮验收.*区分单品和店铺.*停止调研.*已找到可比窗口/);
+ assert.match(page,/计划使用的技能.*市场趋势分析.*计划核对的来源.*生意参谋.*参考 1 个同类任务/);
+ assert.doesNotMatch(page,/hidden.invalid|private memory|#overview\/goal\/skip/);
+ supervision.verdict={state:'partial',citations:[{id:'private citation'}],reason:'缺少基期对照'};
+ assert.match(ui.employeesPage(),/仍有缺口 · 1 条原始引文 · 缺少基期对照/);
+ assert.doesNotMatch(ui.employeesPage(),/private citation/);
+ supervision.verdict.state='checking';
+ assert.doesNotMatch(ui.employeesPage(),/缺少基期对照/);
+ dispatch.employeeId=null;job.mode='consult';
+ dispatch.considered={consultedId:selectionOwnerId,responded:false};
+ assert.match(ui.employeesPage(),/最近委托 · 咨询 · 未收到有效意见/);
+ dispatch.considered.responded=true;
+ assert.match(ui.employeesPage(),/最近委托 · 咨询 · 已提供意见/);
+ goal.trashedAt='2026-01-03';
+ assert.doesNotMatch(ui.employeesPage(),/最近委托/);
 });
 
 test('the employee example goes to a real workspace task and separates planned sources from evidence',async t=>{

@@ -4,6 +4,8 @@ import {createPickBrowser} from '../public/pick-browser.js';
 import {createTmallBrowser} from '../public/tmall-browser.js';
 import {createCloudBrowser} from '../public/cloud-browser.js';
 import {createFlowsUI} from '../public/flows.js';
+import {createTaskBrowserPanel} from '../public/task-browser.js';
+import {decisionMarkdown} from '../public/deliberation.js';
 import {sourcingSearch} from '../public/sourcing.js';
 
 function browser(t,sendMessage){
@@ -20,7 +22,7 @@ function browser(t,sendMessage){
   Object.defineProperty(globalThis,name,{configurable:true,value});
   t.after(()=>original?Object.defineProperty(globalThis,name,original):delete globalThis[name]);
  }
- return {tick:()=>scheduled.forEach(fn=>fn()),clickOpen:id=>{
+ return {clicks,tick:()=>scheduled.forEach(fn=>fn()),clickOpen:id=>{
   const button={dataset:{pickOpen:id}};
   clicks.forEach(fn=>fn({target:{closest:selector=>selector==='[data-pick-open]'?button:null}}));
  },opened,tabs,ready:()=>listeners.get('commerce-cloud-ready')?.forEach(fn=>fn())};
@@ -100,13 +102,73 @@ test('planning never opens a tab and only visible approved collection dispatches
  assert.deepEqual(bg.opened,[]);
 });
 
-function supervisedUI(state){
+function supervisedUI(state,options={}){
  const pickBrowser=createPickBrowser({state,esc:String,render(){},act(){}});
  const browserSessions={button:(site,g,n)=>`<button data-browser-start="${site}" data-browser-goal="${g.id}" data-browser-node="${n.id}"></button>`};
  const discussionUI={composer:()=>'',uploadButton:()=>'',modelPicker:()=>''};
- const ui=createFlowsUI({browserSessions,discussionUI,pickBrowser,state,expandedPanels:new Set(),drafts:{},esc:String,badge:String});
+ const ui=createFlowsUI({browserSessions,discussionUI,pickBrowser,state,expandedPanels:new Set(),drafts:{},esc:String,badge:String,...options});
  return {ui,pickBrowser};
 }
+
+test('only current monitored selection work offers a stage report and checks the version and run at click time',async t=>{
+ const {clicks}=browser(t),goal=pickGoal(),node=goal.flow.nodes[0],writes=[],notices=[];
+ const state={agentBrowser:true,goal:goal.id,goals:[goal],flows:{capabilities:[],modelReady:true}};
+ goal.messages=[];
+ Object.assign(node,{capability:'browser.investigate',status:'running'});
+ goal.flow.plan.dispatch={skills:[],muyajuProcess:{sources:[],steps:[],gaps:[]}};
+ const {ui}=supervisedUI(state,{toast:text=>notices.push(text),act:async(...args)=>{
+  writes.push(args);
+  if(writes.length===1)throw Error('尚无可引用的原始记录');
+ }});
+ const view=()=>ui.discussion(goal,null,()=>null);
+ assert.doesNotMatch(view(),/先出阶段报告/);
+ goal.flow.policy.watchReportProgress=true;
+ for(const status of ['running','needs_input','failed']){
+  node.status=status;
+  assert.match(view(),/data-stage-report="goal-1" data-stage-node="pick" data-stage-run="r1" data-stage-version="2".*先出阶段报告/);
+ }
+ node.status='succeeded';
+ assert.doesNotMatch(view(),/先出阶段报告/);
+ node.status='running';node.supplementalSite='tmall';
+ assert.doesNotMatch(view(),/先出阶段报告/);
+ delete node.supplementalSite;
+ goal.stage='completed';
+ assert.doesNotMatch(view(),/先出阶段报告/);
+ goal.stage='running';
+ const button={dataset:{stageReport:goal.id,stageNode:node.id,stageRun:node.runId,stageVersion:'2'}};
+ const click=()=>Promise.all(clicks.map(fn=>fn({target:{closest:selector=>selector==='[data-stage-report]'?button:null}})));
+ node.runId='r2';await click();
+ node.runId='r1';goal.version=3;await click();
+ assert.equal(writes.length,0);
+ goal.version=2;await click();
+ assert.deepEqual(writes,[['stageReport',{expectedVersion:2,nodeId:node.id,runId:'r1'},goal.id]]);
+ assert.equal(notices.at(-1),'尚无可引用的原始记录');
+ assert.equal(button.disabled,false);
+ await click();
+ assert.match(notices.at(-1),/阶段报告已生成/);
+ goal.artifacts=[{reportStage:true,id:'valid',version:2},{reportStage:true,id:'stale',version:1},{reportStage:true,id:'old',version:2,status:'superseded'}];
+ assert.match(view(),/data-preview="valid" data-parent="goal-1">查看阶段报告/);
+ assert.doesNotMatch(view(),/先出阶段报告/);
+ await click();
+ assert.equal(writes.length,2);
+});
+
+test('station progress and diagnostics distinguish saved records from reused records',t=>{
+ browser(t);
+ const goal=pickGoal(),node=goal.flow.nodes[0],state={agentBrowser:true,goals:[goal]};
+ Object.assign(node,{capability:'browser.investigate',status:'running',stageArtifactId:'draft',reportSaved:['达摩盘','生意参谋'],
+  reportResearch:{runId:'r1',mode:'study',sites:[{name:'生意参谋',rows:12,resumed:true,status:'sample'},{name:'达摩盘',rows:5,status:'done'}]}});
+ goal.flow.plan.dispatch={reportSites:[{id:'agent-browser-dmp'}]};
+ const panel=createTaskBrowserPanel({state,esc:String,extension:()=>true});
+ assert.match(panel.panel(goal),/生意参谋.*已读 12 行 · 已复用.*达摩盘.*已读 5 行 · 已保存/s);
+ const md=decisionMarkdown(goal);
+ assert.match(md,/已保存原始行 · 达摩盘、生意参谋/);
+ assert.match(md,/分站取证 · 生意参谋 · 已读 12 行 · 已复用/);
+ assert.match(md,/阶段报告 · 已生成 · draft/);
+ node.runId='r2';
+ assert.doesNotMatch(panel.panel(goal),/已复用|已保存/);
+ assert.doesNotMatch(decisionMarkdown(goal),/已复用/);
+});
 
 test('insufficient server quotes can be resumed in the workbench without sending extension messages',t=>{
  const messages=[],bg=browser(t,m=>messages.push(m));
@@ -378,7 +440,7 @@ test('a Chrome handback requires a positive Tmall probe for this attempt, even a
  browser(t,(cmd,reply)=>{
   if(cmd.action==='call')reply({challenge:'original',value:{blocked:'verification'}});
   else if(cmd.action==='check')reply(answer);
-  else reply({installed:true,ready:true,version:'1.13.9'});
+  else reply({installed:true,ready:true,version:'1.13.10'});
  });
  const locationBefore=Object.getOwnPropertyDescriptor(globalThis,'location');
  Object.defineProperty(globalThis,'location',{configurable:true,value:{hash:'#overview/goal/'+goal.id}});

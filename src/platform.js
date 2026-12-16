@@ -679,8 +679,8 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
     if(summary.attachments)summary.attachments=summary.attachments.map(({text,sheets,...file})=>file);
     return summary;
    });
-  },agents:()=>data.agents.map(publicConfig),runs:()=>data.runs.map(({config,input,result,...r})=>r),
-  run:id=>{const r=data.runs.find(r=>r.id===id);if(!r)throw Object.assign(new Error('运行记录不存在'),{status:404});const {config,...safe}=r;return structuredClone(safe);},
+  },agents:()=>data.agents.map(publicConfig),runs:()=>data.runs.map(({config,input,result,reportCheckpoints,reportReadings,...r})=>r),
+  run:id=>{const r=data.runs.find(r=>r.id===id);if(!r)throw Object.assign(new Error('运行记录不存在'),{status:404});const {config,reportCheckpoints,reportReadings,...safe}=r;return structuredClone(safe);},
   create:input=>create(input),readGoalAttachment,action,
   async pump({jobsOnly=false}={}){
    if(jobsOnly)return pumpJobs();

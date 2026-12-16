@@ -203,7 +203,7 @@ test('native 1688 search keeps its original tab through verification and rejects
  const saved={},opened=[],focused=[];
  let external,documentId=sender.documentId,authorized=true;
  globalThis.chrome={
-  runtime:{getManifest:()=>({version:'1.13.9'}),onMessage:{addListener(){}},onMessageExternal:{addListener:f=>{external=f;}}},
+  runtime:{getManifest:()=>({version:'1.13.10'}),onMessage:{addListener(){}},onMessageExternal:{addListener:f=>{external=f;}}},
   permissions:{contains:async({origins})=>authorized&&origins.includes('https://s.1688.com/*')&&origins.includes('https://store-3000.app.github.dev/*')},
   storage:{session:{get:async()=>structuredClone(saved),set:async data=>Object.assign(saved,structuredClone(data)),remove:async key=>delete saved[key]},
    local:{get:async()=>({searchGrant:{scope,workspace}})}},

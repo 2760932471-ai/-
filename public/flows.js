@@ -847,6 +847,39 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(summary)parts.splice(1,0,summary);
   return parts.join('');
  }
+ const stageRequests=new Set();
+ const stageArtifact=g=>g.artifacts?.findLast(a=>a.reportStage&&a.version===g.version&&a.status!=='superseded');
+ function stageNode(g){
+  const f=g?.flow;
+  if(g?.stage==='completed'||g?.paused||f?.refreshNodes?.length||!f?.policy?.watchReportProgress||!f.plan?.dispatch?.muyajuProcess)return;
+  return f.nodes.find(n=>n.capability==='browser.investigate'&&!n.supplementalSite&&
+   ['running','needs_input','failed'].includes(n.status)&&n.runId);
+ }
+ function stageButton(g){
+  const artifact=stageArtifact(g);
+  if(artifact)return `<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`;
+  const n=stageNode(g);
+  if(!n)return '';
+  return `<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}" title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
+ }
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-stage-report]');
+  if(!button||button.disabled)return;
+  const data=button.dataset;
+  const g=state.goals.find(goal=>goal.id===state.goal&&goal.id===data.stageReport);
+  const n=stageNode(g);
+  if(!n||stageArtifact(g)||n.id!==data.stageNode||n.runId!==data.stageRun||String(g.version)!==data.stageVersion)
+   return toast('取证进度已更新，请查看当前任务。');
+  const runId=n.runId;
+  if(stageRequests.has(runId))return;
+  stageRequests.add(runId);
+  button.disabled=true;
+  try{
+   await act('stageReport',{expectedVersion:g.version,nodeId:n.id,runId},g.id);
+   toast('阶段报告已生成，可在本任务查看。');
+  }catch(error){toast(error.message||'暂时无法生成阶段报告。');}
+  finally{stageRequests.delete(runId);button.disabled=false;}
+ });
  function analysisBar(g){
   const {analyst,outcome,reason,versionNote,count}=analysisStatus(g,state.flows?.supervisorVersion);
   const browser=pickBrowser?.browserStatus?.(g);
@@ -878,6 +911,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
    ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
    ${currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':''}
+   ${stageButton(g)}
    <span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
    ${reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}

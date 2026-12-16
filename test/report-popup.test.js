@@ -120,3 +120,58 @@ test('a small floating blocker prevents click-through and a visible filter list 
  assert.equal(await page.evaluate(ref=>act(ref),option.ref),'acted');
  assert.deepEqual(await page.evaluate(()=>clicks),['花洒']);
 });
+
+const anchoredTour='<div class="mask" style="position:fixed;inset:0;z-index:12;background:rgba(0,0,0,.4)"></div>'+
+ '<div id="tour" style="position:absolute;left:13%;top:15%;width:300px;z-index:13;background:white">'+
+ '<div><b>1</b> / 5</div><p>原「消费者」板块已迁入「人群」板块</p>'+
+ '<button type="button">下一步</button><span id="exit">关闭引导</span></div>';
+
+test('the DMP offset 1/5 tour closes only the explicit exit, without walking the tour or a covered report',options,async t=>{
+ const {page,open}=await fixture(t);
+ for(const tour of [anchoredTour,anchoredTour.replace('<span id="exit">关闭引导</span>','<button id="exit"><span>关闭引导</span></button>')]){
+  // Revisiting DMP's fragment route can preserve the same document and
+  // one-shot dismissal guard. These are two independent merchant pages.
+  await page.goto('about:blank');
+  await open('dmp',table+tour);
+  await page.evaluate(()=>document.querySelector('#exit').addEventListener('click',()=>{
+   document.querySelector('#tour').remove();
+   document.querySelector('.mask').remove();
+   document.querySelector('td').textContent='关闭后显示的手持花洒';
+  }));
+  assert.deepEqual(await page.evaluate(()=>loginCheck()),{condition:'popup'});
+  assert.deepEqual(await page.evaluate(()=>readFixed()),{condition:'popup'});
+  assert.equal(await page.evaluate(()=>routeStep()),'popup');
+  assert.deepEqual(await page.evaluate(()=>clicks),[]);
+  assert.deepEqual(await page.evaluate(()=>see()),{condition:'loading'});
+  const result=await page.evaluate(()=>see());
+  assert.equal(result.condition,'ok');
+  assert.equal(result.tables[0][1][0],'关闭后显示的手持花洒');
+  assert.doesNotMatch(JSON.stringify(result),/消费者|人群|引导|下一步/);
+  assert.deepEqual(await page.evaluate(()=>clicks),['关闭引导']);
+ }
+});
+
+test('guided reader refuses ambiguous or sensitive tours and avoids repeated dismissals on remount',options,async t=>{
+ const {page,open}=await fixture(t);
+ await open('dmp',table);
+ for(const addition of ['<span>关闭引导</span>','<button>我知道了</button>','请确认是否同意协议','授权开通服务',
+  '切换店铺','立即订购','<input>','<a href="/buy">下一步</a>','<button aria-label="购买">下一步</button>']){
+  const content=anchoredTour.replace('<p>', '<p>'+addition);
+  await page.evaluate(content=>document.body.innerHTML=content,table+content);
+  assert.deepEqual(await page.evaluate(()=>see()),{condition:'popup'},addition);
+  assert.deepEqual(await page.evaluate(()=>clicks),[],addition);
+ }
+ for(const content of [anchoredTour.replace('id="exit"','id="exit" data-action="submit"'),
+     anchoredTour.replace('id="exit"','id="exit" title="立即授权"'),
+     anchoredTour.replace('关闭引导','确认'),anchoredTour.replace('/ 5','/ 0'),anchoredTour+notice]){
+  await page.evaluate(content=>document.body.innerHTML=content,table+content);
+  assert.deepEqual(await page.evaluate(()=>see()),{condition:'popup'},content);
+  assert.deepEqual(await page.evaluate(()=>clicks),[],content);
+ }
+ await page.evaluate(content=>document.body.innerHTML=content,table+anchoredTour);
+ assert.deepEqual(await page.evaluate(()=>see()),{condition:'loading'});
+ await page.evaluate(content=>document.body.innerHTML=content,table+anchoredTour);
+ await page.waitForTimeout(850);
+ assert.deepEqual(await page.evaluate(()=>see()),{condition:'popup'});
+ assert.deepEqual(await page.evaluate(()=>clicks),['关闭引导']);
+});

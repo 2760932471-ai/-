@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAgentReports} from '../src/browser/agent-reports.js';
+import {reportEntries} from '../src/browser/report-sites.js';
+import {reportCheckpoint} from '../src/workforce/report-checkpoints.js';
+import {runBrowserAgent} from '../src/workforce/browser-agent.js';
+
+const brief='99–199 元手持花洒，近期哪些产品方向值得打样。';
+const order=['sycm','dmp','bi'];
+const ids=order.map(key=>'agent-browser-'+key);
+const scope={goalId:'goal',version:1,nodeId:'research'};
+const mission=id=>({id,required:true,subject:'product',question:'核实成交量',why:'核对实际需求',signals:['成交量'],enoughWhen:'有实际成交数据'});
+const process={category:'花洒',research:{decision:'是否打样',hypothesis:'近期有需求',counterexample:'只有一家成交',finishWhen:'核对三站',sources:ids.map(mission)}};
+
+async function read({blocked='dmp',options={},tables,goal=brief,study=process,checkpoints={},partial=false,onSave,revoked,override,review}={}){
+ const opened=[],calls=[],saved={};
+ const reader=createAgentReports({enabled:()=>true,supervised:()=>true,monitored:()=>true,
+  openSession:async site=>{
+   opened.push(site);
+   return {async open(){},async blocked(){return false;},async close(){},async handoff(){},
+    async localSnapshot(){return {condition:blocked===site?'login':'ok',controls:[],url:reportEntries[site],
+     tables:tables||[[['商品名称','成交量'],['手持花洒','113']]],
+     scroll:{position:0,up:false,down:partial,more:partial,report:true,truncated:false}};}};
+  }});
+ const reportSites=ids.map(id=>reader.sites().find(s=>s.id===id));
+ const result=await runBrowserAgent({goal,muyajuProcess:study},{
+  ...reader,model:{},guidedReports:true,watchReportProgress:true,reportSites,reportScope:scope,
+  sites:()=>reader.sites().map(s=>s.id===revoked?{...s,supervised:false}:override?.(s)||s),
+  modelCall:async(_,messages)=>{
+   const c=JSON.parse(messages[1].content);
+   calls.push(c.phase);
+   const decision=c.page?{action:'finish',evidence:[{snapshotId:c.page.snapshotId,table:1,row:1}]}:review?.(c)||{};
+   return {message:{content:JSON.stringify(decision)}};
+  },
+  reportCheckpoints:checkpoints,async saveReportCheckpoint(entry){saved[entry.siteId]=entry;await onSave?.(entry,opened);},...options});
+ return {result,opened,saved,calls};
+}
+
+test('a blocked DMP tab does not restart the verified SYCM sample, even across multiple persisted retries',async()=>{
+ const initial=await read({partial:true,onSave:(entry,opened)=>assert.deepEqual(opened,['sycm'])});
+ assert.equal(initial.result.status,'needs_input',initial.result.summary);
+ assert.deepEqual(initial.opened,['sycm','dmp']);
+ assert.deepEqual(Object.keys(initial.saved),[ids[0]]);
+ assert.equal(initial.result.artifacts[0].partial,true);
+ const original=initial.saved[ids[0]].artifacts[0].browserObservation;
+ assert.equal(original.sync.complete,false);
+ const again=await read({checkpoints:JSON.parse(JSON.stringify(initial.saved))});
+ assert.deepEqual(again.opened,['dmp']);
+ assert.deepEqual(again.calls,[]);
+ assert.equal(again.result.status,'needs_input');
+ const ready=await read({blocked:null,checkpoints:JSON.parse(JSON.stringify(again.saved))});
+ assert.deepEqual(ready.opened,['dmp','bi']);
+ assert.equal(ready.result.status,'succeeded',ready.result.summary);
+ assert.deepEqual(ready.result.artifacts.map(a=>a.browserObservation.siteId),ids);
+ const restored=ready.result.artifacts[0].browserObservation;
+ assert.equal(restored.snapshotId,original.snapshotId);
+ assert.equal(restored.sync.complete,false);
+ assert.equal(restored.sync.resumed,true);
+ assert.deepEqual(restored.quotes,original.quotes);
+ assert(ready.result.trace.some(e=>e.phase==='report_research'&&e.index===0&&e.progress.resumed&&e.progress.status==='sample'));
+});
+
+test('an adaptive detour to BI is retained when the earlier planned DMP tab blocks twice',async()=>{
+ const first=await read({review:c=>({state:'missing',reason:'还需复核样品',next:ids[2],focus:'核对样品销量',refs:[c.evidence[0].ref]})});
+ assert.deepEqual(first.opened,['sycm','bi','dmp']);
+ const again=await read({checkpoints:first.saved});
+ assert.deepEqual(again.opened,['dmp']);
+ assert.deepEqual(Object.keys(again.saved),[ids[0],ids[2]]);
+ assert.equal(again.result.artifacts.length,2);
+ assert.equal(again.result.status,'needs_input');
+});
+
+test('a missing day or an explicit refresh cannot be skipped as a completed full import',async()=>{
+ for(const goal of ['初始化花洒近5天逐日报表','重新采集花洒完整报表']){
+  const first=await read({goal});
+  assert.equal(first.opened[0],'sycm');
+  assert.ok(first.saved[ids[0]]);
+  if(goal.startsWith('初始化'))assert.match(first.saved[ids[0]].reportGap,/逐日数据/);
+  const resumed=await read({goal,checkpoints:first.saved});
+  assert.equal(resumed.opened[0],'sycm');
+ }
+});
+
+test('stage-only uses just the cited evidence and discloses missing sources with zero new site or model calls',async()=>{
+ const first=await read({blocked:'bi'});
+ const stage=await read({checkpoints:first.saved,options:{stageOnly:true}});
+ assert.deepEqual(stage.opened,[]);
+ assert.deepEqual(stage.calls,[]);
+ assert.equal(stage.result.status,'succeeded');
+ assert.equal(stage.result.stageOnly,true);
+ assert.equal(stage.result.artifacts.length,2);
+ assert.match(stage.result.reportGaps.join(' '),/边界 BI.*尚无/);
+ const revoked=await read({checkpoints:first.saved,revoked:ids[0],options:{stageOnly:true}});
+ assert.deepEqual(revoked.opened,[]);
+ assert.deepEqual(revoked.result.artifacts.map(a=>a.browserObservation.siteId),[ids[1]]);
+ assert.match(revoked.result.reportGaps.join(' '),/生意参谋.*授权/);
+ const none=await read({options:{stageOnly:true}});
+ assert.equal(none.result.status,'needs_input');
+ assert.deepEqual(none.opened,[]);
+ assert.deepEqual(none.calls,[]);
+ assert.deepEqual(none.result.artifacts,[]);
+});
+
+test('changed grants, goal, category, question, day, version or invalid evidence cannot reuse a receipt',async()=>{
+ const {saved}=await read();
+ const tampered=structuredClone(saved);
+ tampered[ids[0]].artifacts[0].browserObservation.tables[0][1][1]='fake';
+ for(const patch of [
+  {checkpoints:tampered},{goal:brief+'改用中端预算。'},{study:{...process,category:'龙头'}},
+  {study:{...process,research:{...process.research,sources:ids.map(id=>({...mission(id),question:'核实搜索量'}))}}},
+  {options:{reportScope:{...scope,goalId:'other'}}},{options:{reportScope:{...scope,version:2}}},
+  {options:{reportScope:{...scope,nodeId:'new'}}},{options:{reportNow:Date.now()+86400000}},
+  {override:s=>({...s,endpoint:s.endpoint+'alternate'})}
+ ]){
+  const attempt=await read({checkpoints:saved,...patch,options:{...patch.options,stageOnly:true}});
+  assert.deepEqual(attempt.opened,[]);
+  assert.deepEqual(attempt.result.artifacts,[]);
+ }
+ const revoked=await read({checkpoints:saved,revoked:ids[0]});
+ assert.deepEqual(revoked.opened,[]);
+ assert.equal(revoked.result.status,'needs_input');
+ assert.deepEqual(revoked.result.artifacts,[]);
+});
+
+test('a 0.56.1 receipt needs a matching selected report, ledger, snapshot and projected quote',async()=>{
+ const first=await read();
+ const options={resumeTrace:first.result.trace,resumeArtifacts:first.result.artifacts};
+ const next=await read({options});
+ assert.deepEqual(next.opened,['dmp']);
+ assert.equal(next.saved[ids[0]].artifacts[0].partial,undefined);
+ for(const phase of ['browser_site_selected','browser_observation','report_research']){
+  const unsafe=await read({options:{...options,resumeTrace:options.resumeTrace.filter(t=>t.phase!==phase)}});
+  assert.deepEqual(unsafe.opened,['sycm','dmp']);
+ }
+ const wrong=structuredClone(options);
+ wrong.resumeArtifacts[0].browserObservation.quotes[0]='invented';
+ assert.deepEqual((await read({options:wrong})).opened,['sycm','dmp']);
+ wrong.resumeArtifacts[0].browserObservation.citations=[null];
+ assert.deepEqual((await read({options:wrong})).opened,['sycm','dmp']);
+});
+
+test('read-time receipts retain raw coordinates across overlapping windows and are not finished evidence',async()=>{
+ const site={id:ids[0],name:'生意参谋',revision:1,monitored:true,supervised:true,endpoint:reportEntries.sycm};
+ const options={reportScope:scope};
+ const receipts=[];
+ const session=(opts={})=>reportCheckpoint(site,0,mission(site.id),'study',{goal:brief,muyajuProcess:process},
+  {...options,saveReportCheckpoint:async entry=>receipts.push(entry),...opts});
+ const capture=session();
+ const a=['静音手持花洒','118'],b=['手持花洒','119'];
+ const batch=(id,rows)=>({url:site.endpoint,sessionId:'tab',title:'商品排行',snapshotId:id,
+  observedAt:new Date().toISOString(),tables:[[['商品名称','成交金额'],...rows]],text:'not for storage',controls:[{label:'private'}]});
+ await capture.observe(batch('one',[a,b]),{});
+ await capture.observe(batch('again',[a,b]),{});
+ await capture.observe({...batch('blocked',[['新花洒','112']]),blocked:'login'},{});
+ assert.equal(receipts.length,1);
+ const prior={reportCheckpoints:{[site.id]:JSON.parse(JSON.stringify(receipts[0]))}};
+ assert.equal(session(prior).read(),undefined);
+ assert.equal(session({...prior,stageOnly:true}).read().artifacts[0].browserObservation.sync.complete,false);
+ const restarted=session(prior);
+ restarted.read();
+ await restarted.observe(batch('two',[b,['手持花洒','121']]),{});
+ assert.equal(receipts.length,2);
+ const reading=receipts[1];
+ assert.deepEqual(reading.artifacts.map(a=>a.browserObservation.quotes.length),[2,1]);
+ const last=reading.artifacts[1].browserObservation;
+ assert.equal(last.citations[0].sourceRow,2);
+ assert.equal(last.citations[0].snapshotId,'two');
+ assert.equal(last.quotes[0],'手持花洒\t121');
+ assert.doesNotMatch(JSON.stringify(reading),/not for storage|private/);
+});

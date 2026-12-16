@@ -172,6 +172,25 @@ function dashboardState(site) {
  return 'ready';
 }
 
+// Guided tours often render in an offset portal without role=dialog. Only
+// an explicit exit label can identify one. A generic "next" is never enough.
+function guideExits(root){
+ const exits=new Set();
+ if(!root||!/(?:关闭|跳过)\s*(?:新手)?(?:引导|指引)/.test(root.innerText||''))return [];
+ const nodes=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+ for(let text=nodes.nextNode();text;text=nodes.nextNode()){
+  if(!/[导引]/.test(text.data))continue;
+  for(let el=text.parentElement;el&&el!==root;el=el.parentElement){
+   if(el.textContent.length>60)break;
+   if(!/^(?:关闭|跳过)(?:新手)?(?:引导|指引)$/.test(el.innerText?.replace(/\s+/g,'')))continue;
+   const action=el.closest('button,a,[role=button],[mx-click],[data-action]')||el;
+   if(root.contains(action)&&action.getClientRects().length)exits.add(action);
+   break;
+  }
+ }
+ return [...exits];
+}
+
 // A dialog's text (which may include account or verification information)
 // never leaves the page. A true sentinel denotes an obstruction with no
 // unique dialog that the guided reader can safely inspect.
@@ -183,6 +202,16 @@ function reportPopup(){
  };
  const modals='dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.mx-dialog,.arco-modal,.semi-modal,.modal,.layui-layer-dialog';
  const dialogs=[...document.querySelectorAll(modals)].filter(drawn);
+ for(const exit of guideExits(document.body)){
+  if(!drawn(exit)||dialogs.some(el=>el.contains(exit)))continue;
+  for(let el=exit.parentElement;el&&el!==document.body;el=el.parentElement){
+   if(el.matches('main,nav,table,[role=main],[role=grid],[role=table]'))break;
+   if(!el.matches('[role=tooltip],.ant-tour,.driver-popover')&&!['fixed','absolute'].includes(getComputedStyle(el).position))continue;
+   if(!drawn(el)||!/(?:下一步|上一步|\d\s*[/／]\s*\d)/.test(el.innerText))continue;
+   dialogs.push(el);
+   break;
+  }
+ }
  if(dialogs.length){
   // A UI kit may nest a role=dialog inside a modal shell. Inspect
   // the whole shell so actions outside the inner panel are not missed.
@@ -1205,27 +1234,49 @@ function screenActions(entry,site){
  return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane};
 }
 
-// No dialog content or handles are sent to the planner. The only exception
-// to a handoff is a plain notice with a single, unambiguous close control.
+// A tour must have an explicit exit, a step counter and only tour navigation.
+// Never follow "next" or infer that closing a business prompt is harmless.
+function tourClose(dialog,text,actions){
+ const exits=guideExits(dialog);
+ if(exits.length!==1||!/(?:下一步|上一步)/.test(text))return;
+ const counter=text.match(/^(?:第)?([1-9]\d?)[/／]([1-9]\d?)(?!\d)/);
+ if(!counter||+counter[1]>+counter[2])return;
+ const [exit]=exits;
+ if(!exit.matches('button,span,div,a,[role=button]')||!/^(?:关闭|跳过)(?:新手)?(?:引导|指引)$/.test(screenLabel(exit)))return;
+ if(dialog.querySelector('[type=submit],[type=reset],[data-url],[data-href],[role=menuitem],[role=option],[role=tab],[command],[popovertarget]'))return;
+ for(const control of dialog.querySelectorAll(actions+',a,[tabindex]')){
+  if(control===exit)continue;
+  if(!/^(?:下一步|上一步)$/.test(screenLabel(control)))return;
+  if(['title','aria-label','data-action','mx-click'].some(attr=>control.hasAttribute(attr)&&
+      !/^(?:下一步|上一步|next|prev|previous)$/.test(control.getAttribute(attr))))return;
+ }
+ return exit;
+}
+
+// No dialog content or handles are sent to the planner.
 function noticeClose(dialog,session){
  if(dialog===true||!session||dialog.matches('[role=alertdialog]')||dialog.closest('form,fieldset,a,[inert],[contenteditable]')||
-    dialog.querySelector('a[href],a:not([role=button]),form,fieldset,label,input,select,textarea,iframe,object,embed,canvas,table,[role=grid],[role=alertdialog],[role=link],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable],[download],[form],[formaction],[onclick]'))return;
+    dialog.querySelector('a[href],form,fieldset,label,input,select,textarea,iframe,object,embed,canvas,table,[role=grid],[role=alertdialog],[role=link],[role=checkbox],[role=radio],[role=switch],[role=combobox],[contenteditable],[download],[form],[formaction],[onclick]'))return;
  const text=screenLabel(dialog);
  if(!text||text.length>1200||/登录|验证|扫码|账号|账户|商家身份|店铺选择|切换店铺|权限|确认|同意|隐私|协议|授权|接受|条款|合同|绑定|开通|续费|充值|订阅|订购|支付|付费|购买|扣费|收费|试用|删除|退出|提交|申请|设置|启用|停用|领取|保存|发布|不再|下次|已读|密码|验证码|手机|cookie|consent|accept|sign.?in|login|purchase|verify|password|subscribe|payment/i.test(text))return;
  const header=dialog.querySelector('h1,h2,h3,h4,[role=heading],.ant-modal-title,.next-dialog-header,.el-dialog__title,.modal-title,.title');
- const title=header&&header.getClientRects().length?screenLabel(header):
+ let title=header&&header.getClientRects().length?screenLabel(header):
   dialog.getAttribute('aria-label')||dialog.innerText?.trim().split('\n',1)[0].trim();
- if(!title||!/^(?:(?:系统|平台|版本更新|功能更新|产品更新)?公告|系统通知|版本更新|产品更新|功能更新|新功能介绍|新手指引|新手引导|新手教程|操作指引|使用指南)$/.test(title))return;
  const actions='button,[role=button],[data-action],[mx-click],.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn,[aria-label="关闭"],[title="关闭"]';
- const found=[...dialog.querySelectorAll(actions)].filter(el=>!el.parentElement.closest(actions));
- if(found.length!==1)return;
- const [close]=found;
+ let close=tourClose(dialog,text,actions);
+ if(close)title='分步引导';
+ else{
+  if(dialog.querySelector('a:not([role=button])')||!title||!/^(?:(?:系统|平台|版本更新|功能更新|产品更新)?公告|系统通知|版本更新|产品更新|功能更新|新功能介绍|新手指引|新手引导|新手教程|操作指引|使用指南)$/.test(title))return;
+  const found=[...dialog.querySelectorAll(actions)].filter(el=>!el.parentElement.closest(actions));
+  if(found.length!==1)return;
+  [close]=found;
+ }
  if(!(close instanceof HTMLElement)||close.matches('[aria-labelledby],[aria-describedby],[command],[popovertarget],[data-url],[data-href]')||
     close.closest('[disabled],[aria-disabled=true],[inert],[hidden],[aria-hidden=true],[type=submit],[type=reset]')||
     close.querySelector('button,[role=button],[mx-click],[data-action]')||
     close.checkVisibility&&!close.checkVisibility({opacityProperty:true,visibilityProperty:true}))return;
  const labels=[close.textContent,close.title,close.getAttribute('aria-label')].map(s=>s?.replace(/\s+/g,'')).filter(Boolean);
- if(!labels.length||!labels.every(s=>/^(?:关闭(?:弹窗|公告|引导)?|close|×|✕|✖)$/i.test(s)))return;
+ if(!labels.length||!labels.every(s=>/^(?:关闭(?:弹窗|公告)?|(?:关闭|跳过)(?:新手)?(?:指引|引导)|close|×|✕|✖)$/i.test(s)))return;
  if(['data-action','mx-click'].some(attr=>close.hasAttribute(attr)&&close.getAttribute(attr)!=='close'))return;
  const {x,y,width,height}=close.getBoundingClientRect();
  if(!width||!height||!close.contains(document.elementFromPoint(x+width/2,y+height/2)))return;

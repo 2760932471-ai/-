@@ -33,6 +33,25 @@ export function dashboardState(site) {
  return 'ready';
 }
 
+// Guided tours often render in an offset portal without role=dialog. Only
+// an explicit exit label can identify one. A generic "next" is never enough.
+export function guideExits(root){
+ const exits=new Set();
+ if(!root||!/(?:关闭|跳过)\s*(?:新手)?(?:引导|指引)/.test(root.innerText||''))return [];
+ const nodes=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+ for(let text=nodes.nextNode();text;text=nodes.nextNode()){
+  if(!/[导引]/.test(text.data))continue;
+  for(let el=text.parentElement;el&&el!==root;el=el.parentElement){
+   if(el.textContent.length>60)break;
+   if(!/^(?:关闭|跳过)(?:新手)?(?:引导|指引)$/.test(el.innerText?.replace(/\s+/g,'')))continue;
+   const action=el.closest('button,a,[role=button],[mx-click],[data-action]')||el;
+   if(root.contains(action)&&action.getClientRects().length)exits.add(action);
+   break;
+  }
+ }
+ return [...exits];
+}
+
 // A dialog's text (which may include account or verification information)
 // never leaves the page. A true sentinel denotes an obstruction with no
 // unique dialog that the guided reader can safely inspect.
@@ -44,6 +63,16 @@ export function reportPopup(){
  };
  const modals='dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.mx-dialog,.arco-modal,.semi-modal,.modal,.layui-layer-dialog';
  const dialogs=[...document.querySelectorAll(modals)].filter(drawn);
+ for(const exit of guideExits(document.body)){
+  if(!drawn(exit)||dialogs.some(el=>el.contains(exit)))continue;
+  for(let el=exit.parentElement;el&&el!==document.body;el=el.parentElement){
+   if(el.matches('main,nav,table,[role=main],[role=grid],[role=table]'))break;
+   if(!el.matches('[role=tooltip],.ant-tour,.driver-popover')&&!['fixed','absolute'].includes(getComputedStyle(el).position))continue;
+   if(!drawn(el)||!/(?:下一步|上一步|\d\s*[/／]\s*\d)/.test(el.innerText))continue;
+   dialogs.push(el);
+   break;
+  }
+ }
  if(dialogs.length){
   // A UI kit may nest a role=dialog inside a modal shell. Inspect
   // the whole shell so actions outside the inner panel are not missed.

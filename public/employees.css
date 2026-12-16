@@ -518,6 +518,14 @@
 .staff-overview-profile p,.staff-overview-section p,.staff-resources dd {margin:7px 0 0;color:var(--muted);line-height:22px;overflow-wrap:anywhere;white-space:pre-line}
 .staff-overview-profile .staff-status {margin-left:auto}
 .staff-overview-section+.staff-overview-section {margin-top:28px}
+.staff-runtime h3 small {color:var(--secondary-text);font-size:12px;font-weight:400;margin-left:6px}
+.staff-runtime-receipt {margin-top:12px;padding:14px 16px;border-radius:8px;background:var(--canvas,#f6f8fc)}
+.staff-runtime-receipt .staff-overview-heading {flex-wrap:wrap;margin:0}
+.staff-runtime-receipt summary {cursor:pointer;color:var(--primary);margin-top:10px}
+.staff-runtime-receipt dl {margin:10px 0 0}
+.staff-runtime-receipt dl div {display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 0}
+.staff-runtime-receipt dt {flex-basis:108px}
+.staff-runtime-receipt dd {flex:1 1 190px;margin:0;color:var(--muted);overflow-wrap:anywhere}
 .staff-overview-heading {margin:0 0 10px}
 .staff-overview-footer {flex-wrap:wrap;margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
 .staff-overview-footer small {font-size:12px;color:var(--secondary-text)}

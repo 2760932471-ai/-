@@ -9,6 +9,7 @@ import {createResearchCheck,researchMode} from './report-research.js';
 import {createReportMonitor} from './report-monitor.js';
 import {collectReportArtifacts,reportAnalysisGap} from './report-collection.js';
 import {createReportSync,recentReportDays} from './report-sync.js';
+import {reportCheckpoint} from './report-checkpoints.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
   requiresModel:true,
@@ -180,6 +181,7 @@ export async function runBrowserAgent(input,options={}){
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
  const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&requestsTmallReviews(requested);
  const registered=typeof options.sites==='function'?options.sites():options.sites||[];
+ if(options.stageOnly===true&&(reviews||!options.reportSites?.length))return analysisBlocked('当前步骤没有可核实的报表断点。');
  if(!reviews){
   if(options.reportSites?.length)return readReports(input,options,options.reportSites);
   if(!input.browserSiteId&&!input.browserConnectionId&&!options.snapshotOnly){
@@ -298,30 +300,55 @@ async function readReports(input,options,reports){
   await options.record?.(entry);
  };
  const guided=watched||options.guidedReports===true&&Number.isSafeInteger(allowance)&&allowance>=0&&!options.snapshotOnly;
+ const stageOnly=options.stageOnly===true;
+ const stageGap=async(index,summary)=>{
+  reportGaps.push(planned[index]+' '+summary);
+  await reportProgress(index,{status:'gap',rows:0,subjects:0,summary});
+ };
  const stop=result=>({...result,trace,reportGaps,artifacts:[...artifacts.map(a=>({...a,partial:true})),...(result.artifacts||[])]});
  // Indices are stable throughout reordering. Only pre-bound, unvisited
  // sources can be chosen. Every iteration permanently retires one source.
  const queue=reports.map((_,i)=>i);
  const adaptive=!!research&&optionalDays&&queue.every(missionAt);
+ // The reviewer can change the site order. Carry forward the sites it
+ // finished before re-opening a blocked tab, even if it blocks again.
+ if(adaptive&&options.reportScope){
+  const prior=new Set([...Object.keys(options.reportCheckpoints||{}),
+   ...(options.resumeArtifacts||[]).map(a=>a?.browserObservation?.siteId)]);
+  queue.sort((a,b)=>Number(prior.has(reports[b].id))-Number(prior.has(reports[a].id)));
+ }
  const completedQuestions=[];
  let focus;
  while(queue.length){
   const i=queue.shift(),site=reports[i],mission=missionAt(i);
+  options.check?.();
   const ref=(typeof options.sites==='function'?options.sites():options.sites||[]).find(row=>row.id===site.id);
-  if(!ref?.ready||ref.revision!==site.revision||ref.executorRevision!==site.executorRevision||
-    site.executorId&&site.executorId!==ref.executorId)return stop(analysisBlocked('报表网站或执行浏览器已变化，请重新规划。'));
   const builtin=builtinReport(site.id);
   const monitored=watched&&!!builtin;
-  if((site.supervised||guided&&builtin)&&!ref.supervised)return stop(analysisBlocked(site.name+' 总控浏览授权已变化，请重新授权后继续。'));
-  if(monitored&&!ref.monitored)return stop(analysisBlocked(site.name+' 插件版本或授权已变化，请重新连接最新版插件。'));
+  let issue;
+  if(!ref?.ready||ref.revision!==site.revision||ref.executorRevision!==site.executorRevision||
+    site.executorId&&site.executorId!==ref.executorId)issue='报表网站或执行浏览器已变化，请重新规划。';
+  else if((site.supervised||guided&&builtin)&&!ref.supervised)issue=site.name+' 总控浏览授权已变化，请重新授权后继续。';
+  else if(monitored&&!ref.monitored)issue=site.name+' 插件版本或授权已变化，请重新连接最新版插件。';
+  if(issue){
+   if(!stageOnly)return stop(analysisBlocked(issue));
+   await stageGap(i,'当前授权或入口已变化，未引用本站记录。');
+   continue;
+  }
+  const checkpoint=monitored&&reportCheckpoint(ref,i,mission,mode,input,options);
+  const saved=checkpoint&&checkpoint.read();
+  if(stageOnly&&!saved){
+   await stageGap(i,'尚无已核实的本站断点，阶段报告未使用该来源。');
+   continue;
+  }
   const share=monitored?Infinity:guided&&ref.supervised&&builtin?Math.ceil(allowance/(queue.length+1)):null;
   const task=mission&&{...mission,...(focus?{focus}:{})};
-  const reportBudget=share===null?null:{left:share,monitored,days,mode,index:i,optionalDays,mission:task};
-  if(monitored||mission)await reportProgress(i,{status:'reading',rows:0,subjects:0,summary:focus||mission?.why||'正在核对历史记录与本次范围。',
+  const reportBudget=share===null?null:{left:share,monitored,days,mode,index:i,optionalDays,mission:task,checkpoint};
+  if(!saved&&(monitored||mission))await reportProgress(i,{status:'reading',rows:0,subjects:0,summary:focus||mission?.why||'正在核对历史记录与本次范围。',
    ...(task?{question:task.question,criterion:task.enoughWhen}:{})});
   focus=undefined;
   const maxActions=monitored?Infinity:reportBudget?Math.min(options.maxActions??12,12):options.maxActions;
-  const result=await runSession({...input,browserSiteId:site.id,
+  const result=saved||await runSession({...input,browserSiteId:site.id,
    question:'仅在「'+site.name+'」读取本次任务涉及的报表。不要操作其他站点。目标 '+input.goal},{
    ...options,maxActions,reviewMode:'report',...(mission&&!builtin?{snapshotOnly:true}:{}),
    executionKey:(options.executionKey||randomUUID())+'-report-'+i},reportBudget);
@@ -337,8 +364,10 @@ async function readReports(input,options,reports){
    result.researchSummary||gap||result.summary||'').slice(0,240);
   if(monitored||mission){
    const rows=files.reduce((sum,f)=>sum+(f.browserObservation?.tables||[]).reduce((n,t)=>n+t.length-1,0),0);
-   const progress=reportBudget?.progress||{rows,subjects:0};
-   await reportProgress(i,{...progress,status,summary});
+   const progress=saved?.progress||reportBudget?.progress||{rows,subjects:0};
+   const final={...progress,status,summary};
+   if(checkpoint)await checkpoint.save(result,final);
+   await reportProgress(i,saved?{...final,resumed:true,summary:'沿用原任务已核实的记录，未重复访问。'+summary}:final);
   }
   if(blocked){
    if(adaptive&&mission.ifNeeded&&!mission.required&&(artifacts.length||queue.length)&&
@@ -350,7 +379,7 @@ async function readReports(input,options,reports){
   }
   if(gap)reportGaps.push(site.name+' '+gap);
   if(result.status==='succeeded')artifacts.push(...files);
-  if(!adaptive||!queue.length)continue;
+  if(stageOnly||!adaptive||!queue.length)continue;
   const observed=researchRows(files,site.id).map(row=>({...row,source:site.id,ref:'s'+(i+1)+'-'+row.ref}));
   evidence.push(...observed);
   const pending=queue.map(missionAt);
@@ -358,6 +387,9 @@ async function readReports(input,options,reports){
   // This also checks single-snapshot sources, which have no scrolling monitor.
   const supported=referenceCheck(observed,{mission:task,site:builtin?.site,goal:query,category:input.muyajuProcess?.category,days});
   completedQuestions.push({supported,missing:!!(result.limitedEvidence||gap),required:mission.required||!mission.ifNeeded});
+  // Reused evidence still participates in the next source's cross-check.
+  // Do not pay for another decision or let it skip the interrupted source.
+  if(saved)continue;
   const supportsRefs=refs=>supported(refs)&&completedQuestions.every(q=>!q.required||!q.missing&&q.supported(refs));
   const canFinish=!!observed.length&&!result.limitedEvidence&&!gap&&supportsRefs(evidence.map(r=>r.ref));
   const review=await reviewResearch({plan:research,goal:query,pending,evidence,history:reviews,canFinish,supportsRefs,
@@ -390,7 +422,7 @@ async function readReports(input,options,reports){
  }
  if(!artifacts.length)return stop({...analysisBlocked(reportGaps.join(' ')||'未取得可用报表。'),
   ...(watched&&reportGaps.length===reports.length?{reportRetryable:true}:{})});
- return {status:'succeeded',summary:'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,
+ return {status:'succeeded',...(stageOnly?{stageOnly:true}:{}),summary:(stageOnly?'阶段取证，仅使用已有断点。':'')+'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,
   artifacts,reportGaps,...(reviews.length?{researchReviews:reviews}:{}),metrics:{pages:artifacts.length}};
 }
 
@@ -468,6 +500,17 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null);
   const clause=monitor&&!mission&&requested.split(/[、，,；。]|(?:和|与|以及|及)(?=达摩盘|生意参谋|边界\s*BI)/i).find(s=>builtin.named.test(s)&&namedReports(s).length===1);
   const research=monitor&&createResearchCheck({mode:reportBudget.mode,site:builtin.site,goal:requested,category,days,strictDays:requiredDays,mission,clause});
+  // A product metric outside the requested price band is not a reason
+  // to force an early stop. Use the analyst's category and price rules,
+  // and keep the original coordinates for any references.
+  const inProductScope=used=>{
+   if(mission?.subject!=='product'||!input.muyajuProcess?.priceBand)return true;
+   const observations=[...used].map(([page,refs])=>({title:page.title,evidence:page.url,browserObservation:{
+    supervised:true,tables:page.tables.map(([header,...rows],i)=>[header,...rows.filter((_,j)=>
+     refs.some(r=>r.table===i+1&&r.row===j+1))]).filter(t=>t.length>1)}}));
+   const {materials,limitations}=scopedSelectionEvidence({muyajuProcess:input.muyajuProcess,observations});
+   return !!materials.length&&!limitations.length;
+  };
   let checkPoint,sampleReason,studyNote,limitedEvidence;
   let scanId=0,interruptedScan,filterChoice,marketStart;
   const checkTarget=()=>{
@@ -550,6 +593,11 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
      checkPoint=research.inspect(page,moves.at(-1));
      reportBudget.progress=research.progress();
      entry.research={index:reportBudget.index,progress:reportBudget.progress};
+     // Persist projected, traceable rows before announcing progress or asking
+     // the model for another action. A crash here cannot lose an earlier site.
+     if(reportBudget.checkpoint&&!filterChoice&&!page.blocked&&!page.monitor.filterGap){
+      await reportBudget.checkpoint.observe(page,reportBudget.progress);
+     }
     }
     trace.push(entry);await record(entry);
     if(!pages.some(old=>old.snapshotId===page.snapshotId))pages.push(page);
@@ -631,7 +679,12 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       // access challenge must stop even if an earlier screen had rows.
       const stop=page.reportUnavailable?page.blocked:page.monitor?.stop;
       const checkpointStop=study&&checkPoint.exhausted&&(mission||page.scroll?.report)&&!filterChoice&&!page.blocked;
-      const verifyOnly=hasRows&&(stop||page.monitor?.reviewDue||checkpointStop||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
+      // A structured study states what counts as a comparison. Once the
+      // observed rows cover that question, request citations, not more UI
+      // exploration. The independent review still decides the overall brief.
+      const questionMet=study&&mission?.comparison&&mission.subject!=='any'&&!filterChoice&&!page.blocked&&
+       !page.monitor.filterGap&&research.supported()&&inProductScope(research.sample());
+      const verifyOnly=hasRows&&(stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
       if(page.blocked&&!(emptyReport&&verifyOnly)){
        reason=page.blocked;
        if(emptyReport)reportGap=page.reportUnavailable?page.blocked:noRows;
@@ -677,7 +730,18 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
           ...(supervised?{...(monitor||mission?{research:{mode:reportBudget?.mode||'study',...checkPoint,...(mission?{mission,decision:aim.decision,counterexample:aim.counterexample,finishWhen:aim.finishWhen}:{})}}:{}),siteQuestion:(mission?.question||reportQuestion(builtin,requested))+(requiredDays?'本次只补采以下北京时间自然日的逐日记录 '+sync.missing().join('、')+'。找到目标报表后选日期或近5天，再核实表内统计日期。仅有汇总时说明缺口，不要拆分成逐日数据。核对完当前日后引用实际数据行，系统会检查未覆盖日期。':''),moves:view.moves,remaining:verify?0:monitor?undefined:maxActions-turn,modelRemaining:monitor?undefined:reportBudget?.left,feedback}:{}),history})}
        ],[],{modelNeed:'page',maxOutputTokens:1000});
        checkTarget();
-       if(supervised)return view.decode(response,verify);
+       if(supervised){
+        const choice=view.decode(response,verify);
+        if((checkpointStop||questionMet)&&mission?.comparison&&choice.issue==='verify'){
+         // Only a valid, now-unneeded navigation request can be replaced
+         // by storage of observed rows. Do not replace a rejected citation,
+         // access challenge or negative relevance judgment.
+         const requestedMove=view.decode(response,false);
+         const used=research.sample();
+         if(used.size&&['scroll','click'].includes(requestedMove.action))return {action:'finish',used,observedOnly:true};
+        }
+        return choice;
+       }
        if(response.message?.tool_calls?.length)throw Error('浏览器决策格式无效');
        return JSON.parse(response.message.content.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));
       };
@@ -707,13 +771,16 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
          checkTarget();
          const unfinished=page.monitor.atEnd!==true&&page.scroll?.report;
          if(study){
-          limitedEvidence=!checkPoint.ready||!research.supports(used);
-          if(mission)studyNote=limitedEvidence?checkPoint.limitation:'已核对引用行，下一步检查这些证据能否回答本题。';
+          const outOfScope=mission?.comparison&&!inProductScope(used);
+          limitedEvidence=!!decision.observedOnly||!!outOfScope||!checkPoint.ready||!research.supports(used);
+          if(decision.observedOnly)studyNote='仅留存字段匹配的原始样本，尚未完成引用复核。'+(research.supported()?'':checkPoint.limitation);
+          else if(outOfScope)studyNote='所引商品记录未完全核实目标类目和售价范围，仅作线索。';
+          else if(mission)studyNote=limitedEvidence?checkPoint.limitation:'已核对引用行，下一步检查这些证据能否回答本题。';
           else if(!checkPoint.ready)studyNote=checkPoint.limitation;
           else if(limitedEvidence)studyNote='已读到可比对象，但引用未覆盖完整对照。仅保留线索，不能据此下结论。';
           else studyNote='已核对初筛所需的对照行，结论仍需结合来源和统计口径。';
          }
-         if(study&&unfinished&&!stop){
+         if(study&&(unfinished||decision.observedOnly)&&!stop){
           if(checkpointStop)sampleReason='连续两批未补到新的判断依据，结束抽样。';
           else if(checkPoint.ready||mission)sampleReason='总控已结束本站抽样。';
           if(sampleReason)sampleReason+='只分析已读样本，未核实整表。';

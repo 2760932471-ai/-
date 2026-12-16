@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.56.1';
+export const supervisorVersion='0.56.2';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A generic plan from an older planner can ask for a browser even though it
@@ -92,7 +92,7 @@ export function recoverableReportStep(g,n){
   // the live grants can authorize resuming. Never auto-handle a challenge.
   const details=[n.error,...(n.missing||[]),...(n.reportGaps||[])].join(' ');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(['0.53.6','0.53.7','0.53.8','0.53.9',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&n.reportGaps?.length===bindings.length&&
+  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&n.reportGaps?.length===bindings.length&&
      n.error===n.reportGaps.join(' '))return 'recheck';
   // A preceding empty site in 0.53.5 records exactly zero verified days.
   // Keep actual or unrecognized coverage out of automatic plan replacement.
@@ -255,8 +255,11 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  else if(policy)row('步骤启动和部分决策计入执行预算，模型请求数单独记录。');
  for(const n of f.nodes){
   const research=n.reportResearch;
+  if(n.reportSaved?.length)row('已保存原始行',n.reportSaved.map(name=>name+(n.reportSavedRows?.[name]?' '+n.reportSavedRows[name]+' 行':'')).join('、'));
+  if(n.stageArtifactId)row('阶段报告','已生成',n.stageArtifactId);
   if(research?.runId&&research.runId===n.runId)for(const site of research.sites)
-   row('分站取证',site.name,site.status==='skipped'?'本次未查':'已读 '+site.rows+' 行',site.question,site.criterion,site.summary||'待取数',site.review);
+   row('分站取证',site.name,site.status==='skipped'?'本次未查':'已读 '+site.rows+' 行',site.resumed?'已复用':'',
+    site.question,site.criterion,site.summary||(site.status==='pending'&&!site.resumed?'待取数':''),site.review);
   const p=n.browserProgress;
   if(p?.runId!==n.runId||!p?.recoveries?.length)continue;
   for(const item of p.recoveries)row('浏览器自动核对',item.site,item.message,item.count+' 次');

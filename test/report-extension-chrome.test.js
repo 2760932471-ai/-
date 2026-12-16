@@ -900,9 +900,14 @@ function dashboard(site,withPortal,variant){
     '<section><h2>营销分析</h2><button>进入榜单</button></section>');
    for(const button of document.querySelectorAll('section button'))button.onclick=()=>events.push('unrelated');
    if(${!!variant?.study}){
-    document.body.insertAdjacentHTML('beforeend','<div role="dialog" style="position:fixed;top:20%;left:40%;background:white"><h3>系统公告</h3>示例更新<button aria-label="关闭">×</button></div>');
-    const dialog=document.querySelector('[role=dialog]');
-    dialog.querySelector('button').addEventListener('click',()=>{events.push('notice');dialog.remove();});
+    document.body.insertAdjacentHTML('beforeend',location.hostname==='dmp.taobao.com'?
+     '<div id="tourMask" class="mask" style="position:fixed;inset:0"></div><div id="tour" style="position:fixed;left:12%;top:16%;background:white"><div>1 / 5</div>原「消费者」板块已迁入「人群」板块<div><button id="next">下一步</button><span class="exit">关闭引导</span></div></div>':
+     '<div role="dialog" style="position:fixed;top:20%;left:40%;background:white"><h3>系统公告</h3>示例更新<button class="exit" aria-label="关闭">×</button></div>');
+    const dialog=document.querySelector('[role=dialog],#tour');
+    dialog.querySelector('#next')?.addEventListener('click',()=>events.push('unrelated'));
+    dialog.querySelector('.exit').addEventListener('click',()=>{
+     events.push('notice');dialog.remove();document.querySelector('#tourMask')?.remove();
+    });
    }
    const trigger=document.querySelector('#menu');
    trigger.onmouseover=()=>{
@@ -1714,6 +1719,14 @@ test('a prototype decision entered as a normal task commissions the owner to cho
   await page.locator('.chat-log').getByText(/可选技能/).first().waitFor();
   await page.locator('.chat-log').getByText(/慕雅居选品负责人 提议/).first().waitFor();
   await capture(page,'sample-task');
+  assert(browser.reportSavedRows?.['生意参谋']>0);
+  const stage=g.artifacts.find(a=>a.reportStage&&a.status!=='superseded');
+  assert(stage?.partial&&!stage.requiredForAcceptance&&!browser.artifactIds.includes(stage.id));
+  await page.getByRole('button',{name:'查看阶段报告'}).click();
+  await page.locator('#artifact-dialog[open]').waitFor();
+  assert.equal(await page.locator('#artifact-title').textContent(),'阶段选品报告');
+  assert.match(await page.locator('#artifact-body').innerText(),/原表 .*数据行/);
+  await capture(page,'stage-report');
   assert.deepEqual([...errors,...unexpected,...leaks],[]);
  }catch(e){
   await capture(page,'sample-error');

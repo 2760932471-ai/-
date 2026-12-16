@@ -1399,8 +1399,8 @@ dialog.work-record-dialog {width:min(520px,calc(100vw - 32px));max-height:87dvh;
  .conversation-page .goal-header .goal-lead {grid-column:1;grid-row:1;margin-inline-start:108px;white-space:nowrap;max-width:calc(100% - 108px);overflow:hidden;text-overflow:ellipsis}
 }
 @media(max-width:640px){
- .analysis-bar:has([data-selection-export]) {flex-wrap:wrap;row-gap:0}
- .analysis-bar:has([data-selection-export]) [role="status"] {order:2;flex-basis:100%;padding-bottom:4px}
+ .analysis-bar:has([data-selection-export],[data-stage-report-action]) {flex-wrap:wrap;row-gap:0}
+ .analysis-bar:has([data-selection-export],[data-stage-report-action]) [role="status"] {order:2;flex-basis:100%;padding-bottom:4px}
 }
 
 dialog.planned-main-dialog {width:min(510px,calc(100vw - 28px));padding:24px;max-height:90dvh;overflow:auto}

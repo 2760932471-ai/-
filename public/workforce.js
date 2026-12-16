@@ -59,6 +59,45 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
  function employeeAssignment(e){
   return '<button class="primary emp-assign" data-employee-goal="'+esc(e.id)+'" '+(e.readiness?.ready?'':'disabled')+'>交办任务</button>';
  }
+ function selectionRuntime(e){
+  if(e.id!==selectionOwnerId||!e.exclusive||e.mode!=='flow')return '';
+  // A role profile describes what may be delegated. Only a validated
+  // commission from this binding is evidence that the role was involved.
+  const latest=state.goals.filter(g=>{
+   const d=g.flow?.plan?.dispatch,job=d?.commission;
+   return !g.deletedAt&&!g.trashedAt&&d?.workspaceId===e.workspaceId&&d?.bindingRevision===e.revision&&
+    job?.employeeId===e.id&&job.revision===e.revision&&
+    (job.mode==='lead'&&d.employeeId===e.id||job.mode==='consult'&&d.considered?.consultedId===e.id);
+  }).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0];
+  const intro='总控交办目标和验收条件。主办时可提出方法、来源和反例，咨询时只提供意见。历史经验用于提出假设，结论需用本轮证据核实。';
+  const title='<h3>智能体运行机制 <small>Agent Runtime</small></h3>';
+  let receipt='<p>本岗位当前版本暂无主办或咨询委托记录。</p>';
+  if(latest){
+   const {plan:{dispatch:d},supervision:s}=latest.flow;
+   const job=d.commission,lead=job.mode==='lead';
+   const mode=lead?'主办':d.considered.responded?'咨询 · 已提供意见':'咨询 · 未收到有效意见';
+   const memory=s?.memory;
+   const criteria=s?.finishWhen||d.muyajuProcess?.research?.finishWhen;
+   const verdict=s?.verdict;
+   const reviewed=['enough','partial'].includes(verdict?.state)&&
+    !latest.flow.nodes?.some(n=>d.skills?.some(skill=>skill.id===n.capability)&&n.status!=='succeeded');
+   const rows=[
+    ['本轮验收',job.completionCriteria],
+    ['停止调研',criteria!==job.completionCriteria&&criteria],
+    ['计划使用的技能',d.skills?.map(m=>m.name).filter(Boolean).join('、')],
+    ['计划核对的来源',d.muyajuProcess?.sources?.map(source=>source.name).filter(Boolean).join('、')],
+    ['业务记忆',memory&&`参考 ${memory.previous?.length||0} 个同类任务和 ${memory.userNotes?.length||0} 条业务提醒`],
+    ['独立复核',reviewed&&[verdict.state==='enough'?'复核通过':'仍有缺口',
+     `${verdict.citations?.length||0} 条原始引文`,verdict.reason].filter(Boolean).join(' · ')]
+   ];
+   receipt=`<div class="staff-runtime-receipt">
+    <div class="staff-overview-heading"><strong>最近委托 · ${mode}</strong><a class="staff-link" href="#overview/goal/${encodeURIComponent(latest.id)}">查看任务 ↗</a></div>
+    <p>${esc(job.goal)}</p>
+    <details><summary>查看验收条件与任务记录</summary><dl>${rows.filter(([,v])=>v).map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></details>
+   </div>`;
+  }
+  return `<section class="staff-overview-section staff-runtime">${title}<p>${intro}</p>${receipt}</section>`;
+ }
  function selectionExamples(e){
   if(e?.id!==selectionOwnerId||!e.exclusive)return '';
   const demo=!state.connectors?.previewOnly&&/^https?:$/.test(globalThis.location?.protocol)?'<a class="text-button" href="/demo/muyaju" target="_blank" rel="noopener">查看花洒选品演示（模拟数据） ↗</a>':'';
@@ -144,6 +183,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    content=`<div class="staff-overview-grid"><section class="staff-overview-card">
     <header class="staff-overview-profile">${employeeMark()}<div><h2>${esc(e.name)}</h2><p>${esc(departmentNames.get(employeeCategory(e)))}</p></div>${staffStatusTag(employeeStatus(e))}</header>
     ${selectionExamples(e)}
+    ${selectionRuntime(e)}
     ${e.origin?.kind==='reviewed_trial'?'<section class="staff-overview-section"><h3>独立复核后上架</h3><p>'+esc(e.origin.scope)+
      (state.goals?.some(g=>g.id===e.origin.goalId)?' <a class="staff-link" href="#overview/goal/'+encodeURIComponent(e.origin.goalId)+'">查看试跑任务 ↗</a>':'')+'</p></section>':''}
     ${block('岗位职责',duties)||block('岗位职责','尚未填写职责')}

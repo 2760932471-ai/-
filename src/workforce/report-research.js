@@ -46,14 +46,18 @@ function questionCheck({mission,category,goal,days=[],site}){
  const count=mission.subject==='product'?requestedCount(goal):1;
  const scope=category||'';
  const facts=new Set(),subjects=new Set(),series=new Map(),peers=new Map(),seen=new Set();
+ // Keep source coordinates private to this check. Never put raw rows in
+ // progress events or the plan. A navigator can leave a useful report
+ // before it supplies a final citation, especially when changing menus.
+ const observed=new Map(),menus=new Set();
  let rows=0,summary='',pending,contributed=false,testing=false,exhausted=false;
  function inspect(page,move){
   const before=facts.size;
   let visible=false;
-  for(const [header,...batch] of page.tables){
+  for(const [table,[header,...batch]] of page.tables.entries()){
    const names=header.map(canonical);
    const matches=terms.map(choices=>names.map((name,i)=>choices.includes(name)||choices.includes(unwindowed(name))?i:-1).filter(i=>i>=0));
-   for(const cells of batch){
+   for(const [row,cells] of batch.entries()){
     if(cells.length!==header.length||!cells.some(informative))continue;
     const get=re=>cells[names.findIndex((h,i)=>re.test(h)&&informative(cells[i]))]||'';
     const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
@@ -80,6 +84,10 @@ function questionCheck({mission,category,goal,days=[],site}){
      facts.add('visible');
      if(!fields.length||valid.some(Boolean)){
       contributed=true;
+      if(mission.comparison&&id&&valid.some(Boolean)&&!page.blocked&&!page.monitor.filterGap&&page.snapshotId){
+       if(!observed.has(page))observed.set(page,[]);
+       observed.get(page).push({table:table+1,row:row+1,quote:cells.join('\t')});
+      }
       if(id&&valid.every(Boolean)){
        subjects.add(id);
        if(subjects.size<=count)facts.add('requested:'+subjects.size);
@@ -108,8 +116,15 @@ function questionCheck({mission,category,goal,days=[],site}){
    }
   }
   const gained=facts.size>before;
-  const testingBatch=!!move&&!!page.tables.length&&(move.direction||page.scroll?.report||page.monitor.added);
-  if(gained)testing=false;
+  // Opening another menu over the same rows, changing a UI handle, or
+  // returning to an empty menu cannot reset evidence progress. A genuinely
+  // new intermediate menu still gets a chance to reach a different report.
+  const sawRows=contributed||rows>0;
+  const menu=sawRows&&!page.tables.length&&JSON.stringify([page.url,(page.controls||[]).map(c=>c.label).sort()]);
+  const testingBatch=!!move&&(page.tables.length?(sawRows||move.direction||page.scroll?.report||page.monitor.added):
+    menu&&menus.has(menu));
+  if(menu)menus.add(menu);
+  if(gained){testing=exhausted=false;menus.clear();}
   else if(testingBatch){
    exhausted=testing;
    testing=true;
@@ -139,7 +154,7 @@ function questionCheck({mission,category,goal,days=[],site}){
   (!trend||signals.some((_,i)=>facts.has('series:'+i)))&&(!compare||facts.has('comparison'))&&
   (count===1||subjects.size>=count);
  const progress=()=>({status:'reading',rows,subjects:subjects.size,summary,criterion,question});
- return {inspect,supports,supported,progress};
+ return {inspect,supports,supported,progress,sample:()=>observed};
 }
 
 // Only aggregate progress crosses into task state. Subject values, prices,
