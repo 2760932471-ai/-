@@ -481,9 +481,9 @@ async function showStep(page,label){
 }
 
 test('Tmall manual verification in Chrome hands the original server task back to the same product',async t=>{
- let products=0;
+ let products=0,searches=0;
  const setup=await workbench(t,[],site=>{
-  if(site==='list')return '<a href="https://detail.tmall.com/item.htm?id=1234">手持花洒</a>';
+  if(site==='list'){searches++;return '<a href="https://detail.tmall.com/item.htm?id=1234">手持花洒</a>';}
   products++;
   return '<div id="overlay">Please drag the slider to verify · secret-field</div><button onclick="document.querySelector(\'#review\').hidden=false">查看全部评价</button>'+
    '<div hidden id="review" data-review-item><p data-review-content>接头容易渗水</p></div>';
@@ -529,6 +529,15 @@ test('Tmall manual verification in Chrome hands the original server task back to
   await delay(2800);
   assert.equal(ctx.pages().filter(p=>p.url().startsWith('https://detail.tmall.com/')).length,1);
   assert.equal((await current()).flow.nodes[0].runId,blocked.flow.nodes[0].runId);
+  const original=tab.url();
+  await tab.evaluate(()=>history.replaceState(null,'','/verify/intermediate'));
+  await page.bringToFront();
+  await manual.click();
+  await delay(1600);
+  assert.equal((await current()).flow.nodes[0].runId,blocked.flow.nodes[0].runId);
+  assert.equal(searches,1);
+  assert.equal(new URL(tab.url()).pathname,'/verify/intermediate');
+  await tab.evaluate(url=>history.replaceState(null,'',url),original);
   await tab.locator('#overlay').evaluate(el=>el.remove());
   await page.bringToFront();
   let result;
@@ -541,6 +550,7 @@ test('Tmall manual verification in Chrome hands the original server task back to
   assert.equal(result.id,task.id);
   assert.equal(result.version,task.version);
   assert.equal(products,1);
+  assert.equal(searches,1,'handback must keep the original candidate, without a second search');
   assert.equal(await tab.locator('#review').isVisible(),true);
   assert(JSON.stringify(result.artifacts).includes('接头容易渗水'));
   assert.doesNotMatch(JSON.stringify(result),/secret-field|Please drag the slider|data:image/);

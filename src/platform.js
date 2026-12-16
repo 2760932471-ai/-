@@ -450,8 +450,12 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    tab.choose(input.clientId);
    await getSiteDirectory()?.releaseTmall?.(target);
    tab.choose(input.clientId);
+   const returning=g.tmallBrowser==='chrome';
    g.tmallBrowser='chrome';
    await flows.action(d,g,{kind:'retry',nodeId:target.nodeId,expectedVersion:target.version});
+   const node=g.flow.nodes.find(n=>n.id===target.nodeId);
+   if(returning&&node?.status==='pending'&&node.runId===target.runId&&g.version===target.version)
+    node.tmallResumeRunId=target.runId;
    event(g,'正在用本机 Chrome 继续读取天猫评价。如网站要求验证，请直接在天猫标签页完成。');
    return g;
   }

@@ -10,7 +10,7 @@ import {flowCapabilities,workspaceFlowEmployees} from './catalog.js';
 import {attachAcceptanceChecks} from './acceptance.js';
 import {decisionBrief} from './brief.js';
 import {goalContractVersion} from './contract.js';
-import {reconcileFlow,validateFlow} from './planner.js';
+import {flowObjectiveLimit,reconcileFlow,validateFlow} from './planner.js';
 import {definiteRequests,sourceLimit} from './study-sources.js';
 import {researchInstruction,researchBookmarks,researchInventory,readResearchPlan,processForResearch,describeResearch} from '../workforce/research-plan.js';
 import {recallBusinessMemory} from './business-memory.js';
@@ -140,6 +140,23 @@ export function retryReportDispatch(goal,sites){
  dispatch.reportSites=reportBindings(picked.sites);
  if(dispatch.mixedSourcing)for(const [i,site] of picked.sites.entries())dispatch.reportSites[i].roleId=reportRole(site).id;
  delete dispatch.reportIssue;
+}
+
+// The browser reads the full validated plan in dispatch.muyajuProcess.research.
+// Its one-line-of-work objective is bounded separately. Keep the decision and
+// stopping rule intact instead of truncating the last sources or their limits.
+function researchObjective(research){
+ const full=describeResearch(research);
+ if(full.length<=flowObjectiveLimit)return full;
+ const focus=['要判断　'+research.decision,'待验证　'+research.hypothesis,'反例　'+research.counterexample];
+ const finish='结束条件　'+research.finishWhen;
+ const scope=s=>(s.ifNeeded?'按需补查':s.required?'指定核对':'核对')+'「'+s.name+'」';
+ const format=lines=>[...focus,...lines,finish,'各来源的取数范围、补查条件和缺口见完整调研方案。'].join('\n');
+ const questions=format(research.sources.map(s=>scope(s)+s.question));
+ if(questions.length<=flowObjectiveLimit)return questions;
+ const names=format(research.sources.map(scope));
+ if(names.length<=flowObjectiveLimit)return names;
+ return format(['按调研方案逐项核对来源及适用条件。']);
 }
 
 export async function proposeSelection(goal,{scope,data,sites=[],liveSites,modelCall,knowledge,resolveReferences,sourcingOnly=false,intake={}}){
@@ -523,7 +540,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const requirements=[];
  const add=(id,capability,title,objective,dependsOn=[],acceptance='依据可核对的本轮原文，列出结论、范围和待核实项。')=>
    requirements.push({id,capability,title,objective,dependsOn,acceptance});
- const collection=research?describeResearch(research):process?.sources.filter(s=>s.site||s.name==='天猫商品评价').map(s=>s.name+' · '+s.purpose).join('\n');
+ const collection=research?researchObjective(research):process?.sources.filter(s=>s.site||s.name==='天猫商品评价').map(s=>s.name+' · '+s.purpose).join('\n');
  if(needBrowser)add('browser','browser.investigate',process?(requiresTmall&&!report?'核对天猫商品与买家反馈':'按选品方向分渠道取证'):requiresTmall?(report?'读取业务报表与天猫评论':'取得天猫评论样本'):'读取已授权的业务资料',collection|| (requiresTmall?'仅从天猫商品评价区读取可见的使用评价，记录商品链接、规格和时间。':requested.slice(0,1000)),[],'带来源及采集范围的页面记录或用户补入的导出资料。');
  for(const [i,item] of chosen.entries()){
   const question=clean(choice?.skills.find(row=>row?.id===item.id)?.question);
@@ -618,7 +635,7 @@ export async function delegateSourcingStudy(goal,plan,scope,sites=[],context){
  }
  const reportSites=reportBindings(picked.sites||[]).map((ref,i)=>({...ref,roleId:reportRole(picked.sites[i]).id}));
  const gather={id:'muyaju_evidence',capability:'browser.investigate',title:'慕雅居选品取证',
-  objective:process.sources.map(s=>s.name+' · '+s.purpose).join('\n').slice(0,1100),
+  objective:process.research?researchObjective(process.research):process.sources.map(s=>s.name+' · '+s.purpose).join('\n').slice(0,1100),
   acceptance:'提交各渠道可复核的页面原文、取数范围与缺口。',dependsOn:[],required:true};
  plan.nodes.unshift(gather);
  collect.dependsOn=[...collect.dependsOn,gather.id];

@@ -31,7 +31,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
    }catch{clearTimeout(timer);resolve(null);}
   });
  }
- const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.13.8.zip">下载 Chrome 插件</a>';
+ const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.13.9.zip">下载 Chrome 插件</a>';
  function option(mode='settings'){
   if(!active()||dedicated())return '';
   const task=mode==='task',on=ready&&(preferred||!state.agentBrowser);
@@ -84,7 +84,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
   extensionVersion=answer?.version||'';checked=true;installed=answer?.installed===true;
   ready=installed&&answer.ready===true;
   note=answer?.error||(!installed?'当前浏览器未连接插件，可安装后刷新工作台。':'');
-  if(!ready){disconnect();challenge=null;}
+  if(!ready)disconnect();
   if(before!==JSON.stringify([installed,ready,checked,note]))paint();
   return answer;
  }
@@ -96,18 +96,35 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
    n.runId===target.runId&&(!n.browserHandoff||n.browserHandoff==='tmall')&&target.live();
  };
  const peer=goalId=>client??={goalId,clientId:crypto.randomUUID(),version:extensionVersion};
- async function resume(target){
+ async function resume(target,confirmed){
   if(resuming)return;
   resuming=true;
-  try{return await resumeCurrent(target);}finally{resuming=false;}
+  try{return await resumeCurrent(target,confirmed);}finally{resuming=false;}
  }
- async function resumeCurrent(target){
+ async function resumeCurrent(target,confirmed){
   if(!ready||!valid(target))throw Error('原任务状态已变化，请回到任务查看。');
   const pending=challenge;
   if(pending?.goalId===target.goalId&&pending.runId===target.runId&&pending.version===target.version){
-   const check=await message('check',{goalId:target.goalId,challenge:pending.id,show:true});
-   if(check?.waiting)return toast('请在天猫原页完成验证，等待商品或评价内容出现。');
-   if(!valid(target))return;
+   // A missing response, an intermediate redirect and a successful probe are
+   // distinct. Only a positive probe can hand this attempt back to the worker.
+   if(confirmed!==pending){
+    const check=await message('check',{goalId:target.goalId,challenge:pending.id,show:true});
+    if(!valid(target)||challenge!==pending)return;
+    if(check?.expired||Date.now()>=pending.expires){
+     challenge=null;
+     return toast('原天猫标签页已关闭或等待已过期。再次点击可重新打开。');
+    }
+    if(check?.readable!==true){
+     const reasons={
+      loading:'天猫原页仍在加载，暂不重复搜索。',
+      redirect:'天猫原页发生了跳转。请核对网站并回到原商品或搜索结果页。',
+      login:'请在原天猫标签页登录，回到商品或搜索结果后再继续。',
+      verification:'请在天猫原页完成网站验证，等待商品或搜索结果出现。',
+      unreadable:'天猫原页尚未显示可读取的商品或搜索结果，请检查原页。'
+     };
+     return toast(reasons[check?.reason]||(check?.waiting?'请在天猫原页完成验证。':'暂时无法确认天猫页面状态，请检查原标签页与插件连接后重试。'));
+    }
+   }
   }
   if(client?.goalId!==target.goalId)disconnect();
   const tab=peer(target.goalId);
@@ -116,8 +133,8 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
   if(client!==tab||!valid(target))throw Error('任务或插件连接已变化，请回到原任务重试。');
   await target.close?.();
   if(current()?.id!==target.goalId||tab!==client)throw Error('请回到原任务后继续。');
-  challenge=null;
   await act('tmallChrome',{nodeId:target.nodeId,runId:target.runId,expectedVersion:target.version,clientId:tab.clientId},target.goalId);
+  if(challenge===pending)challenge=null;
   toast('正在用本机 Chrome 继续原任务。如有滑块，请在天猫标签页操作。');
  }
  async function connect(target,action='authorize'){
@@ -166,8 +183,8 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
   c.next=Date.now()+2500;
   const answer=await message('check',{goalId:g.id,challenge:c.id});
   if(challenge!==c||answer?.readable!==true||authorizing||resuming)return;
-  challenge=null;
-  await resume({goalId:g.id,version:g.version,nodeId:n.id,runId:n.runId,live:()=>true});
+  const target={goalId:g.id,version:g.version,nodeId:n.id,runId:n.runId,live:()=>true};
+  if(valid(target))await resume(target,c);
  }
  async function tick(){
   if(busy||authorizing||resuming||!active())return;
@@ -216,10 +233,11 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
   void tick();
  });
  window.addEventListener('pagehide',()=>{approval=challenge=null;generation++;disconnect();});
- window.addEventListener('hashchange',()=>{approval=challenge=null;void tick();});
+ window.addEventListener('hashchange',()=>{approval=null;void tick();});
  const wake=()=>{nextStatus=0;void tick();};
  window.addEventListener('focus',wake);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
  setInterval(tick,1100);
- return {card,tick,option,switchTask,preferred:()=>active()&&preferred&&!dedicated()};
+ const waiting=(g,n)=>active()&&challenge?.goalId===g.id&&challenge.version===g.version&&challenge.runId===n.runId&&Date.now()<challenge.expires;
+ return {card,tick,option,switchTask,waiting,preferred:()=>active()&&preferred&&!dedicated()};
 }

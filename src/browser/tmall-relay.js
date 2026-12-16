@@ -63,10 +63,12 @@ function checkAction(session,args){
 // Never forward raw extension errors, login-page text, author fields or
 // arbitrary client-supplied metadata to the model or to the task history.
 function issue(reason){
+ if(/超时/.test(reason))return '天猫页面加载超时，请检查网络后重试。';
+ if(/天猫已跳转|商品不一致/.test(reason))return '天猫已跳转或商品已变化，请核对并返回原天猫页面。';
+ if(/未能读取指定天猫页面/.test(reason))return '暂时无法读取天猫页面，请检查原标签页是否加载完成。';
  if(/验证|限制|风控/.test(reason))return '天猫要求验证或限制访问，请在已授权的 Chrome 中处理后重试。';
  if(/登录/.test(reason))return '请在已授权的 Chrome 中登录天猫后重试。';
  if(/授权|权限|扩展/.test(reason))return '请核对当前工作空间的天猫扩展授权。';
- if(/超时/.test(reason))return '天猫页面加载超时，请检查网络后重试。';
  return '天猫浏览器未能读取页面，请检查商品链接、页面加载和登录状态。';
 }
 function plain(value,size){

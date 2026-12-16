@@ -367,6 +367,15 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   ].filter(([,value])=>value).map(([label,value])=>`<p><strong>${label}</strong> · ${esc(value)}</p>`).join(''):
    openDecision&&!investigation?`<p>${f.model?'本轮采用基础任务流，规划结果未提供可执行的备选方向。':'本轮采用基础任务流。可在总控设置中选择规划模型以启用动态判断。'}</p>`:'';
   const trials=investigationDetails(g);
+  const analysis=analysisStatus(g,state.flows?.supervisorVersion);
+  const policySummary=[
+   f.status==='planning_failed'?'规划未完成':f.plan?.planner==='model'?'模型参与规划':'工作台规划',
+   Number.isInteger(f.calls)?'执行预算已计 '+f.calls+' 次':'',
+   f.policy?.watchReportProgress?'按数据进展监控，调用、点击和滚动不设固定次数':
+    Number.isInteger(f.policy?.maxCalls)?'本轮上限 '+f.policy.maxCalls+' 次':'',
+   Number.isInteger(f.policy?.parallel)?'并行上限 '+f.policy.parallel:'',
+   f.modelCalls?.length?'模型 '+analysis.count:''
+  ].filter(Boolean).join(' · ');
   const dispatch=f.plan?.dispatch;
   const steps=nodes.map((n,i)=>{
    const waiting=n.dependsOn.map(id=>nodes.find(x=>x.id===id)).filter(x=>x&&x.status!=='succeeded');
@@ -386,7 +395,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    ${trials}
    ${nodes.length?`<div class="task-steps-heading"><h3 class="flow-step-heading">执行步骤</h3><small>${done} / ${nodes.length} 步完成</small><progress value="${done}" max="${nodes.length}" aria-label="已完成步骤"></progress></div><ol class="execution-steps">${steps}</ol>`:''}
    ${pick?.status==='succeeded'?pickBrowser.panel(g):''}
-   <details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/policy')}><summary>规划依据与执行设置</summary><p>${esc(f.plan?.rationale||'正在选择任务路径。')}</p>${decisionDetails}${unknowns}${directions}${(f.plan?.corrections?.length||0)>0?`<p>总控已校正计划</p><ul>${f.plan.corrections.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}<small>${f.plan?.planner==='model'?'模型参与规划':'工作台规划'} · 已调用 ${f.calls} 次${f.policy?.watchReportProgress?' · 按数据进展监控，调用、点击和滚动不设固定次数':' · 上限 '+(f.policy?.maxCalls||24)+' 次'} · 并行上限 ${f.policy?.parallel||3}</small>
+   <details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/policy')}><summary>规划依据与执行设置</summary><p>${esc(f.plan?.rationale||(f.status==='planning_failed'?analysis.reason:'正在选择任务路径。'))}</p>${decisionDetails}${unknowns}${directions}${(f.plan?.corrections?.length||0)>0?`<p>总控已校正计划</p><ul>${f.plan.corrections.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}<small>${esc(policySummary)}</small>
    <div class="action-buttons">${g.stage==='completed'?`<button class="secondary" data-flow-save="${esc(g.id)}">保存为可复用任务流</button>`:`<button class="secondary" data-flow-replan="${esc(g.id)}" ${g.paused||f.status==='planning_running'?'disabled':''}>重新规划</button>${!g.paused&&(blocked.length||['review','planning_failed','awaiting_context'].includes(f.status))?pause:''}`}<button class="text-button" data-view="flows" data-flow-open-settings>总控设置</button></div></details></section>`;
  }
  function enterOffers(g,nodeId){
@@ -505,8 +514,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     <label class="library-query"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="flow-catalog-search" aria-label="搜索任务流名称或内容" placeholder="搜索名称或内容" value="${esc(catalogQuery)}"></label>
     ${state.recordsUI?.bin()||''}<a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
     <div class="flow-table-scroll" role="region" aria-label="任务流目录" tabindex="0"><table><thead><tr><th scope="col">任务流</th><th scope="col">来源</th><th scope="col">步骤</th><th scope="col">操作</th></tr></thead><tbody>${templateRows(templates)}</tbody></table></div></section>
-   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p>${oversight}<div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>常规任务每轮调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><label class="confirm-check"><input type="checkbox" name="monitorReports" ${(c.monitorReports??(c.revision===1&&c.maxCalls===24))?'checked':''}>按数据进展监控报表取数</label>
-   <p class="field-hint">适用于已授权总控浏览的达摩盘、生意参谋和边界 BI 任务。启用后本轮调用、点击和滚动不设固定次数，检测重复滚动、新增数据和表尾。实际模型调用仍会计费。取消勾选可使用常规任务上限。已有计划沿用原设置。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
+   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p>${oversight}<div class="data-fields"><label>同时执行的步骤数上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>单条计划的步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>常规任务每轮执行预算（次）<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div>
+   <p class="field-hint">每启动一个步骤计 1 次，部分规划、复核和浏览决策也会计数。总控会为后续步骤预留次数。模型请求数单独记录。新预算从下次规划起生效。</p>
+   <label class="confirm-check"><input type="checkbox" name="monitorReports" ${(c.monitorReports??(c.revision===1&&c.maxCalls===24))?'checked':''}>按数据进展监控报表取数</label>
+   <p class="field-hint">使用支持监控的 Chrome 插件读取已授权的达摩盘、生意参谋或边界 BI 报表时，本轮按证据缺口、新增数据和表尾判断何时停止，调用、点击和滚动不设固定次数。单独读取天猫评价等常规任务仍受执行预算限制。模型调用仍会计费。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
     <p class="field-hint">新能力设计可保留为待验证方案。真实店铺操作需要单独授权。</p></section></details></div>`;
  }
  document.addEventListener('input',event=>{

@@ -41,7 +41,7 @@ async function fixture(t){
   },
   scripting:{executeScript:async({target,func,args})=>{
    if(target.tabId===1){
-    assert.deepEqual(target.documentIds,['wb-document']);
+    assert.deepEqual(target.documentIds,[state.documentId||'wb-document']);
     assert.equal(func.name,'currentWorkBench');
     return [{result:{...live}}];
    }
@@ -50,7 +50,14 @@ async function fixture(t){
    assert.equal(func.name,'readTmallPage');
    const [options]=args;
    assert.equal(options.entryUrl,tab.url);
-   if(options.probe){state.probes=(state.probes||0)+1;return [{result:{readable:!state.blocked}}];}
+   if(state.redirectDuringRead){tab.url=state.redirectDuringRead;throw Error('Frame navigated');}
+   if(options.probe){
+    state.probes=(state.probes||0)+1;
+    const result={readable:!state.blocked&&!state.empty};
+    if(!result.readable)result.reason=state.empty?'unreadable':state.blocked.includes('登录')?'login':'verification';
+    state.afterProbe?.(tab);
+    return [{result}];
+   }
    if(options.action){state.actions++;assert.deepEqual(target.documentIds,['tmall-document']);}
    return [{documentId:'tmall-document',result:{text:'',blocked:state.blocked,controls:[],tables:
     state.blocked?[]:options.entryUrl===search?[[['商品标题','天猫链接'],['花洒',product]]]:[[['评价内容','SKU','日期'],['接头漏水','单头','2026-12-11']]]}}];
@@ -187,18 +194,20 @@ test('manual verification wakes the owning task only on its unchanged item, once
  assert.deepEqual(await probe({challenge:'different'}),{readable:false});
  await call(release,{sessionId:'manual'});
  assert.deepEqual(await probe(),{readable:false});
- assert.deepEqual(await probe({show:true}),{readable:false,waiting:true});
+ assert.deepEqual(await probe({show:true}),{readable:false,waiting:true,reason:'verification'});
  state.blocked='';
  target.url=product+'9';
  assert.deepEqual(await probe(),{readable:false});
  target.url='https://login.taobao.com/';
  assert.deepEqual(await probe(),{readable:false});
+ assert.deepEqual(await probe({show:true}),{readable:false,waiting:true,reason:'redirect'});
  target.url=product;
  target.windowId++;
  assert.deepEqual(await probe(),{readable:false});
  target.windowId--;
  assert.equal(state.probes,2);
  assert.deepEqual(await probe(),{readable:false});
+ assert.deepEqual(await probe({show:true}),{readable:false,expired:true});
  state.foreground=false;
  state.blocked='请在 Chrome 完成验证';
  const again=await call(snapshot,{...params,sessionId:'manual2'});
@@ -210,6 +219,7 @@ test('manual verification wakes the owning task only on its unchanged item, once
  live.workspace=workspace;
  assert.deepEqual(await probe({challenge:again.challenge}),{readable:true});
  assert.deepEqual(await probe({challenge:again.challenge}),{readable:false});
+ assert.deepEqual(await probe({challenge:again.challenge,show:true}),{readable:true});
  const count=tabs.size;
  const read=await call(snapshot,{...params,sessionId:'fresh'});
  assert.equal(read.value.tables[0][1][0],'接头漏水');
@@ -217,6 +227,119 @@ test('manual verification wakes the owning task only on its unchanged item, once
  await call(release,{sessionId:'fresh'});
  assert.equal(tabs.size,count);
  assert.equal(state.actions,0);
+ assert.deepEqual(await probe({challenge:again.challenge,show:true}),{readable:false,expired:true});
+});
+
+test('manual checks wait for redirects, pending navigation and actual controls without injecting into login or unrelated pages',async t=>{
+ const {connect,state,tabs,call,send,session}=await fixture(t);
+ await connect();
+ state.redirect='https://login.taobao.com/auth?tracking=private-login';
+ const params={entryUrl:product,reviewMode:'tmall',sessionId:'verify-redirect'};
+ const {challenge}=await call(snapshot,params);
+ assert(challenge);
+ await call(release,{sessionId:params.sessionId});
+ const probe=()=>send('check',{goalId,challenge,show:true});
+ const target=[...tabs.values()].find(tab=>tab.url===state.redirect);
+ const waiting=reason=>({readable:false,waiting:true,reason});
+ state.activated=null;
+ assert.deepEqual(await send('check',{goalId,challenge}),{readable:false});
+ assert.equal(state.activated,null);
+ assert.deepEqual(await send('check',{goalId,challenge:'wrong',show:true}),{readable:false,expired:true});
+ assert.equal(state.activated,null);
+ assert.deepEqual(await probe(),waiting('redirect'));
+ assert.equal(state.activated,target.id);
+ assert.equal(target.url,state.redirect);
+ assert.doesNotMatch(JSON.stringify(session.data),/private-login|login.taobao.com/);
+ target.url=product;
+ target.pendingUrl='https://login.taobao.com/';
+ assert.deepEqual(await probe(),waiting('loading'));
+ delete target.pendingUrl;
+ target.status='loading';
+ assert.deepEqual(await probe(),waiting('loading'));
+ target.status='complete';
+ target.url=product+'1';
+ assert.deepEqual(await probe(),waiting('redirect'));
+ assert.equal(state.probes,undefined);
+ target.url=product;
+ state.blocked='登录';
+ assert.deepEqual(await probe(),waiting('login'));
+ state.blocked='';
+ state.empty=true;
+ assert.deepEqual(await probe(),waiting('unreadable'));
+ state.empty=false;
+ state.afterProbe=tab=>tab.url=product+'1';
+ assert.deepEqual(await probe(),waiting('redirect'));
+ target.url=product;
+ state.afterProbe=null;
+ assert.deepEqual(await probe(),{readable:true});
+ tabs.delete(target.id);
+ assert.deepEqual(await probe(),{readable:false,expired:true});
+ assert.equal(tabs.size,1);
+ assert.equal(state.actions,0);
+});
+
+test('a redirect during the first read remains bound to the original workbench document',async t=>{
+ const {connect,state,tabs,call,send}=await fixture(t);
+ await connect();
+ state.redirectDuringRead='https://login.taobao.com/';
+ const params={entryUrl:product,reviewMode:'tmall',sessionId:'race'};
+ const {challenge}=await call(snapshot,params);
+ assert(challenge);
+ await call(release,{sessionId:params.sessionId});
+ state.activated=null;
+ const target=[...tabs.values()].find(tab=>tab.url===state.redirectDuringRead);
+ state.documentId='reloaded';
+ assert.deepEqual(await send('check',{goalId,challenge,show:true},{documentId:state.documentId}),{readable:false,expired:true});
+ assert.equal(state.activated,null);
+ assert.equal(state.probes,undefined);
+ assert.equal(target.url,state.redirectDuringRead);
+ state.documentId='wb-document';
+ assert.deepEqual(await send('check',{goalId,challenge,show:true}),{readable:false,waiting:true,reason:'redirect'});
+ assert.equal(state.activated,target.id);
+ assert.equal(state.probes,undefined);
+});
+
+test('a search challenge does not replace the already verified product tab for the same task',async t=>{
+ const {connect,state,tabs,call,send}=await fixture(t);
+ await connect();
+ const item={entryUrl:product,reviewMode:'tmall'};
+ const query={entryUrl:search,reviewMode:'tmall_search'};
+ const verify=async(params,sessionId)=>{
+  state.blocked='请完成验证';
+  const {challenge}=await call(snapshot,{...params,sessionId});
+  await call(release,{sessionId});
+  state.blocked='';
+  assert.deepEqual(await send('check',{goalId,challenge}),{readable:true});
+ };
+ await verify(item,'item-check');
+ await verify(query,'search-check');
+ const count=tabs.size;
+ for(const [params,sessionId] of [[query,'search-retry'],[item,'item-retry']]){
+  const {value}=await call(snapshot,{...params,sessionId});
+  assert.equal(value.url,params.entryUrl);
+  assert.equal(tabs.size,count);
+  await call(release,{sessionId});
+  assert.equal(tabs.size,count);
+ }
+ assert.equal(state.actions,0);
+});
+
+test('revoking the grant invalidates verified Tmall tabs even after a fresh approval',async t=>{
+ const {connect,state,tabs,call,send,live}=await fixture(t);
+ await connect();
+ const params={entryUrl:product,reviewMode:'tmall',sessionId:'revoked'};
+ state.blocked='需要验证';
+ const {challenge}=await call(snapshot,params);
+ await call(release,{sessionId:params.sessionId});
+ state.blocked='';
+ assert.deepEqual(await send('check',{goalId,challenge}),{readable:true});
+ await send('revoke');
+ live.hash='#ai-config/connectors';
+ await connect();
+ assert.deepEqual(await send('check',{goalId,challenge,show:true}),{readable:false,expired:true});
+ const count=tabs.size;
+ assert((await call(snapshot,{...params,sessionId:'new-approval'})).value);
+ assert.equal(tabs.size,count+1);
 });
 
 test('Tmall login and challenge tabs stay open for manual completion',async t=>{

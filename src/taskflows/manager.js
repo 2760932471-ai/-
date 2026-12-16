@@ -310,7 +310,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.8。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.9。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -330,7 +330,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.8，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.9，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -901,7 +901,10 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   if(reviewModelId)requireChatModel(d,reviewModelId);
   if(input.autoPublish!==undefined&&typeof input.autoPublish!=='boolean')fail('自主上架设置无效');
   const autoPublish=input.autoPublish??old.autoPublish??true;
-  d.flowSettings={revision:old.revision+1,reviewModelId,autoPublish,monitorReports:input.monitorReports===true,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
+  // Model-only saves omit this flag. A legacy client changing the limit
+  // without the flag still expects its new fixed limit to apply.
+  const monitorReports=input.monitorReports??(input.maxCalls===old.maxCalls&&(old.monitorReports??(old.revision===1&&old.maxCalls===24)));
+  d.flowSettings={revision:old.revision+1,reviewModelId,autoPublish,monitorReports,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
  });}
  async function saveTemplate(id,input){return transaction(d=>{const g=find(d,id);if(g.version!==input.expectedVersion)fail('目标版本已变化');if(g.stage!=='completed')fail('验收目标后才可沉淀为复用模板');const plan=validateFlow(g.flow.plan,settings());d.flowTemplates??=[];const existing=d.flowTemplates.find(t=>t.sourceGoal===g.id&&t.sourceVersion===g.version);if(existing)return existing;const t={...plan,id:randomUUID(),description:plan.rationale,sourceGoal:g.id,sourceVersion:g.version,createdAt:now()};d.flowTemplates.push(t);return t;});}
  async function plan(id){
@@ -1223,7 +1226,14 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     if(!site?.ready||site.revision!==dispatch.siteRevision)return blocked('选定的网站连接已变化，请重新规划。');
     input.browserSiteId=site.id;
    }
-   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch?.reviewQuery||dispatch?.muyajuProcess?.category});
+   // Only an explicit handback of this exact local Chrome attempt can
+   // reuse the public product selection. Never borrow another run's reviews.
+   const previous=lookup&&g.tmallBrowser==='chrome'&&n.tmallResumeRunId&&getData().runs.find(r=>
+    r.id===n.tmallResumeRunId&&r.goalId===g.id&&r.goalVersion===g.version&&r.flowNodeId===n.id&&r.status==='needs_input');
+   const age=Date.now()-Date.parse(previous?.finishedAt);
+   const result=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,
+    reviewMode:lookup?'tmall':undefined,reviewQuery:dispatch?.reviewQuery||dispatch?.muyajuProcess?.category,
+    ...(age>=0&&age<300000?{tmallResumeTrace:previous.trace}:{})});
    if(!report)return result;
    return {...result,reportGaps:report.reportGaps,researchReviews:report.researchReviews,trace:[...(report.trace||[]),...(result.trace||[])],artifacts:[
     ...report.artifacts.map(row=>result.status==='succeeded'?row:{...row,partial:true}),...result.artifacts]};
@@ -2090,6 +2100,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     error='本步执行期间调查依据已变化，请重新核对资料';
     failureKind='missing_input';result=null;
    }
+   delete n.tmallResumeRunId;
    if(failureKind){r.failureKind=failureKind;n.failureKind=failureKind;}else delete n.failureKind;
    n.status=error?'failed':result.continueAnalysis||result.nextReadSource?'pending':result.status;n.error=error||(['needs_input','needs_capability'].includes(n.status)?result.summary:null);n.finishedAt=now();n.missing=result?.missing||[];
    if(result?.question)n.question=result.question;else delete n.question;

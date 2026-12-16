@@ -293,6 +293,18 @@ test('monitorReports persists and enables progress monitoring only on an explici
  assert.equal(manager.view().settings.maxCalls,8);
 });
 
+test('changing the default model preserves implicit and explicit report monitoring choices',async()=>{
+ for(const choice of [undefined,true,false]){
+  const {manager}=monitorSettings();
+  const before=choice===undefined?manager.view().settings:
+   await manager.saveSettings({...flowDefaults(),maxCalls:8,monitorReports:choice});
+  const {revision,parallel,maxNodes,maxCalls}=before;
+  const saved=await manager.saveSettings({revision,parallel,maxNodes,maxCalls,modelId:'@auto',framework:true});
+  assert.equal(saved.monitorReports,choice??true);
+  assert.equal(manager.view().settings.maxCalls,maxCalls);
+ }
+});
+
 test('legacy settings without monitorReports and explicit opt-outs enforce the saved call limit',async()=>{
  for(const input of [{},{monitorReports:false}]){
   const {manager,runAtLimit}=monitorSettings();

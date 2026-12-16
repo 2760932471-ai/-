@@ -214,3 +214,18 @@ test('browser agent can search, select, click and release separate scoped Chrome
  assert(!JSON.stringify(result).includes('13912345678'));
  assert.deepEqual(trace.map(name=>name.split('_').at(-1)),['snapshot','release','snapshot','action','release']);
 });
+
+test('Tmall distinguishes redirects and load failures from verification, without forwarding raw messages',async()=>{
+ for(const [error,expected] of [
+  ['天猫已跳转或商品不一致，请在原标签页完成登录或验证后重试。','已跳转'],
+  ['天猫页面加载超时，请检查登录或验证。','加载超时'],
+  ['请核对权限','授权'],
+  ['需要登录','登录天猫'],
+  ['需验证或访问受限','要求验证']
+ ]){
+  const {invoke,poll,reply}=connect();
+  const work=invoke('snapshot',base);
+  reply(poll().request,undefined,{error:error+' secret-field'});
+  await assert.rejects(work,e=>e.message.includes(expected)&&!e.message.includes('secret-field'));
+ }
+});

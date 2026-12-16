@@ -366,3 +366,44 @@ test('a confirmed workspace grant and a stale task page never produce a disconne
  assert.doesNotMatch(ui.panel(goal),/重新连接|下载 Chrome/);
  assert.equal(bg.opened.length,0);
 });
+
+test('a Chrome handback requires a positive Tmall probe for this attempt, even after a lost callback',async t=>{
+ const goal=pickGoal(),node=goal.flow.nodes[0],events=[],notices=[];
+ goal.id=crypto.randomUUID();
+ goal.tmallBrowser='chrome';
+ goal.flow.plan.dispatch={requiresTmall:true};
+ Object.assign(node,{id:'tmall',runId:crypto.randomUUID(),capability:'browser.investigate'});
+ const state={agentBrowser:true,goals:[goal]};
+ let answer=null,delivered=false;
+ browser(t,(cmd,reply)=>{
+  if(cmd.action==='call')reply({challenge:'original',value:{blocked:'verification'}});
+  else if(cmd.action==='check')reply(answer);
+  else reply({installed:true,ready:true,version:'1.13.9'});
+ });
+ const locationBefore=Object.getOwnPropertyDescriptor(globalThis,'location');
+ Object.defineProperty(globalThis,'location',{configurable:true,value:{hash:'#overview/goal/'+goal.id}});
+ t.after(()=>locationBefore?Object.defineProperty(globalThis,'location',locationBefore):delete globalThis.location);
+ document.querySelectorAll=()=>[];
+ const api=async(path,{body})=>{
+  if(JSON.parse(body).action==='poll'&&!delivered){
+   delivered=true;
+   return {request:{tool:'workbench_browser_snapshot',args:{sessionId:node.runId+'-item-0'}}};
+  }
+  return {};
+ };
+ const ui=createTmallBrowser({state,api,esc:String,currentWorkspace:()=>'default',
+  act:async(kind,data)=>events.push([kind,data.runId]),toast:text=>notices.push(text)});
+ await ui.tick();
+ assert(ui.waiting(goal,node));
+ for(const value of [null,{readable:false},{waiting:true,reason:'redirect'},{waiting:true,reason:'loading'}]){
+  answer=value;
+  await ui.switchTask(goal,node);
+  assert(ui.waiting(goal,node));
+  assert.deepEqual(events,[]);
+ }
+ assert.match(notices.join(' '),/跳转.*加载/);
+ answer={readable:true};
+ await Promise.all([ui.switchTask(goal,node),ui.switchTask(goal,node)]);
+ assert.deepEqual(events,[['tmallChrome',node.runId]]);
+ assert(!ui.waiting(goal,node));
+});

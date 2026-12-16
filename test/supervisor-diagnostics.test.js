@@ -4,7 +4,7 @@ import {decisionMarkdown,analysisStatus,supervisorVersion} from '../public/delib
 import {analysisRoute} from '../src/workforce/model.js';
 import {reviewOffers,visualDirection,summarizeOffers} from '../src/taskflows/offer-review.js';
 import {decisionOrder,sourcingIntent,verifiedOfferChoice} from '../public/sourcing.js';
-import {proposeFlow} from '../src/taskflows/planner.js';
+import {proposeFlow,validateFlow} from '../src/taskflows/planner.js';
 import {flowDefaults} from '../src/taskflows/catalog.js';
 
 const model='gpt-6.3-astra';
@@ -37,6 +37,55 @@ test('a selected model, a transport response and a usable plan are distinct in b
  const legacy=decisionMarkdown(g,{serverVersion});
  assert.match(legacy,/旧版规划/);assert.match(legacy,/调用情况未知/);
  assert.doesNotMatch(legacy,/已采用模型计划|0 次请求/);
+});
+
+test('failed planning shows returned requests separately from the frozen execution budget',()=>{
+ const g=fresh(),f=g.flow;
+ Object.assign(f,{status:'planning_failed',plan:null,supervisorVersion:'0.55.2',calls:0,policy:flowDefaults(),
+  error:'步骤需包含目标、方法、验收要求及不重复的依赖',
+  modelCalls:[1,2].map(()=>({model,phase:'目标分析与规划',status:'returned',httpStatus:200}))});
+ const md=decisionMarkdown(g,{serverVersion});
+ assert.match(md,/执行预算 · 0 · 上限 · 24/);
+ assert.match(md,/并行上限 3 · 步骤上限 14/);
+ assert.match(md,/报表监控，本轮尚未启用/);
+ assert.match(md,/2 次请求，2 次返回/);
+ assert.match(md,/尚未进入步骤执行.*执行预算尚未扣减/);
+ assert.match(md,/步骤需包含目标.*未指明具体步骤和字段/);
+ assert.doesNotMatch(md,/沿用原任务的步骤/);
+});
+
+test('diagnostics distinguish active progress monitoring from a preference or a fixed budget',()=>{
+ const g=fresh();
+ g.flow.policy={...flowDefaults(),monitorReports:true,watchReportProgress:true};
+ delete g.flow.policy.maxCalls;
+ let md=decisionMarkdown(g,{serverVersion});
+ assert.match(md,/执行预算 · 3 · 按数据进展监控，无固定次数/);
+ assert.match(md,/报表进展监控已生效/);
+ g.flow.policy={...flowDefaults(),monitorReports:false,maxCalls:40};
+ md=decisionMarkdown(g,{serverVersion});
+ assert.match(md,/执行预算 · 3 · 上限 · 40/);
+ assert.match(md,/未勾选报表监控/);
+ assert.doesNotMatch(md,/报表进展监控已生效/);
+});
+
+test('planning diagnostics show validated field errors and never copy arbitrary error text',()=>{
+ const g=fresh(),f=g.flow;
+ Object.assign(f,{status:'planning_failed',plan:null,calls:0,policy:flowDefaults()});
+ const node={id:'final',title:'核验',objective:'验证',acceptance:'逐条确认',capability:'result.compile',dependsOn:[]};
+ for(const [change,expected] of [
+  [{objective:'密'.repeat(1201)},'第 1 步的目标超过 1200 字（当前 1201 字）'],
+  [{dependsOn:['fixture-leak']},'第 1 步的依赖指向不存在的步骤'],
+  [{dependsOn:['final']},'第 1 步的依赖形成闭环（循环依赖）']
+ ]){
+  assert.throws(()=>validateFlow({name:'检查',rationale:'检验来源',nodes:[{...node,...change}]}),error=>{
+   f.error=error.message;return true;
+  });
+  assert.equal(analysisStatus(g,serverVersion).reason,expected);
+  const md=decisionMarkdown(g,{serverVersion});
+  assert.ok(md.includes(expected));assert.doesNotMatch(md,/密密密|fixture-leak/);
+ }
+ f.error='第 1 步的目标不能为空\nfixture-leak';
+ assert.doesNotMatch(decisionMarkdown(g,{serverVersion}),/fixture-leak|已发出模型请求/);
 });
 
 test('diagnostics distinguish unavailable, disabled, missing key, failed test and explicitly disabled planning',()=>{

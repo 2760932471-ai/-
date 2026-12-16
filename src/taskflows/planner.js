@@ -10,12 +10,27 @@ import {attachAcceptanceChecks} from './acceptance.js';
 import {attachDeliberation,deliberationInstructions,initialDecisionMode} from './deliberation.js';
 import {validateToolArguments} from '../connectors-mcp.js';
 const text=(v,max)=>typeof v==='string'&&v.trim()&&v.length<=max;
+export const flowObjectiveLimit=1200;
+const stepTextFields=[['标题','title',120],['目标','objective',flowObjectiveLimit],['验收要求','acceptance',1000],['方法','capability',120]];
+// Only fixed field names and lengths may enter the user-facing diagnosis.
+const stepError=(index,problem)=>new Error('第 '+(index+1)+' 步的'+problem);
 function normalizeNodes(entries,maxNodes,capabilityDefinitions=[]){
  const catalog=availableFlowCapabilities(capabilityDefinitions);
  const ids=new Set();
- return entries.map(n=>{
-  if(!n||!text(n.id,50)||!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(n.id)||ids.has(n.id))throw new Error('步骤编号重复或无效');ids.add(n.id);
-  if(!text(n.title,120)||!text(n.objective,1200)||!text(n.acceptance,1000)||!text(n.capability,120)||!Array.isArray(n.dependsOn)||n.dependsOn.length>maxNodes||n.dependsOn.some(x=>typeof x!=='string')||new Set(n.dependsOn).size!==n.dependsOn.length)throw new Error('步骤需包含目标、方法、验收要求及不重复的依赖');
+ return entries.map((n,index)=>{
+  if(!n||!text(n.id,50)||!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(n.id))throw stepError(index,'编号无效');
+  if(ids.has(n.id))throw stepError(index,'编号重复');
+  ids.add(n.id);
+  for(const [label,key,max] of stepTextFields){
+   const value=n[key];
+   if(value==null||typeof value==='string'&&!value.trim())throw stepError(index,label+'不能为空');
+   if(typeof value!=='string')throw stepError(index,label+'必须是文本');
+   if(value.length>max)throw stepError(index,label+'超过 '+max+' 字（当前 '+value.length+' 字）');
+  }
+  if(!Array.isArray(n.dependsOn))throw stepError(index,'依赖必须是数组');
+  if(n.dependsOn.length>maxNodes)throw stepError(index,'依赖超过 '+maxNodes+' 项');
+  if(n.dependsOn.some(x=>typeof x!=='string'))throw stepError(index,'依赖必须使用步骤编号');
+  if(new Set(n.dependsOn).size!==n.dependsOn.length)throw stepError(index,'依赖重复');
   const definition=catalog.find(c=>c.id===n.capability),known=!!definition,connector=definition?.type==='connector';
   if(n.capability.startsWith('connector_tool_')&&!connector)throw new Error('所选连接器工具尚未就绪或已停用，请重新测试');
   let params={};
@@ -48,7 +63,19 @@ function normalizeNodes(entries,maxNodes,capabilityDefinitions=[]){
 export function validateFlow(value,{maxNodes=12,capabilityDefinitions=[]}={}){
  if(!value||!text(value.name,120)||!text(value.rationale,2000)||!Array.isArray(value.nodes)||!value.nodes.length||value.nodes.length>maxNodes)throw new Error('任务流需要名称、选择理由及 1–'+maxNodes+' 个步骤');
  const nodes=normalizeNodes(value.nodes,maxNodes,capabilityDefinitions);
- const visiting=new Set(),done=new Set();function visit(id){if(visiting.has(id))throw new Error('任务流不能存在循环依赖');if(done.has(id))return;const n=nodes.find(n=>n.id===id);if(!n)throw new Error('依赖了不存在的步骤');visiting.add(id);n.dependsOn.forEach(visit);visiting.delete(id);done.add(id);}nodes.forEach(n=>visit(n.id));
+ const visiting=new Set(),done=new Set();
+ function visit(n){
+  if(done.has(n.id))return;
+  visiting.add(n.id);
+  for(const id of n.dependsOn){
+   const dependency=nodes.find(node=>node.id===id);
+   if(!dependency)throw stepError(nodes.indexOf(n),'依赖指向不存在的步骤');
+   if(visiting.has(id))throw stepError(nodes.indexOf(n),'依赖形成闭环（循环依赖）');
+   visit(dependency);
+  }
+  visiting.delete(n.id);done.add(n.id);
+ }
+ nodes.forEach(visit);
  const final=nodes.filter(n=>n.capability==='result.compile');if(final.length!==1)throw new Error('任务流必须有且只有一个结果核验步骤');
  const ancestors=new Set();function collect(id){for(const d of nodes.find(n=>n.id===id).dependsOn)if(!ancestors.has(d)){ancestors.add(d);collect(d);}}collect(final[0].id);
  if(ancestors.size!==nodes.length-1)throw new Error('最终核验必须覆盖所有步骤，不能遗漏独立分支');
@@ -150,7 +177,7 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
    continue;
   }
   const id='unsupported_'+(i+1);
-  requirements.push({id,capability:'unavailable.'+id,title:'待接入能力：'+request.slice(0,90),objective:request.slice(0,1200),
+  requirements.push({id,capability:'unavailable.'+id,title:'待接入能力：'+request.slice(0,90),objective:request.slice(0,flowObjectiveLimit),
    acceptance:'接入并验证对应能力后，按要求提交可核验的实际成果',dependsOn:[after]});
  }
  const matching=capability=>[...nodes.values()].filter(node=>node.capability===capability);
@@ -251,12 +278,12 @@ export function reconcileFlow(contract,proposal,{maxNodes=12,capabilityDefinitio
   for(const originalDep of originalNode.dependsOn){
    if(discarded.has(originalDep))continue;
    const dep=alias.get(originalDep)||originalDep;
-   if(!nodes.has(dep))throw new Error('依赖了不存在的步骤：'+dep);
+   if(!nodes.has(dep))throw stepError(original.indexOf(originalNode),'依赖指向不存在的步骤');
    if(dep!==node.id&&bindings.has(node.id)&&bindings.has(dep))continue;
    if(dep===summary.id||enforcedAncestors.get(dep).has(node.id)){
     corrections.push('校正步骤顺序：'+node.title);continue;
    }
-   if(reaches(dep,node.id))throw new Error('模型步骤之间存在没有明确先后依据的循环依赖');
+   if(reaches(dep,node.id))throw stepError(original.indexOf(originalNode),'依赖形成闭环（循环依赖）');
    if(!reaches(node.id,dep))requireDependency(node,dep);
   }
  }
@@ -323,13 +350,17 @@ function completeKnownSteps(proposal,base,maxNodes){
  if(!Array.isArray(proposal.nodes)||proposal.nodes.length>maxNodes)throw new Error('模型给出的任务步骤超出上限或格式不正确');
  const defaults=new Map(base.nodes.map(node=>[node.capability,node]));
  const used=new Set(proposal.nodes.map(node=>node?.id).filter(Boolean));
- const nodes=proposal.nodes.map(node=>{
+ const supplied=(value,fallback)=>value==null||typeof value==='string'&&!value.trim()?fallback:value;
+ const nodes=proposal.nodes.map(raw=>{
+  // Model-only normalization. Keep every distinct dependency and validate
+  // the resulting graph as usual, including unresolved IDs and cycles.
+  const node=Array.isArray(raw?.dependsOn)?{...raw,dependsOn:[...new Set(raw.dependsOn)]}:raw;
   const required=defaults.get(node?.capability);
   if(!required)return node;
   const id=node.id??freeId(required.id,used);
   used.add(id);
-  return {...node,id,title:node.title??required.title,objective:node.objective??required.objective,
-   acceptance:node.acceptance??required.acceptance,dependsOn:node.dependsOn??[]};
+  return {...node,id,title:supplied(node.title,required.title),objective:supplied(node.objective,required.objective),
+   acceptance:supplied(node.acceptance,required.acceptance),dependsOn:node.dependsOn??[]};
  });
  return {name:proposal.name??base.name,rationale:proposal.rationale??base.rationale,nodes};
 }

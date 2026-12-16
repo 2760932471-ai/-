@@ -101,9 +101,14 @@ export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId
   }
   return items;
  }
- // An operator returning from a challenge only needs a yes/no signal.
+ // A handoff can expose a status code but never the page's actual message.
  // Do not act, return page data or invalidate any outstanding snapshot.
- if(probe)return {readable:!obstacle()&&!!(search?candidates().length:reviews().length||buttons().length)};
+ if(probe){
+  const blocked=obstacle();
+  const readable=!blocked&&!!(search?candidates().length:reviews().length||buttons().length);
+  if(readable||probe!=='status')return {readable};
+  return {readable,reason:!blocked?'unreadable':blocked.includes('登录')?'login':'verification'};
+ }
  const prior=globalThis[key];
  globalThis[key]=null;
  if(action!==undefined){

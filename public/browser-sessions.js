@@ -127,7 +127,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(!canOpen(site)&&!native)return '';
   if(!enabled(site))return '<a href="#ai-config/connectors">网站已删除，去恢复入口 →</a>';
   if(site==='1688'&&g.supplyBrowser==='chrome'&&n.capability==='sourcing.1688'&&supplyBrowser?.search(g))return supplyBrowser.option('retry');
-  if(native)return '<button type="button" class="primary" data-tmall-action="continue" data-tmall-goal="'+esc(g.id)+'" data-tmall-node="'+esc(n.id)+'" data-tmall-run="'+esc(n.runId)+'">用本机 Chrome 继续</button>';
+  if(native)return '<button type="button" class="primary" data-tmall-action="continue" data-tmall-goal="'+esc(g.id)+'" data-tmall-node="'+esc(n.id)+'" data-tmall-run="'+esc(n.runId)+'">'+(tmallBrowser.waiting?.(g,n)?'检查原天猫标签页':'用本机 Chrome 继续')+'</button>';
   return '<button type="button" class="primary" data-browser-start="'+site+'" data-browser-goal="'+esc(g.id)+'" data-browser-node="'+esc(n.id)+'" data-browser-version="'+esc(String(g.version))+'" data-browser-run="'+esc(n.runId||'')+'">接管浏览器</button>';
  }
  function card(site){

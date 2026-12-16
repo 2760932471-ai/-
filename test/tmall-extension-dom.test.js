@@ -46,6 +46,7 @@ test('Tmall extension runs in Chromium against controlled search and product DOM
   <article data-review-item hidden><p data-review-content>隐藏评论</p></article>`);
  await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<div id="verify">Please drag the slider to verify<br>Verify to ensure normal access</div>'));
  assert.deepEqual(await observe('empty',{probe:true}),{readable:false});
+ assert.deepEqual(await observe('empty',{probe:'status'}),{readable:false,reason:'verification'});
  const stopped=await observe('challenge');
  assert.match(stopped.blocked,/验证/);
  assert.deepEqual(stopped.tables,[]);
@@ -75,10 +76,13 @@ test('Tmall extension runs in Chromium against controlled search and product DOM
 
  await page.evaluate(()=>document.body.innerHTML='<input type=password value=secret><button>全部评价</button>');
  const blocked=await observe('p11');
+ assert.deepEqual(await observe('paused',{probe:'status'}),{readable:false,reason:'login'});
  assert.match(blocked.blocked,/登录/);
  assert.deepEqual(blocked.tables,[]);
  assert.deepEqual(blocked.controls,[]);
  assert.doesNotMatch(JSON.stringify(blocked),/secret/);
+ await page.evaluate(()=>document.body.innerHTML='<h1>商品详情</h1>');
+ assert.deepEqual(await observe('empty',{probe:'status'}),{readable:false,reason:'unreadable'});
  await page.evaluate(()=>document.body.innerHTML='<div class="Comment--1"><span class="content--a">安装方便</span></div><div style="height:2000px"></div>');
  assert.equal((await observe('p12')).tables[0][1][0],'安装方便');
  const pageAfterScroll=await observe('p13',{action:'scroll',snapshotId:'p12',value:'down'});

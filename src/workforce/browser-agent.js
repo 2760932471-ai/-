@@ -159,6 +159,22 @@ async function guideReport(page,attempted,decide,moves,pages,guided,verifyOnly,r
  }
 }
 
+function previousTmallSearch(trace,site,requested,query){
+ if(site.executorId!=='chrome-tmall'||!Array.isArray(trace))return;
+ const start=trace.find(t=>t.phase==='browser_site_selected'&&t.siteId===site.id&&
+  t.connectorId===site.executorId&&t.siteRevision===site.revision);
+ if(!start)return;
+ let term;
+ try{term=new URL(start.entryUrl).searchParams.get('q');}catch{return;}
+ if(!term||tmallSearchUrl(term)!==start.entryUrl||!requested.includes(term)||
+    (tmallSearchUrl(query)&&requested.includes(query)&&term!==query))return;
+ const choice=trace.find(t=>t.phase==='browser_review_selection'&&t.executorId===site.executorId&&t.source===start.entryUrl);
+ if(!Array.isArray(choice?.items)||!choice.items.length||choice.items.length>2||
+    choice.items.some(item=>!item?.url||tmallProductUrl(item.url)!==item.url||!item.title||cleanReview(item.title,96)!==item.title)||
+    new Set(choice.items.map(item=>item.url)).size!==choice.items.length)return {term};
+ return {term,choice:{...choice,reused:true},start};
+}
+
 export async function runBrowserAgent(input,options={}){
  const {requested,excluded}=requestParts(input.goal);
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
@@ -211,7 +227,8 @@ export async function runBrowserAgent(input,options={}){
   const search=lists.includes(pinned)?[pinned]:lists.filter(s=>websites.some(w=>s.executorId===w.executorId));
   if(search.length!==1||websites.filter(s=>s.executorId===search[0].executorId).length!==1)
    return analysisBlocked(search.length?'请指定同一执行浏览器下唯一的天猫搜索与详情网站，或给出商品链接。':'请提供天猫商品详情链接（含 id）、评论表，或为同一执行浏览器登记天猫搜索站点 https://list.tmall.com/。');
-  let term=options.reviewQuery;
+  const previous=previousTmallSearch(options.tmallResumeTrace,search[0],requested,options.reviewQuery);
+  let term=previous?.term||options.reviewQuery;
   if(!tmallSearchUrl(term)||!requested.includes(term)){
    try{
     options.check?.();
@@ -226,11 +243,17 @@ export async function runBrowserAgent(input,options={}){
   }
   const entry=tmallSearchUrl(term);
   if(!entry||!requested.includes(term))return analysisBlocked('请说明要查的商品关键词，或提供天猫商品详情链接、评论表。');
-  const result=await runSession({...input,browserSiteId:search[0].id},{...options,search:entry,executionKey:(options.executionKey||randomUUID())+'-search'});
-  if(result.status!=='succeeded')return result;
-  discovery=result.discovery;
+  if(previous?.choice){
+   discovery=previous.choice;
+   trace.push({...previous.start,reused:true},discovery);
+   for(const step of trace)await options.record?.(step);
+  }else{
+   const result=await runSession({...input,browserSiteId:search[0].id},{...options,search:entry,executionKey:(options.executionKey||randomUUID())+'-search'});
+   if(result.status!=='succeeded')return result;
+   discovery=result.discovery;
+   trace.push(...result.trace);
+  }
   urls.push(...discovery.items.map(row=>row.url));
-  trace.push(...result.trace);
  }
  for(const [i,url] of urls.entries()){
   const targets=websites.filter(s=>!discovery||s.executorId===discovery.executorId);

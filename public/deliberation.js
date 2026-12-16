@@ -1,6 +1,6 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.56.0';
+export const supervisorVersion='0.56.1';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A generic plan from an older planner can ask for a browser even though it
@@ -128,6 +128,17 @@ export function interruptedReport(g,n){
  }
 }
 
+// flow.error can also contain provider responses and model-generated text.
+// Only include known validator messages, field labels and counts in the export.
+function planningIssue(error){
+ if(typeof error!=='string')return '';
+ if(error==='步骤需包含目标、方法、验收要求及不重复的依赖')
+  return error+'。该记录未指明具体步骤和字段。';
+ if(/^第 [1-9]\d? 步的(?:编号|标题|目标|验收要求|方法|依赖)(?:无效|重复|不能为空|必须是文本|超过 \d{1,5} 字（当前 \d{1,7} 字）|必须是数组|必须使用步骤编号|超过 \d{1,2} 项|指向不存在的步骤|形成闭环（循环依赖）)$/.test(error))return error;
+ if(/^(?:任务流需要名称、选择理由及 1–\d{1,2} 个步骤|完整交付需要 \d{1,3} 个步骤，本轮上限为 \d{1,2}|步骤编号重复或无效|任务流不能存在循环依赖|依赖了不存在的步骤|任务流必须有且只有一个结果核验步骤|最终核验必须覆盖所有步骤，不能遗漏独立分支)$/.test(error))return error;
+ return '';
+}
+
 export function analysisStatus(g,serverVersion){
  const f=g.flow,plan=f.plan,route=f.analysisRoute,calls=f.modelCalls||[];
  const legacy=!f.supervisorVersion&&!route&&!calls.length;
@@ -138,12 +149,13 @@ export function analysisStatus(g,serverVersion){
  const analyst=route?.model||f.model?.model||f.model?.name||calls.at(-1)?.model;
  const fallback={format:'模型响应未提供可解析的计划',missing_steps:'模型返回内容缺少可执行步骤',
   validation:'模型计划未通过依赖或能力校验',transport:'未取得规划模型响应'};
- const reason=planning&&plan?.planner==='rules'?(planning.status==='failed'?'规划调用失败'+(planning.failure?'（'+planning.failure+'）':'')+'，按目标要求组合步骤':
+ const reason=f.status==='planning_failed'?planningIssue(f.error)||route?.reason||'未记录可核实的具体规划原因。':
+  planning&&plan?.planner==='rules'?(planning.status==='failed'?'规划调用失败'+(planning.failure?'（'+planning.failure+'）':'')+'，按目标要求组合步骤':
   fallback[plan.planningFallback]||(plan.corrections?.length?'模型返回的计划未通过任务流校验':'模型建议先调查，沿用平台步骤')):
   route?.reason||(route?.model&&plan?.planner==='rules'&&!planning?'本次使用明确的执行步骤，未向规划模型发起请求':'');
  const versionNote=serverVersion!==supervisorVersion?
   '页面与服务版本不一致。请在运行工作台的终端更新并重启服务，再刷新页面。':
-  f.supervisorVersion!==serverVersion?'此任务由旧版规划，沿用原任务的步骤和调查范围。':'';
+  f.supervisorVersion!==serverVersion?(f.status==='planning_failed'?'旧版规划未完成，可在当前版本重新规划。':'此任务由旧版规划，沿用原任务的步骤和调查范围。'):'';
  const returned=calls.filter(c=>c.status==='returned').length;
  const failed=calls.filter(c=>c.status==='failed'||c.status==='interrupted').length;
  const count=calls.length?calls.length+' 次请求，'+returned+' 次返回'+(failed?'，'+failed+' 次未完成':''):
@@ -230,7 +242,17 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
  if(versionNote)row(versionNote);
  row('任务',g.id,'第 '+g.version+' 版',g.createdAt,g.stage,f.status);
  row('目标摘要',g.text);
- row('执行预算',f.calls,'上限',f.policy?.watchReportProgress?'按数据进展监控':f.policy?.maxCalls);
+ const policy=f.policy;
+ if(policy?.watchReportProgress)row('执行预算',f.calls,'按数据进展监控，无固定次数');
+ else row('执行预算',f.calls,Number.isInteger(policy?.maxCalls)?'上限':'',policy?.maxCalls);
+ if(policy)row('本轮规划时的设置',Number.isInteger(policy.parallel)?'并行上限 '+policy.parallel:'',
+  Number.isInteger(policy.maxNodes)?'步骤上限 '+policy.maxNodes:'',
+  policy.watchReportProgress?'报表进展监控已生效':
+   (policy.monitorReports??(policy.revision===1&&policy.maxCalls===24))?'已设置报表监控，本轮尚未启用':
+   policy.monitorReports===false?'未勾选报表监控':'');
+ if(f.status==='planning_failed'&&!plan&&!f.nodes.length&&f.calls===0&&calls.length)
+  row('尚未进入步骤执行。规划期间已发出模型请求，本轮执行预算尚未扣减。');
+ else if(policy)row('步骤启动和部分决策计入执行预算，模型请求数单独记录。');
  for(const n of f.nodes){
   const research=n.reportResearch;
   if(research?.runId&&research.runId===n.runId)for(const site of research.sites)
