@@ -221,6 +221,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
   const checkUrl=value=>documentUrl(site,value,allowed);
   const report=!!bookmark||Object.hasOwn(reportEntries,site);
   const dashboard=reportIds.includes(site);
+  const shop=site==='tmall'?'天猫':site==='1688'?'1688':'';
   const stateRead=dashboard?'('+dashboardState+')('+JSON.stringify(site)+')':'('+paintStatus+')()';
   const inspect=dashboard?'('+stateRead+'!=="ready")':'('+pageBlocker+')()';
   const hint=site==='dmp'||site==='sycm';
@@ -228,7 +229,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
   const screenRead=hint?'(()=>{const state='+stateRead+';let host;try{'+
    'if((state==="loading"||state==="login")&&performance.now()>6000)host=('+missingResource+')('+
    JSON.stringify(allowedDomains)+','+resourceHost+');}catch{}return ['+dimensions+'state,host,performance.now()>=8000]})()':
-   '['+dimensions+stateRead+(site==='tmall'?',null,false,'+inspect:'')+']';
+   '['+dimensions+stateRead+(shop?',null,false,'+inspect:'')+']';
   // provision.js already checks the installed version. Avoid a separate
   // update request on the first command of each private browser process.
   const env={...browserEnv(),AGENT_BROWSER_NO_VERSION_CHECK:'1'};
@@ -290,7 +291,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
    navigating=null;
    if(!fast)return command('open',url);
    // "open" waits for the load event, including every slow tracker and
-   // image. Only permit the two configured URLs. Do not show the previous
+   // image. Only permit checked task and site URLs. Do not show the previous
    // document or let it receive input while a new navigation is pending.
    checkUrl(url);
    const source='(()=>{const t=performance.timeOrigin,target='+JSON.stringify(url)+';'+
@@ -337,9 +338,9 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
       return {loading:true};
      navigating=null;
      if(status==='network'||!url||/^(?:about|chrome-error):/.test(url))
-      return {loading:true,problem:site==='tmall'?'暂时无法访问天猫，请检查网络后重新打开天猫。':'执行浏览器无法访问该页面，请检查执行设备的网络或重新打开登录页。'};
+      return {loading:true,problem:shop?'暂时无法访问'+shop+'，请检查网络后重新打开'+shop+'。':'执行浏览器无法访问该页面，请检查执行设备的网络或重新打开登录页。'};
      try{checkUrl(url);}catch{
-      if(site==='tmall')return {loading:true,problem:'天猫跳转到了未授权的地址，已暂停显示和输入。请重新打开天猫或用本机 Chrome 继续。'};
+      if(shop)return {loading:true,problem:shop+'跳转到了未授权的地址，已暂停显示和输入。请重新打开'+shop+'或用本机 Chrome 继续。'};
       return {loading:true,problem:'网页跳转到了未授权的域名。请核对登录地址与允许访问的域名。'};
      }
     }
@@ -367,7 +368,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
     const missing=hint&&['loading','login'].includes(status)&&typeof dependency==='string'&&resourceHost.test(dependency);
     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname,
      ...(entry?{}:{documentId:identity,loading:status==='loading',
-      ...(dashboard&&status==='login'||site==='tmall'&&challenge===true?{loginRequired:true}:{}),
+      ...(dashboard&&status==='login'||shop&&challenge===true?{loginRequired:true}:{}),
       ...(missing?{resource:dependency}:{}),
       ...(condition?{problem:(missing?'检测到列表外资源 '+dependency+'。':'')+dashboardProblems[condition],condition}:{})})};
    });
@@ -404,14 +405,14 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
    if(phase==='end')pressed=null;
   }
   return {
-   ...(site==='tmall'?{pointer}:{}),
-   async open(url){
+   ...(shop?{pointer}:{}),
+   async open(url,{interactive=false}={}){
     const u=checkUrl(url);
     if(report?!allowReport(url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
-    if(site==='tmall')taskPage=url;
-    await navigate(url);
+    if(shop)taskPage=url;
+    await navigate(url,!!shop&&interactive);
    },
-   login:()=>navigate(loginPage),landing:()=>navigate(home),save,
+   login:()=>navigate(loginPage),landing:()=>navigate(taskPage||home),save,
    interactive(action){
     if(action==='taobao'&&(site==='sycm'||site==='dmp'))return navigate(independentLogin(signInTarget),true);
     if(action==='homepage'&&site==='dmp')return navigate(new URL('/',home).href,true);

@@ -1,8 +1,8 @@
 import {offerPhoto,offerPhotos} from './offer-photos.js';
-import {businessBrief,sourcingIntent,sourcingBasis,sourcingSearch,sourcingURL,decisionOrder,selectedOffer,quoteCoverage} from './sourcing.js';
+import {businessBrief,sourcingIntent,sourcingBasis,sourcingSearch,safeSearchEntry,sourcingURL,decisionOrder,selectedOffer,quoteCoverage} from './sourcing.js';
 import {readOfferCards} from './offer-cards.js';
 
-export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
+export function createPickBrowser({state,act,esc,render,supplyBrowser,hasDraft=()=>false}){
  const extension='mbbgfpiakdofbpceibocmbbnenocfdeb',jobs=new Map(),bridgeWaits=new Map();
  const estimates=new Map(),lifetime=12*60*60*1000;
  const workspace=()=>sessionStorage.getItem('workspaceId')||'default';
@@ -33,6 +33,9 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
    });
   }catch{bridge();}
  }
+ const native=g=>g?.supplyBrowser==='chrome';
+ const onServer=g=>state.agentBrowser&&!native(g);
+ const binding=g=>native(g)?{native:true,goalId:g.id}:{};
  const workspaceOnly=g=>g.flow.plan?.contract?.decision?.sources==='workspace';
  const storageKey=g=>'pick1688-'+g.id+'-'+g.version;
  const attemptKey=g=>storageKey(g)+'-activity-'+workspace();
@@ -51,7 +54,7 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  }
  const submitted=new Map();
  function arm(g){
-  if(state.agentBrowser)return;
+  if(onServer(g)||native(g))return;
   for(const [key,until] of submitted)if(until<Date.now())submitted.delete(key);
   if(g.mode==='flow'&&sourcingIntent(businessBrief(g)))submitted.set(workspace()+'/'+storageKey(g),Date.now()+600000);
  }
@@ -62,7 +65,7 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  }
  function browserStatus(g){
   const search=waitingSearch(g);
-  if(state.agentBrowser){
+  if(onServer(g)){
    const node=g.flow.nodes.find(row=>row.capability==='sourcing.1688');
    return search?{query:search.query,phase:node?.browserHandoff?'verify':'exhausted',message:serverAttempt(node),activity:[]}:{activity:[]};
   }
@@ -72,26 +75,35 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  }
  const criteria=g=>sourcingBasis(g,g.flow.plan?.contract?.criteria);
  function searchKey(g,search){
-  return search.directionId?storageKey(g)+'/'+encodeURIComponent(search.directionId)+'/'+encodeURIComponent(search.query):storageKey(g);
+  const base=storageKey(g);
+  const key=search.directionId?base+'/'+encodeURIComponent(search.directionId)+'/'+encodeURIComponent(search.query):base;
+  if(!native(g))return key;
+  const run=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.runId;
+  return key+'/'+encodeURIComponent(workspace())+'/'+encodeURIComponent(run||'')+'/'+encodeURIComponent(search.query);
  }
  function session(g,search=sourcingSearch(g)){
   if(!search)return null;
   try{
    const saved=JSON.parse(sessionStorage.getItem(searchKey(g,search)));
+   if(native(g)&&(!saved?.key||saved.workspace!==workspace()||saved.query!==search.query||!Number.isFinite(saved.at)))return null;
    return saved&&(!saved.workspace||saved.workspace===workspace())&&(!saved.query||saved.query===search.query)?saved:null;
   }catch{return null;}
  }
  // The selected goal ID survives navigation to settings and the task list.
- const visibleTask=g=>g.id===state.goal&&!document.hidden&&!state.home&&!state.creating&&(!state.view||state.view==='overview')&&
+ const currentTask=g=>g.id===state.goal&&!state.home&&!state.creating&&(!state.view||state.view==='overview')&&
   (!globalThis.location||location.hash.split('/').slice(0,3).join('/')==='#overview/goal/'+g.id);
+ const visibleTask=g=>!document.hidden&&currentTask(g);
  function waitingSearch(g){
   if(!g||g.mode!=='flow'||g.paused||g.stage==='completed'||workspaceOnly(g)||g.flow.calls>=g.flow.policy?.maxCalls)return null;
   const pick=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
-  return pick?.status==='needs_input'?sourcingSearch(g):null;
+  const search=pick?.status==='needs_input'?sourcingSearch(g):null;
+  return native(g)&&!safeSearchEntry(search?.query)?null:search;
  }
  function stillWaiting(g,search){
-  if(state.agentBrowser)return false;
   const live=state.goals.find(row=>row.id===g.id&&row.version===g.version);
+  if(!live||onServer(live)||native(g)!==native(live))return false;
+  const run=goal=>goal.flow.nodes.find(n=>n.capability==='sourcing.1688')?.runId;
+  if(native(g)&&(!currentTask(live)||run(g)!==run(live)))return false;
   const approved=waitingSearch(live);
   return approved?.query===search.query&&approved.directionId===search.directionId;
  }
@@ -100,7 +112,8 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  }
  function openSearch(g,automatic=false){
   const search=waitingSearch(g);
-  if(state.agentBrowser||!search||!visibleTask(g))return;
+  if(onServer(g)||!search||!visibleTask(g))return;
+  if(native(g))return reconnect(g.id,true);
   const storage=searchKey(g,search),previous=jobs.get(storage);
   if(previous?.opening)return;
   submitted.delete(workspace()+'/'+storageKey(g));
@@ -124,28 +137,28 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
   const detail=response?.value?.sku===sku?response.value:null;
   const search=g&&sourcingSearch(g),saved=search&&session(g,search);
   if(download&&!detail?.base64&&saved){
-   const card=await send({op:'pick1688',key:saved.key,query:search.query,photoSku:sku,cardOnly:!!detail},47000);
+   const card=await send({op:'pick1688',...binding(g),key:saved.key,query:search.query,photoSku:sku,cardOnly:!!detail},47000);
    if(card?.sku===sku&&(card.base64||!detail))return {...card,facts:detail?.facts||card.facts||[]};
   }
   return detail||{sku,reason:response?.error||'请在当前窗口连接已安装的 1688 浏览器扩展'};
  }
  function scan(g,entry,search){
   const key=searchKey(g,search),s=session(g,search),node=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
-  if(!s||!node||node.status!=='needs_input'||g.paused||!entry||entry.busy||Date.now()-entry.last<2500||Date.now()-s.at>lifetime)return;
+  if(!s||!node||node.status!=='needs_input'||g.paused||!entry||entry.busy||entry.opening||Date.now()-entry.last<2500||Date.now()-s.at>lifetime)return;
   entry.last=Date.now();entry.busy=true;const {query,directionId}=search;
-  const getReply=()=>new Promise(resolve=>request({op:'pick1688',key:s.key,query},res=>resolve(
+  const getReply=()=>new Promise(resolve=>request({op:'pick1688',...binding(g),key:s.key,query},res=>resolve(
    !res||res.error?{phase:'unpaired',message:res?.error||'当前浏览器未连接。请在「AI 基础能力配置 → 连接器」连接 1688。'}:res)));
   getReply().then(async res=>{
    if(jobs.get(key)!==entry||!stillWaiting(g,search)||session(g,search)?.key!==s.key)return;
    if(!res.phase&&Array.isArray(res.rows)&&res.rows.length<2){
-    entry.phase='install';entry.message='检测到旧版连接器。更新到 1.13.7 后，工作台会自动向下浏览并读取更多商品。';
+    entry.phase='install';entry.message='检测到旧版连接器。更新到 1.13.8 后，工作台会自动向下浏览并读取更多商品。';
     if(!res.rows?.length)return;
    }else entry.phase=res.phase||'scanning';
    const rows=res.rows||[];
    mark(g,entry.phase,rows.length);
    if(!rows.length){
     entry.message=res.message;
-    if(res.phase==='unavailable'&&Date.now()-s.at>12000&&visibleTask(g))autoOpen(g,entry,search,s);
+    if(res.phase==='unavailable'&&!native(g)&&Date.now()-s.at>12000&&visibleTask(g))autoOpen(g,entry,search,s);
     return;
    }
    if(rows.every(r=>node.offers?.some(o=>o.url===r.url&&o.price===r.price&&o.terms===r.terms&&o.repurchase===r.repurchase&&(!r.supplierName||r.supplierName===o.supplierName)&&(!r.supplierId||r.supplierId===o.supplierId)))){entry.message=res.message||'当前报价已保存，继续检测搜索页。';return;}
@@ -159,8 +172,8 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
      if(detail)rows.unshift({...chosen,facts:detail.facts,photo:offerPhoto(detail.photo)||chosen.photo,photos:offerPhotos(detail.photos,chosen.photos)});
     }
    }
-   if(!stillWaiting(g,search)||session(g,search)?.key!==s.key)return;
-   await act('browserOffers',{expectedVersion:g.version,query,...(directionId?{directionId}:{}),rows},g.id);
+   if(jobs.get(key)!==entry||!stillWaiting(g,search)||session(g,search)?.key!==s.key)return;
+   await act('browserOffers',{expectedVersion:g.version,...(native(g)?{runId:node.runId}:{}),query,...(directionId?{directionId}:{}),rows},g.id);
    mark(g,'received',rows.length);
    entry.message='已读回商品报价。';
   }).catch(e=>{entry.message=e.message;}).finally(()=>{entry.busy=false;
@@ -183,12 +196,12 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
   if(!search)return '';
   const count=n.offers?.length||0,gap=quoteCoverage(n.offers,intent.minimums);
   const paste=`<details><summary>手动补充报价（可选）</summary><label>粘贴选中的商品卡片<textarea data-pick-paste="${esc(g.id)}" rows="2" placeholder="从 1688 搜索结果复制商品卡片，可逐件粘贴。"></textarea></label></details>`;
-  if(state.agentBrowser){
+  if(onServer(g)){
    return `<section class="pick-import" tabindex="-1"><h3>${n.browserHandoff?'等待登录或验证':'等待补充报价'} · ${esc(search.query)}</h3>
     <p><strong>已保存 ${count} 件</strong> · ${esc(gap||'请核实这些报价是否满足本次采购条件。')}</p>
     ${count?`<p>已保存商品 · ${n.offers.map(r=>esc(r.title)+' · ¥'+esc(r.price)).join('、')}</p>`:''}
     <p role="status">${esc(serverAttempt(n))}</p>
-    <div class="action-buttons">${manualAction}<button class="secondary" data-flow-retry="${esc(n.id)}" data-goal="${esc(g.id)}">重新采集报价</button></div>
+    <div class="action-buttons">${manualAction}${supplyBrowser?.option("task")||""}<button class="secondary" data-flow-retry="${esc(n.id)}" data-goal="${esc(g.id)}">重新采集报价</button></div>
     <p>也可在讨论中发送 1688 商品详情链接，或手动补充报价。</p>${paste}</section>`;
   }
   const key=searchKey(g,search);if(!jobs.has(key))jobs.set(key,{last:0});const entry=jobs.get(key);
@@ -200,8 +213,9 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
   ${n.sourceAttempts?.some(x=>x.includes('agent-browser'))?'<p>'+esc(n.sourceAttempts.filter(x=>x.includes('agent-browser')).at(-1))+'</p>':''}
   <p role="status">${esc(entry.message||(!attached||expired?'正在连接当前窗口，准备打开品类搜索。':'正在检测搜索页与浏览器连接器。'))}</p>
   <button class="secondary" data-pick-open="${esc(g.id)}" ${entry.opening?'disabled':''}>${attached?'重新打开 1688 搜索 ↗':'手动打开 1688 搜索 ↗'}</button>
+  ${native(g)&&install&&supplyBrowser?supplyBrowser.option("retry"):""}
   ${install?`<button class="secondary" data-pick-reconnect="${esc(g.id)}">重新检测浏览器连接</button>`:''}
-  ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器 v1.13.7</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。到 <a href="#ai-config/connectors">AI 基础能力配置 → 连接器</a> 点击「连接 1688」并确认一次。也可从扩展选择「允许自动打开 1688」。自定义域名请选「连接商品工作台」。</p>`:''}
+  ${install?`<p><a href="/cloud-browser.zip" download="工作台浏览器连接器.zip">下载 Chrome 连接器 v1.13.8</a></p><p>解压后在 chrome://extensions 开启开发者模式，加载解压后的目录，再刷新工作台。到 <a href="#ai-config/connectors">AI 基础能力配置 → 连接器</a> 点击「连接 1688」并确认一次。也可从扩展选择「允许自动打开 1688」。自定义域名请选「连接商品工作台」。</p>`:''}
   <p>可直接在目标讨论里发 1688 商品详情链接，工作台会尝试读取公开报价。需要使用已登录页面时，在同一 Chrome 窗口连接已安装的扩展。</p>${paste}</section>`;
 
  }
@@ -226,10 +240,11 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
   if(!rows.length){notice.textContent='这次粘贴未识别到完整商品。请在搜索结果中选中并复制含商品名、价格和详情链接的整张卡片。';return;}
   const saved=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers||[];
   if(rows.every(r=>saved.some(o=>o.url===r.url&&o.price===r.price&&(!r.supplierName||r.supplierName===o.supplierName)&&(!r.supplierId||r.supplierId===o.supplierId)))){notice.textContent='这件商品的报价已经保存，请复制另一件商品。';return;}
-  field.disabled=true;try{await act('browserOffers',{expectedVersion:g.version,query:search.query,...(search.directionId?{directionId:search.directionId}:{}),rows},g.id);}
+  const runId=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.runId;
+  field.disabled=true;try{await act('browserOffers',{expectedVersion:g.version,...(native(g)?{runId}:{}),query:search.query,...(search.directionId?{directionId:search.directionId}:{}),rows},g.id);}
   catch(error){notice.textContent=error.message;}finally{field.disabled=false;}
  });
- function autoOpen(g,entry,search,existing){
+ function autoOpen(g,entry,search,existing,foreground=false){
   if(entry.opening||Date.now()<(entry.nextOpen||0))return;
   const {query}=search;
   if(!query)return;
@@ -239,14 +254,14 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
   if(existing&&entry.restored)return;
   entry.opening=true;
   mark(g,'request');
-  const opening={op:'workspaceBrowser',action:'openSearch',goalId:g.id,key,query};
+  const opening={op:'workspaceBrowser',action:'openSearch',goalId:g.id,key,query,...binding(g),...(foreground?{focus:true}:{})};
   const current=()=>scope===workspace()&&jobs.get(storage)===entry&&stillWaiting(g,search)&&session(g,search)?.key===existing?.key;
   function finish(reply,checked=false){
    const ok=reply?.value===true;
    // 1.9.1 reports every open failure as a lost grant. Recheck the same
    // workspace before suggesting authorization. Never retry an ambiguous timeout.
    if(!checked&&current()&&visibleTask(g)&&reply?.version&&(reply.code==='task_mismatch'||reply.requiresGrant)){
-    request({op:'workspaceBrowser',action:'status'},status=>{
+    request({op:'workspaceBrowser',action:'status',...binding(g)},status=>{
      if(!current()||!visibleTask(g)){entry.opening=false;return;}
      if(!status?.value?.searchGranted){
       finish(status?.value?.installed?{error:'请先连接当前工作空间。',requiresGrant:true,version:reply.version}:status,true);
@@ -294,7 +309,7 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
     // A legacy connector can read a goal-bound tab but cannot create it after
     // its tab pairing expires. Try the standard browser API only on a fresh
     // user submission, once, after a definitive refusal (never after timeout).
-    if(unpaired&&!reply?.requiresGrant&&!existing&&visibleTask(g)&&submitted.get(ticket)>Date.now()){
+    if(!native(g)&&unpaired&&!reply?.requiresGrant&&!existing&&visibleTask(g)&&submitted.get(ticket)>Date.now()){
      openSearch(g,true);return;
     }
     entry.phase=entry.phase==='popup'?'popup':unpaired?'unpaired':'unavailable';
@@ -308,10 +323,10 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  function checkGoals(){
   // The server owns the live tab and its login challenge. Never race it
   // with a saved extension grant, including when a product image is missing.
-  if(state.agentBrowser)return;
   for(const g of state.goals){
-   if(g.mode!=='flow'||g.paused||workspaceOnly(g))continue;
-   const waiting=g.flow.nodes.filter(n=>n.status==='needs_input'&&(n.error?.includes('所选商品的参考图')||n.detailDeadline)&&n.preparation?.candidate);
+   if(g.mode!=='flow'||g.paused||workspaceOnly(g)||onServer(g))continue;
+   if(native(g)&&(!currentTask(g)||g.stage==='completed'))continue;
+   const waiting=state.agentBrowser?[]:g.flow.nodes.filter(n=>n.status==='needs_input'&&(n.error?.includes('所选商品的参考图')||n.detailDeadline)&&n.preparation?.candidate);
    for(const missing of waiting){
     if(g.id!==state.goal&&!session(g))break;
     const sku=missing.preparation.candidate.sku,key=storageKey(g)+'-detail-'+sku;
@@ -339,8 +354,18 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
    else if(visibleTask(g)){if(saved)sessionStorage.removeItem(key);autoOpen(g,entry,search);}
   }
  }
- function reconnect(goalId=state.goal){
+ function reconnect(goalId=state.goal,force=false){
   const g=state.goals.find(row=>row.id===goalId),search=waitingSearch(g);
+  if(force&&search&&native(g)&&visibleTask(g)){
+   const key=searchKey(g,search);
+   const previous=jobs.get(key);
+   if(previous?.opening)return;
+   let saved=session(g,search);
+   if(saved&&Date.now()-saved.at>lifetime){sessionStorage.removeItem(key);saved=null;}
+   const entry={last:0,requestKey:previous?.requestKey};
+   jobs.set(key,entry);
+   return autoOpen(g,entry,search,saved,true);
+  }
   if(search){const entry=jobs.get(searchKey(g,search));if(entry){
    entry.nextOpen=0;entry.last=0;
    if(entry.opening)entry.pendingReconnect=true;
@@ -356,5 +381,5 @@ export function createPickBrowser({state,act,esc,render,hasDraft=()=>false}){
  });
 
  function photoStatus(g,n){return jobs.get(storageKey(g)+'-detail-'+n.preparation?.candidate?.sku)?.message||'';}
- return {panel,photoStatus,arm,browserStatus,pairingAttributes:g=>!state.agentBrowser&&sourcingIntent(businessBrief(g))?' data-cloud-workspace="'+esc(workspace())+'"':'',hasQuery:g=>workspaceOnly(g)||!!waitingSearch(g)};
+ return {panel,photoStatus,arm,browserStatus,reconnect,pairingAttributes:g=>!onServer(g)&&sourcingIntent(businessBrief(g))?' data-cloud-workspace="'+esc(workspace())+'"':'',hasQuery:g=>workspaceOnly(g)||!!waitingSearch(g)};
 }

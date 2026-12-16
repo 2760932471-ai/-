@@ -161,3 +161,15 @@ test('ranking checks recognize a native dashboard title and do not merge ranks f
  assert.equal(result.status,'succeeded',result.summary);
  assert.equal(result.artifacts[0].citations[0].source,dmp);
 });
+
+test('上级品类只用于解释搜索词，不能扩大商品、评论或采购范围',()=>{
+ const words=[['搜索词','搜索人数'],['可拆洗花洒','560'],['手持花洒','900'],['水槽','300']];
+ const labels=[['商品名称','搜索词','价格'],['恒温花洒','可拆洗花洒','129']];
+ const {materials,limitations}=scopedSelectionEvidence({muyajuProcess:{...plan,category:'手持花洒',keywordCategory:'花洒',priceBand:'99–199 元'},
+  observations:[observed,report('搜索排行',sycm,words,labels)]});
+ const all=materials.map(m=>m.text).join('\n');
+ assert.match(all,/可拆洗花洒/);
+ assert.match(all,/手持花洒/);
+ assert.doesNotMatch(all,/恒温花洒|水槽|龙头/);
+ assert.match(limitations.join('\n'),/只能作为需求线索/);
+});

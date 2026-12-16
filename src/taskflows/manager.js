@@ -11,12 +11,12 @@ import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts} from '../../public/goal-language.js';
-import {supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop,recoverableReportStep} from '../../public/deliberation.js';
+import {supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute} from '../../public/deliberation.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
 import {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
 import {searchPublicOffers,fetchOfferDetail} from './offer-search.js';
 import {applyCandidateSourcingMethod,sourcingMethods,sourcingMethodReport} from '../workforce/sourcing-skill-routing.js';
-import {quoteCoverage,sourcingSearch,sourcingDirections,sourcingPilot,matchesSourcingQuery,serviceMismatch} from '../../public/sourcing.js';
+import {quoteCoverage,safeSearchEntry,sourcingSearch,sourcingDirections,sourcingPilot,matchesSourcingQuery,serviceMismatch} from '../../public/sourcing.js';
 import {analyzeDecision,withSalesEvidence} from './decision.js';
 import {taskMemory,relatedMethods,recalledReply} from './memory.js';
 import {randomUUID} from 'node:crypto';
@@ -293,7 +293,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.7。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.8。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -313,7 +313,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.7，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.8，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -575,6 +575,11 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }else if(m.intent==='blockedStatus'){
     const steps=g.flow.nodes.filter(n=>['needs_input','needs_capability','failed'].includes(n.status));
     const resume=/^(?:请|那就)?(?:继续(?:执行)?|接着做|重试)[吧啊呀啦。！!\s]*$/.test(m.text);
+    if(missingResearchRoute(g)){
+     if(resume)return action(d,g,{kind:'replan',expectedVersion:g.version});
+     event(g,'原计划没有确定可用来源。回复「继续」，总控会重新核对当前空间的岗位、技能和网站，保留历史成果。');
+     return g;
+    }
     const restart=steps.length===1&&recoverableReportStep(g,steps[0]);
     if(restart){restartReport(g,restart,resume);return g;}
     const report=steps.length===1&&interruptedReport(g,steps[0]);
@@ -699,6 +704,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   }
   else if(kind==='retry'){
    if(g.paused||g.stage==='completed')fail('请先恢复未结束的目标');
+   if(g.flow.status==='blocked'&&g.flow.nodes.some(n=>(!input.nodeId||n.id===input.nodeId)&&missingResearchRoute(g,n)))
+    return action(d,g,{kind:'replan',expectedVersion:g.version});
    if(g.flow.status==='planning_failed'){g.flow.status='planning';g.flow.error=null;delete g.flow.modelIssue;}
    else for(const n of g.flow.nodes.filter(n=>['failed','needs_input'].includes(n.status)&&(!input.nodeId||input.nodeId===n.id))){
     const restart=recoverableReportStep(g,n);
@@ -739,7 +746,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    sync(g);
   }else if(kind==='browserOffers'){
    const node=g.flow.nodes.find(n=>n.capability==='sourcing.1688');
-   if(!node||node.status!=='needs_input'||g.stage==='completed')fail('选品步骤状态已更新');
+   if(!node||node.status!=='needs_input'||g.stage==='completed'||g.paused||
+      (g.supplyBrowser==='chrome'||input.runId)&&(!input.runId||node.runId!==input.runId))fail('选品步骤状态已更新');
    if(g.flow.calls>=(g.flow.policy.maxCalls??Infinity))fail('已达到调用上限，请重新规划');
    if(g.flow.plan?.contract?.decision?.sources==='workspace')fail('本次目标限定仅使用工作空间资料。请导入含供应商与报价的内部资料。');
    const criteria=sourcingIntent(businessBrief(g)),search=sourcingSearch(g);
@@ -939,7 +947,11 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     g.flow.calls+=planningCalls;
     const budgetNote=configureReportBudget(g,dispatch);
     if(dispatch.growth?.role)event(g,'先试用数字员工「'+dispatch.growth.role.name+'」。复核本轮证据与适用范围后再决定是否上架。');
-    if(dispatch.proposal)event(g,dispatch.proposal.employeeName+' 提议使用 '+dispatch.proposal.skills.map(s=>dispatch.skills.find(m=>m.id===s.id)?.name).filter(Boolean).join('、')+'。'+dispatch.proposal.reason+(dispatch.proposal.objection?' 待复核 '+dispatch.proposal.objection:''));
+    const checked=dispatch.considered;
+    if(checked)event(g,['总控已核对本空间的能力。',checked.methods.length?'可选技能　'+checked.methods.join('、'):'',
+     checked.sources.length?'可选来源　'+checked.sources.join('、'):'本次没有可用来源。',
+     checked.consulted&&!checked.responded?'已征询'+checked.consulted+'，暂未收到有效建议。由总控按现有依据规划。':''].filter(Boolean).join('\n'));
+    if(dispatch.proposal)event(g,dispatch.proposal.employeeName+' 提议使用 '+dispatch.proposal.skills.map(s=>dispatch.skills.find(m=>m.id===s.id)?.name).filter(Boolean).join('、')+'。'+dispatch.proposal.reason+(dispatch.proposal.objection?' 待复核 '+dispatch.proposal.objection:'')+(dispatch.proposal.resolution?'\n总控复核　'+dispatch.proposal.resolution:''));
     if(g.flow.supervision?.memory)event(g,'参考了本空间同类目经验。历史结论须用本次原始资料重新核实。');
     event(g,(dispatch.employeeId?'已交给'+dispatch.employeeName:'由总控负责')+'。'+dispatch.reason+
      '\n本次使用　'+dispatch.skills.map(s=>s.name).join('、')+(dispatch.planning?'。核对我方产品资料后进入产品策划。':'。')+(budgetNote?'\n'+budgetNote:''));
@@ -1270,6 +1282,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    if(!criteria||!criteria.query&&!pilot.supported.length)return blocked('目前尚未核实可用于采购检索的品类。');
    const search=workspaceOnly?{query:criteria.query,directionId:''}:sourcingSearch(g);
    if(!search)return blocked(pilot.rejected.size?'本轮调查未获得可验证的采购方向，已有搜索缺口记入执行明细。':'等待总控确认本轮采购检索方向。');
+   if(g.supplyBrowser==='chrome'&&!workspaceOnly&&!safeSearchEntry(search.query))
+    return blocked('请提供不含链接或私密信息的采购检索方向。');
    if(!criteria.query)criteria.query=search.query;
    if(n.discovery)assertResearch(d,n.discovery);
    const restrictResearch=!!(workspaceOnly||sourceLimit||g.flow.plan.contract?.decision?.procurementOnly||g.flow.plan.contract?.decision?.marketStudy?.publicSearch===false);
@@ -1337,8 +1351,13 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     }
     await collectDetails(ids,'搜索线索');
    }
-   if(!workspaceOnly&&preferDetail&&gap())await useDetailLeads();
+   const nativeSearch=!workspaceOnly&&g.supplyBrowser==='chrome'&&!n.submittedSkus?.length;
+   if(!workspaceOnly&&!nativeSearch&&preferDetail&&gap())await useDetailLeads();
    const untriedSearch=search.directionId && !seenHere.size && !history.some(row=>row.directionId===search.directionId);
+   if(nativeSearch&&(gap()||untriedSearch))return {
+    ...blocked('等待本机 Chrome 核对「'+search.query+'」的 1688 报价。如网站要求验证，请在原标签页操作。'),
+    offers:offers||[],offerSource:source,sourceAttempts:[...attempts],...methodTrace
+   };
    if(!workspaceOnly&&(gap()||untriedSearch)){
     const reader=agentSupply?'agent-browser · 1688 搜索页':'公开搜索页';
     try{

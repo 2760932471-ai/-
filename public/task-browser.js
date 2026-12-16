@@ -1,4 +1,4 @@
-import {interruptedReport,legacyMenuStop,recoverableReportStep} from './deliberation.js';
+import {interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute} from './deliberation.js';
 import {reportIssues} from './report-extension.js';
 // This panel follows only the task on screen. Browser pixels live outside the
 // application state, discussion history, draft capture and diagnostic export.
@@ -133,8 +133,10 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   if(zoom){zoom.close();zoom.remove();zoom=null;}
  }
  function panel(g,waiting,handoff){
+  if(missingResearchRoute(g))return '';
   const previous=visits(g).at(-1)?.[0];
   const planned=handoff||expectedSite(g)||previous;
+  const nativeSearch=planned==='1688'&&g.supplyBrowser==='chrome'&&g.flow.nodes.some(n=>n.status==='needs_input'&&n.capability==='sourcing.1688');
   // A dedicated execution node does not provide a local browser stream.
   const choose=!planned&&g.flow.status==='awaiting_context'&&/浏览器|agent[- ]?browser/i.test(g.text);
   if(!choose&&!planned&&!g.flow.nodes.some(n=>n.capability==='browser.investigate'&&!g.flow.plan?.dispatch?.siteId&&!g.flow.plan?.dispatch?.reportSites?.length))return '';
@@ -148,9 +150,9 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
      (!waiting||waiting===n)&&canConnect&&interruptedReport(g,n)));
   const launch=site=>!enabled(site)||site==='tmall'&&g.tmallBrowser==='chrome'||extension(site)&&g.flow.nodes.some(n=>n.browserProgress?.runId&&n.browserProgress.runId===n.runId)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
   const connect=canConnect?'<button type="button" class="secondary" data-report-extension-connect>连接 Chrome 插件</button>':'';
-  const quick=!ready?connect+startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
+  const quick=nativeSearch?'<button type="button" class="text-button" data-tab="tasks">查看报价进度</button>':!ready?connect+startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   const actions='<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">'+(restart?'重新取数并继续':'从此步继续')+'</button>':'')+(restart?(ready?'':connect):quick)+
-   '<a href="#ai-config/connectors">'+(restart?'检查插件与网站':ready?extension(planned)||planned==='tmall'&&g.tmallBrowser==='chrome'?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div>';
+   '<a href="#ai-config/connectors">'+(restart||nativeSearch?'检查插件与网站':ready?extension(planned)||planned==='tmall'&&g.tmallBrowser==='chrome'?'检查插件与网站':['tmall','1688'].includes(planned)?'网站设置':'管理登录':'查看启动方式')+'</a></div>';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
    '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+
    '<div class="tb-head"><strong>'+globe+'任务浏览器</strong><span role="status" class="tb-status"></span>'+
@@ -188,12 +190,15 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
     restart==='recheck'?'本轮未取得可核实的数据行':restart==='empty'?'三站报表尚未核实':
     restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
    const summary=restart==='recheck'?(research?'各站缺口见下方。':blocked.reportGaps.join('\n')+'\n')+'已核实的历史日报会保留。':counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
-   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.7。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.8。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
   }else if(research&&!handoff&&!g.paused&&!running&&!record?.image&&!el.querySelector('[data-flow-retry]')){
    ({badge,title,hint,tone}=researchInfo(g,research,final,counted));
+  }else if(site==='1688'&&g.supplyBrowser==='chrome'&&!g.paused&&!final&&g.flow.nodes.some(n=>n.status==='needs_input'&&n.capability==='sourcing.1688')){
+   badge='1688 · 本机 Chrome';tone='attention';title='等待 1688 搜索结果';
+   hint='请保留工作台和 1688 搜索页。遇到验证时请在 1688 原页操作，取得有效报价后任务会继续。';
   }else if(native&&!g.paused&&!final&&(handoff||!blocked)){
    badge='天猫 · 本机 Chrome';tone=handoff?'attention':'live';
    title=handoff?'天猫评价读取暂停':'正在用本机 Chrome 读取天猫评价';

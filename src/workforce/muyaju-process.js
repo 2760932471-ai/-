@@ -14,13 +14,15 @@ const questions={
 export const muyajuDuties='按目标自主调查，以下方法仅供参考。先明确类目与我方能承接的价格带，找新品时以达摩盘热销新品、生意参谋市场洞察、边界 BI 竞店上新为互补线索。自有爆品升级先读本款反馈，基础款衍生看已有 SKU 和配件。站外或部门推品回到天猫核对。分渠道汇报原始记录、时间、口径和缺口。总控交叉复核，判断交采购、补证或暂缓。';
 export const muyajuIntent=/(?:找|挑|选|挖掘|发现|寻找|评估|跟进|跟做|做|开发|上|推).{0,14}(?:新品|新款|潜力款|机会款|新方向|选品机会)|(?:上新|新品|新款|爆品|爆款|推品|选品).{0,18}(?:机会|推荐|方向|升级|改进|值得|要不要|跟进|潜力)|(?:最近|近期|有什么).{0,16}(?:卖什么|适合卖|适合做|好卖|值得卖|值得跟)|(?:自家|本店|在售|自有|现有|慕雅居).{0,20}(?:升级|衍生|迭代)|(?:产品部|数据部).{0,8}(?:推品|推荐|推了)|(?:评估|看看|判断).{0,20}(?:能不能做|能不能跟|能否做|能否跟)/;
 
-const products=/恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴/;
+const products=/手持花洒|恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴/;
 function categoryOf(request,suggested){
  const typed=request.match(/(?:品类|类目|商品词|选品范围)\s*[：:为是]\s*([\p{L}\d]{2,18})/u)?.[1];
  const term=typeof suggested==='string'?suggested.trim():'';
  if(typed)return typed;
+ const product=request.match(products)?.[0];
+ if(product&&product.endsWith(term))return product;
  if(/^[\p{L}\d]{2,18}$/u.test(term)&&request.includes(term)&&!/慕雅居|选品|网站|平台|搜索|分析|升级|公司|1688|价格带|供货/.test(term))return term;
- return request.match(products)?.[0]||'';
+ return product||'';
 }
 function pathFor(request){
  if(/衍生|基础款.*(?:加|配件|改造)|配件组合/.test(request))return 'extension';
@@ -34,7 +36,11 @@ export function roleQuestion(id){return questions[id];}
 export function selectionContext(requested,choice){
  const path=pathFor(requested),category=categoryOf(requested,choice?.category);
  const priceBand=requested.match(/(?:[¥￥]\s*)?\d{1,6}(?:\.\d+)?\s*元?\s*(?:至|到|[-–—~～])\s*[¥￥]?\s*\d{1,6}(?:\.\d+)?\s*(?:元|块)(?![天月])|(?:售价|价格带|价位|零售价|卖价|定价)\s*(?:为|在|是|约|[：:])?\s*[¥￥]?\s*\d{1,6}(?:\.\d+)?(?:\s*(?:至|到|[-–—~～])\s*\d{1,6}(?:\.\d+)?)?\s*元?/)?.[0]?.trim()||'';
- return {path,category,priceBand};
+ // A supplied keyword table can use the parent term mentioned in the brief.
+ // It is supporting context only. Never use it to broaden product searches.
+ const term=typeof choice?.category==='string'?choice.category.trim():'';
+ const parent=/^[\p{L}\d]{2,18}$/u.test(term)&&term!==category&&category.endsWith(term);
+ return {path,category,priceBand,...(parent?{keywordCategory:term}:{})};
 }
 
 // A fallback can explain the user's explicit commission. An employee

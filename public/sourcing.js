@@ -367,6 +367,12 @@ export function expenseDescription(basis){
  const {shipping,service,promotion}=basis.fees;
  return '快递 ¥'+shipping+'、服务费 '+service+'%、推广费 '+promotion+'%（费率按售价计算）';
 }
+// A fresh handoff uses the same validated public term as automatic collection.
+export function safeSearchEntry(query){
+ if(typeof query!=='string'||!isSourcingQuery(query,{literalQuery:true})||privateWebSubject(query)||/[:@\\?#&=\u0000-\u001f]|(?:微信|手机号|地址|订单号|账号|密码|姓名|收件人)\s*：/.test(query))return;
+ return sourcingURL(query);
+}
+
 export function sourcingURL(query){
  const url=new URL('https://s.1688.com/selloffer/offer_search.htm');
  url.searchParams.set('keywords',query);url.searchParams.set('charset','utf8');return url.href;

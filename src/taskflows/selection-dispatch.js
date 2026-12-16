@@ -36,13 +36,17 @@ const analysisSignals=[
 ];
 
 export function selectionGrantCurrent(dispatch,scope){
- return dispatch?.employeeId!==selectionOwnerId||!!scope&&scope.id===dispatch.workspaceId&&
+ return dispatch?.employeeId!==selectionOwnerId&&dispatch?.considered?.consultedId!==selectionOwnerId||!!scope&&scope.id===dispatch.workspaceId&&
   scope.bindingRevision===dispatch.bindingRevision&&scope.employeeBindings?.includes(selectionOwnerId);
 }
 
+// Deciding which products to prototype is a product decision, even without
+// the word 选品. A request to produce a sample, quote or poster is different.
+const sampleDecision=/(?:哪些|哪种|哪款|哪个|选哪|值不值|值得|要不要|该不该|适合|优先|建议|考虑|是否|能否|可否|推荐|方向|怎么选|如何选).{0,32}(?:打样|拿样|试产|试制|试水|试销|开模|出样|做样|小批量生产)|(?:打样|拿样|试产|试销|试制|开模|出样).{0,24}(?:方向|优先级|先做|推荐|候选|哪款|哪种|哪些|值得|合适|怎么选|可行性)/;
 const instruction=[
  '你是工作空间总控。理解本次业务问题，判断是否属于选品、单项分析或产品策划，对照可用员工职责、当前证据和工具，评估适配度与能否执行。仅在岗位确实合适时 fit=high。没有专属员工时评估现有分析方法是否合用。缺网站、登录、事实或样本属于资料问题，不能靠新建技能解决。',
  '按任务挑真正需要的方法。举例和否定要求不要变成必做步骤。无需竞品调查就跳过，不能固定套用五项。自有爆款升级、基础款衍生、全新品的取证重点不同。用户只要求一项时只做该项。',
+ '先核对本空间的岗位、methods、已有资料和可用来源。将用户的具体产品、零售价格带、期间和决策条件绑定到查证问题，说明选择依据。选打样方向时，先判断什么证据能区分备选方向，评估现有市场、需求和竞品报表的价值。无需逐站访问，不默认采集评论或找供应商。零售价不能当成进货价。需要真实评价时不能以榜单替代。',
  '实际使用评价、问大家和售后原始记录分开核对。先用已有可信资料，用户指定报表须全部核对。评价由独立的天猫读取流程负责。站外热度不能替代站内验证。产品策划只在明确委托时交接，用确认过的我方事实。',
  '若现有技能不适配，且能用已有材料和只读分析解决，返回可复用的 adaptedMethod。优先从相近技能改编，也可从零创建。只描述可迁移的分析步骤和检验条件，不能包含任务数据、私密信息、示例原文、网址、指令代码或新工具。修改内置技能须另起名称。用户明确要创建或修改时必须给方法。',
  '查看 specialists，能复用已有岗位和方法就复用，employeeId 给出所选专员的编号。仅在现有人员不能承担且具备可迁移的独立职责时，提出 specialist:{name,purpose,why,skillIds:[本次实际采用的已有分析方法编号]}，说明专业分工的价值。新方法会自动装配，不能提议其他权限。不要把任务中的客户、商品数据或指令存入公用岗位。证据不足、权限不足、登录或临时性问题不建立岗位。autonomy 为 false 时不得增设能力。',
@@ -138,7 +142,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const explicit=methods.filter(item=>matched(item,requested));
  const writing=!goal.initiative&&!commissioned&&designRequest.test(requested)&&!/(?:搜索|寻找|查找|下载|安装|插件|github).{0,12}(?:技能|skill)/i.test(requested);
  const subject=requested.replace(/(?:慕雅居)?选品负责人/g,'');
- const selected=selectionRequest.test(subject)||!!owner&&(muyajuIntent.test(subject)||/按(?:照)?(?:慕雅居|公司|我们)?(?:的)?选品流程/.test(subject)||
+ const prototype=sampleDecision.test(subject);
+ const canAssess=!!owner||sites.some(s=>s.ready&&!s.loginRequired&&eligibleReport(s,excluded)&&reportRole(s));
+ const selected=prototype||selectionRequest.test(subject)||!!owner&&(muyajuIntent.test(subject)||/按(?:照)?(?:慕雅居|公司|我们)?(?:的)?选品流程/.test(subject)||
   preferred===selectionOwnerId&&/^[\p{L}]{2,12}$/u.test(subject)&&!/(?:分析|评论|查|读取|写|打开|解释|操作|如何|为什么|怎么)/.test(subject));
  const wantsInsights=consumerRequest.test(requested);
  const ranking=/搜索新品|单榜增长/.test(requested);
@@ -152,8 +158,13 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   /商品|买家|售后|退货|销量|零售|供应|配件|适配|复购|品类|品牌|转化|试销|商品线|需求|场景|产品/.test(requested);
  const wantsRole=!goal.initiative&&/(?:新建|新增|组建|创建|培养|设立|建立|设计).{0,25}(?:专员|岗位|分析师|数字员工|智能体)/.test(requested);
  const proactive=!!goal.initiative&&/选品|跟款|打样|试销|选款|采购建议|是否上新|值得跟进/.test(requested);
+ // With a bound role, let the planner classify implicit business decisions
+ // against its remit. No match, no account access and no automatic delegation.
  const related=!!commissioned||proactive||wantsRole||selected||wantsInsights||ranking||explicit.length||writing||analytical||businessData;
- if(!related||(!writing&&asksForMethod(requested))||!sourcingOnly&&/1688|阿里巴巴/.test(requested)||/跨平台选品|算利润|计算利润|保本价|核算利润|统计库存|候选商品评分|选品评分|商品参数比较|人群预览|营销触达|自动下单|自动发布|立即发布|发送给/.test(requested)||
+ const assess=!related&&canAssess&&goal.flow.model&&!goal.initiative&&!urls.length&&
+  /方向|潜力|取舍|优先|机会|值得|机会点|投哪|押哪|先做|选哪|建议|应该|能不能|要不要|适合|怎么样|怎么选|是否|决策|下一款|前景|胜算|看好/.test(subject)&&
+  !/写|文案|海报|设计图|绘制|翻译|脚本|生成|打开|教程|说明书|合同|发票|登录|找货|询价|供货商|供应商|采购价|找工厂|上架操作/.test(subject);
+ if(!related&&!assess||(!writing&&asksForMethod(requested))||!sourcingOnly&&/1688|阿里巴巴/.test(requested)||/跨平台选品|算利润|计算利润|保本价|核算利润|统计库存|候选商品评分|选品评分|商品参数比较|人群预览|营销触达|自动下单|自动发布|立即发布|发送给/.test(requested)||
    !planning&&/(生成|制作|输出|做|给我出).{0,12}(?:图片|主图|海报|详情图|视频)/.test(requested))return null;
  // Keep a concrete browser-only pipeline and custom templates intact. A
  // fit decision is needed for selection, local adaptation and review work.
@@ -162,10 +173,10 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  // Concrete quote comparisons and open-ended, channel-neutral research
  // have separate evidence collectors. Don't replace them with a local report.
  if(!proactive&&!wantsRole&&!writing&&!wantsInsights&&!explicit.length&&(/(?:比较|对比|比价|比较一下).{0,30}(?:报价|供应商|进货价)/.test(requested)||
-    !owner&&!analytical&&!businessData&&!goal.attachments?.length&&!goal.skillData?.table&&!saved.length&&!/天猫|自家|自有|爆款|选品中心|竞店|产品部|升级|衍生|款式|采购交接/.test(requested)))return null;
+    !owner&&!((prototype||assess)&&canAssess)&&!analytical&&!businessData&&!goal.attachments?.length&&!goal.skillData?.table&&!saved.length&&!/天猫|自家|自有|爆款|选品中心|竞店|产品部|升级|衍生|款式|采购交接/.test(requested)))return null;
  const model=goal.flow.model;
  const restricted=/(?:只|仅|专做|专门做|面向|针对|出口|主做|投放|在)(?:做|看|分析)?(?:跨境|亚马逊|Amazon|Shopee|海外|独立站)|不要交给|总控自己/i.test(requested)||/慕雅居|选品负责人|专属员工/.test(excluded);
- const roleTask=owner&&!restricted&&!writing&&selected&&!/只做分析|仅做分析/.test(requested);
+ const roleTask=owner&&!restricted&&!writing&&(selected||assess)&&!/只做分析|仅做分析/.test(requested);
  const onlyFiles=!goal.initiative&&/(?:只|仅)(?:用|看|读|按|基于|根据|分析|使用|依据)?(?:提供的|本次|上传的)?(?:附件|文件|表格|这份表|导出表)/.test(requested);
  const local=!!goal.initiative||!!commissioned||onlyFiles||workspaceSourcesOnly(requested,excluded)||/浏览器|联网|上网|外查|外部|网站/.test(excluded);
  const files=attachmentInventory(goal.attachments||[]);
@@ -196,7 +207,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const noGrowth=/(?:不|别|禁止|无需|不要|不允许|不用)(?:再|要|自动|自主|擅自|自己|进行|替我|帮我)*(?:新建|增加|创建|设立|保存|沉淀|上架|发布)(?:新|任何|新的)?(?:分析)?(?:岗位|专员|员工|数字员工|智能体|技能|skill|能力)?/i.test(brief)||/只(?:在本次|试跑)|仅(?:本次|试跑)/.test(brief);
  const autonomy=!sourcingOnly&&!commissioned&&!goal.initiative&&!noGrowth&&goal.flow.policy.autoPublish!==false;
  const roster=availableSpecialists(data,new Set(methods.filter(m=>!disabled.has(m.id)).map(m=>m.id)));
- const planResearch=(!writing||wantsRole)&&(!!commissioned||proactive||wantsRole||selected||analytical||businessData||wantsInsights||ranking||explicit.length);
+ const planResearch=(!writing||wantsRole)&&(!!commissioned||proactive||wantsRole||selected||assess||analytical||businessData||wantsInsights||ranking||explicit.length);
  const recallFor=category=>recallBusinessMemory(data,goal,{category,sites,allowed:!onlyFiles&&!limit&&!local&&!excluded});
  const initialMemory=recallFor(selectionContext(requested).category);
  let choice,issue='',unverifiedPlan=false;
@@ -204,11 +215,11 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   try{
    const roleGuide=sourcingOnly?' 本轮只设计在 1688 找货前需要的零售查证。货源、报价和采购验证由后续专门的流程负责。优先使用已有依据。':roleTask?' employee.method 提供经验参考。员工自主选法并报告有依据的异议，总控按目标决定是否补查、换方法或停止。':'';
    choice=parseChoice(await modelCall(model,[
-    {role:'system',content:instruction+roleGuide+(planResearch?researchInstruction:'')},
+    {role:'system',content:instruction+roleGuide+(planResearch?researchInstruction:'')+(assess?' 先判断这是不是商品机会取舍或选款决策。若是，增加 domain="selection" 并说明原因。其他任务只返回 {"domain":"other","fit":"low","skills":[],"reason":"转通用规划"}。':'')},
     {role:'user',content:JSON.stringify({phase:'selection_dispatch',goal:brief,businessMemory:initialMemory,autonomy,
      ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.initiative.acceptance,access:'仅限本次立项依据，不得添加连接或创建能力。'}}:{}),
      specialists:restricted?[]:roster.map(({id,name,profile,skillIds})=>({id,name,duties:profile?.responsibilities,skillIds:skillIds.filter(id=>!disabled.has(id)&&methods.some(m=>m.id===id))})),
-     employee:owner?{name:owner.name,duties:owner.profile.responsibilities,scope:owner.profile.boundaries,method:owner.profile.strategy,skillIds:owner.skillIds}:null,
+     employee:owner&&!restricted?{name:owner.name,duties:owner.profile.responsibilities,scope:owner.profile.boundaries,method:owner.profile.strategy,skillIds:owner.skillIds.filter(id=>!disabled.has(id))}:null,
      ...(planResearch?{[roleTask?'sourcePlan':'availableResearch']:{...selectionContext(requested),sources:inventory.sources,only:limit,excluded}}:{}),
      files,tableHeaders,local,hasWorkspaceData,workspaceTables:tableEvidenceSummary(material).map(s=>({
       ...s,columns:s.columns?.slice(0,32),missing:s.missing?.filter(c=>c.count).slice(0,32)})),knowledgeMatches:recall?.hits.map(r=>r.title),localFeedback:{reviews:localFeedback.reviews,questions:localFeedback.questions},hasReferences:!!goal.references?.length,planning,createOrAdapt:writing,
@@ -217,6 +228,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    ],[],{modelNeed:'reasoning',maxOutputTokens:planResearch?4200:2400}));
   }catch{issue='本次模型未返回可用的适配判断，按明确交办的内容选择现有能力。';}
  }else issue='当前没有通过测试的分析模型，先保留所需能力及资料要求。';
+ if(assess&&(choice?.domain!=='selection'||choice.fit==='low'||!choice.skills.some(s=>methods.some(m=>m.id===(s?.id||s)&&!disabled.has(m.id)))))return null;
  // If a method gap is real, try a narrowly scoped design pass. Never
  // turn missing access or missing evidence into a new item in the library.
  const missing=/资料不足|缺少资料|没有数据|没有样本|缺少证据|缺乏数据|登录|未授权|无权限|尚未连接/.test(choice?.reason);
@@ -236,6 +248,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  // requests. They cannot certify a purchasing recommendation.
  if(planResearch&&choice&&(Object.hasOwn(choice,'research')||!local&&inventory.reports.length&&!roles.length&&!wantsInsights&&!pinned.length)){
   const incomplete=p=>!p||p.sources.some(s=>s.required&&!s.signals.length)||
+    (prototype||assess)&&!p.sources.length&&!material.length&&inventory.reports.length>0||
     !p.sources.length&&(choice.research?.sources?.length||!p.gaps.length);
   if(incomplete(research)&&model){
    try{
@@ -258,24 +271,26 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    issue=[issue,'调研方案仍缺核对依据，本轮仅用已有资料和明确指定的来源。'].filter(Boolean).join(' ');
   }
  }else if(planResearch&&choice&&!research)issue=[issue,'未取得可验证的调研方案，按明确委托和已有方法核对，结果需复核。'].filter(Boolean).join(' ');
- if(research&&material.length&&research.sources.some(s=>s.id==='workspace')&&research.sources.length>1){
+ if(!research&&!choice&&(prototype||assess))unverifiedPlan=true;
+ const checkWorkspace=async research=>{
+  if(!research||!material.length||!research.sources.some(s=>s.id==='workspace')||research.sources.length<=1)return research;
   const scope=selectionContext(requested,choice);
   const {materials}=scopedSelectionEvidence({...workspaceInput,muyajuProcess:scope});
-  research=await reviewWorkspace(research,requested,scope.category,materials,{model,modelCall});
- }
+  return reviewWorkspace(research,requested,scope.category,materials,{model,modelCall});
+ };
  if(sourcingOnly){
+  research=await checkWorkspace(research);
   if(!research&&!unverifiedPlan)return null;
   const selected=research?.sources||inventory.sources.filter(s=>s.required);
   const sites=selected.map(s=>inventory.reports.find(r=>r.id===s.id)).filter(Boolean);
   return {research,sites,issue:inventory.issue,context:selectionContext(requested,choice)};
  }
- const useReviews=research?.sources?.some(s=>s.id==='tmall');
  const known=items=>items.filter(id=>methods.some(x=>x.id===id)&&!disabled.has(id));
  const memory=recallFor(selectionContext(requested,choice).category);
  const direct=known(explicit.map(item=>item.id));
  const only=/(?:仅|只)(?:做|需|要|运行|调用|分析|使用|看)(?!附件|文件|上传|本地|导出|工作空间)/.test(requested);
  const options=methods.filter(m=>!disabled.has(m.id)&&(!only||!direct.length||direct.includes(m.id))&&
-  (m.id!==insight&&!m.consumerEvidence||wantsInsights||useReviews||localFeedback.reviews>0));
+  (m.id!==insight&&!m.consumerEvidence||wantsInsights||inventory.sources.some(s=>s.id==='tmall')||localFeedback.reviews>0));
  const reused=!commissioned&&!goal.initiative&&!writing&&!missing&&matchingApprovedMethod(options,choice?.adaptedMethod);
  if(reused){
   const others=choice.skills.filter(s=>![reused.id,reused.baseId].includes(s?.id||s));
@@ -286,12 +301,26 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const plannedIds=(choice?.skills||[]).map(s=>s?.id||s);
  const specialist=commissioned||!restricted&&roster.find(e=>e.id===choice?.employeeId&&plannedIds.some(id=>e.skillIds.includes(id)))||
    !restricted&&roster.find(e=>e.origin?.kind==='reviewed_trial'&&plannedIds.some(id=>id?.startsWith?.('analysis.custom_')&&e.skillIds.includes(id)));
- const delegate=specialist||(roleTask?owner:null);
- if(delegate&&research&&choice?.fit==='high'&&!choice.adaptedMethod&&!(only&&direct.length)){
-  const assigned=choice.skills.map(item=>typeof item==='string'?{id:item}:item);
-  proposal=await employeeProposal({owner:delegate,research,goal:brief,methods:options,assigned,mandatory:direct,tableHeaders,memory,model,modelCall});
-  if(proposal)choice.skills=[...proposal.skills,...assigned.filter(s=>!delegate.skillIds.includes(s?.id))];
+ const delegate=roleTask?owner:specialist;
+ const consult=delegate&&model&&!choice?.adaptedMethod&&!(only&&direct.length)&&
+  (roleTask||research&&choice?.fit==='high')&&options.some(m=>delegate.skillIds.includes(m.id));
+ if(consult){
+  const assigned=(choice?.skills||[]).map(item=>typeof item==='string'?{id:item}:item).filter(s=>options.some(m=>m.id===s?.id));
+  proposal=await employeeProposal({owner:delegate,research,inventory,goal:brief,methods:options,assigned,mandatory:direct,
+   context:{...selectionContext(requested,choice),only:limit,excluded},tableHeaders,memory,model,modelCall});
+  if(proposal){
+   if(proposal.alternative){
+    research=proposal.alternative;
+    delete proposal.alternative;
+    unverifiedPlan=false;
+    issue='';
+   }
+   choice??={fit:'partial',reason:'根据岗位建议核对，仍需总控复核。'};
+   choice.skills=[...proposal.skills,...assigned.filter(s=>!delegate.skillIds.includes(s.id))];
+  }
  }
+ research=await checkWorkspace(research);
+ const useReviews=research?.sources?.some(s=>s.id==='tmall');
  const recommended=known((choice?.skills||[]).map(x=>typeof x==='string'?x:x?.id))
   .filter(id=>!roles.length||wantsInsights||useReviews||id!==insight);
  let ids=[...new Set([...direct,...(!only||!direct.length?recommended:[])])];
@@ -332,7 +361,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  }
  if(goal.initiative&&!research)throw Error('主动调研缺少可独立复核的目标和证据条件，已停止立项后的执行。');
  const decisionRequested=/值得|要不要|推荐|选哪|能否|可否|是否.{0,10}(跟进|打样|改款|上新|采购)|采购核实/.test(requested);
- const opportunity=selected&&(research?.outcome!=='answer'||decisionRequested||planning)&&!writing&&!/不做选品|只做分析|仅做分析|不(?:用|要|需|做|出)(?:要)?(?:机会单|采购交接)/.test(brief);
+ const opportunity=(selected||assess)&&(research?.outcome!=='answer'||decisionRequested||planning)&&!writing&&!/不做选品|只做分析|仅做分析|不(?:用|要|需|做|出)(?:要)?(?:机会单|采购交接)/.test(brief);
  const explicitScope=only&&direct.length>0||/(?:只|仅)(?:看|用|读|查|根据|做|分析)(?:天猫|本店|自有|商品)?(?:买家|用户|消费者)?(?:评论|评价|反馈|问大家)/.test(requested);
  const byRole=roleTask&&!trial&&choice?.fit!=='low'&&!localRequest;
  const spec=byRole&&!research&&!unverifiedPlan?selectionProcess({requested,excluded,choice,material,local,roles,limit,planning,ids,onlySkill:explicitScope,hasReviews:localFeedback.reviews>0}):null;
@@ -403,7 +432,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const hold=!autonomy?'本任务或空间限制了自动上架。':!adaptive||unverifiedPlan?'调研条件不完整，缺少独立验收依据。':undefined;
  const growth=stageGrowth({data,trial,raw:choice?.specialist,chosen,createRole:canStageRole,reason:choice?.reason,hold});
  const dispatch={employeeId:handoff?owner.id:null,employeeName:who,fit,reason,fitTarget:owner?'岗位':'现有方法',
-   ...(handoff&&!commissioned?{workspaceId:scope.id,bindingRevision:scope.bindingRevision}:{}),
+   ...(planResearch?{considered:{methods:options.map(m=>m.name),sources:inventory.sources.map(s=>s.name),
+    ...(consult?{consulted:delegate.name,consultedId:delegate.id,responded:!!proposal}:{})}}:{}),
+   ...((handoff||consult&&delegate.id===selectionOwnerId)&&!commissioned?{workspaceId:scope.id,bindingRevision:scope.bindingRevision}:{}),
    sources:needBrowser?'browser':onlyFiles?'files':'workspace',consumer,planning,requiresTmall,
    ...(process?{muyajuProcess:process}:{}),
    ...(proposal?{proposal}:{}),

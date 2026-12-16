@@ -9,8 +9,8 @@ function pageState({query,key,advance=false}){
  const u=new URL(location.href);
  if(u.searchParams.get('keywords')!==query||u.hash&&u.hash!=='#pick-'+key)return 'changed';
  const body=document.body?.innerText||'';
- if(/安全验证|请完成验证|滑动验证|拖动滑块|访问受限/.test(document.title+' '+body.slice(0,1000)))return 'verify';
- if(document.querySelector('input[type=password]')||/请先登录|登录后查看|登录后可见/.test(body.slice(0,1000)))return 'login';
+ if(/安全验证|请完成验证|滑动验证|拖动滑块|访问受限|please (?:drag the slider|slide) to verify|verify to ensure normal access/i.test(document.title+' '+body.slice(0,1000)+' '+body.slice(-1000)))return 'verify';
+ if([...document.querySelectorAll('input[type=password],iframe[src*="login.1688.com/"],iframe[src*="login.taobao.com/"]')].some(el=>el.getClientRects().length)||/请先登录|登录后查看|登录后可见/.test(body.slice(0,1000)))return 'login';
  if(advance)window.scrollBy(0,Math.max(450,Math.floor(innerHeight*.85)));
  return 'ready';
 }
@@ -20,7 +20,7 @@ export async function rememberSearch(tab){
  const s=searchTab(tab.url);
  if(!s?.key||!s.query||s.query.length>60)return;
  const store=bindingKey(tab.id),records=await chrome.storage.session.get(null);
- const expired=Object.keys(records).filter(k=>k.startsWith('pick1688:')&&Date.now()-records[k].checked>lifetime);
+ const expired=Object.keys(records).filter(k=>(k.startsWith('pick1688:')&&Date.now()-records[k].checked>lifetime)||(k.startsWith('supply-tab:')&&Date.now()-records[k].at>lifetime));
  if(expired.length)await chrome.storage.session.remove(expired);
  if(records[store]?.key!==s.key||expired.includes(store)){
   await chrome.storage.session.set({[store]:{...s,windowId:tab.windowId,phase:'scanning',checked:Date.now(),rows:[],scrolls:0}});
@@ -51,7 +51,7 @@ export async function collectSearch(tab){
   const {documentId,result}=await execute(tab.id,null,pageState,[{query:search.query,key}]);
   if(result==='changed')return;
   const old=saved?.key===key&&saved.query===search.query?saved:null;
-  if(old?.documentId===documentId&&(old.phase==='complete'||Date.now()-old.checked<7000))return old;
+  if(old?.documentId===documentId&&result==='ready'&&!['login','verify'].includes(old.phase)&&(old.phase==='complete'||Date.now()-old.checked<7000))return old;
   const record={key,query:search.query,windowId:tab.windowId,documentId,rows:old?.rows||[],scrolls:old?.documentId===documentId?old.scrolls:0,checked:Date.now(),phase:'scanning'};
   const save=async phase=>{record.phase=phase;record.message=messages[phase];record.checked=Date.now();await chrome.storage.session.set({[storage]:record});return record;};
   if(result!=='ready')return save(result);

@@ -83,7 +83,7 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh,ser
    !checked?'正在检查当前 Chrome 的工作空间授权。':modern?'在扩展确认一次，后续任务可复用，无需逐个任务配对。':
    installed?'更新扩展并刷新工作台，或点扩展的「允许自动打开 1688」。':'安装扩展后刷新工作台。自定义域名可在扩展中连接商品工作台。';
   const action=modern?`<button type="button" class="${searchGranted?'text-button':'secondary'}" data-search-connection-action="${searchGranted?'revokeSearch':'connectSearch'}" ${searchBusy&&searchBusy!=='status'?'disabled':''}>${searchGranted?'断开 1688':'连接 1688'}</button>`:
-   checked?'<a class="secondary" href="/cloud-browser.zip" download="chrome-connector-1.13.7.zip">下载连接器 v1.13.7</a>':'';
+   checked?'<a class="secondary" href="/cloud-browser.zip" download="chrome-connector-1.13.8.zip">下载连接器 v1.13.8</a>':'';
   return `<div class="workspace-search${compact?' compact':''}" data-search-connection data-cloud-workspace="${esc(workspace)}">
    <div><h3>1688 自动选品 <span class="badge ${searchGranted?'green':''}">${state}</span> ${extensionVersion?'<small>v'+esc(extensionVersion)+'</small>':''}</h3>
    <p>${label}</p>${searchNote?'<p role="status">'+esc(searchNote)+'</p>':''}</div>
@@ -136,8 +136,8 @@ export function createCloudBrowser({esc,render,currentWorkspace,post,refresh,ser
   ${connected?`<p class="field-hint">${[tabs.filter(t=>t.role==='sourcing').length+' 个搜索页',sources.length+' 个商品页',targets.length+' 个发布表单'].join(' · ')}</p>${tabChoice('source',source,'选择要读取的商品','cloud-source')}${source?`<div class="action-buttons"><button class="secondary" data-cloud="read">读取这件商品</button><small>${esc(tabs.find(t=>String(t.id)===source)?.title||'')}</small></div>`:sources.length?'':'<p>打开商品详情页后，这里会显示可读取的商品。</p>'}`:'<p class="field-hint">连接后可直接读取已打开的商品。</p>'}
   <details class="cloud-setup" ${!installed&&!connected||setupExpanded?'open':''}><summary>安装、更新与连接</summary>
   <p>${serverBrowser()?'天猫和 1688 请使用「工作台浏览器」。其他平台如需读取本机页面或填入草稿，可在扩展选择「连接商品工作台」。':'在上方点击「连接 1688」，核对地址和工作空间后允许连接。需要其他平台时再选择「连接商品工作台」。'}</p>
-  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.13.7</a>
-  <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.13.7。</p>
+  <a class="secondary browser-download" href="/cloud-browser.zip" download="cloud-browser.zip">下载 Chrome 扩展 v1.13.8</a>
+  <p><strong>更新已有扩展</strong>　解压下载包，把里面的文件复制到上次加载的扩展文件夹，替换同名文件。在 Chrome 地址栏输入 <code>chrome://extensions</code>，找到「电商工作台 · 云电脑连接器」，点击卡片上的重新加载按钮（↻），核对版本为 1.13.8。</p>
   <p><strong>首次安装</strong>　在同一扩展管理页打开「开发者模式」，点击「加载已解压的扩展程序」，选择包含 <code>manifest.json</code> 的文件夹。</p>
   <p>安装或更新后刷新工作台。需要读取其他商品页或填写草稿时，点扩展中的「连接商品工作台」。</p>${connected?'<button class="text-button" data-cloud="disconnect">断开工作空间连接</button>':''}</details>
   <p role="status" class="field-hint">${esc(message)}</p>

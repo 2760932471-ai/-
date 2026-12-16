@@ -1,7 +1,7 @@
 import {readOfferCards} from '../../public/offer-cards.js';
 import {readOfferDetail} from '../../browser-connector/offer-detail.js';
 import {embeddedOfferCandidates,offerPhotos} from '../../public/offer-photos.js';
-import {cleanOffers,isSourcingQuery,offerFacts,sourcingURL} from '../../public/sourcing.js';
+import {cleanOffers,safeSearchEntry,offerFacts} from '../../public/sourcing.js';
 import {privateWebSubject} from '../../public/goal-language.js';
 import {publicOfferDetail} from '../taskflows/offer-search.js';
 
@@ -136,9 +136,9 @@ export function createAgent1688({openSession,delay=ms=>new Promise(resolve=>setT
  }
  return {
   async search(query){
-   if(!isSourcingQuery(query,{literalQuery:true})||privateWebSubject(query)||/[:@\\?#&=\u0000-\u001f]|(?:微信|手机号|地址|订单号|账号|密码|姓名|收件人)\s*：/.test(query))
-    throw Error('请使用不含链接或私密信息的 1688 商品词。');
-   return collect(sourcingURL(query));
+   const entry=safeSearchEntry(query);
+   if(!entry)throw Error('请使用不含链接或私密信息的 1688 商品词。');
+   return collect(entry);
   },
   async detail(sku){
    if(typeof sku!=='string'||!/^\d{1,24}$/.test(sku))throw Error('1688 商品编号无效');

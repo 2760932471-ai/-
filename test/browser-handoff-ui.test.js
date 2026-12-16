@@ -121,6 +121,28 @@ test('without extensions the workbench recovers failed setup, scales input and r
  const screen=page.locator('img[data-browser-frame]'),dialog=page.locator('#browser-session-dialog');
  const finish=dialog.locator('[data-browser-finish]');
  const next=action=>page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.action===action);
+ // No frame was returned, but the website can be reopened without
+ // making the user select a login URL.
+ let intercepted=false;
+ const failedFirstFrame=async route=>{
+  if(intercepted||route.request().postDataJSON()?.action!=='start')return route.continue();
+  intercepted=true;
+  return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'页面暂不可用。'})});
+ };
+ await page.route('**/api/browser-sessions',failedFirstFrame);
+ await page.locator('[data-browser-card="1688"] [data-browser-start]').click();
+ await page.locator('#browser-session-dialog[data-browser-recovery]').waitFor();
+ assert(await finish.isHidden());
+ assert.equal(await dialog.locator('[data-browser-login],[data-browser-reload]').count(),0);
+ assert.equal(await dialog.getByText('在本机查看 1688 ↗').getAttribute('href'),'https://www.1688.com/');
+ const homeStart=next('start');
+ await dialog.getByRole('button',{name:'重新打开 1688'}).click();
+ assert.equal((await homeStart).request().postDataJSON().entry,'landing');
+ await dialog.locator('[data-browser-host]').filter({hasText:'www.1688.com'}).waitFor();
+ await page.unroute('**/api/browser-sessions',failedFirstFrame);
+ const aborted=next('cancel');
+ await dialog.getByRole('button',{name:'取消'}).click();
+ await aborted;
  const send=async gesture=>{
   const response=next('input');
   await gesture();
@@ -211,6 +233,8 @@ test('without extensions the workbench recovers failed setup, scales input and r
  const start=next('start');
  await button.click();
  const request=(await start).request().postDataJSON();
+ assert.equal(request.entry,'landing');
+ assert.equal(await dialog.locator('[data-browser-login],[data-browser-reload]').count(),0);
  assert.deepEqual({goalId:request.goalId,nodeId:request.nodeId,version:request.version},{goalId:goal.id,nodeId,version:goal.version});
  // The original challenge page must survive the handoff.
  await dialog.locator('[data-browser-host]').filter({hasText:'s.1688.com'}).waitFor();

@@ -193,3 +193,50 @@ test('connect 1688 before there is a goal, confirm in a bound extension tab, reu
  assert.equal((await send('status')).value.searchGranted,true);
  await send('revokeSearch');assert.equal((await send('status')).value.searchGranted,false);
 });
+
+test('native 1688 search keeps its original tab through verification and rejects stale documents, tasks and workspace changes',async t=>{
+ const previous=globalThis.chrome;
+ t.after(()=>{if(previous)globalThis.chrome=previous;else delete globalThis.chrome;});
+ const scope='https://store-3000.app.github.dev/workbench/',workspace='shop',goalId='order-a',windowId=2;
+ const current={scope,workspace,route:'#overview/goal/'+goalId};
+ const sender={tab:{id:1,windowId},documentId:'first',url:scope+'#overview/new',frameId:0};
+ const saved={},opened=[],focused=[];
+ let external,documentId=sender.documentId,authorized=true;
+ globalThis.chrome={
+  runtime:{getManifest:()=>({version:'1.13.8'}),onMessage:{addListener(){}},onMessageExternal:{addListener:f=>{external=f;}}},
+  permissions:{contains:async({origins})=>authorized&&origins.includes('https://s.1688.com/*')&&origins.includes('https://store-3000.app.github.dev/*')},
+  storage:{session:{get:async()=>structuredClone(saved),set:async data=>Object.assign(saved,structuredClone(data)),remove:async key=>delete saved[key]},
+   local:{get:async()=>({searchGrant:{scope,workspace}})}},
+  tabs:{get:async id=>id===1?{...sender.tab,url:scope+current.route}:opened.find(t=>t.id===id),
+   query:async()=>opened.filter(t=>t.url?.startsWith('https://s.1688.com/')),
+   create:async data=>{const tab={...data,id:opened.length+2};opened.push(tab);return tab;},
+   update:async(id,data)=>{assert.equal(data.active,true);focused.push(id);}},
+  scripting:{executeScript:async({target})=>{
+   assert.equal(target.tabId,1);
+   return target.documentIds?.[0]===documentId?[{result:current}]:[];
+  }}
+ };
+ await import('../browser-connector/worker.js?native-supply');
+ const cmd={op:'workspaceBrowser',action:'openSearch',query:'手持花洒',goalId,key:crypto.randomUUID(),workspace,native:true};
+ const send=(update={})=>new Promise(resolve=>external({...cmd,...update},sender,resolve));
+ assert.equal((await send()).value,true);
+ assert.equal(opened.length,1);
+ delete opened[0].url; // Chrome hides a cross-origin verification URL.
+ assert.equal((await send({focus:true})).value,true);
+ assert.deepEqual(focused,[2]);
+ assert.equal(opened.length,1);
+ assert((await send({query:'水槽'})).error);
+ assert.equal((await send({op:'pick1688',native:false})).phase,'unavailable');
+ current.route='#overview/goal/order-b';
+ assert.equal((await send()).code,'task_mismatch');
+ assert((await send({goalId:'order-b'})).error);
+ current.route='#overview/goal/'+goalId;
+ current.workspace='another';
+ assert.equal((await send()).code,'task_mismatch');
+ current.workspace=workspace;
+ documentId='second';
+ assert.equal((await send()).code,'task_mismatch');
+ authorized=false;
+ assert.equal((await send()).requiresGrant,true);
+ assert.equal(opened.length,1);
+});

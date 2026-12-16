@@ -77,6 +77,18 @@ async function server(cleanup,root,sync,fault){
  export async function startAgentBrowser(){return {async openSession(){
   await writeFile(new URL('./unexpected',import.meta.url),'remote');throw Error('Unexpected remote browser');
  }}};`);
+ if(fault==='supply-user')await writeFile(root+'/driver.mjs',`import {testFrame} from '${new URL('./helpers/main-image-png.js',import.meta.url)}';
+  import {writeFile} from 'node:fs/promises';
+  let opened=false;
+  export async function startAgentBrowser(){return {async openSession(site){
+   if(site!=='1688'||opened){await writeFile(new URL('./unexpected',import.meta.url),'unexpected');throw Error('Unexpected server request');}
+   opened=true;let entry='',retry=false;
+   return {async open(url){entry=url;},async evaluate(){return {blocked:'verification'};},
+    async interactive(action){if(action==='landing')retry=true;},
+    async frame(){return retry?{image:'data:image/png;base64,'+testFrame(1280,720),width:1280,height:720,
+      host:new URL(entry).hostname,loginRequired:true}:{loading:true,problem:'1688跳转到了未授权的地址，已暂停显示和输入。'};},
+    async blocked(){return true;},async close({discard}){if(!discard)throw Error('unsaved');}};
+  }}};`);
  if(fault==='tmall-user')await writeFile(root+'/driver.mjs',`import {testFrame} from '${new URL('./helpers/main-image-png.js',import.meta.url)}';
   import {writeFile} from 'node:fs/promises';
   let opened=false;
@@ -113,6 +125,16 @@ async function server(cleanup,root,sync,fault){
    }
    const site=c.page?.url?(/sycm/.test(c.page.url)?'sycm':/ecbis/.test(c.page.url)?'bi':'dmp'):
     /达摩盘/.test(c.goal)?'dmp':/生意参谋/.test(c.goal)?'sycm':'bi';
+   if(c.phase==='selection_dispatch'&&c.goal.includes('值得打样')){
+    if(c.employee?.name!=='慕雅居选品负责人'||c.sourcePlan?.priceBand!=='99–199 元'||!c.methods.some(m=>m.id==='analysis.market_trend')||
+     !['agent-browser-bi','agent-browser-dmp','agent-browser-sycm'].every(id=>c.sourcePlan.sources.some(s=>s.id===id)))throw Error('缺少岗位或授权目录');
+    const skills=[{id:'analysis.market_trend',question:'核查候选方向的市场表现'},{id:'analysis.keyword_demand',question:'核对搜索需求'}];
+    const ask=(site,metric,subject)=>({id:'agent-browser-'+site,question:'手持花洒的'+metric,why:'验证打样方向',
+     subject,signals:[metric],enoughWhen:'可核实原始指标和周期'});
+    return reply({fit:'high',category:'手持花洒',skills,reason:'比较花洒需求，以样品验证为边界',
+     research:{outcome:'recommend',decision:'先打样哪个方向',hypothesis:'近期存在需求',counterexample:'仅有搜索没有成交',
+      finishWhen:'有可追溯的成交与搜索样本，缺少售价时注明缺口',sources:[ask('dmp','销量','product'),ask('sycm','搜索人数','keyword')]}});
+   }
    if(c.phase==='selection_dispatch'&&c.goal.includes('标价抽查')){
     const ask=(site,signals,question,ifNeeded)=>({id:'agent-browser-'+site,signals,question,ifNeeded,
      why:'仅核对当前问题',subject:'product',enoughWhen:'可定位到单款的原始记录'});
@@ -149,6 +171,16 @@ async function server(cleanup,root,sync,fault){
       reasons:[{text:'仅有竞店标价，尚缺销量及搜索依据。',citationIds:[citations[0].id]}],requirements:['核实调节方式'],
       supplyChecks:['核实样品与到货成本'],limits:['仅有边界 BI 样本。'],crossChecks:[]});
     }
+    if(c.goal.includes('值得打样')){
+     if(new Set(citations.map(r=>new URL(r.source).hostname)).size!==2||
+        !['dmp.taobao.com','sycm.taobao.com'].every(host=>citations.some(r=>new URL(r.source).hostname===host&&r.quote.includes('手持花洒'))))
+      throw Error('缺少成交或搜索依据');
+     const citationIds=[...new Set(citations.map(r=>r.id))];
+     return reply({decision:'verify',path:'new',direction:'核查手持花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
+      reasons:[{text:'成交和搜索可作线索，暂未核实目标价带。',citationIds}],requirements:['核实售价'],
+      supplyChecks:['核实样品与到货成本'],limits:['缺少价格依据。'],crossChecks:[{citationIds,sku:'unknown',period:'unknown',metric:'different',
+       verdict:'insufficient',reason:'销量和搜索人数口径不同。',followUp:'核对商品与价格带。'}]});
+    }
     if(new Set(citations.map(r=>r.source)).size!==3)throw Error('总控没有收到三个来源');
     const citationIds=[...new Set(citations.map(r=>r.id))];
     return reply({decision:'verify',path:'new',direction:'核查可调花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
@@ -161,7 +193,7 @@ async function server(cleanup,root,sync,fault){
     const tables=c.evidence.filter(r=>r.kind==='table');
     const matching=tables.filter(r=>r.source.includes(key));
     const findings=(matching.length?matching:tables).slice(0,1).map(row=>({
-     conclusion:'样本出现可调花洒。',evidence:[{id:row.id,quote:row.text.split('\\n')[1]}],limitations:['仅限可见行。']}));
+     conclusion:'样本出现花洒。',evidence:[{id:row.id,quote:row.text.split('\\n')[1]}],limitations:['仅限可见行。']}));
     return reply({findings});
    }
    if(c.phase!=='browser_decision')throw Error('unexpected test model phase '+c.phase);
@@ -182,10 +214,10 @@ async function server(cleanup,root,sync,fault){
     return reply({action:'blocked',reason:'生意参谋搜索排行表中搜索词、搜索人气和支付转化率均为空，且未显示花洒类目或统计日期，无法核实任何相关数据行。2026-12-10至2026-12-14五个自然日的搜索需求数据均缺失，无法完成逐日交叉分析或增量入库。达摩盘及边界BI不在本次授权访问范围内。'});
    }
    const row=tables[0]?.[1];
-   if(c.research?.ready&&row?.[0]==='可调花洒 01'){
+   if(c.research?.ready&&['手持花洒 01','可调花洒 01'].includes(row?.[0])){
     return reply({action:'finish',evidence:[1,2].map(row=>({snapshotId,table:1,row}))});
    }
-   if(row?.includes('165')||row?.some(cell=>cell==='近7天'||/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(cell))&&row.some(cell=>cell.startsWith('可调花洒'))){
+   if(row?.includes('165')||row?.some(cell=>cell==='近7天'||/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(cell))&&row.some(cell=>cell.startsWith('可调花洒')||cell.startsWith('手持花洒'))){
     return reply({action:'finish',evidence:[{snapshotId,table:1,row:1}]});
    }
    const [menu,board]={dmp:['市场','市场排行'],sycm:['市场洞察','搜索排行'],bi:['竞店监控','竞店上新']}[site];
@@ -206,7 +238,7 @@ async function server(cleanup,root,sync,fault){
   return next(name,context);
  }`);
  await writeFile(root+'/preload.mjs',`import {register} from 'node:module';register('./hook.mjs',import.meta.url);globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
- const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY&&fault!=='tmall-user'?[]:['--agent-browser']),'--init-muyaju',...(sync?['--sync-five-days']:[])],{
+ const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY&&!['tmall-user','supply-user'].includes(fault)?[]:['--agent-browser']),'--init-muyaju',...(sync?['--sync-five-days']:[])],{
   cwd:source,stdio:['ignore','pipe','inherit'],
   env:{PATH:process.env.PATH,HOME:root,DATA_DIR:root+'/data',PORT:'0',CODESPACES:'true',NODE_ENV:'test',WORKSPACE_ACCESS:'',MODEL_SECRET_GUIDED:'stub'}
  });
@@ -221,9 +253,9 @@ async function server(cleanup,root,sync,fault){
 function store(){
  const values=new Map();
  return {
-  async get(k){return {[k]:structuredClone(values.get(k))};},
+  async get(k){return k===null?structuredClone(Object.fromEntries(values)):{[k]:structuredClone(values.get(k))};},
   async set(fields){for(const [name,value] of Object.entries(fields))values.set(name,structuredClone(value));},
-  async remove(k){values.delete(k);}
+  async remove(k){for(const key of [k].flat())values.delete(key);}
  };
 }
 
@@ -378,6 +410,8 @@ async function workbench(t,sites,render,sync=false,fault){
    if(sensitive.test(request.postData()||''))leaks.push(url.pathname);
    return route.continue();
   }
+  if(fault==='supply-user'&&url.origin==='https://s.1688.com'&&url.pathname==='/selloffer/offer_search.htm')
+   return route.fulfill({contentType:'text/html;charset=utf-8',body:render('1688')});
   if(fault==='tmall-user'&&['https://list.tmall.com','https://detail.tmall.com'].includes(url.origin))
    return route.fulfill({contentType:'text/html;charset=utf-8',body:render(url.hostname.split('.')[0])});
   const match=reportSites.find(({site,endpoint})=>{
@@ -929,7 +963,10 @@ async function checkDailyReport(t,tab,artifact){
 
 async function connectedDashboards(t,withPortal=false,variant){
  const sites=Object.keys(dashboards);
- const setup=await workbench(t,sites,site=>dashboard(site,withPortal,variant),variant?.sync,variant?.faults||(variant?.study?'sample':''));
+ const setup=await workbench(t,sites,site=>{
+  const html=dashboard(site,withPortal,variant);
+  return variant?.prototype?html.replaceAll('可调花洒','手持花洒'):html;
+ },variant?.sync,variant?.faults||(variant?.study?'sample':''));
  if(!setup)return;
  const {page,openedBy,installModel}=setup;
  // The joint task must use the unchanged workspace execution policy.
@@ -1516,4 +1553,145 @@ test('goal-directed Chrome research checks the price, reviews original rows and 
  await page.getByText('交付物已就绪').first().waitFor();
  await capture(page,'price-research');
  assert.deepEqual([...errors,...unexpected,...leaks],[]);
+});
+
+test('1688 blocked server redirect, reload, consent and original task continuation in native Chrome',async t=>{
+ const cards=Array.from({length:12},(_,i)=>'<div><a href="https://detail.1688.com/offer/'+(10400+i)+'.html"><h2>保温杯'+i+'</h2><span>￥'+(12+i)+' 元/件 2件起批</span></a></div>').join('');
+ const setup=await workbench(t,[],()=>'<div id="overlay">Please drag the slider to verify secret-field</div><div id="offers" hidden>'+cards+'</div>',false,'supply-user');
+ if(!setup)return;
+ const {page,ctx,base,api,openedBy,capture,errors,leaks,unexpected,root}=setup;
+ const task=await api('goals',{executionMode:'flow',requestId:randomUUID(),text:'在1688找保温杯，只查报价'});
+ await page.goto(base+'/#overview/goal/'+task.id);
+ const current=async()=>(await api('goals')).find(g=>g.id===task.id);
+ const requests=[];
+ page.on('response',r=>{if(r.url().endsWith('/actions'))requests.push([r.status(),r.request().postDataJSON().kind]);});
+ try{
+  await page.locator('[data-browser-start="1688"][data-browser-goal]').first().click();
+  const dialog=page.locator('#browser-session-dialog');
+  await dialog.locator('[data-browser-progress]').filter({hasText:'未授权'}).waitFor();
+  assert.equal(await dialog.locator('[data-browser-login],[data-browser-reload]').count(),0);
+  assert.doesNotMatch(await dialog.innerText(),/前往登录页|独立登录|返回网站/);
+  assert(await dialog.locator('[data-browser-finish]').isDisabled());
+  const ask=dialog.locator('[data-supply-action=switch]');
+  assert(await ask.isEnabled());
+  assert(await dialog.locator('[data-browser-finish]').isHidden());
+  await capture(page,'supply-unavailable');
+  const declined=await openedBy(ask);
+  await declined.locator('#cancel').click();
+  await page.bringToFront();
+  await ask.filter({hasText:'用本机 Chrome 继续'}).waitFor();
+  assert.notEqual((await current()).supplyBrowser,'chrome');
+  assert(await dialog.isVisible());
+  await dialog.locator('[data-browser-landing]').filter({hasText:'重新打开 1688'}).click();
+  await dialog.locator('[data-browser-host]').filter({hasText:'s.1688.com'}).waitFor();
+  const confirm=await openedBy(ask);
+  await confirm.locator('#approve').click();
+  await page.bringToFront();
+  await dialog.waitFor({state:'detached'});
+  await page.locator('.tb-status').filter({hasText:'1688 · 本机 Chrome'}).waitFor();
+  let search;
+  for(let i=0;i<30&&!search;i++){
+   search=ctx.pages().find(p=>p.url().startsWith('https://s.1688.com/'));
+   if(!search)await delay(150);
+  }
+  assert(search);
+  assert.equal(new URL(search.url()).searchParams.get('keywords'),'保温杯');
+  const pending=await current();
+  assert.equal(pending.supplyBrowser,'chrome');
+  assert.equal(pending.version,task.version);
+  assert.equal(pending.flow.nodes.find(n=>n.capability==='sourcing.1688').status,'needs_input');
+  await page.bringToFront();
+  const original=page.locator('[data-supply-option=retry] button').filter({hasText:'查看原搜索页'}).first();
+  await original.waitFor();
+  await page.getByText(/1688 要求验证/).first().waitFor();
+  await capture(page,'supply-visible');
+  // A redirect may strip the local fragment while retaining the same search.
+  await search.evaluate(()=>history.replaceState(null,'',location.pathname+location.search));
+  await original.click();
+  await delay(400);
+  assert.equal(ctx.pages().filter(p=>p.url().startsWith('https://s.1688.com/')).length,1);
+  await search.locator('#overlay').evaluate(el=>{el.remove();document.querySelector('#offers').hidden=false;});
+  await page.bringToFront();
+  let result;
+  for(let i=0;i<75;i++){
+   result=await current();
+   if(result.stage==='review')break;
+   await delay(300);
+  }
+  const node=result.flow.nodes.find(n=>n.capability==='sourcing.1688');
+  assert.equal(result.stage,'review',node.error);
+  assert.equal(node.offers.length,12);
+  assert.equal(result.version,task.version);
+  assert.doesNotMatch(JSON.stringify(result),/secret-field|data:image|#pick-/);
+  assert.deepEqual(requests,[[200,'supplyChrome'],[200,'browserOffers']]);
+  assert.equal(ctx.pages().filter(p=>p.url().startsWith('https://s.1688.com/')).length,1);
+  await page.goto(base+'/#ai-config/connectors');
+  const card=page.locator('[data-browser-card="1688"]');
+  await card.locator('[data-supply-action=authorize]').click();
+  await card.locator('[data-supply-action=revoke]').waitFor();
+  assert.match(await card.innerText(),/新任务用本机 Chrome/);
+  assert.match(await card.innerText(),/本机 Chrome 已授权/);
+  assert.doesNotMatch(await card.innerText(),/未保存会话/);
+  await capture(page,'supply-card');
+  // This workspace now prefers Chrome. A new quote task must not restart
+  // the failed remote browser or attach itself to the first search.
+  await page.goto(base+'/#overview/new');
+  const more='在1688找玻璃杯，只查报价';
+  await page.locator('#goal').fill(more);
+  await page.locator('#submit-task').click();
+  await page.locator('.tb-status').filter({hasText:'1688 · 本机 Chrome'}).waitFor();
+  const another=(await api('goals')).find(g=>g.text===more);
+  assert.equal(another.supplyBrowser,'chrome');
+  await page.getByText(/1688 要求验证/).first().waitFor();
+  assert(ctx.pages().some(p=>new URL(p.url()).searchParams.get('keywords')==='玻璃杯'));
+  assert.equal((await current()).stage,'review');
+  await page.goto(base+'/#ai-config/connectors');
+  await card.locator('[data-supply-action=revoke]').click();
+  await card.locator('[data-supply-action=authorize]').waitFor();
+  assert.deepEqual([...errors,...leaks,...unexpected],[]);
+  await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
+ }catch(error){
+  await capture(page,'supply-error');
+  t.diagnostic(JSON.stringify({errors,leaks,unexpected,requests,urls:ctx.pages().map(p=>p.url().split('?')[0]),
+   ui:(await page.locator('body').innerText()).slice(-400)}));
+  throw error;
+ }
+});
+
+
+test('a prototype decision entered as a normal task consults the bound owner before looking at the selected reports',async t=>{
+ const setup=await connectedDashboards(t,true,{study:true,prototype:true});
+ if(!setup)return;
+ const {page,base,ctx,api,capture,errors,unexpected,leaks}=setup;
+ const goal='99–199 元手持花洒，近期哪些产品方向值得打样。';
+ await page.goto(base+'/#overview/new');
+ await page.locator('#goal').fill(goal);
+ await page.locator('#submit-task').click();
+ let g;
+ try{
+  for(let i=0;i<300;i++){
+   g=(await api('goals')).find(item=>item.text===goal);
+   if(g?.stage==='review'||g?.flow?.nodes.some(n=>['failed','needs_input'].includes(n.status)))break;
+   await delay(250);
+  }
+  const d=g?.flow?.plan?.dispatch;
+  assert.equal(d?.employeeName,'慕雅居选品负责人');
+  assert.equal(d?.proposal?.employeeName,d.employeeName);
+  assert.equal(d?.considered?.responded,true);
+  assert.deepEqual(d.reportSites.map(s=>s.name),['达摩盘','生意参谋']);
+  const browser=g.flow.nodes.find(n=>n.capability==='browser.investigate');
+  assert.equal(browser?.status,'succeeded');
+  assert.equal(g.stage,'review');
+  assert(!g.flow.nodes.some(n=>n.capability==='sourcing.1688'));
+  assert(!ctx.pages().some(p=>/ecbis\.cn|tmall\.com|1688\.com/.test(p.url())));
+  await page.locator('.chat-log').getByText(/可选技能/).first().waitFor();
+  await page.locator('.chat-log').getByText(/慕雅居选品负责人 提议/).first().waitFor();
+  await capture(page,'sample-task');
+  assert.deepEqual([...errors,...unexpected,...leaks],[]);
+ }catch(e){
+  await capture(page,'sample-error');
+  t.diagnostic(JSON.stringify({errors,unexpected,leaks,steps:g?.flow.nodes.map(n=>[n.capability,n.status,n.error]),
+   discussion:g?.messages?.map(m=>m.text.slice(0,100))}));
+  throw e;
+ }
 });

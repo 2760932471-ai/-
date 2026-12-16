@@ -6,6 +6,7 @@ import {createOfficeExport} from './office-export.js';
 import {createBrowserSessions} from './browser-sessions.js';
 import {createTmallBrowser} from './tmall-browser.js';
 import {createPickBrowser} from './pick-browser.js';
+import {createSupplyBrowser} from './supply-browser.js';
 import {businessBrief,sourcingReport,sourcingIntent} from './sourcing.js';
 import {createFlowsUI,hasPartialFlowDelivery} from './flows.js';
 import {createImagesUI} from './images.js';
@@ -69,6 +70,7 @@ function canEnter(health){
 }
 async function post(route,input){
  if(route==='goals'&&tmallBrowser.preferred?.())input={...input,tmallBrowser:'chrome'};
+ if(route==='goals'&&state.agentBrowser&&supplyBrowser.preferred())input={...input,supplyBrowser:'chrome'};
  const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)};
  if(route==='goals'||/^goals\/[^/]+\/actions$/.test(route)&&(
     ['replan','retry'].includes(input.kind)||input.kind==='message'&&/^(?:请|那就)?(?:继续|接着做|重试)/.test(input.text.trim()))){
@@ -1117,7 +1119,8 @@ const createFiles=attachmentUI.picker($('#task-attachments-picker'));
 const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attachmentUI});
 const browserWorkspace=()=>sessionStorage.getItem('workspaceId')||'default';
 const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:browserWorkspace,act,toast});
-const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast,tmallBrowser,
+const supplyBrowser=createSupplyBrowser({state,esc,currentWorkspace:browserWorkspace,act,toast,reconnect:(...args)=>pickBrowser.reconnect(...args)});
+const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast,tmallBrowser,supplyBrowser,
  importBiReport(text,file){
   if(state.creating||submittingCreate)return;
   openCreate(text);
@@ -1138,7 +1141,7 @@ const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentNa
  linkedText(text){const node=document.createElement('span');setArtifactText(node,text);return node.innerHTML;}});
 const workforceUI=createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
-const pickBrowser=createPickBrowser({state,act,esc,render,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
+const pickBrowser=createPickBrowser({state,act,esc,render,supplyBrowser,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
 const flowsUI=createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
 const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);

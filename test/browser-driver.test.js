@@ -154,5 +154,25 @@ test('agent-browser handles login, interactive frames, gestures and encrypted pe
  await other.close();
  assert.notDeepEqual(await readFile(anotherDirectory+'/tmall.key'),await readFile(directory+'/tmall.key'));
  assert.deepEqual(await readdir(anotherDirectory),['tmall.key']);
+ const supply=await launch('1688',await privateDirectory(t));
+ const target='https://s.1688.com/selloffer/offer_search.htm?keywords=cup';
+ await supply.open(target);
+ await supply.evaluate('document.body.textContent="Please drag the slider to verify"');
+ assert.equal((await supply.frame()).loginRequired,true);
+ assert.equal(await supply.blocked(),true);
+ await supply.evaluate("history.replaceState(null,'','/lost');document.body.textContent='403 Forbidden'");
+ const lost=await supply.frame();
+ assert.equal(lost.image,undefined);
+ assert.match(lost.problem,/1688/);
+ await supply.interactive('landing');
+ let recovered;
+ for(let attempt=0;attempt<10;attempt++){
+  recovered=await supply.frame();
+  if(recovered.image)break;
+ }
+ assert.equal(recovered.host,'s.1688.com');
+ assert.match(recovered.image,/^data:image\/jpeg/);
+ assert.equal(await supply.evaluate('location.href'),target);
+ await supply.close({discard:true});
  assert(!JSON.stringify(calls).includes('synthetic-'));
 });

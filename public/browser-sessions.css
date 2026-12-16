@@ -46,6 +46,23 @@
  padding:0;overscroll-behavior:contain;overflow:auto;
 }
 #browser-session-dialog::backdrop {background:#15253a70}
+/* When no safe frame is available, put recovery actions where the user
+   was looking and remove the inactive keyboard and empty screenshot area. */
+#browser-session-dialog[data-browser-recovery] {
+ display:flex;flex-direction:column;width:min(580px,calc(100vw - 32px))
+}
+#browser-session-dialog[data-browser-recovery] header {order:0}
+#browser-session-dialog[data-browser-recovery] :is(header p,.session-keyboard,[data-browser-zoom],[data-browser-finish]) {display:none}
+#browser-session-dialog[data-browser-recovery] .session-screen {
+ order:1;aspect-ratio:auto;min-height:0;background:var(--surface);margin-top:6px
+}
+#browser-session-dialog[data-browser-recovery] .session-screen p {padding:12px 22px 2px;text-align:left;font-size:14px}
+#browser-session-dialog[data-browser-recovery] .session-tools {order:2;gap:12px 16px;padding:8px 22px 18px}
+#browser-session-dialog[data-browser-recovery] .session-tools>div {flex-basis:100%;margin-right:0}
+#browser-session-dialog[data-browser-recovery] .tmall-route {max-width:100%}
+#browser-session-dialog[data-browser-recovery] .tmall-route button {color:white;background:var(--primary);padding-inline:14px}
+#browser-session-dialog[data-browser-recovery] footer {order:3}
+#browser-session-dialog[data-browser-recovery] [role=alert] {order:2}
 #browser-session-dialog :is(header,footer,.session-tools,.session-keyboard) {
  display:flex;align-items:center;gap:12px;margin:0;padding:14px 22px;
 }

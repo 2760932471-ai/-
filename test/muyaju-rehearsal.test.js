@@ -53,7 +53,7 @@ test('counterfactual uploads change the purchasing decision, not just the prose'
 });
 
 test('same SKU on an unrelated product, out-of-band sales, missing ownership or insufficient contribution never unlock the mock supply response',async t=>{
- for(const params of [{secondProduct:'另一款固定面板花洒'},{price:399},{orphan:true},{budget:{...estimate,marketing:50}}]){
+ for(const params of [{secondProduct:'另一款固定面板花洒'},{secondProduct:'另一款固定面板手持花洒'},{price:399},{orphan:true},{budget:{...estimate,marketing:50}}]){
   const data=await simulateSelection(await temporary(t),params);
   const card=cardFor(data.goal);
   assert(!data.reply);
@@ -64,7 +64,13 @@ test('same SKU on an unrelated product, out-of-band sales, missing ownership or 
    assert.deepEqual(card.opportunity.ownSkus,[]);
   }
   if(params.price)assert(!data.goal.flow.evidenceChain.items.some(row=>row.sources.some(ref=>ref.quote.includes('A17'))));
-  if(params.secondProduct)assert.equal(card.opportunity.crossChecks[0].sku,'unknown');
+  // A generic shower head falls outside the brief, leaving only B26 to
+  // compare against A17. A conflicting handheld title still requires review.
+  if(params.secondProduct==='另一款固定面板花洒'){
+   assert(!data.goal.flow.evidenceChain.items.some(row=>row.sources.some(ref=>ref.quote.includes(params.secondProduct))));
+   assert.equal(card.opportunity.crossChecks[0].sku,'different');
+  }
+  if(params.secondProduct==='另一款固定面板手持花洒')assert.equal(card.opportunity.crossChecks[0].sku,'unknown');
   if(params.budget)assert(estimateBalance(params.budget)<estimate.required);
  }
 });

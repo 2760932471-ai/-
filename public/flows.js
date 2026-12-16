@@ -5,7 +5,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument} from './selection-report.js';
-import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -179,6 +179,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
  }
  const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋'};
  function handoffSite(g,n){
+  if(missingResearchRoute(g,n))return '';
   const f=g.flow;
   const reportPlugin=state.agentBrowserStatus?.reportExtension&&['dmp','bi','sycm'].includes(n.browserHandoff);
   const native=g.tmallBrowser==='chrome'&&f.plan?.dispatch?.requiresTmall&&n.capability==='browser.investigate';
@@ -202,6 +203,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   return site?browserSessions.button(site,g,n):'';
  }
  function intervention(g,n){
+  if(missingResearchRoute(g,n))return '<small>原计划没有确定可用来源。总控将重新核对当前空间的岗位、技能和网站，保留历史成果。</small><button class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>';
   if(g.paused)return '<button class="primary" data-action="pause">恢复后续执行</button>';
   if(n.capability==='cdp.preview'&&n.status==='needs_input'&&!n.question)return cdp.panel(g,n);
   if(recoverableReportStep(g,n))return '<button class="primary" data-flow-retry="'+esc(n.id)+'" data-goal="'+esc(g.id)+'">重新取数并继续</button>';
@@ -316,7 +318,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    current=blocked.map((n,i)=>{
     const location=`data-flow-intervention="${esc(n.id)}" tabindex="-1" ${i===0?'data-current-task-action':''}`;
     const manual=handoffButton(g,n);
-    if(n===pick&&n.status==='needs_input'&&pickBrowser.hasQuery(g)&&!(f.calls>=f.policy?.maxCalls)){
+    if(!missingResearchRoute(g,n)&&n===pick&&n.status==='needs_input'&&pickBrowser.hasQuery(g)&&!(f.calls>=f.policy?.maxCalls)){
      return `<div ${location}>${pickBrowser.panel(g,manual)}</div>`;
     }
     const actions=manual+intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
@@ -843,7 +845,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const handoff=waiting&&handoffSite(g,waiting);
   const reportWarning=['dmp','sycm','bi'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
    '上次在多个入口处暂停。继续后，总控会根据任务选择榜单。':waiting.error);
-  const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':
+  const reroute=missingResearchRoute(g);
+  const warning=reroute?'原计划没有确定可用来源，请重新核对分工。':
+   handoff==='1688'&&g.supplyBrowser==='chrome'?browser?.message||'请在本机 Chrome 的 1688 标签页核对报价。':
+   canReplan?'当前空间已有分析模型，可在本任务重新规划。':
    handoff==='tmall'&&g.tmallBrowser==='chrome'?waiting.error||'请在本机 Chrome 的天猫标签页完成验证。':
    handoff?reportWarning||(handoffNames[handoff]||'常用网站')+(waiting.browserHandoff?' 需要登录或验证，请接管浏览器。':' 采集未完成，可登录后继续。'):versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
   const mode=study?.design?.strategy||study?.strategy;
@@ -858,7 +863,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
    ${currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':''}
    <span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
-   ${waiting?handoffButton(g,waiting):''}
+   ${reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
   </div>${browserSessions?.panel?.(g,waiting,handoff)||''}`;

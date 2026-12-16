@@ -137,6 +137,8 @@ export function scopedSelectionEvidence(input){
  const process=input.muyajuProcess,offsets=new Map(),source=analysisEvidence(input,process?offsets:null),tables=new Map();
  if(!process)return {materials:source,limitations:[],tables};
  const category=normalizeLabel(process.category),band=priceRange(process.priceBand);
+ const parent=normalizeLabel(process.keywordCategory);
+ let broaderKeywords=0;
  let other=0,outside=0,unknownCategory=0,unknownPrice=0;
  const materials=source.flatMap(entry=>{
   if(entry.kind!=='table')return [entry];
@@ -151,11 +153,16 @@ export function scopedSelectionEvidence(input){
   const price=individual>=0?individual:names.findIndex(s=>/^(?:价格带|价带|价格区间)(?:[（(]元[）)])?$/.test(s));
   const feedback=names.some(s=>/评价|评论|问大家|提问|反馈/.test(s));
   const kept=[];
+  const keywordOnly=parent.length>=2&&category.endsWith(parent)&&subject.length===1&&!feedback&&
+   /^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/.test(names[subject[0]]);
   const table={head:head.raw,header,rows:kept,other:0,outside:0,unknownPrice:0,unknownCategory:0};
   tables.set(entry.id,table);
   for(const [i,cells] of rows.entries()){
    const identifiers=subject.map(j=>normalizeLabel(cells[j])).filter(s=>s.length>=2&&!/^[\d._-]+$|^未知$/.test(s));
-   if(category&&identifiers.length&&!identifiers.some(s=>s.includes(category)||category.includes(s))){table.other++;continue;}
+   if(category&&identifiers.length&&!identifiers.some(s=>s.includes(category)||category.includes(s))){
+    if(!keywordOnly||!identifiers.some(s=>s.includes(parent))){table.other++;continue;}
+    broaderKeywords++;
+   }
    const product=productRecord(names,cells);
    if(category&&!identifiers.some(s=>s.includes(category)))table.unknownCategory++;
    // Owned goods and feedback remain valid comparisons outside a target
@@ -173,6 +180,7 @@ export function scopedSelectionEvidence(input){
   return [{...entry,text:[head.raw,...kept.map(row=>row.raw)].join('\n')}];
  });
  const limitations=scopeLimits(process,{other,outside,unknownCategory,unknownPrice});
+ if(broaderKeywords)limitations.push(broaderKeywords+' 条搜索词仅匹配上级品类「'+process.keywordCategory+'」，只能作为需求线索，不能证明「'+process.category+'」的实际需求。');
  return {materials,limitations,tables,source};
 }
 function scopeLimits(process,{other,outside,unknownCategory,unknownPrice}){

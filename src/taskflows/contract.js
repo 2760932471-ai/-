@@ -259,7 +259,8 @@ export function buildGoalContract(goal,{modelQuestions=[],investigationRequested
  }
  for(const skill of resolveCatalogSkillRequests(excluded,skillDefinitions))if(!skills.some(s=>s.capability===skill.capability))excludedCapabilities.add(skill.capability);
  for(const cap of replaced)excludedCapabilities.add(cap);
- if(!criteria&&(imagesOnly||/(?:选品|选货|重新(?:选|搜)|1688)/.test(excluded)))excludedCapabilities.add('sourcing.1688');
+ // A planner suggestion alone cannot supply a purchasing mandate or a search term.
+ if(!criteria)excludedCapabilities.add('sourcing.1688');
  if(!profit.test(positive)&&profit.test(excluded))excludedCapabilities.add('finance.calculate');
  const unresolvedRequests=actions.split('，').filter(s=>
   (!audience?.wantsOutreach&&/发(?:送)?(?:一封)?邮件/.test(s))||

@@ -1,7 +1,19 @@
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.55.1';
+export const supervisorVersion='0.55.2';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
+
+// A generic plan from an older planner can ask for a browser even though it
+// has no site or procurement brief. Retrying the identical step cannot help.
+export function missingResearchRoute(goal,step){
+ const f=goal.flow;
+ if(!f?.plan||f.plan.dispatch||f.plan.contract?.criteria||goal.requestedTemplate||
+    f.plan.contract?.decision?.sources==='workspace'||goal.paused||['review','completed'].includes(goal.stage))return false;
+ const missing=n=>n.status==='needs_input'&&!n.browserHandoff&&!n.offers?.length&&
+  (n.capability==='sourcing.1688'&&/尚未核实可用于采购检索的品类/.test(n.error)||
+   n.capability==='browser.investigate'&&/没有找到适用的网站/.test(n.error));
+ return step?missing(step):f.nodes?.some(missing);
+}
 
 // These selectors are shared by the browser and server. A review belongs to
 // one executed observation. Re-running its producer invalidates the decision.

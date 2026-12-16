@@ -83,7 +83,7 @@ test('继续 re-observes old multi-entry stops on the same authorized site, neve
  }
 });
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
-async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,judge,adjust}={}){
+async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,judge,adjust,decide}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];
  const browser=createBrowserService({computer,openSession:async(site,{directory})=>{
   const file=directory+'/'+site+'.bin';
@@ -111,6 +111,7 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],compu
    calls.push(c);
    if(c.templates)return reply(basicFlow({text:c.goal}));
    if(c.phase==='employee_proposal')return reply(employee?employee(c):null);
+   if(c.phase==='selection_consensus')return reply(decide?decide(c):null);
    if(c.phase==='goal_review')return reply(judge?judge(c):{state:'enough',reason:'核对了本次引文与反例，仅回答已查部分。',refs:c.evidence.map(e=>e.ref)});
    if(c.phase==='goal_replan')return reply(adjust?adjust(c):{skillId:null,source:null,reason:'没有补查所需的同口径证据。'});
    if(c.phase==='selection_research_review'&&review)return reply(review(c));
@@ -782,4 +783,87 @@ for (const kind of ['open','duplicate','dismissed'])test('method change without 
  assert.match(check.objections[0].text,/总控初议/);
  assert.equal(g.flow.supervision.verdict.state,kind==='dismissed'?'enough':'partial',JSON.stringify(g.flow.supervision.verdict));
  if(kind==='dismissed')assert.equal(g.flow.supervision.verdict.responses[0].decision,kind);
+});
+
+const sampleGoal='99–199 元手持花洒，近期哪些产品方向值得打样。';
+test('打样方向先看当前空间的岗位、技能和报表，负责人能在访问前改变总控初案',async t=>{
+ const alternate=researchAnswer(['dmp','sycm'],{skill:'analysis.market_trend'});
+ alternate.research.sources[0].signals=['销量'];
+ alternate.research.sources[1].signals=['搜索人数'];
+ const {enter,run,opened,calls}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi']),
+  employee:()=>({...alternate,objection:'单独标价不能验证近期需求，先核对成交与搜索。'}),
+  decide:()=>({choice:'employee',reason:'先核对实际需求。'})});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run(sampleGoal),d=g.flow.plan.dispatch;
+ assert.equal(d?.employeeId,selectionOwnerId,statusOf(g));
+ assert.equal(d.muyajuProcess.category,'手持花洒');
+ assert.equal(d.muyajuProcess.priceBand,'99–199 元');
+ assert.deepEqual(calls.slice(0,3).map(c=>c.phase),['selection_dispatch','employee_proposal','selection_consensus']);
+ const [first,proposal]=calls;
+ for(const directory of [first.sourcePlan,proposal.availableResearch]){
+  assert.equal(directory.priceBand,'99–199 元');
+  assert.deepEqual(directory.sources.map(s=>s.id).sort(),['agent-browser-bi','agent-browser-dmp','agent-browser-sycm','tmall']);
+ }
+ assert(proposal.options.some(s=>s.id==='analysis.market_trend'));
+ assert.equal(proposal.questions[0].id,'agent-browser-bi');
+ assert.equal(d.considered.responded,true);
+ assert.match(d.proposal.resolution,/采纳/);
+ assert.deepEqual(opened,['dmp','sycm'],statusOf(g));
+ assert(!g.flow.nodes.some(n=>n.capability==='sourcing.1688'));
+ assert(g.flow.nodes.some(n=>n.capability==='analysis.opportunity'));
+ assert(g.messages.some(m=>m.text.includes('可选技能')&&m.text.includes('达摩盘')&&m.text.includes('生意参谋')));
+});
+test('总控亲自评估打样也有技能、来源目录，排除的网站和员工均不可用',async t=>{
+ const {enter,run,opened,calls}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi'])});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('总控自己判断手持花洒优先打样哪个方向，不要查达摩盘');
+ assert.equal(g.flow.plan.dispatch?.employeeId,null,statusOf(g));
+ const plan=calls.find(c=>c.phase==='selection_dispatch');
+ assert(!plan.employee);
+ assert(plan.methods.some(s=>s.id==='analysis.product_styles'));
+ assert(plan.availableResearch.sources.some(s=>s.id==='agent-browser-sycm'));
+ assert(!plan.availableResearch.sources.some(s=>s.id==='agent-browser-dmp'));
+ assert(!calls.some(c=>c.phase==='employee_proposal'));
+ assert.deepEqual(opened,['bi']);
+});
+test('未命中选品术语时按业务决策语义复核，员工不能扩到目录外的网站',async t=>{
+ const {enter,run,opened,calls}=await setup(t,{withModel:true,
+  planner:()=>({...researchAnswer(['sycm']),domain:'selection'}),
+  employee:()=>researchAnswer(['bi','unregistered'])});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run('预算只够一个系列，下一季应该押哪种浴室喷头？');
+ assert.equal(g.flow.plan.dispatch?.employeeId,selectionOwnerId,statusOf(g));
+ assert.match(g.flow.plan.dispatch.proposal.resolution,/未切换/);
+ assert(!calls.some(c=>c.phase==='selection_consensus'));
+ assert.deepEqual(opened,['sycm']);
+});
+test('旧打样任务误排未指定网站的采集与无采购品类的查价，继续时整体重评，查询状态不触发操作',async()=>{
+ const g={id:'test',stage:'draft',mode:'flow',version:1,messages:[],artifacts:[],audit:[],text:sampleGoal,
+  flow:{plan:{contract:{criteria:null}},nodes:[
+   {id:'reviews',status:'needs_input',capability:'browser.investigate',error:'没有找到适用的网站，请补充网站用途或指定网站'},
+   {id:'suppliers',status:'needs_input',capability:'sourcing.1688',error:'目前尚未核实可用于采购检索的品类。'}
+  ],status:'blocked',calls:4,policy:{maxCalls:24}}};
+ const manager=createTaskflowManager({event:(g,text)=>g.messages.push({text})});
+ const say=text=>manager.action({},g,{kind:'message',intent:'blockedStatus',text,routedVersion:1});
+ await say('卡在哪里？');
+ assert.match(g.messages.at(-1).text,/重新核对/);
+ assert.equal(g.version,1);
+ await say('继续');
+ assert.equal(g.flow.status,'planning');
+ assert.equal(g.version,2);
+});
+
+
+test('没有绑定负责人时，打样决策由总控评估已授权报表和本空间技能',async t=>{
+ const {enter,run,opened,calls}=await setup(t,{assigned:false,withModel:true,planner:()=>researchAnswer(['bi'])});
+ for(const site of Object.keys(samples))await enter(site);
+ const g=await run(sampleGoal);
+ const d=g.flow.plan.dispatch,first=calls.find(c=>c.phase==='selection_dispatch');
+ assert.equal(d?.employeeId,null,statusOf(g));
+ assert(!first.employee);
+ assert(first.methods.some(m=>m.id==='analysis.product_styles'));
+ assert.deepEqual(first.availableResearch.sources.map(s=>s.id).sort(),['agent-browser-bi','agent-browser-dmp','agent-browser-sycm','tmall']);
+ assert(!calls.some(c=>c.phase==='employee_proposal'));
+ assert.deepEqual(opened,['bi']);
+ assert(!g.flow.nodes.some(n=>n.capability==='sourcing.1688'));
 });

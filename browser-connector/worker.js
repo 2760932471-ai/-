@@ -23,8 +23,23 @@ function matchesPair(pair,cmd,sender,restored){
  if(!restored||!pair.scope||!sender.url)return false;
  const page=new URL(sender.url);return pair.scope===page.origin+page.pathname;
 }
+const nativeKey=cmd=>'supply-tab:'+cmd.key;
+const supplyLifetime=12*60*60*1000;
+async function nativeBinding(cmd,sender){
+ const name=nativeKey(cmd),saved=(await chrome.storage.session.get(name))[name];
+ if(!saved)return null;
+ if(Date.now()-saved.at>=supplyLifetime){await chrome.storage.session.remove(name);return null;}
+ const page=new URL(sender.url);
+ if(!cmd.native||saved.scope!==page.origin+page.pathname||saved.workspace!==cmd.workspace||
+   saved.goalId!==cmd.goalId||saved.query!==cmd.query||saved.windowId!==sender.tab.windowId)
+  throw Error('请回到发起 1688 搜索的原任务和工作空间。');
+ return saved;
+}
 async function readPick(cmd,sender){
+ if(cmd.native===true)await checkSearchTask(cmd,sender,new URL(sender.url));
  if(typeof cmd.key!=='string'||!/^[a-z0-9-]{32,64}$/i.test(cmd.key)||typeof cmd.query!=='string'||!cmd.query||cmd.query.length>60)throw Error('目标搜索参数无效');
+ const binding=await nativeBinding(cmd,sender);
+ if(cmd.native&&!binding)return {phase:'unavailable',message:'原搜索页绑定已失效，请重新打开 1688 搜索。'};
  if(cmd.photoSku){
   if(!/^\d{1,24}$/.test(cmd.photoSku))throw Error('商品编号无效');
   try{
@@ -49,7 +64,10 @@ async function readPick(cmd,sender){
    return result;
   }catch{return {sku:cmd.photoSku,reason:'原搜索页暂时无法读取商品图'};}
  }
- try{const {rows,phase,message}=await readSearch(cmd,sender);return {rows,phase,message};}
+ try{
+  const {rows,phase,message}=await readSearch(cmd,sender);
+  return {rows:cmd.native&&['login','verify'].includes(phase)?[]:rows,phase,message};
+ }
  catch{return {phase:'unavailable',message:'搜索页已变化，请返回原搜索结果，工作台将再次读取。'};}
 }
 const opening=new Map();
@@ -58,11 +76,31 @@ async function openSearch(cmd,sender){
     typeof cmd.key!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(cmd.key))throw Error('目标搜索参数无效');
  const url=new URL('https://s.1688.com/selloffer/offer_search.htm');
  url.searchParams.set('keywords',cmd.query);url.searchParams.set('charset','utf8');url.hash='pick-'+cmd.key;
- const windowId=sender.tab.windowId,id=windowId+'/'+url.href;
+ const windowId=sender.tab.windowId,id=JSON.stringify([windowId,url.href,cmd.native&&cmd.workspace,cmd.native&&cmd.goalId]);
  if(opening.has(id))return opening.get(id);
  const request=(async()=>{
-  const open=await chrome.tabs.query({windowId,url:'https://s.1688.com/*'});
-  if(!open.some(t=>t.url===url.href||t.pendingUrl===url.href))await chrome.tabs.create({windowId,url:url.href,active:false});
+  const focus=cmd.native===true&&cmd.focus===true;
+  const saved=cmd.native&&await nativeBinding(cmd,sender);
+  // A verification redirect may hide the URL or drop the fragment. Only
+  // restore the original tab. Never navigate or inspect a verification page.
+  let tab=saved&&await chrome.tabs.get(saved.id).catch(()=>null);
+  if(tab&&(tab.windowId!==windowId||tab.incognito))tab=null;
+  if(tab?.url){
+   const prior=new URL(tab.pendingUrl||tab.url);
+   if(prior.origin==='https://s.1688.com'&&prior.pathname===url.pathname){
+    if(prior.searchParams.get('keywords')!==cmd.query||prior.hash&&prior.hash!==url.hash)tab=null;
+   }else if(prior.protocol!=='https:'||!/(^|\.)(?:1688|taobao)\.com$/.test(prior.hostname))tab=null;
+  }
+  if(!tab){
+   const open=await chrome.tabs.query({windowId,url:'https://s.1688.com/*'});
+   tab=open.find(t=>t.url===url.href||t.pendingUrl===url.href);
+  }
+  if(!tab)tab=await chrome.tabs.create({windowId,url:url.href,active:focus});
+  else if(focus)await chrome.tabs.update(tab.id,{active:true});
+  if(cmd.native){
+   const grant=grantContext(cmd,sender,new URL(sender.url));
+   await chrome.storage.session.set({[nativeKey(cmd)]:{...grant,id:tab.id,windowId,query:cmd.query,at:Date.now()}});
+  }
   return true;
  })();
  opening.set(id,request);
@@ -72,7 +110,20 @@ async function grantedWorkspace(cmd,sender,page){
  if(!chrome.storage.local||sender.tab.incognito||sender.frameId!==0||typeof cmd.workspace!=='string'||!cmd.workspace)return false;
  const {searchGrant}=await chrome.storage.local.get('searchGrant');
  return !!searchGrant&&searchGrant.scope===page.origin+page.pathname&&searchGrant.workspace===cmd.workspace&&
-  await chrome.permissions.contains({origins:['https://s.1688.com/*']});
+  await chrome.permissions.contains({origins:['https://s.1688.com/*',...(cmd.native?[searchWorkbenchOrigin(page)]:[])]});
+}
+const searchWorkbenchOrigin=page=>page.protocol+'//'+page.hostname+'/*';
+// A saved 1688 grant is scoped to a workspace. A live handoff additionally
+// pins the workbench document and its SPA route, including during consent.
+function currentSearchWorkbench(){
+ return {scope:location.origin+location.pathname,route:location.hash,workspace:sessionStorage.getItem('workspaceId')||'default'};
+}
+async function verifySearchWorkbench({tabId,documentId,scope,workspace,goalId}){
+ const [check]=await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},func:currentSearchWorkbench}).catch(()=>[]);
+ const active=check?.result;
+ if(!active||active.scope!==scope||active.workspace!==workspace||
+   (goalId?active.route.split('/').slice(0,3).join('/')!=='#overview/goal/'+goalId:!/^#ai-config\/(?:connectors|market)(?:\/|$)/.test(active.route)))
+  throw Object.assign(Error('工作空间或任务页已变化，请回到原页再连接 1688。'),{code:'task_mismatch'});
 }
 // Chrome can retain the initial document URL in MessageSender after a
 // same-document navigation. Never use a URL supplied by page JavaScript.
@@ -90,6 +141,7 @@ async function checkSearchTask(cmd,sender,page){
     !matches(tab?.url||sender.tab.url||sender.url)||tab?.pendingUrl&&!matches(tab.pendingUrl)){
   throw Object.assign(Error('工作空间已连接，当前标签页与选品任务尚未同步。'),{code:'task_mismatch'});
  }
+ if(cmd.native)await verifySearchWorkbench({...grantContext(cmd,sender,page),tabId:sender.tab.id,documentId:sender.documentId});
 }
 function grantOrigin(page){
  return page.protocol==='https:'&&(page.hostname.endsWith('.app.github.dev')||
@@ -97,19 +149,27 @@ function grantOrigin(page){
   page.protocol==='http:'&&['127.0.0.1','localhost'].includes(page.hostname);
 }
 function grantContext(cmd,sender,page){
- if(sender.frameId!==0||sender.tab.incognito||!grantOrigin(page)||!/^#ai-config\/(?:connectors|market)(?:\/|$)/.test(page.hash)||typeof cmd.workspace!=='string'||
+ if(sender.frameId!==0||sender.tab.incognito||!grantOrigin(page)||typeof cmd.workspace!=='string'||
   !/^[a-zA-Z0-9_-]{1,100}$/.test(cmd.workspace))throw Error('请从当前工作空间连接 1688。');
+ if(cmd.native===true&&sender.documentId){
+  if(cmd.goalId!==undefined&&(typeof cmd.goalId!=='string'||!/^[a-zA-Z0-9_-]{1,80}$/.test(cmd.goalId)))throw Error('请回到原任务。');
+  return {scope:page.origin+page.pathname,workspace:cmd.workspace,native:true,goalId:cmd.goalId};
+ }
+ if(!/^#ai-config\/(?:connectors|market)(?:\/|$)/.test(page.hash))throw Error('请从当前工作空间连接 1688。');
  return {scope:page.origin+page.pathname,workspace:cmd.workspace};
 }
 async function requestSearchConnection(cmd,sender,page){
  const grant=grantContext(cmd,sender,page);
- if(await grantedWorkspace(cmd,sender,page))return {searchGranted:true};
+ if(await grantedWorkspace(cmd,sender,page)){
+  if(grant.native)await verifySearchWorkbench({...grant,tabId:sender.tab.id,documentId:sender.documentId});
+  return {searchGranted:true};
+ }
  return requestSiteConnection(grant,sender);
 }
 async function requestSiteConnection(grant,sender,tmall=false){
  const now=Date.now(),{searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
  const pending=Object.fromEntries(Object.entries(searchGrantRequests).filter(([,r])=>r.expires>now));
- const old=Object.values(pending).find(r=>!!r.tmall===tmall&&r.tabId===sender.tab.id&&r.documentId===sender.documentId&&r.scope===grant.scope&&r.workspace===grant.workspace);
+ const old=Object.values(pending).find(r=>!!r.tmall===tmall&&!!r.native===!!grant.native&&r.goalId===grant.goalId&&r.tabId===sender.tab.id&&r.documentId===sender.documentId&&r.scope===grant.scope&&r.workspace===grant.workspace);
  if(old?.reviewTab){
   try{
    const tab=await chrome.tabs.get(old.reviewTab);
@@ -135,12 +195,14 @@ async function reviewSearchConnection(cmd,sender){
  if(cmd.op==='searchGrantReview'){
   request.reviewTab=sender.tab.id;
   await chrome.storage.session.set({searchGrantRequests});
-  return {scope:request.scope,workspace:request.workspace,...(request.tmall?{tmallOrigins:tmallOrigins(request.scope)}:{})};
+  return {scope:request.scope,workspace:request.workspace,...(request.tmall?{tmallOrigins:tmallOrigins(request.scope)}:{}),
+   ...(request.native?{searchOrigin:searchWorkbenchOrigin(new URL(request.scope))}:{})};
  }
  if(sender.tab.id!==request.reviewTab)throw Error('请先核对待连接的工作空间。');
  if(cmd.op==='approveSearch'&&request.tmall)await approveTmall(request);
  else if(cmd.op==='approveSearch'){
   if(!await chrome.permissions.contains({origins:['https://s.1688.com/*']}))throw Error('请在扩展设置中允许访问 1688 搜索页后重试。');
+  if(request.native)await verifySearchWorkbench(request);
   await chrome.storage.local.set({searchGrant:{scope:request.scope,workspace:request.workspace}});
  }
  delete searchGrantRequests[cmd.id];
@@ -246,6 +308,7 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
    if(cmd.action==='connectSearch')return requestSearchConnection(cmd,sender,page);
    if(cmd.action==='revokeSearch'){
     const grant=grantContext(cmd,sender,page),{searchGrant}=await chrome.storage.local.get('searchGrant');
+    if(grant.native)await verifySearchWorkbench({...grant,tabId:sender.tab.id,documentId:sender.documentId});
     if(searchGrant?.scope===grant.scope&&searchGrant.workspace===grant.workspace)await chrome.storage.local.remove('searchGrant');
     const {searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
     for(const [id,item] of Object.entries(searchGrantRequests)){
@@ -257,9 +320,21 @@ chrome.runtime.onMessageExternal?.addListener((cmd,sender,reply)=>{
    const {pair}=await chrome.storage.session.get('pair');
    const paired=matchesPair(pair,cmd,sender,true)&&
     await chrome.permissions.contains({origins:cmd.action==='offerDetail'?['https://detail.1688.com/*']:cmd.action==='openSearch'?['https://s.1688.com/*']:['https://*.meituan.com/*','https://*.goofish.com/*']});
-   if(cmd.action==='status')return {installed:true,paired,version:chrome.runtime.getManifest?.().version,
-    searchGranted:await grantedWorkspace(cmd,sender,page)};
-   if(!paired&&cmd.action==='openSearch'){
+   if(cmd.action==='status'){
+    const result={installed:true,paired,version:chrome.runtime.getManifest?.().version,searchGranted:await grantedWorkspace(cmd,sender,page)};
+    if(cmd.native){
+     result.nativeSearch=true;
+     if(cmd.awaitingConsent&&!result.searchGranted){
+      const {searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
+      const pending=Object.values(searchGrantRequests).find(r=>r.native&&r.scope===page.origin+page.pathname&&r.workspace===cmd.workspace&&
+       r.goalId===cmd.goalId&&r.tabId===sender.tab.id&&r.documentId===sender.documentId&&r.expires>Date.now());
+      const review=pending?.reviewTab&&await chrome.tabs.get(pending.reviewTab).catch(()=>null);
+      result.pending=!!pending&&(!pending.reviewTab||review?.url===pending.url);
+     }
+    }
+    return result;
+   }
+   if((!paired||cmd.native)&&cmd.action==='openSearch'){
     await checkSearchTask(cmd,sender,page);
     return openSearch(cmd,sender);
    }

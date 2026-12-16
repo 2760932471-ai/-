@@ -52,7 +52,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    local?plugin?'Chrome 插件待连接':'本机待连接':serverReady()?'服务器':'未连接';
   const version=plugin&&connected&&/^\d+\.\d+\.\d+$/.test(peer?.pluginVersion)?' v'+peer.pluginVersion:'';
   const hint=plugin?connected&&peer?
-    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?peer.sites.some(row=>row.supervised&&!row.monitored)?'请更新并重新加载 Chrome 插件 v1.13.7，以支持生意参谋搜索排行和滚动监控。':'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
+    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?peer.sites.some(row=>row.supervised&&!row.monitored)?'请更新并重新加载 Chrome 插件 v1.13.8，以支持生意参谋搜索排行和滚动监控。':'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
     connected?'请在已连接的标签页操作。':'请在日常登录报表的 Chrome 中重新连接插件。':
    connected?peer?'生意参谋、达摩盘和边界 BI 使用这台电脑登录和取数。请保持助手和本标签页打开。':
    '请在连接助手的工作台标签页中登录这三个报表网站。':local?

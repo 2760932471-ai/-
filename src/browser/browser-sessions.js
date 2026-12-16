@@ -7,6 +7,7 @@ import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,rmSync,statSync,wr
 import path from 'node:path';
 import {createAgentTmall} from './agent-tmall.js';
 import {createAgent1688} from './agent-1688.js';
+import {safeSearchEntry,sourcingSearch} from '../../public/sourcing.js';
 import {createTaskBrowser} from './task-browser.js';
 import {createAgentReports} from './agent-reports.js';
 import {createBookmarks} from './bookmarks.js';
@@ -15,6 +16,7 @@ import {presetFor} from './site-presets.js';
 import {reportIds} from './report-access.js';
 import {computerActions,pluginFailure,pluginIssues,reportLink} from './report-link.js';
 
+const shopping=site=>site==='1688'||site==='tmall';
 const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
 const directoryActions=new Set(['status','addSite','editSite','removeSite','restoreSite','clear']);
 const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
@@ -38,6 +40,7 @@ export function checkBrowserStep(goal,site,target){
  const step=goal.flow.nodes.find(n=>n.id===target.nodeId);
  if(!step||step.status!=='needs_input'||step.failureKind==='budget'||step.imageJobId||!step.runId||
     goal.flow.calls>=goal.flow.policy?.maxCalls||target.runId&&step.runId!==target.runId)changed();
+ if(site==='1688'&&step.capability==='sourcing.1688'&&/采购检索的品类|采购检索方向|未获得可验证的采购方向/.test(step.error))changed();
  const dispatch=goal.flow.plan?.dispatch;
  const allowed=step.browserHandoff?step.browserHandoff===site:
   site==='1688'?(step.capability==='sourcing.1688'||
@@ -285,11 +288,12 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
    if(fast&&driver.interactive)return driver.interactive(action);
    return driver[action]();
   }
-  async function openManual(slot,lease,entry){
+  async function openManual(slot,lease,entry,taskPage){
+   const show=()=>taskPage&&lease.driver.open?lease.driver.open(taskPage,{interactive:lease.fast}):navigate(lease.driver,entry,lease.fast);
    const fresh=!lease.driver;
    try{
     if(fresh)await launch(slot,lease);
-    if(lease.needsLogin&&!lease.driver.computer)await navigate(lease.driver,entry,lease.fast);
+    if(lease.needsLogin&&!lease.driver.computer)await show();
    }catch(error){
     // Only a failed *new* desktop window can fall back to a local headless
     // browser. Never change device, replay input, or replace a held task page.
@@ -299,7 +303,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     lease.driver=null;
     lease.embedded=true;
     await launch(slot,lease);
-    await navigate(lease.driver,entry,lease.fast);
+    await show();
    }
   }
   // If a redirect interrupts a post-action screenshot the action itself
@@ -323,7 +327,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   async function relayPointer(slot,lease,msg){
    const {phase,id,seq,points}=msg.input;
    const frame=lease.frame;
-   if(slot.site!=='tmall'||!lease.fast||!lease.driver.pointer||typeof id!=='string'||!/^[\da-f-]{36}$/i.test(id))
+   if(!shopping(slot.site)||!lease.fast||!lease.driver.pointer||typeof id!=='string'||!/^[\da-f-]{36}$/i.test(id))
     bad('拖动请求无效。');
    if(phase==='start'){
     if(lease.press||seq!==0||!frame||!msg.frameId||![frame.frameId,frame.prior].includes(msg.frameId))
@@ -478,12 +482,17 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
     lease.fast=msg.includeFrame===true;
     try{
-     await openManual(slot,lease,(target?site==='tmall':msg.entry==='landing')?'landing':'login');
+     // Keep a held challenge on its exact document. If the old session expired,
+     // recover the approved task search instead of starting on an SSO page.
+     const entry=(target?shopping(site):msg.entry==='landing')?'landing':'login';
+     const taskPage=site==='1688'&&target&&lease.needsLogin&&lease.fast?
+      safeSearchEntry(sourcingSearch(getGoal(target.goalId))?.query):null;
+     await openManual(slot,lease,entry,taskPage);
      if(stopping||slot.current!==lease)expired();
     }catch(error){
      await release(slot,lease).catch(()=>{});
      if(['INVALID_HANDOFF','INVALID_BROWSER_SITE','BROWSER_BUSY'].includes(error?.code))throw error;
-     bad('无法打开登录页，请检查执行设备的网络和浏览器状态后重试。',409);
+     bad(shopping(site)?'暂时无法打开'+labels[site]+'，请检查执行设备的网络或用本机 Chrome。':'无法打开登录页，请检查执行设备的网络和浏览器状态后重试。',409);
     }
     viewer.clear(site);
     lease.sessionId=randomUUID();
@@ -499,7 +508,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      return {...response,computer:true};
     }
     if(!lease.fast)return response;
-    return {...response,fastFrames:true,...(site==='tmall'&&lease.driver.pointer?{livePointer:true}:{}),...await inlinePicture(lease,msg)};
+    return {...response,fastFrames:true,...(shopping(site)&&lease.driver.pointer?{livePointer:true}:{}),...await inlinePicture(lease,msg)};
    }
    if(!lease||lease.phase!=='manual'||lease.owner!==owner||lease.sessionId!==sessionId||lease.expired){
     if(action==='finish'&&viaExtension(site))throw pluginFailure(link.state().connected?'lease':'disconnected');
@@ -587,18 +596,21 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     preset:site=>slots.get(site)?.profile,revision,
     enabled:site=>slots.has(site)&&(!extensionOnly||viaExtension(site)),loginRequired:site=>!saved(slots.get(site))});
   }
-  const scope={exchange,run,checkBrowserStep,
-   tmallEnabled:()=>slots.has('tmall'),
-   async releaseTmall(target){
-    const slot=slots.get('tmall');
-    if(!slot)bad('本空间已删除天猫，请在常用网站中恢复。',409);
+  async function releaseWaiting(site,target){
+    const slot=slots.get(site);
+    if(!slot)bad('本空间已删除'+labels[site]+'，请在常用网站中恢复。',409);
     const lease=slot.current;
     if(!sameStep(lease?.target,target))return;
     if(lease.expired||lease.phase==='closing')return lease.done;
     if(lease.phase!=='waiting')busy();
-    viewer.clear('tmall');
+    viewer.clear(site);
     await release(slot,lease);
-   },
+  }
+  const scope={exchange,run,checkBrowserStep,
+   tmallEnabled:()=>slots.has('tmall'),
+   supplyEnabled:()=>slots.has('1688'),
+   releaseTmall:target=>releaseWaiting('tmall',target),
+   releaseSupply:target=>releaseWaiting('1688',target),
    get supply(){return slots.has('1688')?supply:undefined;},
    tmall:()=>slots.has('tmall')?createAgentTmall({openSession:automatic}):null,
    reports:()=>reports(),

@@ -1,6 +1,6 @@
 const id=new URLSearchParams(location.search).get('request'),status=document.querySelector('#status');
 const approve=document.querySelector('#approve'),cancel=document.querySelector('#cancel');
-let tmallOrigins;
+let tmallOrigins,searchOrigin;
 function send(op){
  return new Promise((resolve,reject)=>chrome.runtime.sendMessage({op,id},reply=>{
   if(chrome.runtime.lastError||!reply)return reject(Error('连接器未响应，请回到工作台重试。'));
@@ -10,6 +10,10 @@ function send(op){
 send('searchGrantReview').then(request=>{
  document.querySelector('#scope').textContent=request.scope;
  document.querySelector('#workspace').textContent=request.workspace;
+ if(request.searchOrigin){
+  searchOrigin=request.searchOrigin;
+  document.querySelectorAll('main > p')[1].textContent='插件需要核对当前工作台的空间和任务，只读取任务打开的 1688 搜索结果。请自行在原网站完成登录或验证。此权限不包含天猫和报表网站。';
+ }
  if(request.tmallOrigins){
   tmallOrigins=request.tmallOrigins;
   document.querySelector('h1').textContent=document.title='连接天猫消费者洞察';
@@ -22,6 +26,7 @@ send('searchGrantReview').then(request=>{
 async function finish(op){
  approve.disabled=true;cancel.disabled=true;
  try{
+  if(op==='approveSearch'&&searchOrigin&&!await chrome.permissions.request({origins:[searchOrigin]}))throw Error('请允许扩展核对当前工作台。');
   if(op==='approveSearch'&&tmallOrigins&&!await chrome.permissions.request({origins:tmallOrigins}))throw Error('请允许扩展核对当前工作台并访问天猫搜索页和商品页。');
   await send(op);status.textContent=op==='approveSearch'?'已连接，可以返回工作台。':'已取消连接。';window.close();}
  catch(error){status.textContent=error.message;approve.disabled=false;cancel.disabled=false;}

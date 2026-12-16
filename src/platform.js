@@ -22,6 +22,7 @@ import {searchGithubSkillManifests} from './workforce/github-skill-search.js';
 import {fetchPublicPage,readGithubSkillIndex} from './public-web-transport.js';
 import {createReportStore} from './workforce/report-store.js';
 import {checkBrowserStep} from './browser/browser-sessions.js';
+import {safeSearchEntry,sourcingSearch} from '../public/sourcing.js';
 import {createTaskflowManager} from './taskflows/manager.js';
 import {prepareContent,imageOutputs,assertContentEvidence} from './workforce/content-preparation.js';
 import {createProductionManager} from './workforce/production.js';
@@ -379,6 +380,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   for(const id of isFlow||isTeam?[]:input.members){if(!findAgent(d,id).enabled)throw new Error('所选Agent已停用');}
   const g=isFlow?flows.create(d,input,initiativeSpec):isTeam?team.create(d,creationInput):createGoal(input);if(!isTeam&&!isFlow){g.mode='platform';g.runtime={status:'idle',completed:[]};}
   if(isFlow&&input.tmallBrowser==='chrome'&&!dedicatedTmall())g.tmallBrowser='chrome';
+  if(isFlow&&input.supplyBrowser==='chrome'&&getSiteDirectory()?.supplyEnabled?.())g.supplyBrowser='chrome';
   if(input.modelId){if(!isFlow)throw new Error('此任务由员工自身模型配置执行');const model=requireChatModel(d,input.modelId);g.planningModelId=model.id;}
   if(input.templateId){
    if(!isFlow)throw new Error('请选择总控任务来使用任务流');
@@ -423,6 +425,21 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   if(goal.mode==='flow'&&input.kind==='message')input=await flows.routeMessage(goal,input);
   return transaction(async d=>{
   const g=findGoal(d,id),kind=input.kind;
+  if(kind==='supplyChrome'){
+   const target=checkBrowserStep(g,'1688',{goalId:id,nodeId:input.nodeId,version:input.expectedVersion,runId:input.runId});
+   const search=sourcingSearch(g),node=g.flow.nodes.find(n=>n.id===target.nodeId),directory=getSiteDirectory();
+   if(!input.runId||node.capability!=='sourcing.1688'||!search||input.query!==search.query||
+      (input.directionId||'')!==(search.directionId||'')||!safeSearchEntry(search.query)||!directory?.supplyEnabled?.())
+    throw conflict('本步当前不能改用 Chrome，请核对 1688 检索词和任务进度。');
+   await directory.releaseSupply(target);
+   g.supplyBrowser='chrome';
+   delete node.browserHandoff;
+   delete node.browserHandoffIssue;
+   node.error='正在等待本机 Chrome 返回 1688 报价。如网站要求验证，请在 1688 原页操作。';
+   node.missing=[node.error];
+   event(g,node.error);
+   return g;
+  }
   if(kind==='tmallChrome'){
    const target=checkBrowserStep(g,'tmall',{goalId:id,nodeId:input.nodeId,version:input.expectedVersion,runId:input.runId});
    const dispatch=g.flow.plan?.dispatch;
@@ -608,6 +625,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
     const g=findGoal(d,target.goalId);
     getBrowser().checkBrowserStep(g,site,target);
     if(site==='tmall')delete g.tmallBrowser;
+    if(site==='1688')delete g.supplyBrowser;
     // An explicit handback can renew this run's report authorization.
     // Previously collected evidence in other tasks stays bound to its version.
     const dispatch=g.flow.plan?.dispatch;

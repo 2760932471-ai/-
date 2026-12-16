@@ -73,7 +73,8 @@ test('login paints inline frames immediately, sends input ahead of stale pixels 
  await page.evaluate(()=>release());
  assert.equal(await host.textContent(),dmp);
  await page.clock.runFor(9000);
- assert.match(await progress.textContent(),/前往登录页/);
+ assert.match(await progress.textContent(),/重新验证/);
+ assert.equal(await page.locator('[data-browser-reload]').count(),0);
  assert(await page.locator('[data-browser-homepage]').isVisible());
  const events=await commands();
  assert.equal(events.filter(r=>r.action==='input').length,1);
