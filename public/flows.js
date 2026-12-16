@@ -685,7 +685,11 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const scope=[focused?'专项核查':paths[plan.path],plan.category,plan.priceBand].filter(Boolean).join(' · ');
   const people=[...new Set((g.flow.nodes||[]).filter(n=>n.assignment?.employeeId&&
    route.skills?.some(s=>s.id===n.capability)).map(n=>n.assignment.employeeName).filter(Boolean))];
-  const division=people.length?people.join('、')+'负责专项核查，总控汇总依据并检查分歧。':
+  const job=route.commission;
+  const division=job?.mode==='lead'?job.employeeName+'主办，负责方案与专业判断。总控核对依据并交付。':
+   job?.mode==='consult'?(route.considered?.responded?'已征询':'未收到')+job.employeeName+(route.considered?.responded?'的意见，':'的有效建议，')+'由总控负责执行。':
+   job?.mode==='self'?job.issue||'总控自行核对资料并交付。':
+   people.length?people.join('、')+'负责专项核查，总控汇总依据并检查分歧。':
    route.employeeId?route.employeeName+'按目标分工，总控交叉核对依据。':
    plan.research?'总控直接组织取证和复核。':'本轮由总控负责，尚未交办给选品岗位。';
   const line=(label,text)=>text?`<p><strong>${esc(label)}</strong><span>${esc(text)}</span></p>`:'';
@@ -695,6 +699,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    line('选品计划',scope||'按本次委托核对资料')+
    (progress?progress.rows.map(([label,text])=>line(label,text)).join(''):'')+
    line('岗位分工',division)+
+   line('交付目标',job?.goal)+line('验收条件',job?.completionCriteria)+
    (progress?'':line('工作安排',(plan.steps||[]).join(' → ')))+
    (plan.sources||[]).map(row=>line(row.name,row.purpose)).join('')+
    line('规划时待补',(plan.gaps||[]).join('　'))+

@@ -1,3 +1,4 @@
+import {agentMessages} from './agent-runtime.js';
 import {analysisBlocked} from './selection-analysis.js';
 import {tmallProductUrl} from './consumer-evidence.js';
 import {reportRoles,reportRole} from './report-routing.js';
@@ -15,7 +16,7 @@ const choices={advance:'建议交采购核实',verify:'先补证据',hold:'暂�
 const paths={upgrade:'自有款升级',extend:'基础款衍生',new:'新商品',unknown:'方向待核'};
 
 const operatorGuide=[
- '你是目标总控。慕雅居选品负责人分渠道如实汇报，你负责交叉分析、最终判断和采购交接。请核对不同来源的同款或同规格、同统计期间、同指标口径。采集时间不能充当统计期间。只有三者均可比才能报相互支持。同一来源被多项分析引用仍只算一处。单一来源应明确未交叉验证，crossChecks 返回空数组。每项交叉核对引用两个或更多来源的原句编号，有矛盾必须解释和提出补查办法。',
+ '你是目标总控。核查本轮各渠道记录，负责交叉分析、最终判断和采购交接。independentReview.advice 只代表主办意见。必须回到 analyses 原始引文做判断，尊重复核对建议的裁定，解释尚存的分歧。复核未通过只交阶段结论，不得把意见算作额外证据。请核对不同来源的同款或同规格、同统计期间、同指标口径。采集时间不能充当统计期间。只有三者均可比才能报相互支持。同一来源被多项分析引用仍只算一处。单一来源应明确未交叉验证，crossChecks 返回空数组。每项交叉核对引用两个或更多来源的原句编号，有矛盾必须解释和提出补查办法。',
  '按慕雅居选品流程作判断。muyajuProcess 是委托范围与取证计划，不能作为实际调查结果。sourceReports 记录员工读过的资料与缺口，只有本轮引文编号可作为依据。说明各渠道分别支持什么、是否矛盾、还缺什么。无需凑齐所有来源。',
  '优先回答委托的具体问题。对照 research 的判断和反例解释原始记录是否改变建议。计划和复核摘要不能作引文。平台名称不决定指标含义，只讨论引文实际覆盖的字段。上架天数不能代替统计周期，搜索热度不能代替成交。起量原因没有对照时作为待验证假设。',
  '从店铺落到具体商品、主图、SKU、功能和价格，对照我方已有款。分开写消费者在意什么、竞品哪里欠缺、我方有哪些已证实的能力。按场景和需求提出功能、款式与价带。将评价的实际体验和问大家的购买顾虑分开。',
@@ -147,7 +148,7 @@ function reviewHandoff(opportunity,process){
  });
  const weak=!crossChecks.length||crossChecks.some(c=>['conflict','insufficient'].includes(c.verdict));
  const onlyLeads=!crossChecks.some(c=>c.verdict==='support'&&c.positive&&transactionMetric(c.indicator))&&
-  !refs.some(ref=>ref.ownSku&&/使用评价/.test(ref.location));
+  !refs.some(ref=>ref.ownSku&&(ref.feedbackKind?ref.feedbackKind==='使用评价':/使用评价/.test(ref.location)));
  if(!crossChecks.length)checks.push(sources.length<2?'本次判断只引用单一来源，未交叉验证。需补独立来源核对。':'本次引用多个来源，但缺少可核对的对应关系，未交叉验证。请补查同款、同期、同口径数据。');
  else if(weak)checks.push('交叉分析存在冲突或证据缺口，补查后再判断。');
  else if(!crossChecks.some(c=>c.verdict==='support'))checks.push('各渠道仅提供互补线索，尚未按同款、同期、同口径相互印证。');
@@ -223,16 +224,16 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   ...(process?{sourceReports:row.sourceReports?.slice(0,20)}:{}),
   citations:row.citations.slice(0,15).map(ref=>{
    const id='q'+(references.size+1);references.set(id,ref);
-   return {id,quote:ref.quote,source:ref.source,...(process?{channel:channel(ref),title:ref.title,location:ref.location,
+   return {id,quote:ref.quote,source:ref.source,feedbackKind:ref.feedbackKind,...(process?{channel:channel(ref),title:ref.title,location:ref.location,
     observedAt:ref.observedAt,period:ref.period,variant:ref.variant,ownSku:ref.ownSku,productUrl:productLink(ref)}:{})};
   })}));
  check();
- const reply=await modelCall(model,[
-  {role:'system',content:instructions+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?crossFields:'')+'}。每项理由须给原句编号。'},
-  {role:'user',content:JSON.stringify({phase:'analysis.opportunity',goal:input.goal,question:input.question,analyses,
+ const reply=await modelCall(model,agentMessages(input.agentRuntime,
+  instructions+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。feedbackKind 中的购前提问只能说明购买顾虑，不能算使用故障。缺少本店同款实际反馈时说明尚未核实本店升级需求。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?crossFields:'')+'}。每项理由须给原句编号。',
+  {phase:'analysis.opportunity',goal:input.goal,question:input.question,analyses,sharedContext:input.workerMemory,
     ...(process?{muyajuProcess:process}:{}),
-    supplyFeedback:input.supplyFeedback||null,profile:input.employeeProfile,feedback:input.revisionFeedback})}
- ],[],{modelNeed:'reasoning',maxOutputTokens:3000});
+    supplyFeedback:input.supplyFeedback||null,profile:input.employeeProfile,feedback:input.revisionFeedback}),
+  [],{modelNeed:'reasoning',maxOutputTokens:3000});
  check();
  let result;
  try{

@@ -83,7 +83,7 @@ test('继续 re-observes old multi-entry stops on the same authorized site, neve
  }
 });
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
-async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,judge,adjust,decide}={}){
+async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,advice,judge,adjust,decide,scope}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];
  const browser=createBrowserService({computer,openSession:async(site,{directory})=>{
   const file=directory+'/'+site+'.bin';
@@ -103,14 +103,16 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],compu
   };
  }});
  const agentBrowser=browser.forWorkspace(root);
- const p=await createPlatform(root,{getBrowser:()=>ready?agentBrowser:null,workspace:()=>({id:'w',bindingRevision:1,employeeBindings:assigned?[selectionOwnerId]:[]}),
+ const p=await createPlatform(root,{getBrowser:()=>ready?agentBrowser:null,workspace:scope||(()=>({id:'w',bindingRevision:1,employeeBindings:assigned?[selectionOwnerId]:[]})),
   offerSearch:async query=>{offers.push(query);return [];},
   modelCall:async(_,messages)=>{
    if(messages.length===1)return reply('ok');
    const c=JSON.parse(messages[1].content);
    calls.push(c);
    if(c.templates)return reply(basicFlow({text:c.goal}));
+   if(c.phase==='text_response')return {message:{content:'Which option should we prototype?'}};
    if(c.phase==='employee_proposal')return reply(employee?employee(c):null);
+   if(c.phase==='employee_recommendation')return reply(advice?advice(c):null);
    if(c.phase==='selection_consensus')return reply(decide?decide(c):null);
    if(c.phase==='goal_review')return reply(judge?judge(c):{state:'enough',reason:'核对了本次引文与反例，仅回答已查部分。',refs:c.evidence.map(e=>e.ref)});
    if(c.phase==='goal_replan')return reply(adjust?adjust(c):{skillId:null,source:null,reason:'没有补查所需的同口径证据。'});
@@ -866,4 +868,227 @@ test('没有绑定负责人时，打样决策由总控评估已授权报表和�
  assert(!calls.some(c=>c.phase==='employee_proposal'));
  assert.deepEqual(opened,['bi']);
  assert(!g.flow.nodes.some(n=>n.capability==='sourcing.1688'));
+});
+// The stub supplies semantic decisions. It never parses the text of the cases
+// below. The platform must let the model see the brief, capabilities and staff
+// before opening a site or imposing a graph, and enforce the decision afterwards.
+const leadDecision=(mode='lead')=>({domain:'selection',fit:'high',reason:'要解决有限陈列位的取舍，允许先提出一个可验证的方向。',
+ assignment:{mode,employeeId:selectionOwnerId,goal:'给出一个应优先验证的方向和反例',completionCriteria:'能回到原始交易记录，并指出需要补查的条件。'},
+ skills:[],research:null});
+const demandProposal=()=>{
+ const p=researchAnswer(['dmp'],{skill:'analysis.market_trend'});
+ Object.assign(p,{path:'extension',reason:'核实成交线索后再看现有基础款是否支持组合。'});
+ Object.assign(p.research,{outcome:'recommend',decision:'是否先验证搭配款',hypothesis:'该款有成交需求',
+  counterexample:'若只是店铺汇总则不能证明单品需求',finishWhen:'有对应商品和销量，并列明还缺什么'});
+ Object.assign(p.research.sources[0],{question:'该款有成交吗',why:'核实需求',signals:['销量'],enoughWhen:'核实单品和统计期内的销量'});
+ return p;
+};
+const recommendation=c=>({direction:'先核对恒温款能否和现有配件组合',reason:'有销量记录，但没有本店规格，无法直接判断适配。',
+ check:'核实配件口径和成本。',refs:[c.evidence[0].ref]});
+const inspectWith=decision=>c=>({state:'enough',reason:'仅支持样本中的当前销量。',refs:c.evidence.map(r=>r.ref),
+ ...(decision?{adviceReview:{decision,reason:decision==='support'?'原始记录支持继续验证。':'本店规格仍然缺失，不能直接打样。',refs:c.evidence.map(r=>r.ref)}}:{})});
+
+test('口语、隐喻和外语先交总控理解，主办人可从零设计调研、带引文建议，再独立复核',async t=>{
+ const offers=[];
+ const {run,enter,opened,calls}=await setup(t,{withModel:true,offers,planner:()=>leadDecision(),employee:demandProposal,advice:recommendation,judge:inspectWith('support')});
+ await enter('dmp');
+ for(const brief of ['花洒的架子上只空了一格，给老板留个拍板的理由。','Our shower range has room for one more. What earns that slot?','这季花洒预算就够押一个方向，钱该往哪儿放？']){
+  calls.length=0;opened.length=0;
+  const g=await run(brief);
+  const d=g.flow.plan?.dispatch;
+  const detail=JSON.stringify([statusOf(g),calls.map(c=>c.phase),d?.reason,g.flow.supervision?.verdict?.issues]);
+  assert.equal(g.stage,'review',detail);
+  assert.deepEqual(calls.slice(0,2).map(c=>c.phase),['selection_dispatch','employee_proposal'],detail);
+  const [boss,owner]=calls;
+  assert(boss.agentRuntime.authority.delegateTo.includes(selectionOwnerId));
+  assert(boss.agents.some(a=>a.name==='慕雅居选品负责人'&&a.responsibilities&&a.deliverable));
+  assert.equal(owner.agentRuntime.goal,d.commission.goal);
+  assert.equal(owner.agentRuntime.identity.id,selectionOwnerId);
+  assert.deepEqual(owner.agentRuntime.authority.delegateTo,[]);
+  assert.equal(owner.agentRuntime.completionCriteria,d.commission.completionCriteria);
+  assert.equal(d.commission.mode,'lead',detail);
+  assert.equal(g.assignedEmployeeId,selectionOwnerId);
+  assert.equal(d.muyajuProcess.path,'extension');
+  assert.deepEqual(opened,['dmp'],detail);
+  assert.equal(g.flow.nodes.find(n=>n.capability==='analysis.market_trend').assignment.employeeId,selectionOwnerId);
+  const phases=['analysis.market_trend','employee_recommendation','goal_review','analysis.opportunity'];
+  assert.deepEqual(calls.map(c=>c.phase).filter(p=>phases.includes(p)),phases,detail);
+  for(const phase of phases){
+   const turn=calls.find(c=>c.phase===phase).agentRuntime;
+   assert(turn,phase);
+   assert.deepEqual(Object.keys(turn).sort(),['identity','responsibilities','goal','constraints','skills','tools','memory','evidence','completionCriteria','authority'].sort());
+   assert.equal(turn.authority.externalWrites,false);
+  }
+  const audit=calls.find(c=>c.phase==='goal_review');
+  assert.equal(audit.agentRuntime.identity.role,'reviewer');
+  assert.deepEqual(audit.agentRuntime.tools,[]);
+  assert.equal(audit.advice.refs[0],audit.evidence[0].ref);
+  assert.equal(g.flow.supervision.verdict.adviceReview.decision,'support',detail);
+  const note=g.messages.find(m=>m.author===d.employeeName&&m.text.startsWith('主办建议'));
+  assert(note?.artifactIds.some(id=>g.artifacts.some(a=>a.id===id)),detail);
+  assert(!JSON.stringify(g).includes('hidden-account'));
+ }
+ assert.deepEqual(offers,[]);
+});
+
+test('同一业务表述中，咨询、总控自办、不可用岗位均不得被自动改为员工主办',async t=>{
+ for(const mode of ['consult','self','unknown']){
+  const choice=leadDecision(mode==='unknown'?'lead':mode);
+  if(mode==='unknown')choice.assignment.employeeId='foreign-owner';
+  const {run,enter,calls}=await setup(t,{withModel:true,planner:()=>({...demandProposal(),domain:'selection',assignment:choice.assignment}),employee:demandProposal});
+  await enter('dmp');
+  const g=await run('花洒选品，找一个方向。');
+  assert.equal(g.stage,'review',statusOf(g));
+  assert.equal(g.flow.plan.dispatch.commission.mode,mode==='consult'?'consult':'self');
+  assert.equal(g.flow.plan.dispatch.employeeId,null);
+  assert(!g.flow.nodes.some(n=>n.assignment.employeeId===selectionOwnerId));
+  assert.equal(calls.filter(c=>c.phase==='employee_proposal').length,Number(mode==='consult'));
+  assert(!calls.some(c=>c.phase==='employee_recommendation'));
+ }
+});
+
+test('语义为复述文字时，出现选品和打样原话也不派给选品负责人',async t=>{
+ const offers=[];
+ const {run,opened,calls}=await setup(t,{withModel:true,offers,planner:()=>({domain:'text'})});
+ for(const brief of ['将这段话翻成英文「花洒选品，哪些产品方向值得打样」','翻译这句“在1688选一款花洒”']){
+  calls.length=0;
+  const g=await run(brief);
+  assert.equal(g.stage,'review',statusOf(g));
+  assert.deepEqual(calls.map(c=>c.phase),['selection_dispatch','text_response']);
+  assert(!g.flow.plan?.dispatch?.employeeId);
+  assert.deepEqual(g.flow.nodes.map(n=>n.capability),['analysis.reason','result.compile']);
+  assert(g.artifacts.some(a=>a.body?.includes('Which option')));
+ }
+ assert.deepEqual(opened,[]);
+ assert.deepEqual(offers,[]);
+});
+
+test('总控收到主办意见，独立评估若有异议或遗漏裁决，不能按 “enough” 直接通过',async t=>{
+ for(const decision of ['revise','reject',null]){
+  const {run,enter,opened,calls}=await setup(t,{withModel:true,planner:()=>leadDecision(),employee:demandProposal,advice:recommendation,judge:inspectWith(decision)});
+  await enter('dmp');
+  const g=await run('花洒柜台只剩一个空位。');
+  const verdict=g.flow.supervision?.verdict;
+  assert.equal(verdict?.state,'partial',statusOf(g));
+  assert(verdict.issues.some(issue=>issue.includes('主办建议')));
+  assert.equal(calls.filter(c=>c.phase==='employee_recommendation').length,1);
+  assert.deepEqual(opened,['dmp']);
+  assert(!g.artifacts.some(a=>a.data?.opportunity?.decision==='advance'));
+ }
+});
+test('岗位未响应时总控只收回一次，按原目标和现有权限核对，不能暗中继续以员工名义执行',async t=>{
+ for(const valid of [true,false]){
+  const {run,enter,calls,opened}=await setup(t,{withModel:true,planner:c=>c.phase==='selection_dispatch'?leadDecision():
+   valid?demandProposal():{...demandProposal(),skills:[{id:'unregistered',question:'错误授权'}]}});
+  await enter('dmp');
+  const g=await run('花洒样品间还有个空位，放哪种？');
+  assert.equal(calls.filter(c=>c.phase==='selection_research_repair').length,1);
+  assert.equal(calls.filter(c=>c.phase==='employee_proposal').length,1);
+  const retry=calls.find(c=>c.phase==='selection_research_repair');
+  assert.deepEqual(retry.agentRuntime.authority.delegateTo,[]);
+  assert.equal(g.flow.plan.dispatch?.commission?.mode,'self',statusOf(g));
+  assert(!g.flow.nodes.some(n=>n.assignment.employeeId===selectionOwnerId));
+  assert.deepEqual(opened,valid?['dmp']:[]);
+  if(valid)assert.equal(g.stage,'review',statusOf(g));
+  else assert(g.flow.plan.dispatch.muyajuProcess.unverifiedPlan);
+ }
+});
+
+test('委托期间撤销工作空间岗位后，不能继续向员工交办或打开报表',async t=>{
+ const bound={id:'w',bindingRevision:1,employeeBindings:[selectionOwnerId]};
+ const {run,enter,calls,opened}=await setup(t,{withModel:true,scope:()=>bound,planner:()=>{
+  bound.bindingRevision++;bound.employeeBindings=[];
+  return leadDecision();
+ },employee:demandProposal});
+ await enter('dmp');
+ const g=await run('花洒新品有机会吗？');
+ assert.equal(g.flow.status,'planning_failed',statusOf(g));
+ assert.match(g.flow.error,/岗位.*变化/);
+ assert(!calls.some(c=>c.phase==='employee_proposal'));
+ assert.deepEqual(opened,[]);
+});
+
+test('主办建议引文不存在时既不发布虚构意见也不能通过验收',async t=>{
+ const {run,enter,calls}=await setup(t,{withModel:true,planner:()=>leadDecision(),employee:demandProposal,
+  advice:c=>({...recommendation(c),refs:['foreign-id']}),judge:inspectWith('support')});
+ await enter('dmp');
+ const g=await run('花洒下一季押哪款？');
+ assert(!calls.find(c=>c.phase==='goal_review').advice);
+ assert(!g.messages.some(m=>m.text.startsWith('主办建议')));
+ assert.equal(g.flow.supervision.verdict.state,'partial');
+ assert(g.flow.supervision.verdict.issues.some(s=>s.includes('主办建议')));
+});
+
+test('混合目标里，提到供应平台可以只做零售选择，另有找货委托才进入采购核价',async t=>{
+ for(const alsoSource of [false,true]){
+  const {run,calls,opened,enter}=await setup(t,{withModel:true,planner:()=>({...leadDecision(),alsoSource}),
+   employee:demandProposal,advice:recommendation,judge:inspectWith('support')});
+  await enter('dmp');await enter('1688');
+  const g=await run(alsoSource?'帮慕雅居选一款花洒，再去1688查货源':'1688 有好几个现成方案，花洒柜台就剩一格，哪类能打动我们的客人？');
+  assert.equal(calls.filter(c=>c.phase==='selection_dispatch').length,1,statusOf(g));
+  assert.equal(calls.filter(c=>c.phase==='employee_proposal').length,1,statusOf(g));
+  assert.equal(g.flow.plan.dispatch?.commission.mode,'lead',statusOf(g));
+  assert.equal(g.flow.nodes.some(n=>n.capability==='sourcing.1688'),alsoSource,statusOf(g));
+  assert.equal(opened[0],'dmp',statusOf(g));
+  assert.equal(opened.includes('1688'),alsoSource,statusOf(g));
+ }
+});
+test('委托相同时，主办人可用本次文件独立完成核查，已有浏览权限也无需开站',async t=>{
+ const {run,enter,opened,calls}=await setup(t,{withModel:true,planner:()=>leadDecision(),
+  employee:()=>researchAnswer(['workspace']),advice:recommendation,judge:inspectWith('support')});
+ for(const key of Object.keys(samples))await enter(key);
+ const g=await run('花洒的架子上只空了一格，给老板留个拍板的理由。',[
+  {name:'本店选样.csv',base64:Buffer.from('商品名称,价格,销量,手机号\n恒温花洒,129,611,13898761234').toString('base64')}]);
+ assert.equal(g.stage,'review',statusOf(g));
+ assert.equal(g.flow.plan.dispatch.commission.mode,'lead');
+ assert(calls.find(c=>c.phase==='employee_proposal').availableResearch.sources.some(s=>s.id==='workspace'));
+ assert.deepEqual(opened,[]);
+ assert.equal(g.flow.plan.dispatch.sources,'workspace');
+ assert(!g.flow.nodes.some(n=>n.capability==='browser.investigate'));
+ assert.equal(calls.find(c=>c.phase==='goal_review').advice.refs.length,1);
+ assert(!JSON.stringify(calls).includes('13898761234'));
+});
+
+test('没有岗位绑定或用户明确不委托时，模型指定负责人也不能生效',async t=>{
+ for(const assigned of [false,true]){
+  const {run,enter,calls,opened}=await setup(t,{withModel:true,assigned,
+   planner:()=>({...demandProposal(),domain:'selection',assignment:leadDecision().assignment}),employee:demandProposal});
+  await enter('dmp');
+  const g=await run((assigned?'总控自己做，':'')+'花洒的架子上只空了一格，给老板留个拍板的理由。');
+  const request=calls.find(c=>c.phase==='selection_dispatch');
+  assert(!request.agentRuntime.authority.delegateTo.includes(selectionOwnerId));
+  assert(!calls.some(c=>c.phase==='employee_proposal'));
+  assert(!g.flow.plan.dispatch.employeeId);
+  assert.equal(g.flow.plan.dispatch.commission.mode,'self');
+  assert(!g.flow.nodes.some(n=>n.assignment.employeeId===selectionOwnerId));
+  assert.deepEqual(opened,['dmp']);
+ }
+});
+test('可选模型联调用实际规划器检查两种交办和一个文字反例，只发模拟任务，不发工具、端点或客户数据',async()=>{
+ const {diagnoseDispatch}=await import('../scripts/diagnose-dispatch.mjs');
+ const cases=[];
+ const model={id:'sample',model:'fixed',secretEnv:'EXAMPLE_KEY',endpoint:'https://private.invalid'};
+ const invoke=async (selected,messages,tools)=>{
+  assert.equal(selected,model);
+  assert.deepEqual(tools,[]);
+  assert.doesNotMatch(JSON.stringify(messages),/EXAMPLE_KEY|private\.invalid|https?:\/\/\w+\.example\.invalid/);
+  const input=JSON.parse(messages[1].content);
+  if(input.phase==='selection_dispatch')cases.push(input.goal);
+  else assert.equal(input.phase,'employee_proposal');
+  const result=cases.length===3?{domain:'text'}:input.phase==='selection_dispatch'?leadDecision():demandProposal();
+  return {message:{content:JSON.stringify(result)}};
+ };
+ const checked=await diagnoseDispatch(model,{invoke});
+ assert(checked.passed,JSON.stringify(checked));
+ assert.deepEqual(checked.rows.map(r=>r.calls),[2,2,1]);
+ assert.equal(new Set(cases).size,3);
+ assert(cases[2].includes(cases[0]));
+ const same=await diagnoseDispatch(model,{invoke:async()=>({message:{content:'{"domain":"text"}'}})});
+ assert.equal(same.passed,false);
+ assert.deepEqual(same.rows.map(r=>r.passed),[false,false,true]);
+ let count=0;
+ const failed=await diagnoseDispatch(model,{invoke:async()=>{count++;throw Error('private-diagnostic');}});
+ assert.equal(count,1);
+ assert(!failed.passed);
+ assert(!JSON.stringify(failed).includes('private-diagnostic'));
 });

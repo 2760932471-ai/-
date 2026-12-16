@@ -11,7 +11,17 @@ async function main(){
  const data=JSON.parse(await readFile(path.join(dir,'platform.json'),'utf8'));
  const args=process.argv.slice(2);
  const studyOnly=args.includes('--study');
- const target=args.find(arg=>arg!=='--study')||'gpt-6.3-astra';
+ const dispatch=args.includes('--dispatch');
+ if(dispatch&&studyOnly){
+  console.error('请分开运行分工联调与调查设计联调。');
+  return false;
+ }
+ const requested=args.filter(arg=>arg!=='--study'&&arg!=='--dispatch');
+ if(dispatch&&requested.length!==1){
+  console.error('请指定要测试的模型，例如 npm run diagnose:model -- --dispatch MODEL_ID。');
+  return false;
+ }
+ const target=requested[0]||'gpt-6.3-astra';
  const matches=data.models.filter(m=>m.provider==='api'&&m.enabled!==false&&(m.model===target||m.id===target));
  if(matches.length!==1){
   console.error('当前目录下没有唯一匹配的 API 模型。请在工作台的模型配置页点「总控联调」。');
@@ -20,6 +30,12 @@ async function main(){
  const model=matches[0];
  validateModel(model);
  console.log('总控 v'+supervisorVersion+' · '+model.model+' · '+new URL(model.endpoint).hostname+' · 单次超时 '+modelTimeout(model)/1000+' 秒');
+ if(dispatch){
+  console.log('使用三条模拟任务核验岗位分工，可能产生模型费用。不会访问商家网站、创建任务或使用已有业务资料。');
+  const {diagnoseDispatch}=await import('./diagnose-dispatch.mjs');
+  const result=await diagnoseDispatch(model,{progress:row=>console.log((row.passed?'通过':'未通过')+' · '+row.label+' · '+row.outcome+' · '+row.calls+' 次调用')});
+  return result.passed;
+ }
  console.log((studyOnly?'仅复测调查设计。':'固定示例。')+'方案未通过字段核验时最多修正一次，可能产生模型费用。不会启动任务、访问 1688 或出图。');
  const result=await diagnoseModel(model,{studyOnly,progress:async row=>{
   if(row.status==='running')console.log(row.startedAt+' '+row.phase+'…');

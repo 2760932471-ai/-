@@ -129,10 +129,12 @@ test('review sample counts remain separate across products and remove sensitive 
   assert.equal(sampleScope.reviews,2);assert.equal(sampleScope.questions,1);
   assert.equal(sampleScope.duplicates,1);assert.equal(sampleScope.bySku.length,2);
   assert(!JSON.stringify(messages).includes('隐私信息'));
-  return response({findings:[{conclusion:'需要复核密封性',evidence:[{id:evidence[1].id,quote:'接口渗漏'}]}]});
+  return response({findings:[{conclusion:'需要复核密封性',evidence:[{id:evidence[1].id,quote:'接口渗漏'}]},
+   {conclusion:'购前关心配件，不能归为故障。',evidence:[{id:evidence[2].id,quote:'适配多大的软管'}]}]});
  }});
  assert.equal(result.status,'succeeded');
  assert.match(result.artifacts[0].body,/id=456/);
+ assert.deepEqual(result.artifacts[0].citations.map(r=>r.feedbackKind),['使用评价','购前提问']);
  const blocked=await runSelectionAnalysis('analysis.market_trend',{goal:'判断趋势',table:{csv:'日期,买家数\n2026-12-02,1',source:'本店'}},{model:{},modelCall:async(_,messages)=>{
   const {evidence}=JSON.parse(messages[1].content);
   return response({findings:[{conclusion:'增长',evidence:[{id:evidence[0].id,quote:'买家数'}]}]});

@@ -125,9 +125,16 @@ async function server(cleanup,root,sync,fault){
    }
    const site=c.page?.url?(/sycm/.test(c.page.url)?'sycm':/ecbis/.test(c.page.url)?'bi':'dmp'):
     /达摩盘/.test(c.goal)?'dmp':/生意参谋/.test(c.goal)?'sycm':'bi';
-   if(c.phase==='selection_dispatch'&&c.goal.includes('值得打样')){
+   if(fault==='prototype'&&c.phase==='selection_dispatch'){
     if(c.employee?.name!=='慕雅居选品负责人'||c.sourcePlan?.priceBand!=='99–199 元'||!c.methods.some(m=>m.id==='analysis.market_trend')||
      !['agent-browser-bi','agent-browser-dmp','agent-browser-sycm'].every(id=>c.sourcePlan.sources.some(s=>s.id===id)))throw Error('缺少岗位或授权目录');
+    const employeeId=c.agents.find(a=>a.name==='慕雅居选品负责人')?.id;
+    if(!employeeId||!c.agentRuntime.authority.delegateTo.includes(employeeId))throw Error('未纳入总控调度');
+    return reply({domain:'selection',fit:'high',skills:[],research:null,reason:'优先交给品类负责人评估第一件样品。',
+      assignment:{mode:'lead',employeeId,goal:'核对陈列方向并提交建议',completionCriteria:'有成交与搜索记录，指出未核实价格的限制'}});
+   }
+   if(fault==='prototype'&&c.phase==='employee_proposal'){
+    if(c.assigned.length||c.agentRuntime.identity.id!==c.commission.employeeId)throw Error('员工没有独立提出方案的空间');
     const skills=[{id:'analysis.market_trend',question:'核查候选方向的市场表现'},{id:'analysis.keyword_demand',question:'核对搜索需求'}];
     const ask=(site,metric,subject)=>({id:'agent-browser-'+site,question:'手持花洒的'+metric,why:'验证打样方向',
      subject,signals:[metric],enoughWhen:'可核实原始指标和周期'});
@@ -149,6 +156,12 @@ async function server(cleanup,root,sync,fault){
     if(row)return reply({state:'enough',refs:[row.ref],reason:'已定位原始标价，本题不推断成交价。',next:null});
    }
    if(c.phase==='employee_proposal')return reply({reason:'分开核实价格、需求和竞争，最终按判断对象对照。',skills:c.assigned});
+   if(fault==='prototype'&&c.phase==='employee_recommendation')return reply({direction:'优先复核手持花洒需求',
+    reason:'可见搜索与成交线索，未验证同款和零售价格。',check:'先核实同款链接及目标售价。',refs:c.evidence.map(r=>r.ref)});
+   if(fault==='prototype'&&c.phase==='goal_review'&&c.advice&&c.agentRuntime.authority.review){
+    const refs=c.evidence.map(r=>r.ref);
+    return reply({state:'enough',refs,reason:'能提出有条件的建议。',adviceReview:{decision:'support',reason:'可见样本支持补核售价。',refs}});
+   }
    if(c.phase==='goal_review')return reply({state:'enough',reason:'样本支持核查，无法推断全类目趋势。',refs:c.evidence.map(e=>e.ref)});
    if(c.phase==='goal_replan')return reply({skillId:null,reason:'没有可核实的新问题。'});
    if(c.phase==='selection_dispatch'){
@@ -171,7 +184,7 @@ async function server(cleanup,root,sync,fault){
       reasons:[{text:'仅有竞店标价，尚缺销量及搜索依据。',citationIds:[citations[0].id]}],requirements:['核实调节方式'],
       supplyChecks:['核实样品与到货成本'],limits:['仅有边界 BI 样本。'],crossChecks:[]});
     }
-    if(c.goal.includes('值得打样')){
+    if(fault==='prototype'){
      if(new Set(citations.map(r=>new URL(r.source).hostname)).size!==2||
         !['dmp.taobao.com','sycm.taobao.com'].every(host=>citations.some(r=>new URL(r.source).hostname===host&&r.quote.includes('手持花洒'))))
       throw Error('缺少成交或搜索依据');
@@ -966,7 +979,7 @@ async function connectedDashboards(t,withPortal=false,variant){
  const setup=await workbench(t,sites,site=>{
   const html=dashboard(site,withPortal,variant);
   return variant?.prototype?html.replaceAll('可调花洒','手持花洒'):html;
- },variant?.sync,variant?.faults||(variant?.study?'sample':''));
+ },variant?.sync,variant?.faults||(variant?.prototype?'prototype':variant?.study?'sample':''));
  if(!setup)return;
  const {page,openedBy,installModel}=setup;
  // The joint task must use the unchanged workspace execution policy.
@@ -1659,11 +1672,11 @@ test('1688 blocked server redirect, reload, consent and original task continuati
 });
 
 
-test('a prototype decision entered as a normal task consults the bound owner before looking at the selected reports',async t=>{
+test('a prototype decision entered as a normal task commissions the owner to choose reports and submit reviewable advice',async t=>{
  const setup=await connectedDashboards(t,true,{study:true,prototype:true});
  if(!setup)return;
  const {page,base,ctx,api,capture,errors,unexpected,leaks}=setup;
- const goal='99–199 元手持花洒，近期哪些产品方向值得打样。';
+ const goal='99–199 元手持花洒，样品间只剩一个位置了，该留给谁？';
  await page.goto(base+'/#overview/new');
  await page.locator('#goal').fill(goal);
  await page.locator('#submit-task').click();
@@ -1677,6 +1690,10 @@ test('a prototype decision entered as a normal task consults the bound owner bef
   const d=g?.flow?.plan?.dispatch;
   assert.equal(d?.employeeName,'慕雅居选品负责人');
   assert.equal(d?.proposal?.employeeName,d.employeeName);
+  assert.equal(d.commission.mode,'lead');
+  assert.equal(g.flow.supervision.verdict.adviceReview?.decision,'support');
+  assert(g.messages.some(m=>m.author===d.employeeName&&m.text.includes('主办建议')&&m.artifactIds.length));
+  assert(g.messages.some(m=>m.text.includes('支持主办建议')));
   assert.equal(d?.considered?.responded,true);
   assert.deepEqual(d.reportSites.map(s=>s.name),['达摩盘','生意参谋']);
   const browser=g.flow.nodes.find(n=>n.capability==='browser.investigate');

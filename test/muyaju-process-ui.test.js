@@ -19,7 +19,8 @@ test('only the bound employee offers editable, channel-neutral selection commiss
  const ui=createWorkforceUI({state,esc:String});
  const owner=ui.employeesPage();
  const prompts=[...owner.matchAll(/data-employee-example="([^"]+)" data-prompt="([^"]+)"/g)];
- assert.equal(prompts.length,2);
+ assert.equal(prompts.length,3);
+ assert.match(owner,/主办调研/);
  for(const [,id,prompt] of prompts){
   assert.equal(id,selectionOwnerId);
   assert.doesNotMatch(prompt,/达摩盘|生意参谋|天猫|边界/);
@@ -28,7 +29,7 @@ test('only the bound employee offers editable, channel-neutral selection commiss
  assert.match(prompts[1][2],/升级.*评价/);
  const plans=await Promise.all(prompts.map(([,assignedEmployeeId,text])=>
   proposeSelection({assignedEmployeeId,text,flow:{policy:flowDefaults()}},{scope,data:{}})));
- assert.deepEqual(plans.map(p=>p.dispatch.muyajuProcess.path),['opportunity','upgrade']);
+ assert.deepEqual(plans.map(p=>p.dispatch.muyajuProcess.path),['opportunity','upgrade','extension']);
  assert.deepEqual(plans[0].dispatch.muyajuProcess.sources,[]);
  assert(!plans[0].nodes.some(n=>n.capability==='browser.investigate'));
  assert.match(plans[0].dispatch.muyajuProcess.gaps.join(''),/未确定/);

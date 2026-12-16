@@ -3,7 +3,8 @@ import {checkedImageUses} from '../../public/image-routing.js';
 import {decisionFrame} from './decision-frame.js';
 import {delegatesDecision} from './deliberation.js';
 import {attachmentInventory} from '../../public/task-attachment-context.js';
-import {assignFlowCapability,flowCapabilities,flowTemplates,availableFlowCapabilities} from './catalog.js';
+import {agentRuntime,agentDirectory,agentMessages,stepDelegations} from '../workforce/agent-runtime.js';
+import {assignFlowCapability,flowCapabilities,flowEmployees,flowTemplates,availableFlowCapabilities} from './catalog.js';
 import {buildGoalContract,hasTaskMaterial} from './contract.js';
 import {attachAcceptanceChecks} from './acceptance.js';
 import {attachDeliberation,deliberationInstructions,initialDecisionMode} from './deliberation.js';
@@ -372,8 +373,16 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
 
  const imageGuide=contract.requirements.some(req=>req.capability.startsWith('image.'))?
   ' 对商品主图，先保留用户明确指定的渠道、尺寸、文案和风格。不要把货源地当作销售渠道，不预设方图或无字版。选定商品后由主图设计步骤结合投放用途、商品形态和适用规范确定画幅、构图、标题与适用条件。对图片步骤，只有用户想先试构图、看小样或对照多种创意时才给出顶层 imageUses:[{kind:"main"|"detail",use:"composition"|"variants",quote:"用户原话"}]。quote 须逐字引用能说明试稿意图的原话。正式交付和精修省略此项。不指定任何模型或接口。':'';
- const messages=[{role:'system',content:planningInstructions+imageGuide+' 根据目标和资料为需要模型判断的分析或写作步骤给出顶层 modelNeeds:[{nodeId:"实际节点ID",need:"reasoning"|"routine"|"extract"}]。开放判断、证据冲突或重大取舍选 reasoning，常规比较和写作选 routine，仅提取、分类或格式整理选 extract。只标注能力，不指定模型、网址或凭证。 '+deliberationInstructions+' 先判断本次决策真正缺什么。已有条件足够可直接执行，只有受众、实践案例或外部条件会改变执行方案时才设置顶层 investigateBeforeAction:true，由平台先调查和比较候选。已经安排 decision.inquiry 时不要重复检索或在调查前执行。 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。'},{role:'user',content:JSON.stringify({
-  goal:contract.brief,decision:contract.decision,decisionFrame:base.decisionFrame,requirements:contract.requirements,specialists,criteria:contract.criteria,pending:contract.pending,
+ const directory=goal.assignedEmployeeId||/总控自己|不要交给/.test(contract.brief)?[]:[
+  ...agentDirectory(flowEmployees,catalog.filter(c=>c.executor!=='skill')),
+  ...agentDirectory(employees,catalog.filter(c=>c.executor==='skill'&&!contract.excludedCapabilities?.includes(c.id)))
+ ];
+ const runtime=agentRuntime({goal:contract.brief,skills:catalog.filter(c=>!contract.excludedCapabilities?.includes(c.id)),
+  delegates:directory,memory:previousMethods.length?['previousMethods']:[],evidence:hasTaskMaterial(goal)?['contextAvailable']:[],
+  constraints:contract.excludedRequests||[],completionCriteria:goal.criterion||contract.requirements.map(r=>r.acceptance).join('。')});
+ const messages=agentMessages(runtime,planningInstructions+imageGuide+
+  ' 综合 agents 中可用岗位的职责与用户目标自主分工。若有合适的岗位，可在顶层返回 delegations:[{nodeId,employeeId,reason}]。每项只能交给具备该步骤能力且未被排除的员工，已有指定分工优先。'+' 根据目标和资料为需要模型判断的分析或写作步骤给出顶层 modelNeeds:[{nodeId:"实际节点ID",need:"reasoning"|"routine"|"extract"}]。开放判断、证据冲突或重大取舍选 reasoning，常规比较和写作选 routine，仅提取、分类或格式整理选 extract。只标注能力，不指定模型、网址或凭证。 '+deliberationInstructions+' 先判断本次决策真正缺什么。已有条件足够可直接执行，只有受众、实践案例或外部条件会改变执行方案时才设置顶层 investigateBeforeAction:true，由平台先调查和比较候选。已经安排 decision.inquiry 时不要重复检索或在调查前执行。 对开放式目标，需要自行形成分析标准、调研方法、尝试或比较执行路径时，设置顶层 exploreMethods:true，deliberation.mode 为 open。用户未决定的方向可视为委托选择，先调查已有信息。明确要求的工具和交付保持原计划。目录中 type=connector 的能力已经通过当前配置测试，可按真实 inputSchema 调度。connector_tool_ 开头的步骤必须填写 toolInput，仅含该工具输入结构允许的参数；connectorRevision 使用目录提供的 revision。不得把工具查询参数当作已核验业务事实。HTTP external_ 能力读取已保存资料，不填写 toolInput。若连接器可以完成 unresolvedRequests 中的请求，将原请求原文放入该步骤 addressesRequests 数组。不要把可用连接器误报为缺少能力。',{
+  goal:contract.brief,decision:contract.decision,decisionFrame:base.decisionFrame,requirements:contract.requirements,specialists,agents:directory,criteria:contract.criteria,pending:contract.pending,
   unresolvedRequests:contract.unresolvedRequests,excludedCapabilities:contract.excludedCapabilities,
   ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.criterion,
    evidence:goal.initiative.evidence.map(({id,title,excerpt})=>({id,title,excerpt})),scope:'完成内部验证、可逆工作及草稿，外部业务变更需经营者确认。'}}:{}),
@@ -384,7 +393,7 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
   },previousMethods,previousBlockers:goal.flow?.repairContext||null,
   context:(goal.messages||[]).filter(m=>m.role==='human').slice(-8).map(m=>m.text),
   templates:availableTemplates,availableCapabilities:catalog,executionPolicy:{maxNodes:settings.maxNodes,maxCalls:settings.maxCalls,parallel:settings.parallel,externalWrites:'另行授权；新代码需验证后执行'}
- })}];
+ });
  let result,raw,checked,proposed=false;
  try{
   result=await modelCall(model,messages,[],{maxOutputTokens:4000});
@@ -429,5 +438,6 @@ export async function proposeFlow(goal,settings,model,modelCall,templates=[],pre
  }
  const template=availableTemplates.find(t=>t.id===raw.templateId);
  const exact=template&&template.nodes?.length===checked.nodes.length&&JSON.stringify(validateFlow({name:template.name,rationale:'复用模板',nodes:template.nodes},settings).nodes)===JSON.stringify(checked.nodes);
- return finishPlan({...checked,contract,source:exact?'template':'generated',templateId:exact?template.id:null,planner:'model',modelId:model.id,modelRevision:model.revision},raw);
+ const delegations=stepDelegations(raw.delegations,checked.nodes,directory);
+ return finishPlan({...checked,contract,...(delegations.length?{delegations}:{}),source:exact?'template':'generated',templateId:exact?template.id:null,planner:'model',modelId:model.id,modelRevision:model.revision},raw);
 }

@@ -65,10 +65,11 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   if(!e.enabled||!e.readiness?.ready)return demo;
   const examples=[
    ['寻找新款','帮慕雅居做花洒选品，价格带 99–199 元，找值得跟进的新款，说明依据和采购需要核实的事项。'],
-   ['评估在售款升级','判断慕雅居现有花洒是否值得升级，从买家评价中找反复出现的问题，说明改进方向和采购需要核实的事项。']
+   ['评估在售款升级','判断慕雅居现有花洒是否值得升级，从买家评价中找反复出现的问题，说明改进方向和采购需要核实的事项。'],
+   ['评估基础款衍生','评估手持花洒基础款的衍生机会。哪些配件值得做成组合？核对已有商品、适配性和可做价带。']
   ];
   return '<section class="staff-overview-section selection-examples"><h3>按选品流程交办</h3>'+
-   '<p>填入品类和可做价格带，或提供在售款。总控判断岗位是否适合，再安排取证。点选示例后可修改任务。</p>'+
+   '<p>直接说你想做的决定。选品负责人可以主办调研、提出建议，也可以只提供意见。示例可以修改。</p>'+
    '<div class="action-buttons">'+examples.map(([label,prompt])=>
     '<button type="button" class="secondary" data-employee-example="'+esc(e.id)+'" data-prompt="'+esc(prompt)+'">'+label+' →</button>'
    ).join('')+demo+'</div></section>';
@@ -135,7 +136,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    const resources=e.exclusive?[
     ['专属空间',esc(e.workspaceName)],['资料采集','<a class="staff-link" href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>'+
      (e.id===selectionOwnerId?'<br>按需核对达摩盘榜单、生意参谋市场数据、边界 BI 竞店上新和天猫评价。':'')],
-    [e.id===selectionOwnerId?'总控按需组织分析':'按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
+    [e.id===selectionOwnerId?'可选分析技能':'按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
     ['任务流',linked.map(t=>'<button type="button" class="text-button" data-flow-template="'+esc(t.id)+'">'+esc(t.name)+' →</button>').join('、')],
     ['执行模型',state.flows?.modelReady?'跟随总控选模':'<a class="staff-link" href="#ai-config/models">连接分析模型 →</a>']
    ]:[['任务流',flowLinks||'尚无已分配的任务流'],['技能',esc(skills.map(skill=>skill.name).join('、')||'尚未装配')],

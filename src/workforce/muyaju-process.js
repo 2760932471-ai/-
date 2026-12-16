@@ -11,7 +11,12 @@ const questions={
  [styles]:'对照候选链接、主图与 SKU 和本店基础款，逐项列已覆盖、重复或可能补足的功能与配件。缺图、缺自有款时明确说明。',
  [feedback]:'按实际商品链接、SKU 汇报重复问题、使用场景、原文和样本量。区分自家与竞品，区分使用评价和购买前提问。'
 };
-export const muyajuDuties='按目标自主调查，以下方法仅供参考。先明确类目与我方能承接的价格带，找新品时以达摩盘热销新品、生意参谋市场洞察、边界 BI 竞店上新为互补线索。自有爆品升级先读本款反馈，基础款衍生看已有 SKU 和配件。站外或部门推品回到天猫核对。分渠道汇报原始记录、时间、口径和缺口。总控交叉复核，判断交采购、补证或暂缓。';
+export const muyajuDuties=[
+ '可独立承接选品目标。先说本次要做的取舍、已有事实与能改变判断的未知项。分清目标零售价、我方可做价格和供应成本。',
+ '按证据价值选入口。新款可以看达摩盘热销新品、生意参谋市场与价带、边界 BI 竞店上新。基础款衍生核对已有 SKU 和配件适配。自有爆品升级核对本款反复出现的使用问题，问大家只代表购买顾虑。竞品反馈不能证明自家有爆品。站外或部门推荐先当线索，回到天猫核实我方布局、同行和需求。未接入渠道列待补，不虚构查过。',
+ '从榜单或店铺落到具体商品、主图、SKU，比较已有商品、起量解释与反例。上架天数与成交窗口分开。搜索新品和单榜增长分别判断，单期名次不推增长。示例、排名和筛选阈值都不能代替判断。',
+ '给出场景和需求、功能或款式、目标价带、对标商品、依据与局限、保留或改进的要求、采购待核事项。说明继续、补证或暂缓的原因。仅在新证据会影响取舍时补查。'
+].join('');
 export const muyajuIntent=/(?:找|挑|选|挖掘|发现|寻找|评估|跟进|跟做|做|开发|上|推).{0,14}(?:新品|新款|潜力款|机会款|新方向|选品机会)|(?:上新|新品|新款|爆品|爆款|推品|选品).{0,18}(?:机会|推荐|方向|升级|改进|值得|要不要|跟进|潜力)|(?:最近|近期|有什么).{0,16}(?:卖什么|适合卖|适合做|好卖|值得卖|值得跟)|(?:自家|本店|在售|自有|现有|慕雅居).{0,20}(?:升级|衍生|迭代)|(?:产品部|数据部).{0,8}(?:推品|推荐|推了)|(?:评估|看看|判断).{0,20}(?:能不能做|能不能跟|能否做|能否跟)/;
 
 const products=/手持花洒|恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴/;
@@ -34,7 +39,12 @@ function pathFor(request){
 export function roleQuestion(id){return questions[id];}
 
 export function selectionContext(requested,choice){
- const path=pathFor(requested),category=categoryOf(requested,choice?.category);
+ const origin=pathFor(requested);
+ // A workflow suggested by the specialist is a hypothesis, never proof of
+ // ownership. Explicit external and internal leads still need market checks.
+ const path=['external','internal'].includes(origin)?origin:
+  ['upgrade','extension','external','internal','opportunity'].includes(choice?.path)?choice.path:origin;
+ const category=categoryOf(requested,choice?.category);
  const priceBand=requested.match(/(?:[¥￥]\s*)?\d{1,6}(?:\.\d+)?\s*元?\s*(?:至|到|[-–—~～])\s*[¥￥]?\s*\d{1,6}(?:\.\d+)?\s*(?:元|块)(?![天月])|(?:售价|价格带|价位|零售价|卖价|定价)\s*(?:为|在|是|约|[：:])?\s*[¥￥]?\s*\d{1,6}(?:\.\d+)?(?:\s*(?:至|到|[-–—~～])\s*\d{1,6}(?:\.\d+)?)?\s*元?/)?.[0]?.trim()||'';
  // A supplied keyword table can use the parent term mentioned in the brief.
  // It is supporting context only. Never use it to broaden product searches.

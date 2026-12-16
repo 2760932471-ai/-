@@ -192,7 +192,7 @@ function workspace(){
  return `<div class="workbench"><section class="goal-space">
   <header class="goal-header"><button class="back-to-goals" data-inbox-home>${icon('back')} 返回任务列表</button>
    <div class="goal-header-top"><h2>${esc(g.displayTitle||g.text)}</h2>${badge(status,true)}${recordUI.task(g)}</div>
-   ${g.assignedEmployeeId?`<button class="text-button goal-lead" data-view="employees/${esc(encodeURIComponent(g.assignedEmployeeId))}">${g.flow?.plan?.dispatch?.muyajuProcess?'取证岗位':'负责人'} · ${esc(g.assignedEmployeeName)} ↗</button>`:''}
+   ${g.assignedEmployeeId?`<button class="text-button goal-lead" data-view="employees/${esc(encodeURIComponent(g.assignedEmployeeId))}">${g.flow?.plan?.dispatch?.commission?.mode==='lead'?'主办人':g.flow?.plan?.dispatch?.muyajuProcess?'取证岗位':'负责人'} · ${esc(g.assignedEmployeeName)} ↗</button>`:''}
   </header>
   <div class="goal-tabs" role="tablist" aria-label="任务内容">${tabs}</div>
   <div class="goal-content" role="tabpanel" id="task-section" aria-labelledby="task-tab-${state.tab}" tabindex="0">${sections[state.tab](g)}</div>
@@ -737,7 +737,7 @@ function pickHint(){
  const intent=flow&&creationPickIntent($('#goal').value);
  const route=state.flows?.analysisRoute;
  const notes=[];
- if(intent?.openCategory)notes.push('总控会结合你的条件提出试卖方向，按需核对资料，再查询 1688 报价。');
+ if(intent?.openCategory)notes.push('总控会先核对目标、岗位和可用资料，按需安排调研。');
  else if(intent&&!intent.query)notes.push('可以补充目标客群、使用场景或采购条件，帮助总控确定选品方向。');
  if(flow&&state.flows&&state.flows.supervisorVersion!==supervisorVersion)
   notes.push('页面与总控服务版本不一致，请更新并重启工作台后再刷新。');
