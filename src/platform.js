@@ -118,7 +118,28 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   });
   chain=op.catch(()=>{});return op;
  }
- await transaction(d=>{for(const listing of d.channelListings||[])if(listing.status==='submitting')listing.status='unknown';for(const j of d.imageJobs||[])if(j.status==='running'){j.status='unknown';j.error='服务重启中断出图，结果未确认。不会自动重新提交或扣费';}for(const o of d.storeOperations||[])if(o.status==='submitting'){o.status='unknown';o.message='服务重启中断结果确认；请回查平台状态，不会重复提交';}for(const r of d.runs)if(r.status==='running'){r.status='interrupted';r.error='服务重启中断了本次调用，请确认后重试';r.finishedAt=now();const g=d.goals.find(g=>g.id===r.goalId);if(g?.runtime?.runId===r.id)g.runtime={...g.runtime,status:'failed',error:r.error};}});
+ await transaction(d=>{
+  for(const listing of d.channelListings||[])if(listing.status==='submitting')listing.status='unknown';
+  for(const j of d.imageJobs||[])if(j.status==='running'){
+   j.status='unknown';
+   j.error='服务重启中断出图，结果未确认。不会自动重新提交或扣费';
+   if(j.selectionExample){
+    const state=d.goals.find(g=>g.id===j.goalId)?.flow?.selectionExample;
+    if(state?.jobId===j.id)Object.assign(state,{status:j.status,message:j.error});
+   }
+  }
+  for(const o of d.storeOperations||[])if(o.status==='submitting'){
+   o.status='unknown';
+   o.message='服务重启中断结果确认。请回查平台状态，不会重复提交';
+  }
+  for(const r of d.runs)if(r.status==='running'){
+   r.status='interrupted';
+   r.error='服务重启中断了本次调用，请确认后重试';
+   r.finishedAt=now();
+   const g=d.goals.find(g=>g.id===r.goalId);
+   if(g?.runtime?.runId===r.id)g.runtime={...g.runtime,status:'failed',error:r.error};
+  }
+ });
  const findGoal=(d,id)=>{const g=d.goals.find(g=>g.id===id);if(!g)throw Object.assign(new Error('目标不存在'),{status:404});return g;};
  const findAgent=(d,id)=>{const a=d.agents.find(a=>a.id===id);if(!a)throw Object.assign(new Error('Agent不存在'),{status:404});return a;};
  const sources=createSourceManager({getData:()=>data,transaction,transport:sourceTransport});
@@ -154,7 +175,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    return result.status==='succeeded'&&page?{body:page.body,url:page.evidence}:null;
   }
  };
- const images=createImages({getData:()=>data,transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
+ const images=createImages({getData:()=>data,selectionEvidence:(g,d)=>flows.selectionEvidence(g,d),transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
  const employeeTools=()=>[...connectors.definitions({includeUnavailable:true}),...activeMethods(data)];
  const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event,connectorDefinitions:employeeTools});
  const connectors=createConnectorManager({getData:()=>data,transaction,integrations,externalCall,request:connectorRequest});

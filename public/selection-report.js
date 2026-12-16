@@ -1,3 +1,4 @@
+import {selectionExampleState} from './selection-example.js';
 import {selectionBriefSections,reviewedSelectionPlan} from './selection-brief.js';
 import {researchProgress} from './research-progress.js';
 import {currentMainPlan,referencesPlan} from './selection-design.js';
@@ -54,9 +55,22 @@ export async function selectionDocument(goal,{api}={}){
  const planned=new Set(goal.artifacts.filter(f=>f.planning).map(f=>f.id));
  const items=o.handoff?published.filter(item=>!planned.has(item.id?.replace(/-\d+$/,''))||reviewed?.ids.has(item.id)):published;
  const hero=o.handoff&&!reviewed?null:heroFor(goal);
- let picture='';
- try{picture=await authorizedPicture(hero,api);}catch{/* A revoked picture must stay omitted. */}
- if(!picture.startsWith('data:image/png;base64,iVBORw0KGgo')||/[^a-zA-Z0-9+/=]/.test(picture.slice(22)))picture='';
+ const example=selectionExampleState(goal);
+ const readPicture=async file=>{
+  try{
+   const data=await authorizedPicture(file,api);
+   if(data.startsWith('data:image/png;base64,iVBORw0KGgo')&&!/[^a-zA-Z0-9+/=]/.test(data.slice(22)))return data;
+  }catch{/* A missing or revoked picture must stay omitted. */}
+  return '';
+ };
+ const [picture,illustration]=await Promise.all([readPicture(hero),
+  example?.status==='succeeded'?readPicture({imageJobId:example.jobId}):'']);
+ const pending=['queued','running'].includes(example?.status);
+ const missingExample=pending||!!example?.jobId&&!illustration;
+ const scene=illustration?'<figure class="scenario"><img alt="内容方案示例图" src="'+illustration+'">'+
+  '<figcaption>AI 生成的构图示例 · 非商品实拍。外观与使用条件待实物核对。</figcaption></figure>':
+  pending?'<aside>导出时示例图还在生成。生成后可重新导出带图版本。</aside>':
+  missingExample?'<aside>本次未附示例图，请在工作台核对图片状态。</aside>':'';
  const missingPicture=!!hero&&!picture;
  const samples=/模拟数据|演示数据|仅供演示/.test(goal.text)||items.some(item=>item.sources.some(s=>/（模拟）|模拟采购回执/.test(s.title+s.location)));
  const qualitative=o.qualitative===true;
@@ -96,7 +110,7 @@ export async function selectionDocument(goal,{api}={}){
  const brief=selectionBriefSections(o,reviewed);
  const briefNav=brief.map(s=>'<a href="#'+s.id+'">'+s.title+'</a>').join('');
  const plans=brief.map(s=>'<section class="plan" id="'+s.id+'"><h2>'+s.title+'</h2><aside>'+esc(s.note)+'</aside>'+
-  s.rows.map(r=>'<article><h3>'+r.label+'</h3>'+bullets(r.lines)+'</article>').join('')+'</section>').join('');
+  s.rows.map(r=>'<article><h3>'+r.label+'</h3><div>'+(r.label==='形成内容方案'?scene:'')+bullets(r.lines)+'</div>'+'</article>').join('')+'</section>').join('');
  const sections=new Map();
  for(const item of items){
   if(item.id?.startsWith(card.id+'-'))continue;
@@ -162,7 +176,7 @@ ${plans}
 ${sources||'<p>尚无可公开的引文。</p>'}</section>
 <a href="#start">返回选品判断 ↑</a>
 </main></body></html>`;
- return {html,missingPicture};
+ return {html,missingPicture,missingExample};
 }
 
 const style=`
@@ -184,7 +198,7 @@ nav{margin:20px 0}a{color:#0052d9;text-underline-offset:3px}a.ref{white-space:no
 ul,ol{padding-left:20px}
 p,li{margin:8px 0}article{padding:8px 0 16px;scroll-margin:24px}
 article+article{border-top:1px solid #f0f1f3}article:target{background:#eef6ff;outline:8px solid #eef6ff}
-.plan h3{color:#21416c}.plan li{white-space:pre-line}.plan article{display:grid;grid-template-columns:10em minmax(0,1fr);align-items:baseline;gap:10px}
+.plan figure.scenario{width:100%;max-width:none;margin:12px 0;break-inside:avoid}.scenario img{display:block;width:100%;height:auto;object-fit:contain}.scenario figcaption{margin:6px 0}.plan h3{color:#21416c}.plan li{white-space:pre-line}.plan article{display:grid;grid-template-columns:10em minmax(0,1fr);align-items:baseline;gap:10px}
 .plan ul{margin:0}.plan article:last-child{padding-bottom:0}
 @media(max-width:720px){.plan article{display:block}}
 @media(max-width:720px){main{padding:16px 20px;margin:0}.decision{display:block}figure{max-width:320px;width:100%;margin:16px auto 0}h1{font-size:24px}}

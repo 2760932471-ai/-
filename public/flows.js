@@ -5,6 +5,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument} from './selection-report.js';
+import {selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
 
@@ -901,8 +902,35 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   finally{stageRequests.delete(runId);button.disabled=false;}
  });
  function selectionExport(g){
-  return currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':'';
+  return currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图与示例图，仅供内部评审">导出选品报告</button>':'';
  }
+ const exampleRequests=new Set();
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-selection-example]');
+  if(!button||button.disabled||state.images?.previewOnly)return;
+  const data=button.dataset,workspace=currentWorkspace();
+  const goal=state.goals.find(g=>g.id===state.goal&&g.id===data.selectionExample);
+  const example=goal&&selectionExampleState(goal);
+  if(!example||goal.paused||!['review','completed'].includes(goal.stage)||String(goal.version)!==data.version||
+     example.cardId!==data.card||(example.briefId||'')!==data.brief||(example.reviewId||'')!==data.review||
+     (example.jobId||'')!==data.job||example.status!==data.status||!['idle','unavailable','failed','unknown'].includes(example.status))
+   return toast('选品方案或示例图已更新，请核对最新状态。');
+  if(exampleRequests.has(goal.id))return;
+  const warning=example.status==='unknown'?'上次请求可能已计费，请先核对模型用量。':'';
+  if(!window.confirm(warning+'使用当前图片模型生成一张方案示例图？本次会使用生图额度。'))return;
+  exampleRequests.add(goal.id);button.disabled=true;
+  try{
+   await api('images/selection-example',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    goalId:goal.id,version:goal.version,cardId:example.cardId,briefId:example.briefId||null,reviewId:example.reviewId||null,
+    previousJobId:example.jobId||null,confirmed:true
+   })});
+   if(workspace===currentWorkspace())toast('已提交示例图请求，可先查看文字方案。');
+  }catch(error){if(workspace===currentWorkspace())toast(error.message||'提交未确认，请先核对示例图状态。');}
+  finally{
+   exampleRequests.delete(goal.id);button.disabled=false;
+   if(workspace===currentWorkspace())await refresh?.();
+  }
+ });
  function analysisBar(g){
   const {analyst,outcome,reason,versionNote,count}=analysisStatus(g,state.flows?.supervisorVersion);
   const browser=pickBrowser?.browserStatus?.(g);
@@ -949,7 +977,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!card)return;
   button.disabled=true;
   try{
-   const {html,missingPicture}=await selectionDocument(goal,{api});
+   const {html,missingPicture,missingExample}=await selectionDocument(goal,{api});
    const latest=find();
    if(workspace!==currentWorkspace()||currentSelection(latest)?.id!==card.id||latest.updatedAt!==goal.updatedAt)
     throw Error('工作空间或本轮结果已变化，请重新导出。');
@@ -958,7 +986,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    link.href=url;link.download='选品报告-'+goal.id.slice(0,8)+'-v'+goal.version+'.html';
    document.body.append(link);link.click();link.remove();
    setTimeout(()=>URL.revokeObjectURL(url),30000);
-   toast(missingPicture?'已导出文字与证据。主图暂不可读取，本次未附图。':'已导出本轮选品报告。含业务资料，分享前请复核。');
+   const missing=[missingPicture&&'主图',missingExample&&'示例图'].filter(Boolean).join('、');
+   toast(missing?'已导出本轮报告。'+missing+'暂不可用，可稍后重新导出。':'已导出本轮选品报告。含业务资料，分享前请复核。');
   }catch(error){toast(error.message);}
   finally{button.disabled=false;}
  });

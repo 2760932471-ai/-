@@ -218,9 +218,9 @@ function briefReport(opportunity,heading,process){
 
 const briefGuide=[
  '按慕雅居流程交一份能让产品、采购、设计接手的方案。选品交接围绕优先级最高的方向，若全部暂缓，仅列供重评的条件。机会依据要指向原始观察，说明需求、竞品未满足处和我方待核的能力。benchmarks 只选该方向引文中可核对的竞品或替代品，feature 逐字摘录对应特点，找不到留空。requirements 单列要保留、改进、补齐的功能、规格与体验，不能拿测试步骤代替。supplyChecks 写谁按何种规格回传售价、成本空间、供给和交期。',
- 'concept 是供内部讨论的首选方向策划提案。整理输入时区分已有商品资料、竞品与未知条件。分析购买任务、使用条件、痛点、顾虑和竞品表达优缺点。用一句话提出一个核心定位假设。将特点转成价值，写清场景收益、需要的证据和不适用情形。围绕同一定位写出详情页逐屏、主图、SKU、视频分镜和答疑的具体安排。材料未确认就写拟拍什么、怎样验证、谁来补资料。不要写最终广告语，不得把竞品特点、未知规格、功效或价格写成我方承诺。每字段用一两句短句。'
+ 'concept 是供内部讨论的首选方向策划提案。整理输入时区分已有商品资料、竞品与未知条件。分析购买任务、使用条件、痛点、顾虑和竞品表达优缺点。用一句话提出一个核心定位假设。将特点转成价值，写清场景收益、需要的证据和不适用情形。围绕同一定位写出详情页逐屏、主图、SKU、视频分镜和答疑的具体安排。imageBrief 只描述最有助于理解核心定位的单帧画面，包含主体、使用情境、操作、构图与光线。使用通用品名，省略品牌、价格、内部数据、效果承诺和任何引文。材料未确认就写拟拍什么、怎样验证、谁来补资料。不要写最终广告语，不得把竞品特点、未知规格、功效或价格写成我方承诺。每字段用一两句短句。'
 ].join(' ');
-const briefFields=',benchmarks:[{citationId:"q1",feature:"引文内连续原文"}],concept:{consumer:"消费者任务与顾虑",competition:"替代解法和对比问题",position:"一个定位假设",value:"拟议特点 → 场景收益 → 证明方法与边界",content:{detail:["每屏主题、画面和所需证据"],main:"主图构图与信息层级",sku:"如何帮助选款",video:["分镜、动作与证据"],faq:"购买问题与回答条件"},pending:["需何人补什么材料"]}';
+const briefFields=',benchmarks:[{citationId:"q1",feature:"引文内连续原文"}],concept:{consumer:"消费者任务与顾虑",competition:"替代解法和对比问题",position:"一个定位假设",value:"拟议特点 → 场景收益 → 证明方法与边界",content:{detail:["每屏主题、画面和所需证据"],main:"主图构图与信息层级",imageBrief:"无字场景示例图的视觉描述",sku:"如何帮助选款",video:["分镜、动作与证据"],faq:"购买问题与回答条件"},pending:["需何人补什么材料"]}';
 
 // Identify a comparison product from the selected evidence, never a free-form
 // name in the model reply. A reference still needs a like-for-like SKU check.
@@ -282,6 +282,7 @@ function attachBrief(o,result,references,process){
   value:text(c.value)||[o.requirements[0],focus?.test||'需用同条件对照证明实际改善。',focus?.stopWhen&&'不成立条件　'+focus.stopWhen].filter(Boolean).join(' '),
   content:{
    detail:many(plan.detail,['展示「'+o.scenario+'」的使用情境。','对照原有方案，实拍拟改进处，标出测试条件。','展示选款方式与不适用情形。']),
+   imageBrief:text(plan.imageBrief),
    main:text(plan.main)||'以「'+o.scenario+'」为主画面，用实物呈现「'+target+'」的关键差异。',
    sku:text(plan.sku)||'按实物区分规格、标配与选配，标注适配条件。未核价前不标价。',
    video:many(plan.video,['还原「'+o.scenario+'」的实际操作。',focus?.test||'同条件拍摄新旧方案的操作差异。','在结尾说明使用限制。']),

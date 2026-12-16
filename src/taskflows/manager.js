@@ -2316,6 +2316,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     }
    }
    sync(g);
+   if(g.stage==='review'&&dispatch?.muyajuProcess&&n.capability==='result.compile'&&result?.report){
+    // Queue in the same commit as the report. An optional visual can never
+    // roll back the report or cause the investigation to be retried.
+    try{images?.queueSelectionExample?.(d,g);}
+    catch{event(g,'本轮未能安排示例图，可先查阅文字方案。','flow-activity');}
+   }
    if(g.stage==='review'&&dispatch?.growth?.status==='trial'){
     let valid=false;
     try{
@@ -2466,5 +2472,10 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
   }await Promise.allSettled(jobs.map(start=>start()));
  }finally{pumping=false;}}
- return {buildEvidenceChain,view,create,action,pump,saveSettings,saveTemplate,routeMessage,restoreImageEdit,applyDiscussionSkill,recoverExploration};
+ function selectionEvidence(g,d){
+  assertGrant(g);
+  validateEvidence(g,d);
+  return buildEvidenceChain(g);
+ }
+ return {buildEvidenceChain,selectionEvidence,view,create,action,pump,saveSettings,saveTemplate,routeMessage,restoreImageEdit,applyDiscussionSkill,recoverExploration};
 }
