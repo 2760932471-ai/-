@@ -152,7 +152,7 @@ function pageBlocker(){
  return /^(?:login|havanalogin|passport|qrlogin|captcha|nocaptcha|punish)\./.test(location.hostname)||
   /_+tmd_+\/(?:punish|verify)|\/nocaptcha\//.test(location.pathname)||
   /(?:^|\/)(?:login|signin|captcha|verify)(?:[./?#]|$)/i.test(location.pathname+location.hash)||
-  /请先登录|登录后(?:才可|可见|查看)|扫码登录|请完成.{0,8}验证|请拖动滑块|滑动验证|安全验证/.test(text)||
+  /请先登录|登录后(?:才可|可见|查看)|扫码登录|请完成.{0,8}验证|请拖动滑块|滑动验证|安全验证|please\s+(?:drag\s+the\s+slider|slide)\s+to\s+verify|verify to ensure normal access/i.test(text)||
   [...document.querySelectorAll('input[type=password],iframe[src*="login."],iframe[src*="captcha"],iframe[src*="_tmd_"],#nocaptcha')].some(visible);
 }
 
@@ -228,7 +228,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
   const screenRead=hint?'(()=>{const state='+stateRead+';let host;try{'+
    'if((state==="loading"||state==="login")&&performance.now()>6000)host=('+missingResource+')('+
    JSON.stringify(allowedDomains)+','+resourceHost+');}catch{}return ['+dimensions+'state,host,performance.now()>=8000]})()':
-   '['+dimensions+stateRead+']';
+   '['+dimensions+stateRead+(site==='tmall'?',null,false,'+inspect:'')+']';
   // provision.js already checks the installed version. Avoid a separate
   // update request on the first command of each private browser process.
   const env={...browserEnv(),AGENT_BROWSER_NO_VERSION_CHECK:'1'};
@@ -260,7 +260,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
      direct?['--args','--no-proxy-server']:[]),
    ...(headed&&dashboard?['--headed']:[]),
    ...(executable?['--executable-path',executable]:[])];
-  let closed=false,started=false,visited=false,prepared=false,screen,navigating;
+  let closed=false,started=false,visited=false,prepared=false,screen,navigating,taskPage,pressed;
   async function request(args,commands,timeout=30000){
    if(closed)throw Error('浏览器会话已结束');
    started=true;
@@ -330,15 +330,16 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
      ['eval',entry?'[innerWidth,innerHeight,'+inspect+']':screenRead]
     ],entry?3500:4500);
     const url=before.origin;
-    const [width,height,identity,status,dependency,stalled]=after.result;
+    const [width,height,identity,status,dependency,stalled,challenge]=after.result;
     if(!entry){
      screen=null;
      if(after.origin!==url||before.result!==identity||navigating&&navigating.documentId===identity&&url!==navigating.url)
       return {loading:true};
      navigating=null;
      if(status==='network'||!url||/^(?:about|chrome-error):/.test(url))
-      return {loading:true,problem:'执行浏览器无法访问该页面，请检查执行设备的网络或重新打开登录页。'};
+      return {loading:true,problem:site==='tmall'?'暂时无法访问天猫，请检查网络后重新打开天猫。':'执行浏览器无法访问该页面，请检查执行设备的网络或重新打开登录页。'};
      try{checkUrl(url);}catch{
+      if(site==='tmall')return {loading:true,problem:'天猫跳转到了未授权的地址，已暂停显示和输入。请重新打开天猫或用本机 Chrome 继续。'};
       return {loading:true,problem:'网页跳转到了未授权的域名。请核对登录地址与允许访问的域名。'};
      }
     }
@@ -366,15 +367,48 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
     const missing=hint&&['loading','login'].includes(status)&&typeof dependency==='string'&&resourceHost.test(dependency);
     return {image:'data:image/jpeg;base64,'+data.toString('base64'),width,height,host:current.hostname,
      ...(entry?{}:{documentId:identity,loading:status==='loading',
-      ...(dashboard&&status==='login'?{loginRequired:true}:{}),
+      ...(dashboard&&status==='login'||site==='tmall'&&challenge===true?{loginRequired:true}:{}),
       ...(missing?{resource:dependency}:{}),
       ...(condition?{problem:(missing?'检测到列表外资源 '+dependency+'。':'')+dashboardProblems[condition],condition}:{})})};
    });
   }
+  // Remote takeover relays only the operator's own pointer events. No page
+  // element, distance or motion is chosen by the driver. Pin the document
+  // for the entire press, even while the live preview is changing.
+  async function releasePointer(){
+   if(!pressed)return;
+   pressed=null;
+   await request(['mouse','up'],null,3500);
+  }
+  async function pointer(phase,points){
+   if(phase==='cancel')return releasePointer();
+   const start=phase==='start';
+   const anchor=start?screen:pressed;
+   if(!anchor||!screen||start&&pressed||!['start','move','end'].includes(phase)||
+      screen.url!==anchor.url||screen.documentId!==anchor.documentId||
+      screen.width!==anchor.width||screen.height!==anchor.height||
+      !Array.isArray(points)||!points.length||points.length>24)throw Error('拖动已中断，请重新查看页面。');
+   const moves=points.map(({x,y})=>{
+    if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||x>=anchor.width||y<0||y>=anchor.height)throw Error('坐标无效。');
+    return ['mouse','move',String(x),String(y)];
+   });
+   const current=await request(['eval','[performance.timeOrigin,innerWidth,innerHeight]'],null,3500);
+   if(checkUrl(current.origin).href!==anchor.url||current.result[0]!==anchor.documentId||
+      current.result[1]!==anchor.width||current.result[2]!==anchor.height)throw Error('网页已切换，拖动已中断。');
+   if(start){
+    moves.splice(1,0,['mouse','down']);
+    pressed=anchor;
+   }
+   if(phase==='end')moves.push(['mouse','up']);
+   await batch(moves,3500);
+   if(phase==='end')pressed=null;
+  }
   return {
+   ...(site==='tmall'?{pointer}:{}),
    async open(url){
     const u=checkUrl(url);
     if(report?!allowReport(url):!pages[site].slice(0,2).includes(u.hostname))throw Error('浏览器入口无效');
+    if(site==='tmall')taskPage=url;
     await navigate(url);
    },
    login:()=>navigate(loginPage),landing:()=>navigate(home),save,
@@ -382,7 +416,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
     if(action==='taobao'&&(site==='sycm'||site==='dmp'))return navigate(independentLogin(signInTarget),true);
     if(action==='homepage'&&site==='dmp')return navigate(new URL('/',home).href,true);
     if(!['login','landing'].includes(action))throw Error('浏览器入口无效');
-    return navigate(action==='login'?loginPage:home,true);
+    return navigate(action==='login'?loginPage:taskPage||home,true);
    },
    blocked,
    // The read-only viewer cannot acquire keyboard or mouse focus. The CLI
@@ -420,6 +454,7 @@ export function agentSessions({bin=process.env.AGENT_BROWSER_BIN||defaultCLI,loc
    async close({discard=false}={}){
     if(closed)return;
     try{
+     await releasePointer().catch(()=>{});
      if(!discard)await save(false);
     }finally{
      const stopping=started&&command('close');

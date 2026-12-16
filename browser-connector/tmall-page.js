@@ -1,6 +1,6 @@
 // Serialized by chrome.scripting.executeScript. References live only in the
 // extension's isolated world for this document, never in site-controlled HTML.
-export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId}){
+export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId,probe=false}){
  const key='__workbenchTmallObservation';
  const productUrl=href=>{
   try{
@@ -27,8 +27,8 @@ export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId
   const text=(document.body?.innerText||'').slice(0,7000);
   if([...document.querySelectorAll('input[type=password],iframe[src*="login.taobao.com"],iframe[src*="login.tmall.com"]')].some(visible)||
     /请先登录|登录后.{0,8}(?:评论|评价)|扫码登录/.test(text))return '请在 Chrome 的天猫页面完成登录后重试。';
-  if(/请完成.{0,8}验证|访问.{0,6}(?:受限|限制)|仅限中国大陆|请拖动滑块|Access denied|403 Forbidden/i.test(text)||
-   [...document.querySelectorAll('#nocaptcha,iframe[src*="captcha"]')].some(visible))return '天猫页面需要验证或访问受限，请在 Chrome 中处理后重试。';
+  if(/请完成.{0,8}验证|访问.{0,6}(?:受限|限制)|仅限中国大陆|请拖动滑块|please\s+(?:drag the slider|slide)\s+to verify|verify to ensure normal access|Access denied|403 Forbidden/i.test(text)||
+   [...document.querySelectorAll('#nocaptcha,iframe[src*="captcha"],iframe[src*="_tmd_"]')].some(visible))return '天猫页面需要验证或访问受限，请在 Chrome 中处理后重试。';
   return '';
  }
  const blockedResult=blocked=>({blocked,text:'',controls:[],tables:[]});
@@ -101,6 +101,9 @@ export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId
   }
   return items;
  }
+ // An operator returning from a challenge only needs a yes/no signal.
+ // Do not act, return page data or invalidate any outstanding snapshot.
+ if(probe)return {readable:!obstacle()&&!!(search?candidates().length:reviews().length||buttons().length)};
  const prior=globalThis[key];
  globalThis[key]=null;
  if(action!==undefined){

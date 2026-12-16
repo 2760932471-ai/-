@@ -1,7 +1,7 @@
 // Only the installed Chrome extension can handle these messages. Each request
 // is rechecked against its workbench tab, workspace and approved endpoints.
 const id='mbbgfpiakdofbpceibocmbbnenocfdeb';
-const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.13.6，再点「重新检测」。';
+const missing='未检测到新版报表插件。请在当前 Chrome 中安装或更新到 v1.13.7，再点「重新检测」。';
 const titles={dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'};
 export const siteLabels=sites=>sites.map(row=>titles[row.site]).filter(Boolean).join('、');
 export const reportIssues={
@@ -48,7 +48,7 @@ export function pluginCall(p,action,fields={},timeout=6000){
     if(!reply.value){
      const issue=Object.hasOwn(pluginIssue,reply.code)?pluginIssue[reply.code]:'unavailable';
      if(!reply.code&&p.sites?.some(row=>row.supervised)){
-      return reject(pluginProblem('pluginMissing','请更新 Chrome 插件到 v1.13.6，重新加载插件后刷新工作台。'));
+      return reject(pluginProblem('pluginMissing','请更新 Chrome 插件到 v1.13.7，重新加载插件后刷新工作台。'));
      }
      return reject(pluginProblem(issue,reply.error));
     }
@@ -83,7 +83,7 @@ export function pluginConsent({workspace,workspaceName,site,request,join,active,
  dialog.innerHTML=`<h2 id="plugin-title">连接 Chrome 插件</h2>
   <p>在平时登录商家网站的 Chrome 里操作。授权后，总控可以查看所选网站的菜单和业务表格，选择只读入口。登录信息留在 Chrome。</p>
   <p role="status"></p>
-  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.13.6.zip">下载插件 v1.13.6 ↓</a> 并解压。</li>
+  <div data-plugin-setup hidden><ol><li><a href="/cloud-browser.zip" download="chrome-connector-1.13.7.zip">下载插件 v1.13.7 ↓</a> 并解压。</li>
   <li>打开 <code>chrome://extensions</code>，开启开发者模式，选择「加载已解压的扩展程序」。已有旧版可覆盖原文件夹并重新加载。</li>
   <li>选择包含 manifest.json 的目录，回到这里重新检测。</li></ol></div>
   <footer><button type="button" class="secondary" data-dismiss>取消</button><button type="button" class="primary" data-retry hidden>重新检测</button></footer>`;

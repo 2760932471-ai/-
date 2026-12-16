@@ -77,6 +77,18 @@ async function server(cleanup,root,sync,fault){
  export async function startAgentBrowser(){return {async openSession(){
   await writeFile(new URL('./unexpected',import.meta.url),'remote');throw Error('Unexpected remote browser');
  }}};`);
+ if(fault==='tmall-user')await writeFile(root+'/driver.mjs',`import {testFrame} from '${new URL('./helpers/main-image-png.js',import.meta.url)}';
+  import {writeFile} from 'node:fs/promises';
+  let opened=false;
+  export async function startAgentBrowser(){return {async openSession(site){
+   if(site!=='tmall'||opened){await writeFile(new URL('./unexpected',import.meta.url),'unexpected');throw Error('unexpected');}
+   opened=true;
+   let url;
+   return {async open(entry){url=entry;},async frame(){return {image:'data:image/png;base64,'+testFrame(1280,720),
+    width:1280,height:720,host:new URL(url).hostname,loginRequired:true};},
+    async evaluate(){return {blocked:'请完成滑块验证',tables:[],controls:[]};},
+    async blocked(){return true;},async close({discard}){if(!discard)throw Error('unsaved');}};
+  }}};`);
  await writeFile(root+'/provision.mjs','export const supportsPortable=()=>false;export async function provisionBrowser(){return {};}');
  // A local test model must choose from the actual controls observed by the
  // plugin. No selector, menu path or target URL is supplied to the plugin.
@@ -92,6 +104,13 @@ async function server(cleanup,root,sync,fault){
    if(${reportParameters}.test(JSON.stringify(messages)))throw Error('报表链接参数泄露给模型');
    const c=JSON.parse(messages[1].content);
    if(c.templates)return reply(basicFlow({text:c.goal}));
+   if(fault==='tmall-user'){
+    if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'查评价',skills:['analysis.customer_feedback'],reviewQuery:'花洒'});
+    if(c.phase==='browser_review_query')return reply({query:'花洒'});
+    if(c.phase==='browser_review_selection')return reply({ids:['t0']});
+    if(c.phase==='browser_decision')return reply({action:'click',ref:'r0',reason:'展开评价'});
+    if(c.phase==='analysis.customer_feedback')return reply({findings:[{conclusion:'反馈渗水',evidence:[{id:c.evidence[0].id,quote:'接头容易渗水'}]}]});
+   }
    const site=c.page?.url?(/sycm/.test(c.page.url)?'sycm':/ecbis/.test(c.page.url)?'bi':'dmp'):
     /达摩盘/.test(c.goal)?'dmp':/生意参谋/.test(c.goal)?'sycm':'bi';
    if(c.phase==='selection_dispatch'&&c.goal.includes('标价抽查')){
@@ -187,7 +206,7 @@ async function server(cleanup,root,sync,fault){
   return next(name,context);
  }`);
  await writeFile(root+'/preload.mjs',`import {register} from 'node:module';register('./hook.mjs',import.meta.url);globalThis.fetch=async()=>{throw Error('External requests disabled');};`);
- const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY?[]:['--agent-browser']),'--init-muyaju',...(sync?['--sync-five-days']:[])],{
+ const child=spawn(process.execPath,['--import',root+'/preload.mjs','src/server.js',...(process.env.REPORT_CHROME_ONLY&&fault!=='tmall-user'?[]:['--agent-browser']),'--init-muyaju',...(sync?['--sync-five-days']:[])],{
   cwd:source,stdio:['ignore','pipe','inherit'],
   env:{PATH:process.env.PATH,HOME:root,DATA_DIR:root+'/data',PORT:'0',CODESPACES:'true',NODE_ENV:'test',WORKSPACE_ACCESS:'',MODEL_SECRET_GUIDED:'stub'}
  });
@@ -244,6 +263,7 @@ async function mockAPI(t,ctx,base,origins){
     if(opts.url)await p.goto(opts.url);return info(id);
    },
    async get(id){return info(id);},
+   async remove(id){await tabs.get(id)?.close();},
    async query({url,windowId}){
     const eligible=[...tabs.keys()].map(info).filter(row=>row.windowId===windowId&&row.url.startsWith(url.replace(/\*$/,'')));
     for(const row of eligible)row.openerTabId=locate(await tabs.get(row.id).opener());
@@ -332,7 +352,7 @@ async function realExtension(chromium,root,executablePath,origins){
 // REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT=/path/to/playwright/index.mjs
 // REPORT_CHROME_ONLY=1 omits the server browser. All merchant pages are test fixtures.
 async function workbench(t,sites,render,sync=false,fault){
- const origins=testOrigins(sites);
+ const origins=fault==='tmall-user'?[...testOrigins([]),'https://list.tmall.com/*','https://detail.tmall.com/*']:testOrigins(sites);
  const mode=process.env.REPORT_CHROME_E2E;
  if(!['mock','native'].includes(mode)||!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set REPORT_CHROME_E2E=mock or native and BROWSER_TEST_PLAYWRIGHT');
  const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
@@ -358,12 +378,14 @@ async function workbench(t,sites,render,sync=false,fault){
    if(sensitive.test(request.postData()||''))leaks.push(url.pathname);
    return route.continue();
   }
+  if(fault==='tmall-user'&&['https://list.tmall.com','https://detail.tmall.com'].includes(url.origin))
+   return route.fulfill({contentType:'text/html;charset=utf-8',body:render(url.hostname.split('.')[0])});
   const match=reportSites.find(({site,endpoint})=>{
    const entry=new URL(endpoint);
    return sites.includes(site)&&entry.origin===url.origin&&(entry.pathname===url.pathname||site==='dmp'&&url.pathname==='/');
   });
   if(match)return route.fulfill({contentType:'text/html;charset=utf-8',body:render(match.site)});
-  if(!native&&url.origin===origin&&/^\/report-authorize\.(js|html)$/.test(url.pathname)){
+  if(!native&&url.origin===origin&&/^\/(?:report-)?authorize\.(js|html)$/.test(url.pathname)){
    const body=await readFile(new URL(url.pathname.slice(1),extension));
    return route.fulfill({contentType:url.pathname.endsWith('.html')?'text/html;charset=utf-8':'text/javascript',body});
   }
@@ -410,6 +432,107 @@ async function showStep(page,label){
  if(!await step.isVisible())await page.locator('[data-task-browser-toggle][aria-expanded=false]').click();
  await step.waitFor();
 }
+
+test('Tmall manual verification in Chrome hands the original server task back to the same product',async t=>{
+ let products=0;
+ const setup=await workbench(t,[],site=>{
+  if(site==='list')return '<a href="https://detail.tmall.com/item.htm?id=1234">手持花洒</a>';
+  products++;
+  return '<div id="overlay">Please drag the slider to verify · secret-field</div><button onclick="document.querySelector(\'#review\').hidden=false">查看全部评价</button>'+
+   '<div hidden id="review" data-review-item><p data-review-content>接头容易渗水</p></div>';
+ },false,'tmall-user');
+ if(!setup)return;
+ const {page,ctx,base,api,installModel,openedBy,capture,errors,leaks,unexpected,root}=setup;
+ await installModel({automatic:true});
+ const task=await api('goals',{executionMode:'flow',requestId:randomUUID(),text:'去天猫查花洒的买家评价，只做消费者洞察'});
+ await page.goto(base+'/#overview/goal/'+task.id);
+ const current=async()=>(await api('goals')).find(g=>g.id===task.id);
+ const requests=[];
+ page.on('response',r=>{if(r.url().endsWith('/actions'))requests.push([r.status(),r.request().postDataJSON().kind]);});
+ try{
+  await page.locator('[data-browser-start=tmall][data-browser-goal]').first().click();
+  const dialog=page.locator('#browser-session-dialog');
+  await dialog.locator('[data-browser-host]').filter({hasText:'list.tmall.com'}).waitFor();
+  assert(await dialog.locator('[data-browser-finish]').isDisabled());
+  assert.equal(await dialog.locator('[data-browser-login]').count(),0);
+  await capture(page,'tmall-remote');
+  const ask=dialog.locator('[data-tmall-action=switch]');
+  const declined=await openedBy(ask);
+  await declined.locator('#cancel').click();
+  await page.bringToFront();
+  await ask.filter({hasText:'用本机 Chrome 继续'}).waitFor();
+  assert.equal(products,0);
+  assert(await dialog.isVisible());
+  const confirm=await openedBy(ask);
+  await confirm.locator('#approve').click();
+  await page.bringToFront();
+  await dialog.waitFor({state:'detached'});
+  const manual=page.locator('[data-tmall-action=continue]').first();
+  await manual.waitFor({timeout:25000});
+  const tab=ctx.pages().find(p=>p.url().startsWith('https://detail.tmall.com/'));
+  assert(tab);
+  assert(await tab.locator('#review').isHidden());
+  const blocked=await current();
+  assert.equal(blocked.tmallBrowser,'chrome');
+  assert.equal(blocked.version,task.version);
+  await capture(page,'tmall-verify');
+  // No action is taken while verification is visible. This fixture simulates
+  // the site replacing the interstitial after the operator returns.
+  await manual.click();
+  await delay(2800);
+  assert.equal(ctx.pages().filter(p=>p.url().startsWith('https://detail.tmall.com/')).length,1);
+  assert.equal((await current()).flow.nodes[0].runId,blocked.flow.nodes[0].runId);
+  await tab.locator('#overlay').evaluate(el=>el.remove());
+  await page.bringToFront();
+  let result;
+  for(let i=0;i<100;i++){
+   result=await current();
+   if(result.flow.nodes[0].status==='succeeded')break;
+   await delay(250);
+  }
+  assert.equal(result.flow.nodes[0].status,'succeeded');
+  assert.equal(result.id,task.id);
+  assert.equal(result.version,task.version);
+  assert.equal(products,1);
+  assert.equal(await tab.locator('#review').isVisible(),true);
+  assert(JSON.stringify(result.artifacts).includes('接头容易渗水'));
+  assert.doesNotMatch(JSON.stringify(result),/secret-field|Please drag the slider|data:image/);
+  assert.deepEqual(requests,[[200,'tmallChrome'],[200,'tmallChrome']]);
+  // Subsequent ordinary submissions from that browser opt in to Chrome
+  // before the scheduler starts. Revoking the grant removes the preference.
+  await page.goto(base+'/#ai-config/connectors');
+  const tmallCard=page.locator('[data-browser-card=tmall]');
+  await tmallCard.locator('[data-tmall-action=revoke]').waitFor();
+  assert.match(await tmallCard.innerText(),/本机 Chrome 已授权/);
+  assert.doesNotMatch(await tmallCard.innerText(),/未保存会话/);
+  await capture(page,'tmall-card');
+  await page.goto(setup.url);
+  await page.locator('[data-browser-catalog-item=dmp] [data-seed]').click();
+  await page.locator('#goal').fill('去天猫查手持花洒的评价，只做消费者洞察');
+  const [created]=await Promise.all([
+   page.waitForResponse(r=>r.url().endsWith('/api/goals')&&r.request().method()==='POST'),
+   page.locator('#submit-task').click()
+  ]);
+  const next=await created.json();
+  assert.equal(next.tmallBrowser,'chrome');
+  assert.notEqual(next.id,task.id);
+  await page.locator('[data-tmall-action=continue][data-tmall-goal="'+next.id+'"]').first().waitFor({timeout:25000});
+  assert.equal(products,2);
+  await page.goto(base+'/#ai-config/connectors');
+  await tmallCard.locator('[data-tmall-action=revoke]').click();
+  await tmallCard.locator('[data-tmall-action=authorize]').waitFor();
+  assert.match(await tmallCard.innerText(),/按需验证/);
+  assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('tmallBrowser:'))),false);
+  assert.deepEqual([errors,leaks,unexpected],[[],[],[]]);
+  await assert.rejects(readFile(root+'/unexpected'),{code:'ENOENT'});
+ }catch(error){
+  const g=await current();
+  t.diagnostic(JSON.stringify({requests,errors,unexpected,products,phase:g.flow.status,steps:g.flow.nodes.map(n=>[n.id,n.status,n.error]),
+   text:(await page.locator('body').innerText()).slice(-650)}));
+  await capture(page,'tmall-failure');
+  throw error;
+ }
+});
 
 test('Chrome report extension approval, DMP merchant tab and task evidence',async t=>{
  let merchantMode='portal(false)';

@@ -64,10 +64,55 @@ async function waitForTab(id){
 }
 async function closeOwnedTab(session){
  // Leave login challenges, manually navigated pages and active tabs for the operator.
- if(session.keep)return;
+ if(session.keep||session.operatorTab)return;
  const tab=await chrome.tabs.get(session.tabId).catch(()=>null);
  if(tab&&!tab.active&&!tab.pendingUrl&&targetUrl(tab.url,session.mode)===session.entryUrl)
   await chrome.tabs.remove(tab.id).catch(()=>{});
+}
+// Only the workbench document that handed off the challenge can resume it.
+// Never inject into a login page, keep cookies, or return challenge content.
+async function handoff(grant,key,session,tab){
+ if(tab.windowId!==grant.windowId)return;
+ const pending={id:crypto.randomUUID(),tabId:tab.id,mode:session.mode,entryUrl:session.entryUrl,
+  documentId:grant.documentId,expires:Date.now()+300000};
+ session.keep=true;
+ await chrome.storage.session.set({[key]:session,[key+':verify']:pending});
+ const owner=await chrome.tabs.get(grant.tabId).catch(()=>null);
+ if(owner?.active&&owner.windowId===tab.windowId&&targetUrl(tab.url,session.mode)===session.entryUrl)
+  await chrome.tabs.update(tab.id,{active:true}).catch(()=>{});
+ return pending.id;
+}
+async function pendingTab(grant,key){
+ const storageKey=key+':verify';
+ const pending=(await chrome.storage.session.get(storageKey))[storageKey];
+ if(!pending)return;
+ const tab=await chrome.tabs.get(pending.tabId).catch(()=>null);
+ if(pending.expires<=Date.now()||pending.documentId!==grant.documentId||tab?.windowId!==grant.windowId){
+  await chrome.storage.session.remove(storageKey);
+  return;
+ }
+ if(tab.status!=='complete'||tab.pendingUrl||targetUrl(tab.url,pending.mode)!==pending.entryUrl)return;
+ return pending;
+}
+async function checkHandoff(cmd,grant,key){
+ const pending=await pendingTab(grant,key);
+ if(!pending||pending.id!==cmd.challenge||pending.checked)return {readable:false};
+ const [scan]=await chrome.scripting.executeScript({target:{tabId:pending.tabId},func:readTmallPage,
+  args:[{entryUrl:pending.entryUrl,probe:true}]}).catch(()=>[]);
+ if(scan?.result?.readable!==true){
+  if(cmd.show===true&&scan?.result?.readable===false){
+   await verifyWorkbench(grant,cmd.goalId);
+   if(await ready(grant)&&await pendingTab(grant,key)){
+    await chrome.tabs.update(pending.tabId,{active:true}).catch(()=>{});
+    return {readable:false,waiting:true};
+   }
+  }
+  return {readable:false};
+ }
+ await verifyWorkbench(grant,cmd.goalId);
+ if(!await ready(grant))return {readable:false};
+ await chrome.storage.session.set({[key+':verify']:{...pending,checked:true}});
+ return {readable:true};
 }
 const busy=new Set();
 async function runTool({tool,args,goalId},grant,key){
@@ -80,10 +125,10 @@ async function runTool({tool,args,goalId},grant,key){
   session=null;
  }
  if(tool==='workbench_browser_release'){
-  if(session?.id!==id)return {released:false};
+  if(session?.id!==id)return {value:{released:false}};
   await closeOwnedTab(session);
   await chrome.storage.session.remove(key);
-  return {released:true};
+  return {value:{released:true}};
  }
  const action=tool==='workbench_browser_action';
  if(action){
@@ -99,8 +144,11 @@ async function runTool({tool,args,goalId},grant,key){
   if(session&&session.id===id&&session.entryUrl!==args.entryUrl)throw Error('同一次天猫采集不能切换商品或搜索条件。');
   if(!session||session.id!==id){
    if(session)await closeOwnedTab(session);
-   const tab=await chrome.tabs.create({url:args.entryUrl,windowId:grant.windowId,active:false});
-   session={id,tabId:tab.id,entryUrl:args.entryUrl,mode:args.reviewMode,commands:[]};
+   const pending=await pendingTab(grant,key);
+   const reuse=pending?.checked&&pending.entryUrl===args.entryUrl&&pending.mode===args.reviewMode;
+   const tabId=reuse?pending.tabId:(await chrome.tabs.create({url:args.entryUrl,windowId:grant.windowId,active:false})).id;
+   if(reuse)await chrome.storage.session.remove(key+':verify');
+   session={id,tabId,entryUrl:args.entryUrl,mode:args.reviewMode,commands:[],operatorTab:!!reuse};
   }
  }
  // Persist across Manifest V3 worker restarts but never store customer text.
@@ -110,10 +158,13 @@ async function runTool({tool,args,goalId},grant,key){
  await chrome.storage.session.set({[key]:session});
  const tab=await waitForTab(session.tabId);
  const snapshotId=crypto.randomUUID(),isSearch=session.mode==='tmall_search';
- if(!tab.url||targetUrl(tab.url,session.mode)!==session.entryUrl)
-  throw Error('天猫已跳转或商品不一致，请在新标签页完成登录或验证后重试。');
  await verifyWorkbench(grant,goalId);
  if(!await ready(grant))throw Error('天猫授权已断开。');
+ if(tab.windowId!==grant.windowId)throw Error('天猫标签页已移至其他窗口，请回到原窗口重试。');
+ if(!tab.url||targetUrl(tab.url,session.mode)!==session.entryUrl){
+  const error='天猫已跳转或商品不一致，请在新标签页完成登录或验证后重试。';
+  return {error,challenge:await handoff(grant,key,session,tab)};
+ }
  const target={tabId:tab.id,...(session.documentId?{documentIds:[session.documentId]}:{})};
  const [scan]=await chrome.scripting.executeScript({target,func:readTmallPage,args:[{
   entryUrl:session.entryUrl,nextId:snapshotId,...(action?{snapshotId:oldSnapshot,action:args.action,ref:args.ref,value:args.value}:{})
@@ -126,8 +177,9 @@ async function runTool({tool,args,goalId},grant,key){
  await chrome.storage.session.set({[key]:session});
  await verifyWorkbench(grant,goalId);
  if(!await ready(grant))throw Error('天猫授权已断开。');
- return {sessionId:id,snapshotId,url:session.entryUrl,title:isSearch?'天猫商品搜索':'天猫商品评价',
+ const value={sessionId:id,snapshotId,url:session.entryUrl,title:isSearch?'天猫商品搜索':'天猫商品评价',
   text:result.text,blocked:result.blocked,controls:result.controls,tables:result.tables,observedAt:new Date().toISOString()};
+ return result.blocked?{value,challenge:await handoff(grant,key,session,tab)}:{value};
 }
 export async function tmallCommand(cmd,sender,page,requestConnection){
  if(sender.frameId!==0||sender.tab.incognito||!sender.documentId||typeof cmd.workspace!=='string'||
@@ -144,13 +196,25 @@ export async function tmallCommand(cmd,sender,page,requestConnection){
   return {...meta,ready:false};
  }
  const connected=await ready(grant);
- if(cmd.action==='status')return {...meta,ready:connected};
+ if(cmd.action==='status'){
+  if(!connected&&cmd.awaitingConsent){
+   const {searchGrantRequests={}}=await chrome.storage.session.get('searchGrantRequests');
+   const request=Object.values(searchGrantRequests).find(r=>r.tmall&&r.tabId===grant.tabId&&
+    r.documentId===grant.documentId&&grantKey(r)===grantKey(grant)&&r.expires>Date.now());
+   const tab=request?.reviewTab&&await chrome.tabs.get(request.reviewTab).catch(()=>null);
+   return {...meta,ready:false,pending:!!request&&(!request.reviewTab||tab?.url===request.url)};
+  }
+  return {...meta,ready:connected};
+ }
  if(cmd.action==='authorize')return {...meta,ready:connected,...(connected?{}:await requestConnection(grant))};
- if(cmd.action!=='call'||!connected)throw Error('请先在本工作空间连接天猫。');
+ if(!['call','check'].includes(cmd.action)||!connected)throw Error('请先在本工作空间连接天猫。');
  if(!validId(cmd.goalId))throw Error('请从任务页发起天猫采集。');
  await verifyWorkbench(grant,cmd.goalId);
  const key='tmallSession:'+JSON.stringify([grant.scope,grant.workspace,grant.tabId,cmd.goalId]);
  if(busy.has(key))throw Error('正在读取天猫页面，请稍后重试。');
  busy.add(key);
- try{return {value:await runTool(cmd,grant,key)};}finally{busy.delete(key);}
+ try{
+  if(cmd.action==='check')return await checkHandoff(cmd,grant,key);
+  return await runTool(cmd,grant,key);
+ }finally{busy.delete(key);}
 }

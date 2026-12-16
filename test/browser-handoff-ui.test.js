@@ -24,9 +24,10 @@ async function startAgentBrowser(){
    async login(){manual=true;verified=false;},
    async landing(){entry='homepage';},
    async open(url){entry=url;},
-   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':entry==='homepage'?'www.1688.com':new URL(entry).hostname};},
+   async frame(){return {image,width:1280,height:720,host:manual?'login.taobao.com':entry==='homepage'?site==='tmall'?'www.tmall.com':'www.1688.com':new URL(entry).hostname};},
    async blocked(){return !verified;},
    async input(value){if(value.kind==='drag'||!manual&&value.kind==='click')verified=true;},
+   ...(site==='tmall'?{async pointer(phase){if(phase==='end')verified=true;}}:{}),
    async save(){save();},
    async close({discard}){if(!discard)save();},
    async scroll(){},
@@ -130,7 +131,9 @@ test('without extensions the workbench recovers failed setup, scales input and r
  };
  await page.locator('[data-browser-start=tmall]').click();
  await screen.waitFor();
- await dialog.locator('[data-browser-host]').filter({hasText:'login.taobao.com'}).waitFor();
+ await dialog.locator('[data-browser-host]').filter({hasText:'www.tmall.com'}).waitFor();
+ assert.equal(await dialog.locator('[data-browser-login],[data-browser-reload]').count(),0);
+ await dialog.getByRole('button',{name:'重新打开天猫'}).waitFor();
  await finish.click();
  await dialog.locator('[role=alert]').filter({hasText:'验证'}).waitFor();
  const move=async(x,y)=>{
@@ -141,10 +144,37 @@ test('without extensions the workbench recovers failed setup, scales input and r
  const click=await send(async()=>{await move(.25,.5);await page.mouse.down();await page.mouse.up();});
  assert.equal(click.kind,'click');
  assert(Math.abs(click.x-320)<=3&&Math.abs(click.y-360)<=3);
- const drag=await send(async()=>{await move(.125,.25);await page.mouse.down();await move(.75,.75);await page.mouse.up();});
- assert.equal(drag.kind,'drag');
- assert(Math.abs(drag.x-160)<=3&&Math.abs(drag.y-180)<=3);
- assert(Math.abs(drag.toX-960)<=3&&Math.abs(drag.toY-540)<=3);
+ // The remote driver must see motion before release, at the right scale.
+ await move(.125,.25);await page.mouse.down();
+ const down=await send(()=>move(.4,.3));
+ assert.equal(down.kind,'pointer');assert.equal(down.phase,'start');
+ assert(Math.abs(down.points[0].x-160)<=3&&Math.abs(down.points[0].y-180)<=3);
+ assert(await finish.isDisabled());
+ await dialog.locator('[data-browser-pointer]').waitFor();
+ const drag=await send(()=>move(.75,.75));
+ assert.equal(drag.phase,'move');assert.equal(drag.seq,1);
+ assert(Math.abs(drag.points.at(-1).x-960)<=3&&Math.abs(drag.points.at(-1).y-540)<=3);
+ const end=await send(()=>page.mouse.up());
+ assert.equal(end.phase,'end');assert.equal(end.id,down.id);assert.equal(end.seq,2);
+ await dialog.locator('[data-browser-pointer]').waitFor({state:'hidden'});
+ // A quick release may be delivered without an intermediate movement event.
+ await move(.25,.5);await page.mouse.down();
+ await screen.evaluate(img=>img.addEventListener('pointermove',e=>e.stopImmediatePropagation(),{capture:true,once:true}));
+ await move(.5,.5);
+ const released=page.waitForResponse(r=>r.url().endsWith('/api/browser-sessions')&&r.request().postDataJSON()?.input?.phase==='end');
+ const quick=await send(()=>page.mouse.up());
+ const reply=await released;
+ assert.equal(quick.phase,'start');assert.equal(quick.points.length,1);
+ assert.equal(reply.status(),200);
+ const up=reply.request().postDataJSON().input;
+ assert.equal(up.id,quick.id);assert.equal(up.seq,1);
+ assert.equal(up.points.length,1);assert(Math.abs(up.points[0].x-640)<=3);
+ await dialog.locator('[data-browser-pointer]').waitFor({state:'hidden'});
+ await move(.15,.2);await page.mouse.down();
+ assert.equal((await send(()=>move(.3,.3))).phase,'start');
+ const blurCancel=await send(()=>page.evaluate(()=>window.dispatchEvent(new Event('blur'))));
+ assert.equal(blurCancel.phase,'cancel');await page.mouse.up();
+ await dialog.locator('[data-browser-pointer]').waitFor({state:'hidden'});
  const input=dialog.locator('[data-browser-text]');
  await input.fill('sample-input-only');
  assert(await finish.isDisabled());

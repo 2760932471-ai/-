@@ -26,6 +26,7 @@ test('Tmall extension runs in Chromium against controlled search and product DOM
   <a style="opacity:0" href="//detail.tmall.com/item.htm?id=143">透明链接</a>
   <a href="//detail.tmall.com/item.htm?id=131&spm=tracking"><span class="title--1">单头花洒</span>私人字段</a>
   <a href="//detail.tmall.com/item.htm?id=131">重复</a><button>全部评价</button>`);
+ assert.deepEqual(await observe('test',{probe:true},search),{readable:true});
  const found=await observe('s0',{},search);
  check(found,search);
  assert.deepEqual(found.tables,[[['商品标题','天猫链接'],['单头花洒',product]]]);
@@ -43,6 +44,14 @@ test('Tmall extension runs in Chromium against controlled search and product DOM
     <div data-merchant-reply><p data-review-content>商家回复</p></div>
     <p data-review-content>第二天漏水，电话 13800138000<span data-review-author>私人昵称</span><span class="reply--seller">商家回复</span><span style="opacity:0">隐藏评论</span></p><span data-review-sku>黑色</span><time>2026-01-01</time></article>
   <article data-review-item hidden><p data-review-content>隐藏评论</p></article>`);
+ await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<div id="verify">Please drag the slider to verify<br>Verify to ensure normal access</div>'));
+ assert.deepEqual(await observe('empty',{probe:true}),{readable:false});
+ const stopped=await observe('challenge');
+ assert.match(stopped.blocked,/验证/);
+ assert.deepEqual(stopped.tables,[]);
+ assert.deepEqual(stopped.controls,[]);
+ assert.equal(stopped.text,'');
+ await page.locator('#verify').evaluate(el=>el.remove());
  const initial=await observe('p0');
  assert.deepEqual(initial.controls,[{ref:'r0',label:'查看全部评价',actions:['click']}]);
  check(initial,product);
@@ -57,6 +66,7 @@ test('Tmall extension runs in Chromium against controlled search and product DOM
  await observe('p6');
  assert((await observe('p7',{...click('p6'),action:'fill',value:'login'})).error);
  await observe('p8');
+ assert.deepEqual(await observe('probe',{probe:true}),{readable:true});
  const clicked=await observe('p9',click('p8'));
  check(clicked,product);
  assert.deepEqual(clicked.tables,[[['评价内容','SKU','日期'],['第二天漏水，电话 [已隐藏]','黑色','2026-01-01']]]);

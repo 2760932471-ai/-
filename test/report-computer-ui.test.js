@@ -90,6 +90,16 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
    ||r.postData().includes('13812345678'))leaks.push(new URL(r.url()).pathname);
  });
  const pageUrl=base+'/#ai-config/skills/browser.investigate';
+ let interruptedPoll=false;
+ // A cancelled long poll can arrive before pagehide, or while the page
+ // is still open. The pairing must survive both without replaying a command.
+ await page.route('**/api/browser-sessions',async route=>{
+  if(!interruptedPoll&&route.request().postDataJSON()?.action==='computerNext'){
+   interruptedPoll=true;
+   return route.abort('aborted');
+  }
+  await route.continue();
+ });
  await page.goto(pageUrl);
  const panel=page.locator('[data-computer-panel]');
  await panel.getByText('服务器',{exact:true}).waitFor();
@@ -143,6 +153,7 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  await finish.click();
  await dialog.waitFor({state:'detached'});
  await page.locator('[data-report-login=bi]').filter({hasText:'重新登录'}).waitFor();
+ assert(interruptedPoll);
  await page.reload();
  await panel.getByText('本机已连接',{exact:true}).waitFor();
  await page.locator('[data-report-login=bi]').filter({hasText:'重新登录'}).waitFor();

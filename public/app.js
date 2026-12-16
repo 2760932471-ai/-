@@ -68,6 +68,7 @@ function canEnter(health){
  return !locked;
 }
 async function post(route,input){
+ if(route==='goals'&&tmallBrowser.preferred?.())input={...input,tmallBrowser:'chrome'};
  const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)};
  if(route==='goals'||/^goals\/[^/]+\/actions$/.test(route)&&(
     ['replan','retry'].includes(input.kind)||input.kind==='message'&&/^(?:请|那就)?(?:继续|接着做|重试)/.test(input.text.trim()))){
@@ -533,7 +534,7 @@ function capture(){
  }
  const form=$('#chat-form'),input=$('#chat-input'),log=$('.chat-log');if(!form)return null;
  const id=form.dataset.goal,s={id,focus:document.activeElement===input,start:input?.selectionStart,end:input?.selectionEnd,scroll:log?.scrollTop||0,bottom:!log||log.scrollHeight-log.scrollTop-log.clientHeight<70};positions[id]=s;return s;}
-function render(force=false){syncCreationPage();queueMicrotask(browserSessions.tick);if(!state.agentBrowser)queueMicrotask(tmallBrowser.tick);const next=JSON.stringify(state);if(!force&&next===fingerprint)return;if(!force&&(document.querySelector('#mention-menu')?.hidden===false||document.querySelector('#discussion-dialog')?.open))return;if(!force&&document.querySelector('.select-trigger[aria-expanded=true]'))return;if(!force&&!busy&&document.activeElement?.matches('#main input,#main textarea:not(#chat-input),#main select'))return;if(!force&&!busy&&document.activeElement?.closest('[data-pick-estimate],[data-cloud-receipt],[data-voucher-form],#market-search,#market-results,#flow-settings-form,#flow-data-form,[data-biz-input],#image-config-form,#facts-form,#ledger-form,#skill-data-form,#reference-form,#source-search,#kb-search,#kb-goal-form,#business-data-form,#copy-data-form,#search-config-form,#search-query-form,#employee-search'))return;const search=document.activeElement?.id==='history-search'?document.activeElement:null;const focusedRow=document.activeElement?.closest('.inbox-row')?.dataset.open;const restoreTab=document.activeElement?.matches('.goal-tabs [role=tab]');capture();discussionUI.hide();fingerprint=next;$('#main').classList.toggle('conversation-page',state.view==='overview'&&!state.home&&!state.creating&&!!current());workforceUI.detachEditor();$('#main').innerHTML=({overview:workspace,employees:workforceUI.employeesPage,operations:workforceUI.operations.page,flows:flowsUI.page,tasks:globalTasks,artifacts:globalArtifacts,knowledge:workforceUI.knowledgePage,'ai-config':workforceUI.capabilityPage,runs:runsView}[state.view])();workforceUI.attachEditor();flowsUI.attachEditor();if(search&&$('#history-search')){const input=$('#history-search');input.focus({preventScroll:true});input.setSelectionRange(search.selectionStart,search.selectionEnd);}
+function render(force=false){syncCreationPage();queueMicrotask(browserSessions.tick);queueMicrotask(tmallBrowser.tick);const next=JSON.stringify(state);if(!force&&next===fingerprint)return;if(!force&&(document.querySelector('#mention-menu')?.hidden===false||document.querySelector('#discussion-dialog')?.open))return;if(!force&&document.querySelector('.select-trigger[aria-expanded=true]'))return;if(!force&&!busy&&document.activeElement?.matches('#main input,#main textarea:not(#chat-input),#main select'))return;if(!force&&!busy&&document.activeElement?.closest('[data-pick-estimate],[data-cloud-receipt],[data-voucher-form],#market-search,#market-results,#flow-settings-form,#flow-data-form,[data-biz-input],#image-config-form,#facts-form,#ledger-form,#skill-data-form,#reference-form,#source-search,#kb-search,#kb-goal-form,#business-data-form,#copy-data-form,#search-config-form,#search-query-form,#employee-search'))return;const search=document.activeElement?.id==='history-search'?document.activeElement:null;const focusedRow=document.activeElement?.closest('.inbox-row')?.dataset.open;const restoreTab=document.activeElement?.matches('.goal-tabs [role=tab]');capture();discussionUI.hide();fingerprint=next;$('#main').classList.toggle('conversation-page',state.view==='overview'&&!state.home&&!state.creating&&!!current());workforceUI.detachEditor();$('#main').innerHTML=({overview:workspace,employees:workforceUI.employeesPage,operations:workforceUI.operations.page,flows:flowsUI.page,tasks:globalTasks,artifacts:globalArtifacts,knowledge:workforceUI.knowledgePage,'ai-config':workforceUI.capabilityPage,runs:runsView}[state.view])();workforceUI.attachEditor();flowsUI.attachEditor();if(search&&$('#history-search')){const input=$('#history-search');input.focus({preventScroll:true});input.setSelectionRange(search.selectionStart,search.selectionEnd);}
  if($('.task-history')&&(historyReturn||focusedRow)){
   const id=historyReturn?.id||focusedRow;
   const row=Array.from(document.querySelectorAll('.inbox-row')).find(button=>button.dataset.open===id);
@@ -1115,7 +1116,8 @@ const attachmentUI=createTaskAttachmentUI({api,esc,icon,toast});
 const createFiles=attachmentUI.picker($('#task-attachments-picker'));
 const contentUI=createContentUI({state,api,esc,receive,openGoal,render,act,attachmentUI});
 const browserWorkspace=()=>sessionStorage.getItem('workspaceId')||'default';
-const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast,
+const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:browserWorkspace,act,toast});
+const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:browserWorkspace,refresh,toast,tmallBrowser,
  importBiReport(text,file){
   if(state.creating||submittingCreate)return;
   openCreate(text);
@@ -1127,9 +1129,8 @@ const switchWorkspace=async id=>{sessionStorage.setItem('workspaceId',id);sessio
 const recordUI=createRecordUI({state,api,esc,refresh:()=>{changeEpoch++;return refresh();},toast,go,currentWorkspace:browserWorkspace,switchWorkspace});
 Object.defineProperty(state,'recordsUI',{value:recordUI});
 const setupUI=createSetupUI({browserCards,state,api,esc,badge,toast,refresh,render,currentWorkspace:browserWorkspace,switchWorkspace});
-const tmallBrowser=createTmallBrowser({state,api,esc,currentWorkspace:browserWorkspace});
 function browserConnections(){
- return browserCards()+(state.agentBrowser?'':setupUI.searchConnection()+tmallBrowser.card());
+ return browserCards()+(state.agentBrowser?'':setupUI.searchConnection()+(browserSessions.enabled?.('tmall')===false?'':tmallBrowser.card()));
 }
 const connectorsUI=createConnectorsUI({searchConnection:browserConnections,state,api,esc,badge,toast,refresh,render,icon});
 connectorsUI.mount();

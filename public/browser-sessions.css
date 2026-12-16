@@ -33,6 +33,14 @@
 .browser-session-card .action-buttons button {font-size:13px;min-height:34px}
 .browser-session-card .action-buttons [data-browser-clear] {margin-right:auto;color:var(--muted)}
 
+.tmall-route {
+ display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;
+ color:var(--muted);font-size:13px;line-height:1.6;
+}
+.tmall-route [role=status] {flex:1 1 165px;overflow-wrap:anywhere}
+.tmall-route .text-button {white-space:nowrap}
+#browser-session-dialog .tmall-route {max-width:48%}
+#browser-session-dialog .tmall-route button {background:#edf4ff;border-radius:6px;padding-inline:10px}
 #browser-session-dialog {
  width:min(1180px,calc(100vw - 40px));max-width:none;max-height:calc(100dvh - 28px);
  padding:0;overscroll-behavior:contain;overflow:auto;
@@ -69,6 +77,12 @@
 }
 #browser-session-dialog [data-browser-frame]:focus-visible {outline:2px solid var(--primary);outline-offset:-2px}
 #browser-session-dialog [data-browser-frame][aria-busy=true] {cursor:wait}
+#browser-session-dialog [data-browser-pointer] {
+ position:absolute;pointer-events:none;transform:translate(-50%,-50%);
+ width:16px;height:16px;border-radius:50%;border:2px solid #fff;background:#165dffaa;
+ box-shadow:0 0 0 2px #165dff75,0 2px 6px #0003;
+}
+#browser-session-dialog.zoom-in [data-browser-frame][data-live-pointer] {touch-action:none}
 #browser-session-dialog.zoom-in [data-browser-frame] {
  justify-self:start;max-width:none;max-height:none;min-width:135%;touch-action:pan-x pan-y;
 }

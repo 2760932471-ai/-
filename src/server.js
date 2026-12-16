@@ -81,7 +81,7 @@ if(flags.has('--agent-browser')||existsSync(browserFlag))
 const workspaces=await createWorkspaceManager(dataDir,{factory:(dir,ctx)=>createPlatform(dir,{
  ...ctx,getBrowser:()=>agentBrowser.forWorkspace(dir)??(siteManagement?siteDirectory.forWorkspace(dir).extensionBrowser:undefined),
  getSiteDirectory:()=>siteDirectory.forWorkspace(dir),
- chromeForGoal:goalId=>relay.forWorkspace(ctx.workspace().id,goalId)
+ chromeForGoal:(goalId,options)=>relay.forWorkspace(ctx.workspace().id,goalId,options)
 })});
 let requestInitialSync;
 if(process.argv.slice(2).includes('--init-muyaju')){
@@ -187,6 +187,8 @@ const server = http.createServer(async (req, res) => {
     }
     if(url.pathname==='/api/tmall-browser'&&req.method==='POST'){
      if(!req.headers['content-type']?.startsWith('application/json'))return json(res,415,{error:'请使用 JSON 提交浏览器回执'});
+     if(!req.headers['x-workspace-id']||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')
+      return json(res,403,{error:'请从当前工作空间连接天猫。'});
      const msg=await body(req);
      if(!platform.hasFlowGoal(msg?.goalId))return json(res,404,{error:'当前空间没有此任务'});
      return json(res,200,relay.exchange(workspaceId,msg));

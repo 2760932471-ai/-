@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {browserTools} from './protocol.js';
 import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
 import {cleanReview,tmallProductUrl,tmallSearchUrl} from '../workforce/consumer-evidence.js';
@@ -109,7 +110,7 @@ function resultFor(session,tool,value){
 
 export function createTmallRelay({clock=Date.now,ttlMs=20000,timeoutMs=60000}={}){
  const protocol=tmallProtocol('chrome-tmall','已授权的 Chrome');
- const clients=new Map();
+ const clients=new Map(),handoffs=new Map();
  function drop(client,reason=offline){
   clients.delete(client.id);
   if(client.pending){
@@ -118,6 +119,7 @@ export function createTmallRelay({clock=Date.now,ttlMs=20000,timeoutMs=60000}={}
   }
  }
  function prune(){
+  for(const [key,choice] of handoffs)if(clock()>=choice.until)handoffs.delete(key);
   for(const c of clients.values()){
    if(c.pending?clock()>=c.pending.deadline:clock()-c.last>=ttlMs)drop(c);
   }
@@ -162,9 +164,10 @@ export function createTmallRelay({clock=Date.now,ttlMs=20000,timeoutMs=60000}={}
   return {ready:true};
  }
 
- function forWorkspace(workspaceId,goalId){
+ function forWorkspace(workspaceId,goalId,{preferChrome=false}={}){
   // The search and each selected product use separate tool sessions. Keep
   // the same authorized tab for all of them, even if another gains focus.
+  const key=JSON.stringify([workspaceId,goalId]);
   let selectedClient;
   function available(){
    prune();
@@ -172,13 +175,26 @@ export function createTmallRelay({clock=Date.now,ttlMs=20000,timeoutMs=60000}={}
   }
   async function invoke(toolId,input,options={}){
    const {tool,args}=protocol.prepare(toolId,input,options);
-   const peers=available();
+   // Pin an explicit handback even if its tab went away between the
+   // retry and the first snapshot. Another open tab may use another account.
+   prune();
+   const choice=preferChrome&&handoffs.get(key);
+   if(choice&&!selectedClient)selectedClient=choice.id;
+   let peers=available();
+   // A new goal can be scheduled before the SPA has opened its task tab.
+   // Wait only for the initial join. Never replay an in-flight command or
+   // switch browsers after the first snapshot.
+   if(preferChrome&&!selectedClient&&tool.toolName===snapshot&&!peers.length){
+    const until=Date.now()+Math.min(8000,timeoutMs);
+    while(!peers.length&&Date.now()<until){await delay(150);peers=available();}
+   }
    let client=peers.find(c=>c.session?.id===args.sessionId);
    if(tool.toolName===snapshot){
     if(client)throw Error('天猫会话已打开');
     client=peers.filter(c=>!c.session).sort((a,b)=>Number(b.visible)-Number(a.visible)||b.last-a.last)[0];
     if(!client)throw Error(peers.length?'天猫浏览器正在读取其他页面，请稍后重试。':offline);
     selectedClient=client.id;
+    if(choice&&choice.id===client.id)handoffs.delete(key);
     client.session=protocol.begin(args);
    }else{
     if(!client)throw Error(offline);
@@ -192,8 +208,13 @@ export function createTmallRelay({clock=Date.now,ttlMs=20000,timeoutMs=60000}={}
     client.pending={request,resolve,reject,timer,tool,deadline:clock()+delay};
    });
   }
-  return {sites:()=>available().length?protocol.sites():[],
-   definitions:()=>available().length?protocol.definitions():[],
+  return {sites:()=>preferChrome||available().length?protocol.sites():[],
+   definitions:()=>preferChrome||available().length?protocol.definitions():[],
+   choose(clientId){
+    const peers=available();
+    if(!peers.some(c=>c.id===clientId&&!c.session&&!c.pending))throw Error(offline);
+    handoffs.set(key,{id:clientId,until:clock()+timeoutMs});
+   },
    owns:protocol.owns,invoke};
  }
  return {exchange,forWorkspace};

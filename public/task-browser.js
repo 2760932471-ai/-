@@ -140,17 +140,17 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   if(!choose&&!planned&&!g.flow.nodes.some(n=>n.capability==='browser.investigate'&&!g.flow.plan?.dispatch?.siteId&&!g.flow.plan?.dispatch?.reportSites?.length))return '';
   if(!state.agentBrowser&&!planned&&!choose)return '';
   const canConnect=reportSites.includes(planned)&&state.agentBrowserStatus?.reportExtension;
-  const ready=!!state.agentBrowser||extension(planned)||!!handoff&&canConnect;
+  const ready=!!state.agentBrowser||planned==='tmall'&&g.tmallBrowser==='chrome'||extension(planned)||!!handoff&&canConnect;
   const restart=g.flow.nodes.find(n=>recoverableReportStep(g,n));
   const retry=restart||ready&&!g.paused&&!(g.flow.calls>=g.flow.policy?.maxCalls)&&
    g.flow.nodes.find(n=>n.capability==='browser.investigate'&&n.status==='needs_input'&&n.failureKind!=='budget'&&
     (!waiting&&g.flow.plan?.dispatch?.reportIssue?.includes('启动')||
      (!waiting||waiting===n)&&canConnect&&interruptedReport(g,n)));
-  const launch=site=>!enabled(site)||extension(site)&&g.flow.nodes.some(n=>n.browserProgress?.runId&&n.browserProgress.runId===n.runId)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
+  const launch=site=>!enabled(site)||site==='tmall'&&g.tmallBrowser==='chrome'||extension(site)&&g.flow.nodes.some(n=>n.browserProgress?.runId&&n.browserProgress.runId===n.runId)?'':'<button type="button" class="text-button" data-browser-entry="landing" data-browser-start="'+esc(site)+'">打开 '+esc(siteName(g,site))+'</button>';
   const connect=canConnect?'<button type="button" class="secondary" data-report-extension-connect>连接 Chrome 插件</button>':'';
   const quick=!ready?connect+startup().action:waiting?'':planned?launch(planned):choose?['tmall','1688',...reportSites].map(launch).join(''):'';
   const actions='<div class="tb-actions">'+(retry?'<button type="button" class="primary" data-flow-retry="'+esc(retry.id)+'" data-goal="'+esc(g.id)+'">'+(restart?'重新取数并继续':'从此步继续')+'</button>':'')+(restart?(ready?'':connect):quick)+
-   '<a href="#ai-config/connectors">'+(restart?'检查插件与网站':ready?extension(planned)?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div>';
+   '<a href="#ai-config/connectors">'+(restart?'检查插件与网站':ready?extension(planned)||planned==='tmall'&&g.tmallBrowser==='chrome'?'检查插件与网站':'管理登录':'查看启动方式')+'</a></div>';
   return '<aside class="task-browser" data-task-browser="'+esc(g.id)+'" data-version="'+esc(String(g.version))+
    '" data-site="'+esc(planned||'')+'" data-handoff="'+esc(handoff||'')+'" aria-label="任务浏览器">'+
    '<div class="tb-head"><strong>'+globe+'任务浏览器</strong><span role="status" class="tb-status"></span>'+
@@ -179,6 +179,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
   const coverage=g.flow.nodes.find(n=>n.reportCoverage?.runId&&n.reportCoverage.runId===n.runId&&n.status==='succeeded')?.reportCoverage;
   const latest=progress.find(n=>n.status==='running')?.browserProgress;
   const research=researchNode(g);
+  const native=site==='tmall'&&g.tmallBrowser==='chrome';
   const plugin=extension(site)||reportSites.includes(site)&&(!!blocked?.browserHandoffIssue||!state.agentBrowser&&handoff&&state.agentBrowserStatus?.reportExtension);
   const restart=recoverableReportStep(g,blocked);
   if(restart){
@@ -187,12 +188,17 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
     restart==='recheck'?'本轮未取得可核实的数据行':restart==='empty'?'三站报表尚未核实':
     restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
    const summary=restart==='recheck'?(research?'各站缺口见下方。':blocked.reportGaps.join('\n')+'\n')+'已核实的历史日报会保留。':counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
-   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.6。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.13.7。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
   }else if(research&&!handoff&&!g.paused&&!running&&!record?.image&&!el.querySelector('[data-flow-retry]')){
    ({badge,title,hint,tone}=researchInfo(g,research,final,counted));
+  }else if(native&&!g.paused&&!final&&(handoff||!blocked)){
+   badge='天猫 · 本机 Chrome';tone=handoff?'attention':'live';
+   title=handoff?'天猫评价读取暂停':'正在用本机 Chrome 读取天猫评价';
+   hint=handoff?(blocked?.error||'请查看该任务打开的天猫标签页。')+' 如有滑块，请在天猫原页拖动。完成后回到本任务，若仍暂停可点「用本机 Chrome 继续」。':
+    '请保留工作台和天猫标签页。遇到验证时，请直接在天猫页面操作。';
   }else if(!state.agentBrowser&&!plugin){
    ({title,hint}=startup());
    badge=title.replace('工作台浏览器','');tone='attention';

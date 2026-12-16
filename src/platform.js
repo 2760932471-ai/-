@@ -21,6 +21,7 @@ import {applyCandidateSourcingMethod} from './workforce/sourcing-skill-routing.j
 import {searchGithubSkillManifests} from './workforce/github-skill-search.js';
 import {fetchPublicPage,readGithubSkillIndex} from './public-web-transport.js';
 import {createReportStore} from './workforce/report-store.js';
+import {checkBrowserStep} from './browser/browser-sessions.js';
 import {createTaskflowManager} from './taskflows/manager.js';
 import {prepareContent,imageOutputs,assertContentEvidence} from './workforce/content-preparation.js';
 import {createProductionManager} from './workforce/production.js';
@@ -161,10 +162,13 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  const storeOperations=createStoreOperations({getData:()=>data,transaction,nativeStoreCall});
  const research=createResearchManager({getData:()=>data,transaction,sources,event,integrations});
  const production=createProductionManager({getData:()=>data,transaction,images,event});
- // An explicitly bound website keeps its account. A configured server
- // browser always takes precedence over any old extension tab.
+ // A dedicated connector owns its account. Opting in to the local Chrome
+ // is specific to a goal and must never silently use the server's account.
+ const dedicatedTmall=()=>connectors.browserSites().some(s=>s.ready&&new URL(s.endpoint).origin==='https://detail.tmall.com');
  function reviewBrowser(goalId){
-  if(!goalId||connectors.browserSites().some(s=>s.ready&&new URL(s.endpoint).origin==='https://detail.tmall.com'))return null;
+  if(!goalId||dedicatedTmall()||getSiteDirectory()?.tmallEnabled?.()===false)return null;
+  if(data.goals.find(g=>g.id===goalId)?.tmallBrowser==='chrome')
+   return chromeForGoal?.(goalId,{preferChrome:true})||null;
   const runtime=getBrowser();
   if(runtime?.tmall)return runtime.tmall();
   const chrome=chromeForGoal?.(goalId);
@@ -374,6 +378,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   if(!isFlow&&!isTeam&&!input.members?.includes(required))throw new Error(`请邀请${required==='product'?'商品运营':'经营分析'} Agent 参与此目标`);
   for(const id of isFlow||isTeam?[]:input.members){if(!findAgent(d,id).enabled)throw new Error('所选Agent已停用');}
   const g=isFlow?flows.create(d,input,initiativeSpec):isTeam?team.create(d,creationInput):createGoal(input);if(!isTeam&&!isFlow){g.mode='platform';g.runtime={status:'idle',completed:[]};}
+  if(isFlow&&input.tmallBrowser==='chrome'&&!dedicatedTmall())g.tmallBrowser='chrome';
   if(input.modelId){if(!isFlow)throw new Error('此任务由员工自身模型配置执行');const model=requireChatModel(d,input.modelId);g.planningModelId=model.id;}
   if(input.templateId){
    if(!isFlow)throw new Error('请选择总控任务来使用任务流');
@@ -418,6 +423,21 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   if(goal.mode==='flow'&&input.kind==='message')input=await flows.routeMessage(goal,input);
   return transaction(async d=>{
   const g=findGoal(d,id),kind=input.kind;
+  if(kind==='tmallChrome'){
+   const target=checkBrowserStep(g,'tmall',{goalId:id,nodeId:input.nodeId,version:input.expectedVersion,runId:input.runId});
+   const dispatch=g.flow.plan?.dispatch;
+   if(!input.runId||!dispatch?.requiresTmall||dispatch.siteId||dispatch.reportIssue||!g.flow.model||
+      g.flow.nodes.find(n=>n.id===target.nodeId)?.capability!=='browser.investigate'||
+      dedicatedTmall()||!chromeForGoal)throw conflict('本步当前不能改用 Chrome，请核对天猫任务和浏览器连接。');
+   const tab=chromeForGoal(g.id);
+   tab.choose(input.clientId);
+   await getSiteDirectory()?.releaseTmall?.(target);
+   tab.choose(input.clientId);
+   g.tmallBrowser='chrome';
+   await flows.action(d,g,{kind:'retry',nodeId:target.nodeId,expectedVersion:target.version});
+   event(g,'正在用本机 Chrome 继续读取天猫评价。如网站要求验证，请直接在天猫标签页完成。');
+   return g;
+  }
   let storageError;
   if(g.stage!=='completed'&&input.expectedVersion===g.version){
    if(kind==='artifact_review'&&input.decision==='accept'){
@@ -587,6 +607,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    resume:(site,target,transition)=>transaction(async d=>{
     const g=findGoal(d,target.goalId);
     getBrowser().checkBrowserStep(g,site,target);
+    if(site==='tmall')delete g.tmallBrowser;
     // An explicit handback can renew this run's report authorization.
     // Previously collected evidence in other tasks stays bound to its version.
     const dispatch=g.flow.plan?.dispatch;

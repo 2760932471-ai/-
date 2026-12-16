@@ -24,6 +24,7 @@ async function fixture(t){
     if(input.kind==='click')this.authed=true;
     if(input.kind==='text')throw Error('private field '+input.text);
    },
+   ...(site==='tmall'?{events:[],async pointer(phase,points){this.events.push({phase,points});}}:{}),
    async blocked(){return !this.authed;},
    async evaluate(){
     if(!this.authed)return {blocked:'请先登录',controls:[],tables:[]};
@@ -99,6 +100,38 @@ test('cancel during frame and expiry release the live browser and cannot commit 
  await assert.rejects(exchange({action:'frame',site:'tmall',sessionId:second.sessionId}),/过期/);
  assert(launched[1].closed);
  assert.equal((await exchange({action:'status'})).sites[1].state,'empty');
+});
+
+test('a live pointer is session and document bound, rejects interleaved input and releases after stale or missing events',async t=>{
+ const {exchange,launched}=await fixture(t);
+ const start=await exchange({action:'start',site:'tmall',includeFrame:true});
+ assert.equal(start.livePointer,true);
+ const driver=launched[0],point={x:55,y:72},input={kind:'pointer',id:randomUUID(),phase:'start',points:[point],seq:0};
+ const request={site:'tmall',sessionId:start.sessionId,frameId:start.frame.frameId,action:'input'};
+ const send=(extra={},fields={})=>exchange({...request,input:{...input,...extra},...fields});
+ await assert.rejects(send({},{frameId:'old'}),/变化/);
+ await assert.rejects(send({points:[{...point,x:-1}]}),/中断/);
+ await send();
+ assert.deepEqual(driver.events.at(-1),{phase:'start',points:[point]});
+ await assert.rejects(send({phase:'move',seq:1,id:randomUUID()}),/结束/);
+ await assert.rejects(send({kind:'click',...point}),/松开/);
+ await assert.rejects(send({},{action:'finish'}),/松开/);
+ await assert.rejects(send({phase:'move',seq:4}),/中断/);
+ assert.equal(driver.events.at(-1).phase,'cancel');
+ input.id=randomUUID();
+ await send();
+ const normal=driver.frame;
+ driver.frame=async()=>({...await normal(),documentId:2});
+ const interrupt=await send({phase:'move',seq:1},{includeFrame:true});
+ assert.equal(interrupt.interrupted,true);
+ assert.equal(driver.events.at(-1).phase,'cancel');
+ await assert.rejects(send({phase:'end',seq:2}),/结束/);
+ input.id=randomUUID();
+ await send({},{frameId:interrupt.frame.frameId});
+ await send({phase:'cancel',points:[]});
+ assert.deepEqual(driver.events.slice(-2).map(e=>e.phase),['start','cancel']);
+ await exchange({...request,action:'cancel'});
+ assert(driver.closed);
 });
 
 test('parallel detail reads yield immediately to a challenge; no scheduler waits for human input', {timeout:2500},async t=>{

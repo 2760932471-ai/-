@@ -139,6 +139,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
   async function release(slot,lease,discard=true){
    if(slot.current!==lease||lease.phase==='closing')return lease.done;
    clearTimeout(lease.timer);
+   clearTimeout(lease.press?.timer);
    lease.phase='closing';
    try{await lease.driver?.close({discard});}
    finally{
@@ -312,6 +313,59 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     return {frame:{loading:true}};
    }
   }
+  async function cancelPress(lease){
+   if(!lease.press)return;
+   clearTimeout(lease.press.timer);
+   lease.press=null;
+   try{await lease.driver.pointer('cancel',[]);}
+   catch{lease.expired=true;}
+  }
+  async function relayPointer(slot,lease,msg){
+   const {phase,id,seq,points}=msg.input;
+   const frame=lease.frame;
+   if(slot.site!=='tmall'||!lease.fast||!lease.driver.pointer||typeof id!=='string'||!/^[\da-f-]{36}$/i.test(id))
+    bad('拖动请求无效。');
+   if(phase==='start'){
+    if(lease.press||seq!==0||!frame||!msg.frameId||![frame.frameId,frame.prior].includes(msg.frameId))
+     bad('页面已经变化，请重新拖动。',409);
+    lease.press={id,seq:0,document:frame.documentId,host:frame.host,width:frame.width,height:frame.height};
+   }
+   const p=lease.press;
+   if(!p||p.id!==id)bad('拖动已经结束，请重新操作。',409);
+   clearTimeout(p.timer);
+   if(phase==='cancel'){
+    await cancelPress(lease);
+    return {ok:true};
+   }
+   try{
+    if(seq!==p.seq++||!['start','move','end'].includes(phase)||!frame||
+       frame.documentId!==p.document||frame.host!==p.host||frame.width!==p.width||frame.height!==p.height||
+       !Array.isArray(points)||!points.length||points.length>24||points.some(pt=>
+        !Number.isInteger(pt?.x)||pt.x<0||pt.x>=frame.width||!Number.isInteger(pt.y)||pt.y<0||pt.y>=frame.height))
+     bad('拖动已中断，请核对当前画面。',409);
+    await lease.driver.pointer(phase,points.map(({x,y})=>({x,y})));
+    if(phase==='end')lease.press=null;
+    const pixels=await inlinePicture(lease,msg);
+    if(lease.press){
+     if(!lease.frame||lease.frame.documentId!==p.document||lease.frame.host!==p.host){
+      await cancelPress(lease);
+      return {ok:true,interrupted:true,...pixels};
+     }
+     // A lost pointerup or a disconnected client must not leave a button held.
+     p.timer=setTimeout(async()=>{
+      if(slot.current!==lease||lease.press!==p||lease.inFlight||lease.phase!=='manual')return;
+      lease.inFlight=true;
+      try{await cancelPress(lease);}
+      finally{lease.inFlight=false;if(lease.expired)await expire(slot,lease);}
+     },12000);
+     p.timer.unref?.();
+    }
+    return {ok:true,...pixels};
+   }catch(error){
+    await cancelPress(lease);
+    throw error;
+   }
+  }
   async function exchange(msg,{owner,getGoal,resume}){
    if(!owner||stopping)bad('工作台不可用。',403);
    if(!msg||typeof msg!=='object'||Array.isArray(msg))bad('浏览器请求无效。');
@@ -424,7 +478,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     }
     lease.fast=msg.includeFrame===true;
     try{
-     await openManual(slot,lease,!target&&msg.entry==='landing'?'landing':'login');
+     await openManual(slot,lease,(target?site==='tmall':msg.entry==='landing')?'landing':'login');
      if(stopping||slot.current!==lease)expired();
     }catch(error){
      await release(slot,lease).catch(()=>{});
@@ -445,7 +499,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      return {...response,computer:true};
     }
     if(!lease.fast)return response;
-    return {...response,fastFrames:true,...await inlinePicture(lease,msg)};
+    return {...response,fastFrames:true,...(site==='tmall'&&lease.driver.pointer?{livePointer:true}:{}),...await inlinePicture(lease,msg)};
    }
    if(!lease||lease.phase!=='manual'||lease.owner!==owner||lease.sessionId!==sessionId||lease.expired){
     if(action==='finish'&&viaExtension(site))throw pluginFailure(link.state().connected?'lease':'disconnected');
@@ -481,6 +535,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      if(action!=='finish')bad(extension?'请在 Chrome 标签页完成登录。':'请在本机完成登录操作。',409);
      await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
     }else{
+     if(action==='input'&&msg.input?.kind==='pointer')return await relayPointer(slot,lease,msg);
+     if(lease.press)bad('请先松开鼠标。',409);
      if(action==='frame')return await picture(lease,msg.previousFrameId);
      if(action==='input'){
       if(lease.fast&&(!msg.frameId||![lease.frame?.frameId,lease.frame?.prior].includes(msg.frameId)))
@@ -532,6 +588,17 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     enabled:site=>slots.has(site)&&(!extensionOnly||viaExtension(site)),loginRequired:site=>!saved(slots.get(site))});
   }
   const scope={exchange,run,checkBrowserStep,
+   tmallEnabled:()=>slots.has('tmall'),
+   async releaseTmall(target){
+    const slot=slots.get('tmall');
+    if(!slot)bad('本空间已删除天猫，请在常用网站中恢复。',409);
+    const lease=slot.current;
+    if(!sameStep(lease?.target,target))return;
+    if(lease.expired||lease.phase==='closing')return lease.done;
+    if(lease.phase!=='waiting')busy();
+    viewer.clear('tmall');
+    await release(slot,lease);
+   },
    get supply(){return slots.has('1688')?supply:undefined;},
    tmall:()=>slots.has('tmall')?createAgentTmall({openSession:automatic}):null,
    reports:()=>reports(),

@@ -98,6 +98,28 @@ test('agent-browser handles login, interactive frames, gestures and encrypted pe
  assert.equal(await session.evaluate('document.querySelector("input").value'),'synthetic-login-00');
  await session.input({kind:'drag',x:2,y:80,toX:250,toY:80});
  assert.equal(await session.evaluate('window.endX'),250);
+ // Exercise real agent-browser mouse state across batches and interleaved
+ // captures, on a local test document with no external requests.
+ await session.evaluate(`window.manual=[]; for(const name of ['mousedown','mousemove','mouseup'])
+   document.addEventListener(name,e=>window.manual.push([name,e.clientX,e.clientY,e.buttons]));true`);
+ await session.pointer('start',[{x:30,y:80},{x:45,y:81}]);
+ await session.frame();
+ const held=await session.evaluate('window.manual');
+ assert.deepEqual(held.slice(-2),[['mousedown',30,80,1],['mousemove',45,81,1]]);
+ await session.pointer('move',[{x:60,y:84},{x:62,y:82}]);
+ await session.frame();
+ await session.pointer('end',[{x:67,y:83}]);
+ assert.deepEqual((await session.evaluate('window.manual')).slice(-4),
+  [['mousemove',60,84,1],['mousemove',62,82,1],['mousemove',67,83,1],['mouseup',67,83,0]]);
+ await session.pointer('start',[{x:30,y:80},{x:36,y:81}]);
+ await session.pointer('cancel',[]);
+ await assert.rejects(session.pointer('move',[{x:60,y:84}]));
+ assert.equal((await session.evaluate('window.manual')).at(-1)[0],'mouseup');
+ await session.evaluate(`document.body.innerHTML='<p>Please drag the slider to verify</p>'`);
+ assert.equal((await session.frame()).loginRequired,true);
+ assert.equal(await session.blocked(),true);
+ assert.equal(await session.preview(item),null);
+ await assert.rejects(session.save(),/验证/);
  await session.input({kind:'scroll',dy:450});
  await session.evaluate(`document.body.innerHTML='403 Forbidden'`);
  await assert.rejects(session.blocked(),/受限/);

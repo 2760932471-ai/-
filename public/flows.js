@@ -181,7 +181,8 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
  function handoffSite(g,n){
   const f=g.flow;
   const reportPlugin=state.agentBrowserStatus?.reportExtension&&['dmp','bi','sycm'].includes(n.browserHandoff);
-  if((!state.agentBrowser&&!reportPlugin)||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
+  const native=g.tmallBrowser==='chrome'&&f.plan?.dispatch?.requiresTmall&&n.capability==='browser.investigate';
+  if((!state.agentBrowser&&!reportPlugin&&!native)||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
    !n.runId||f.refreshNodes?.length||f.calls>=f.policy?.maxCalls||n.failureKind==='budget'||n.imageJobId||
    f.plan?.contract?.decision?.sources==='workspace')return '';
   if(n.browserHandoff)return Object.hasOwn(handoffNames,n.browserHandoff)||/^custom-[a-f0-9-]{36}$/.test(n.browserHandoff)?n.browserHandoff:'';
@@ -321,9 +322,9 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
     const actions=manual+intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
     const selection=n.capability==='browser.investigate'&&f.plan?.dispatch?.muyajuProcess;
     const tmall=n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.reportIssue;
-    const startup=!state.agentBrowser&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
+    const startup=!state.agentBrowser&&!(tmall&&g.tmallBrowser==='chrome')&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
     const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
-      manual&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
+      manual&&g.tmallBrowser!=='chrome'&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
     return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${startup||''}</section>`;
    }).join('');
   }else if(g.stage==='review'||g.stage==='completed'){
@@ -843,6 +844,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const reportWarning=['dmp','sycm','bi'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
    '上次在多个入口处暂停。继续后，总控会根据任务选择榜单。':waiting.error);
   const warning=canReplan?'当前空间已有分析模型，可在本任务重新规划。':
+   handoff==='tmall'&&g.tmallBrowser==='chrome'?waiting.error||'请在本机 Chrome 的天猫标签页完成验证。':
    handoff?reportWarning||(handoffNames[handoff]||'常用网站')+(waiting.browserHandoff?' 需要登录或验证，请接管浏览器。':' 采集未完成，可登录后继续。'):versionNote||(['unpaired','login','verify','popup','unavailable','install'].includes(browser?.phase)&&browser.message);
   const mode=study?.design?.strategy||study?.strategy;
   const sourceStatus=!study?'':mode==='direct'?'按已有条件执行':study.review?.status==='rejected'?'未选定方向':

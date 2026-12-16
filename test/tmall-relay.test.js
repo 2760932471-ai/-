@@ -73,6 +73,37 @@ test('Chrome review task is bound to the workspace, goal and original page clien
  assert.deepEqual(bridge.sites(),[]);
 });
 
+test('a native handback never falls through to another tab and can rejoin from the original task',async()=>{
+ const a=connect({visible:false}),{relay,workspace,goalId}=a;
+ const other=connect({relay,workspace,goalId});
+ const chosen=()=>relay.forWorkspace(workspace,goalId,{preferChrome:true});
+ const snapshot='chrome-tmall-workbench_browser_snapshot';
+ assert.throws(()=>a.bridge.choose(randomUUID()),/断开/);
+ a.bridge.choose(a.clientId);
+ a.disconnect();
+ await assert.rejects(chosen().invoke(snapshot,base),/断开/);
+ assert(!other.poll().request);
+ const b=connect({relay,workspace,goalId,visible:false});
+ b.bridge.choose(b.clientId);
+ const read=chosen().invoke(snapshot,base);
+ assert(!other.poll().request);
+ b.reply(b.poll().request,page);
+ assert.equal((await read).structuredContent.url,product);
+ const delayed=connect({relay,initial:false});
+ const joined=relay.forWorkspace(delayed.workspace,delayed.goalId,{preferChrome:true});
+ assert(joined.sites().length);
+ const first=joined.invoke(snapshot,base);
+ delayed.poll();
+ let request;
+ for(let i=0;i<20&&!request;i++){
+  await new Promise(resolve=>setTimeout(resolve,20));
+  request=delayed.poll().request;
+ }
+ assert(request);
+ delayed.reply(request,page);
+ assert.equal((await first).structuredContent.url,product);
+});
+
 test('Chrome relay validates version, revision, canonical Tmall targets, action refs, review controls and input schema',async()=>{
  const {poll,invoke,reply,bridge}=connect({initial:false});
  for(const version of ['1.9.2','0.1.0','not-a-number'])assert.throws(()=>poll({version}),/更新/);

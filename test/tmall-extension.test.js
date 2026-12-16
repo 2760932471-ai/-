@@ -36,8 +36,8 @@ async function fixture(t){
     if(!input.active&&state.redirect)tab.url=state.redirect;
     tabs.set(tab.id,tab);return tab;
    },
-   get:async id=>{if(!tabs.has(id))throw Error('closed');return tabs.get(id);},
-   update:async()=>{},remove:async id=>tabs.delete(id)
+   get:async id=>{if(id===page.tab.id)return {...page.tab,active:state.foreground};if(!tabs.has(id))throw Error('closed');return tabs.get(id);},
+   update:async(id,opts)=>{if(opts.active)state.activated=id;},remove:async id=>tabs.delete(id)
   },
   scripting:{executeScript:async({target,func,args})=>{
    if(target.tabId===1){
@@ -50,6 +50,7 @@ async function fixture(t){
    assert.equal(func.name,'readTmallPage');
    const [options]=args;
    assert.equal(options.entryUrl,tab.url);
+   if(options.probe){state.probes=(state.probes||0)+1;return [{result:{readable:!state.blocked}}];}
    if(options.action){state.actions++;assert.deepEqual(target.documentIds,['tmall-document']);}
    return [{documentId:'tmall-document',result:{text:'',blocked:state.blocked,controls:[],tables:
     state.blocked?[]:options.entryUrl===search?[[['商品标题','天猫链接'],['花洒',product]]]:[[['评价内容','SKU','日期'],['接头漏水','单头','2026-12-11']]]}}];
@@ -81,6 +82,7 @@ test('Tmall requires a separate user grant with the two site permissions and a l
   assert((await send('authorize',{},from)).error);
  assert.equal(tabs.size,0);
  assert((await send('authorize')).confirmationRequired);
+ assert.equal((await send('status',{awaitingConsent:true})).pending,true);
  const prompt=tabs.get(11);
  assert((await confirm('approveSearch',prompt)).error);
  assert.deepEqual((await confirm('searchGrantReview',prompt)).value.tmallOrigins,origins);
@@ -101,6 +103,18 @@ test('Tmall requires a separate user grant with the two site permissions and a l
  assert.equal((await send('revoke')).ready,false);
  assert.equal((await send('status')).ready,false);
  assert.deepEqual(local.data,{searchGrant:{scope,workspace}});
+});
+
+test('cancelled Tmall consent is reported to the waiting workbench without granting access',async t=>{
+ const {send,confirm,tabs}=await fixture(t);
+ assert((await send('authorize')).confirmationRequired);
+ const prompt=tabs.get(11);
+ await confirm('searchGrantReview',prompt);
+ assert.equal((await send('status',{awaitingConsent:true})).pending,true);
+ assert.equal((await confirm('cancelSearch',prompt)).value.approved,false);
+ const status=await send('status',{awaitingConsent:true});
+ assert.equal(status.pending,false);
+ assert.equal(status.ready,false);
 });
 
 test('extension consent asks for Tmall hosts only following explicit approval and handles declining them',async()=>{
@@ -157,6 +171,52 @@ test('Tmall agent uses task-bound tabs, validates targets, releases only its own
  assert((await call(act,{...scroll,snapshotId:next.snapshotId,commandId:'c2'})).error);
  await call(release,{sessionId:item.sessionId});
  assert(tabs.has(tab.id));
+});
+
+test('manual verification wakes the owning task only on its unchanged item, once, and reuses the operator tab',async t=>{
+ const {connect,state,tabs,call,send,live}=await fixture(t);
+ await connect();
+ state.foreground=true;
+ const params={entryUrl:product,reviewMode:'tmall',sessionId:'manual'};
+ state.blocked='请在 Chrome 完成验证';
+ const blocked=await call(snapshot,params);
+ const target=[...tabs.values()].find(tab=>tab.url===product);
+ assert.equal(state.activated,target.id);
+ assert(blocked.challenge);
+ const probe=(extra={})=>send('check',{goalId,challenge:blocked.challenge,...extra});
+ assert.deepEqual(await probe({challenge:'different'}),{readable:false});
+ await call(release,{sessionId:'manual'});
+ assert.deepEqual(await probe(),{readable:false});
+ assert.deepEqual(await probe({show:true}),{readable:false,waiting:true});
+ state.blocked='';
+ target.url=product+'9';
+ assert.deepEqual(await probe(),{readable:false});
+ target.url='https://login.taobao.com/';
+ assert.deepEqual(await probe(),{readable:false});
+ target.url=product;
+ target.windowId++;
+ assert.deepEqual(await probe(),{readable:false});
+ target.windowId--;
+ assert.equal(state.probes,2);
+ assert.deepEqual(await probe(),{readable:false});
+ state.foreground=false;
+ state.blocked='请在 Chrome 完成验证';
+ const again=await call(snapshot,{...params,sessionId:'manual2'});
+ assert.equal(state.activated,target.id);
+ await call(release,{sessionId:'manual2'});
+ state.blocked='';
+ live.workspace='changed';
+ assert((await probe({challenge:again.challenge})).error);
+ live.workspace=workspace;
+ assert.deepEqual(await probe({challenge:again.challenge}),{readable:true});
+ assert.deepEqual(await probe({challenge:again.challenge}),{readable:false});
+ const count=tabs.size;
+ const read=await call(snapshot,{...params,sessionId:'fresh'});
+ assert.equal(read.value.tables[0][1][0],'接头漏水');
+ assert.equal(tabs.size,count);
+ await call(release,{sessionId:'fresh'});
+ assert.equal(tabs.size,count);
+ assert.equal(state.actions,0);
 });
 
 test('Tmall login and challenge tabs stay open for manual completion',async t=>{
