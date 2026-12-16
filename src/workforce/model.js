@@ -1,3 +1,4 @@
+import {policyCandidates} from './routing-catalog.js';
 import {modelRoles} from '../../public/model-routing.js';
 import {callLocalCodex,codexEnvironment} from './codex-local.js';
 import {validateDestination} from '../agents/registry.js';
@@ -38,7 +39,10 @@ export function analysisRoute(data,taskModelId,need='reasoning'){
  const source=taskModelId?'task':id?'workspace':rules?'rules':'auto';
  const role=modelRoles[need],preferred=role.models[0];
  if(source==='rules')return {source,reason:'工作空间已选择基础组合'};
- const candidates=id?data.models.filter(m=>m.id===id):role.models.flatMap(name=>data.models.filter(m=>m.provider==='api'&&m.model===name));
+ const eligible=id?data.models.filter(m=>m.id===id):role.models.flatMap(name=>data.models.filter(m=>m.provider==='api'&&m.model===name));
+ const {items:candidates,policyReason}=policyCandidates(data,eligible,need,!!id,item=>{
+  try{return !!requireChatModel(data,item.id,item.revision);}catch{return false;}
+ });
  for(const item of candidates){
   try{
    const m=requireChatModel(data,item.id);
@@ -46,13 +50,14 @@ export function analysisRoute(data,taskModelId,need='reasoning'){
    // may still opt into the full cycle for broad, unspecified analyses.
    const framework=source==='auto'||source==='task'||settings?.framework===true;
    return {source,id:m.id,model:m.model||m.name,revision:m.revision,framework,need,
-    ...(source==='auto'&&m.model!==preferred?{fallbackReason:preferred+' 未就绪'}:{})};
+    ...(settings&&data.routingPolicy?{policyRevision:data.routingPolicy.revision}:{}),...(policyReason?{policyReason}:{}),
+    ...(source==='auto'&&m.model!==preferred&&!policyReason?{fallbackReason:preferred+' 未就绪'}:{})};
   }catch{}
  }
  const label=id?'指定的分析模型':preferred;
  const enabled=candidates.filter(m=>m.enabled!==false&&!/^gpt-image-/i.test(m.model));
  const connected=enabled.filter(m=>publicModel(m).credentialConfigured);
- const reason=!candidates.length?label+' 未配置，请在「AI 基础能力配置 → 模型」添加并测试':
+ const reason=!candidates.length&&eligible.length?'路由目录未授权当前连接处理此类资料':!candidates.length?label+' 未配置，请在「AI 基础能力配置 → 模型」添加并测试':
   !enabled.length?label+' 已停用或不具备对话能力':
   !connected.length?label+(enabled[0].provider==='codex-local'?' 本机服务未启用':' 的服务端密钥未加载，请检查启动环境'):
   label+(connected.some(m=>m.lastTest?.status==='failed')?' 上次连接测试失败':' 当前配置尚未通过连接测试');
@@ -205,6 +210,7 @@ export async function callModel(model,messages,tools=[],options={}){
     maxOutputTokens:maxOutput+reserve,clientRequestId:crypto.randomUUID(),httpStatus:undefined,headersMs:undefined,requestId:undefined});
    const headers={'Content-Type':'application/json',Authorization:'Bearer '+key,'X-Client-Request-Id':meta.clientRequestId};
    const body=JSON.stringify({model:model.model,messages:payload,[field]:meta.maxOutputTokens,...(tools.length?{tools,tool_choice:'auto'}:{})});
+   options.onTransportAttempt?.(attempt+1,modelTransportInfo(meta));
    response=await Promise.race([(options.fetch||fetch)(model.endpoint,{method:'POST',redirect:'error',signal,headers,body}),abort]);
    const id=response.headers?.get?.('x-request-id');
    Object.assign(meta,{stage:'body',headersMs:Date.now()-start,httpStatus:response.status,requestId:id&&!id.includes(key)?id:undefined});
@@ -212,9 +218,11 @@ export async function callModel(model,messages,tools=[],options={}){
    const text=await readResponse(response,32768,abort,{truncate:true});
    const detail=response.status===400?jsonError(text):null;
    if(!tokenRetry&&unsupportedToken(detail,field)){
+    options.onParameterRetry?.(modelTransportInfo(meta));
     field=field==='max_tokens'?'max_completion_tokens':'max_tokens';tokenRetry=true;continue;
    }
    if(!developer&&input[0]?.role==='system'&&unsupportedSystemRole(detail)){
+    options.onParameterRetry?.(modelTransportInfo(meta));
     developer=true;continue;
    }
    throw requestError(response.status,text,key);

@@ -17,6 +17,7 @@ test('saved image is served as authenticated PNG, survives a preview read failur
  await platform.images.pump();assert.equal(calls,1);
  const file=platform.goals().find(row=>row.id===goal.id).artifacts.find(row=>row.imageJobId===job.id);assert(file);
  const socket=net.createServer();socket.listen(0,'127.0.0.1');await once(socket,'listening');const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));
+ await platform.close();
  child=spawn(process.execPath,['src/server.js'],{cwd:new URL('../',import.meta.url),env:{...process.env,DATA_DIR:dir,PORT:String(port),CODESPACES:'false',WORKSPACE_ACCESS:'account',WORKSPACE_TRUST_HTTPS_PROXY:'1',WORKSPACE_ADMIN_USER:'fixture',WORKSPACE_ADMIN_PASSWORD:'image-test-password-001'},stdio:['ignore','pipe','pipe']});
  await Promise.race([once(child.stdout,'data'),new Promise((_,reject)=>setTimeout(()=>reject(Error('Server did not start')),8000).unref())]);
  const base='http://127.0.0.1:'+port,endpoint=base+'/api/images/jobs/'+job.id+'/image',headers={'X-Forwarded-Proto':'https','Content-Type':'application/json'};

@@ -367,7 +367,16 @@ async function readReports(input,options,reports){
   const checkpoint=monitored&&reportCheckpoint(ref,i,mission,mode,input,options);
   const completed=checkpoint&&checkpoint.read();
   const recovered=!completed&&(savedStudyOnly||adaptive&&options.recoverStudyGaps)&&checkpoint&&checkpoint.clues();
-  const saved=completed||(recovered?.artifacts?.length?recovered:null);
+  const saved=completed||(recovered?.artifacts?.length?recovered:null)||
+   (!savedOnly&&adaptive&&input.muyajuProcess?.qualitative===true&&research?.qualitative===true&&
+    !mission.required&&checkpoint?.related?.());
+  if(monitored&&!saved&&!savedOnly&&options.reserveInvestigation){
+   const permission=await options.reserveInvestigation({siteId:site.id,name:site.name,mode,
+    category:input.muyajuProcess?.category,price:input.muyajuProcess?.priceBand,
+    days:days.length?days:recentReportDays(options.reportNow).slice(0,1),question:mission?.question,
+    changesIf:mission?.enoughWhen});
+   if(!permission.allowed){await savedGap(i,permission.reason);continue;}
+  }
   if(saved?.clueOnly)for(const file of saved.artifacts)file.browserObservation.sync.resumed=true;
   if(savedOnly&&!saved){
    await savedGap(i,stageOnly?'尚无已核实的本站断点，阶段报告未使用该来源。':
@@ -407,7 +416,7 @@ async function readReports(input,options,reports){
    const progress=result.progress||reportBudget?.progress||{rows,subjects:0};
    const final={...progress,status,summary};
    if(checkpoint)await checkpoint.save(result,final);
-   await reportProgress(i,saved?{...final,resumed:true,summary:(result.clueOnly?'复用原任务保存的相关行，未重复访问。':'沿用原任务已核实的记录，未重复访问。')+summary}:final);
+   await reportProgress(i,saved?{...final,resumed:true,summary:(result.projected?'按新问题重新核对已保存原行，仅作线索。':result.clueOnly?'复用原任务保存的相关行，未重复访问。':'沿用原任务已核实的记录，未重复访问。')+summary}:final);
   }
   if(blocked){
    if(adaptive&&!mission.required&&(artifacts.length||queue.length)&&

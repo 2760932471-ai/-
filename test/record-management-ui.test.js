@@ -24,6 +24,7 @@ test('workbench operators can search, rename, delete and restore in their actual
  const goal=await p.create({requestId:'directory-test-goal',text:'只用本地资料做一个表格概览',executionMode:'flow'});
  await p.action(goal.id,{kind:'pause',expectedVersion:goal.version});
  let browser,base;
+ await m.close();
  const child=spawn(process.execPath,['src/server.js','--no-agent-browser'],{
   cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
   env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:dir,PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}

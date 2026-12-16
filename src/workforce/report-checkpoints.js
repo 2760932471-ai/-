@@ -80,9 +80,31 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  const day=reportDate(options.reportNow);
  const signature=hash([scope.goalId,scope.version,scope.nodeId,input.goal,input.muyajuProcess?.category,
   mission,mode,day,site.id,site.name,site.endpoint,site.revision,site.executorId,site.executorRevision]);
+ // Plan/node IDs are deliberately excluded only from this secondary
+ // fingerprint. It permits rechecking original cells, never a completion
+ // receipt. Versioned grants, brief, category, price and date must still match.
+ const projection=scope.binding&&mode==='study'&&mission?hash([scope.goalId,scope.binding,input.goal,
+  input.muyajuProcess?.category,input.muyajuProcess?.priceBand,day,site.id,site.name,site.endpoint,
+  site.revision,site.executorId,site.executorRevision]):null;
  const valid=entry=>Array.isArray(entry.artifacts)&&entry.artifacts.length>0&&entry.artifacts.every(file=>validArtifact(file,site));
  const seen=new Set(),batches=[];
  const key=(page,header,row)=>hash([page.url,page.scopeHash,page.title,header,row]);
+ function related(){
+  if(!projection||site.loginRequired||options.stageOnly||!options.previousProjection||
+     /强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/.test(input.goal))return;
+  const entry=options.previousProjection(site.id,projection);
+  if(!entry)return;
+  const {digest,...payload}=entry;
+  if(payload.projection!==projection||payload.siteId!==site.id||!valid(payload)||hash(payload)!==digest||
+     !entry.artifacts.every(a=>reportDate(Date.parse(a.browserObservation.observedAt))===day))return;
+  // Re-run eligibility for every row after a new question. Never trust
+  // prior model decisions, query labels, progress or assertions of coverage.
+  if(batches.length)return;
+  batches.push(...structuredClone(entry.artifacts));
+  const projected=clues();
+  if(!projected?.artifacts?.length){batches.length=0;return;}
+  return {...projected,projected:true};
+ }
  function read(){
   if(site.loginRequired)return;
   if(!options.stageOnly&&/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/.test(input.goal))return;
@@ -172,11 +194,11 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  }
  async function save(result,progress,inProgress=false){
   if(!options.saveReportCheckpoint||result.status!=='succeeded'||!valid(result))return;
-  const payload={siteId:site.id,signature,...(inProgress?{inProgress:true}:{}),artifacts:result.artifacts,progress,summary:result.researchSummary||result.summary,
+  const payload={siteId:site.id,signature,...(projection?{projection}:{}),...(inProgress?{inProgress:true}:{}),artifacts:result.artifacts,progress,summary:result.researchSummary||result.summary,
    reportGap:result.reportGap||'',limitedEvidence:!!result.limitedEvidence};
   // The later cross-check and artifact registrar may decorate their own
   // copies. Never let these mutations alter the persisted receipt.
   await options.saveReportCheckpoint(structuredClone({...payload,digest:hash(payload)}));
  }
- return {read,save,observe,clues};
+ return {read,save,observe,clues,related};
 }

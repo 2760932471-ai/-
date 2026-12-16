@@ -33,7 +33,7 @@ function knowledgeMediaFiles(root){
  return {put:(id,v)=>access(id,'put',v),get:id=>access(id,'get'),remove:id=>access(id,'delete'),removeMany:ids=>access(ids,'deleteMany')};
 }
 const previewBar=document.querySelector('#preview-status');
-previewBar.textContent=previewPersistent?'V0.56.7 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.56.7 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
+previewBar.textContent=previewPersistent?'V0.57.0 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.57.0 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
 document.querySelector('#preview-reset').onclick=async event=>{
  if(!confirm('清空当前工作空间的目标、附件、消息和配置？其他工作空间和完整后端不受影响。'))return;
  const button=event.currentTarget;
@@ -57,3 +57,25 @@ document.querySelector('#preview-reset').onclick=async event=>{
   button.disabled=false;
  }
 };
+
+// The offline preview has no provider, database, browser or live queue.
+// Keep its existing storage key, quota checks and rollback behaviour.
+function openRuntimeStorage(dir){
+ const file=dir+'/platform.json';
+ return {
+  guard(){},close(){},metric(){},
+  async load(){
+   try{return JSON.parse(await previewFS.readFile(file));}catch(e){if(e.code!=='ENOENT')throw e;}
+  },
+  async save(value){
+   await previewFS.writeFile(file+'.tmp',JSON.stringify(value));
+   await previewFS.rename(file+'.tmp',file);
+  }
+ };
+}
+function createLeases(){return {run:(_id,_kind,work)=>work({check(){}})};}
+function createResourcePool(){return {run:(_kind,_scope,_background,work)=>work(0),stats:()=>({})};}
+function createProviderRuntime({invoke}){
+ return {modelCall:invoke,forRun:()=>invoke,bind:()=>invoke,
+  ledger:{adoption(){},cooling:()=>false,health:()=>[],report:()=>({summary:{},rows:[]})}};
+}

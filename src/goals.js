@@ -81,11 +81,13 @@ export function goalAction(g,input={}) {
    if(g.stage==='submitted')return g;
    requireStage(g,['ready']);
    if(g.approval?.status!=='approved'||g.approval.version!==g.version||g.approval.payload!==JSON.stringify({scope:g.scope,proposal:g.proposal}))throw new Error('缺少有效审批，无法提交');
-   g.execution={id:goalUUID(),key:`${g.id}:publish:${g.version}`,status:'submitted',submittedAt:goalNow(),version:g.version,receipt:'DEMO-'+g.id.slice(0,8)};g.stage='submitted';goalEvent(g,'模拟发布请求已提交，等待回读核验；提交成功不代表商品已上架。','verify');
+   // Preserve the mission timeline and the legacy receipt fields together.
+   // A downgraded workspace can still read this receipt without resubmitting.
+   g.execution={...g.execution,id:goalUUID(),key:`${g.id}:publish:${g.version}`,status:'submitted',submittedAt:goalNow(),version:g.version,receipt:'DEMO-'+g.id.slice(0,8)};g.stage='submitted';goalEvent(g,'模拟发布请求已提交，等待回读核验；提交成功不代表商品已上架。','verify');
   }else if(kind==='verify'){
    requireStage(g,['submitted']);
    if(input.mismatch){g.execution.status='mismatch';g.execution.error='演示异常：平台售价与审批草案不一致';goalEvent(g,'回读发现售价不一致，目标保持待核验。请核查平台后重试回读，不重复发布。','verify');}
-   else{g.execution.status='verified';g.execution.verifiedAt=goalNow();g.execution.evidence='内置模拟回执：商品可售，SKU / 售价 / 标题匹配 v'+g.version;g.stage='observing';g.artifacts.filter(a=>a.version===g.version).forEach(a=>a.status='verified');goalEvent(g,'模拟核验通过，进入 7 天经营观察。当前还不能判断经营目标是否达成。','observe');}
+   else{g.execution.status='verified';delete g.execution.error;g.execution.verifiedAt=goalNow();g.execution.evidence='内置模拟回执：商品可售，SKU / 售价 / 标题匹配 v'+g.version;g.stage='observing';g.artifacts.filter(a=>a.version===g.version).forEach(a=>a.status='verified');goalEvent(g,'模拟核验通过，进入 7 天经营观察。当前还不能判断经营目标是否达成。','observe');}
   }else if(kind==='observe'){
    requireStage(g,['observing']);g.review={window:'模拟上架后第 1–7 天',netSales:3000,goods:1200,fees:150,fulfillment:300,ads:600,returns:150,other:0,profit:600,rate:20,target:15,baseline:null,source:'内置虚构经营账单 / DEMO-PNL-001',result:'样例利润率达到 15% 阈值；无对照基线，不能归因于 AI 或宣称提升。'};g.stage='review';goalEvent(g,'已载入 7 天演示数据。复盘显示口径、费用和限制，等待负责人验收。','review');
   }else if(kind==='complete'){

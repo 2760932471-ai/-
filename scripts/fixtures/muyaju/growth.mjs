@@ -43,16 +43,18 @@ function fixture(model,messages){
  if(c.phase==='employee_proposal')return respond({reason:'只核对同一型号的装箱记录。',skills:[{id:c.options[0].id,question:'是否随附软管？'}]});
  if(c.phase?.startsWith('analysis.custom_')){
   const record=c.evidence.find(r=>r.text.includes('单头装'))||c.evidence[0];
-  return respond({findings:[{conclusion:record.text.includes('单头装')?'M11 单头装不含软管和支架。':'现有记录没有列出配件。',
+  return respond({findings:[{conclusion:record.text.includes('单头装')?(record.text.includes('M12')?'M12':'M11')+' 单头装不含软管和支架。':'现有记录没有列出配件。',
    evidence:[{id:record.id,quote:record.text.split('\n').at(-1)}],limitations:['限本次模拟采购记录。']}]});
  }
+ if(c.phase==='growth_probes')return respond({checks:c.cases.map(row=>({id:row.id,
+  state:row.objection?'withdraw':row.rows[0].fields?.[0]?.[1]||row.rows[0].excerpt?'checkable':'insufficient',reason:'先看配件清单是否有效，再判断能否核对'}))});
  if(c.phase==='goal_review'){
   assert.equal(model.model,'demo-review');
   const refs=c.evidence.map(r=>r.ref);
   const supported=JSON.stringify(c.evidence).includes('不含软管');
   return respond({state:supported?'enough':'missing',refs,
-   reason:supported?'M11 装箱记录明确不含软管和支架。其他包装需单独核实。':'记录只写了型号，无法确认是否随附软管。',
-   publication:{approve:supported,scope:'仅核对有明确型号和配件清单的商品',reason:'按型号区分包装，试跑的配件判断可追溯。',refs}});
+   reason:supported?'对应型号的装箱记录明确不含软管和支架。其他包装需单独核实。':'记录只写了型号，无法确认是否随附软管。',
+   publication:{approve:supported,benefit:'区分不同包装的随附配件，避免按款名推断',scope:'仅核对有明确型号和配件清单的商品',reason:'按型号区分包装，试跑的配件判断可追溯。',refs}});
  }
  if(c.phase==='goal_replan')return respond({skillId:null,reason:'其余材料无法证明包装范围，等待新清单。'});
  throw Error('演示未配置这个步骤 '+c.phase);
@@ -79,14 +81,16 @@ export async function simulateGrowth(root){
    }
    throw Error('演示未结束 '+JSON.stringify(p.goals().map(g=>[g.stage,g.flow.error,g.flow.nodes.map(n=>[n.title,n.error])])));
   };
-  const run=async value=>{
+  const run=async (value,sku="M11")=>{
    const g=await p.create({executionMode:'flow',text:goalText,requestId:randomUUID()});
    const get=()=>p.goals().find(goal=>goal.id===g.id);
-   await p.action(g.id,{kind:'inputs',expectedVersion:g.version,data:{table:{source,csv:'商品名称,装箱内容\nM11手持花洒,'+value}}});
+   await p.action(g.id,{kind:'inputs',expectedVersion:g.version,data:{table:{source,csv:'商品名称,装箱内容\n'+sku+'手持花洒,'+value}}});
    await advance(()=>get().stage==='review');
    return get();
   };
   const sample='单头装，不含软管和支架';
+  const priorRun=await run(sample,'M12');
+  assert.equal(priorRun.flow.plan.dispatch.growth.status,'probation');
   const first=await run(sample),trial=first.flow.plan.dispatch;
   assert.equal(trial.growth?.status,'published',JSON.stringify([first.flow.supervision?.verdict,trial.growth]));
   const next=await run(sample);
@@ -103,7 +107,7 @@ export async function simulateGrowth(root){
   await add(check,pack);
   await p.initiative.configure({mode:'observe',focus});
   await advance(()=>p.initiative.view().agenda[0]?.status==='observed');
-  assert.equal(p.goals().length,3);
+  assert.equal(p.goals().length,4);
   await p.initiative.configure({mode:'active'});
   await advance(()=>p.initiative.view().findings.length>0);
   const discovery=p.initiative.view().findings[0];
@@ -111,11 +115,11 @@ export async function simulateGrowth(root){
   assert.equal(discovery.status,'pending');
   assert.equal(auto.flow.nodes[0].assignment.employeeId,person[0].id);
   assert.equal(auto.flow.supervision.verdict.state,'enough');
-  assert.equal(p.goals().length,4);
+  assert.equal(p.goals().length,5);
   await p.initiative.configure({mode:'off'});
   return {space,goal:first,employeeId:person[0].id,skillId:trial.trial.id,exhibit:{
    name:person[0].name,skill:trial.trial.name,scope:person[0].origin.scope,decision:trial.muyajuProcess.research.decision,
    first:first.flow.supervision.verdict.reason,reused:next.flow.nodes[0].assignment.employeeName,
    missing:blocked.flow.supervision.verdict.reason,focus,followup:auto.flow.supervision.verdict.reason,source:pack}};
- }finally{if(prior===undefined)delete process.env[secretEnv];else process.env[secretEnv]=prior;}
+ }finally{await manager.close();if(prior===undefined)delete process.env[secretEnv];else process.env[secretEnv]=prior;}
 }

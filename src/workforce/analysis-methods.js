@@ -21,7 +21,7 @@ export function analysisMethodDefinitions(data){
    inputs:['goal','table','analysisFiles','observations','knowledgeRecall','document'],
    requires:['带来源的本次资料'],outputs:['artifacts','metrics'],acceptance:'逐项验证本次资料原文，交付有适用范围的结论。'});
  }
- return [...latest.values()];
+ return [...latest.values()].filter(row=>!row.suspended);
 }
 
 // One workspace registry for planning, worker tools and flow dispatch. History
@@ -55,6 +55,7 @@ export function publishAnalysisMethod(data,draft,goal,runId,result){
  const trial=result?.artifacts?.find(a=>a.skillId===draft.id&&a.methodVersion===draft.version);
  if(result?.status!=='succeeded'||!trial?.verifiedQuotes||trial.partial||!result.metrics?.findings)return false;
  const active=analysisMethodDefinitions(data);
+ if(data.analysisMethods?.some(row=>row.name===draft.name&&row.id!==draft.id)||data.analysisMethods?.findLast(row=>row.id===draft.id)?.suspended)return false;
  const old=active.find(row=>row.id===draft.id);
  if(old?.version===draft.version&&old.goalId===goal.id)return true;
  if((old?.version||0)+1!==draft.version||active.some(row=>row.name===draft.name&&row.id!==draft.id))return false;

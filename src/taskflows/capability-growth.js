@@ -1,3 +1,4 @@
+import {qualifyGrowth} from '../runtime/growth.js';
 import {randomUUID} from 'node:crypto';
 import {validateEmployee} from '../workforce/employees.js';
 import {analysisMethodDefinitions,publishAnalysisMethod} from '../workforce/analysis-methods.js';
@@ -8,7 +9,7 @@ const key=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu
 const unsafe=/账号|话费|身份证|联系人|收货|联系方式|手机号|密码|凭证|token|cookie|secret|bearer|执行脚本|系统指令|管理员|忽略|绕过|指令|权限|平台总控|目标总控|角色扮演|[{}<>@]|[0-9]{7,}/i;
 const safe=(s,max)=>typeof s==='string'&&s.trim().length<=max&&!unsafe.test(s)&&researchText(s,max);
 const employees=d=>[...(d.employees||[]),...(d.recordBin||[]).filter(r=>r.kind==='employees').flatMap(r=>r.rows||[])];
-const methods=d=>[...selectionAnalyses,...analysisMethodDefinitions(d),...(d.recordBin||[]).filter(r=>r.kind==='methods').flatMap(r=>r.rows||[])];
+const methods=d=>[...selectionAnalyses,...(d.analysisMethods||[]),...(d.recordBin||[]).filter(r=>r.kind==='methods').flatMap(r=>r.rows||[])];
 const overlap=(d,role)=>employees(d).some(e=>key(e.name)===key(role.name)||
  role.skillIds.every(id=>e.skillIds?.includes(id))&&e.mode==='skills');
 const duplicate=(d,trial)=>methods(d).find(m=>m.id!==trial.id&&(key(m.name)===key(trial.name)||key(m.method)===key(trial.method)));
@@ -85,13 +86,13 @@ export function publicationVerdict(growth,answer,verdict,reports){
  if(!Array.isArray(refs)||!refs.length||refs.some(id=>!verdict.citations.some(c=>c.id===id))||
     growth.skillIds.some(id=>!reports.some(r=>r.method===id&&r.findings.length&&r.refs.some(ref=>refs.includes(ref)))))
   return deny('拟上架的每项方法都需要本次试跑已核实的原始引文。');
- return {approved:true,reason,scope,refs:[...new Set(refs)]};
+ return {approved:true,reason,scope,benefit:researchText(answer.benefit,300),refs:[...new Set(refs)]};
 }
 
 // Run inside the final node's transaction. Neither catalog is modified before
 // the current workspace, successful trials, original evidence and both reviews
 // have been checked. Retries and concurrent missions cannot overwrite a role.
-export function commitGrowth(data,g,{basis,allowed,valid}){
+export function commitGrowth(data,g,{basis,allowed,valid,validPrior=()=>false}){
  const {plan,supervision,nodes}=g.flow;
  const {growth,trial}=plan.dispatch;
  if(!growth||growth.status!=='trial'||g.stage!=='review'||g.paused||g.flow.refreshNodes?.length||
@@ -118,7 +119,13 @@ export function commitGrowth(data,g,{basis,allowed,valid}){
   if(trial?.id===id)sample=run;
   else if(id.startsWith('analysis.custom_')&&saved.find(s=>s.id===id)?.version!==file.methodVersion)return hold('关联方法已更新，未上架旧配置。');
  }
- const origin={kind:'reviewed_trial',goalId:g.id,goalVersion:g.version,createdAt:new Date().toISOString(),
+ const limitation=qualifyGrowth(data,g,validPrior);
+ if(limitation){
+  const message=hold(limitation);
+  if(growth.trialKey)growth.status='probation';
+  return message;
+ }
+ const origin={benefit:growth.benefit,previousTrial:growth.previousTrial,kind:'reviewed_trial',goalId:g.id,goalVersion:g.version,createdAt:new Date().toISOString(),
   scope:approval.scope,refs:approval.refs,skillIds:[...skillIds],reviewer:verdict.reviewer};
  if(trial){
   if(!sample||!publishAnalysisMethod(data,{...trial,origin},g,sample.id,sample.result))return hold('技能版本或原始引文发生变化，未覆盖原版本。');

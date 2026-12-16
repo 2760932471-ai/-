@@ -17,3 +17,28 @@ test('config disable affects queued calls; reenable and retry resumes current go
 test('changing input during invocation discards stale results instead of replacing current facts',async t=>{let release;const deferred=new Promise(r=>release=r);const p=await createPlatform(await fixture(t),{invoke:async(c,i)=>{await deferred;return productAgent(i,c);}});let g=await p.create(input());g=await command(p,g,'facts',{facts,confirmed:true});g=await command(p,g,'plan');const running=p.pump();while(!p.runs().some(r=>r.status==='running'))await new Promise(r=>setTimeout(r,5));g=await command(p,g,'facts',{facts:{...facts,cost:15},confirmed:true});release();await running;assert.equal(p.goals()[0].facts.cost,15);assert.equal(p.goals()[0].artifacts.length,0);assert.equal(p.runs()[0].status,'discarded');});
 test('pause retains in-flight result and resumes without repeating the same agent call',async t=>{let release,calls=0;const deferred=new Promise(r=>release=r);const p=await createPlatform(await fixture(t),{invoke:async(c,i)=>{calls++;await deferred;return productAgent(i,c);}});let g=await p.create({...input(),members:['product']});g=await command(p,g,'facts',{facts,confirmed:true});g=await command(p,g,'plan');const running=p.pump();while(!p.runs().some(r=>r.status==='running'))await new Promise(r=>setTimeout(r,5));g=await command(p,g,'pause');release();await running;g=p.goals()[0];assert.equal(g.runtime.status,'waiting_resume');g=await command(p,g,'pause');assert.equal(g.stage,'review');assert.equal(calls,1);});
 test('backend approval auto-submits exactly one simulated action and checks edits',async t=>{const p=await createPlatform(await fixture(t));let g=await p.create({...input(),permission:'approval'});g=await command(p,g,'facts',{facts,confirmed:true});g=await command(p,g,'plan');await drain(p);g=p.goals()[0];await assert.rejects(command(p,g,'reject',{approvalId:'old',reason:'错误'}),/审批已变化/);g=await command(p,g,'approve',{version:g.version,approvalId:g.approval.id});assert.equal(g.stage,'submitted');const id=g.execution.id;await command(p,g,'execute');assert.equal(p.goals()[0].execution.id,id);});
+
+test('approval receipt and its task history both survive restart, mismatch, readback and duplicate submission',async t=>{
+ const dir=await fixture(t);
+ const p=await createPlatform(dir);
+ let g=await p.create({...input(),permission:'approval'});
+ g=await command(p,g,'facts',{facts,confirmed:true});
+ await command(p,g,'plan');await drain(p);g=p.goals()[0];
+ const previous=p.mission(g.id).events.map(e=>e.id);
+ g=await command(p,g,'approve',{version:g.version,approvalId:g.approval.id});
+ assert.equal(g.stage,'submitted');
+ assert.ok(g.execution.receipt);
+ const receipt=g.execution.receipt;
+ await p.close();
+ const restored=await createPlatform(dir);t.after(()=>restored.close());
+ await command(restored,g,'execute');
+ await command(restored,g,'verify',{mismatch:true});
+ let current=restored.goals()[0];
+ assert.equal(current.execution.receipt,receipt);assert.equal(current.execution.status,'mismatch');
+ assert.match(restored.mission(g.id).reason,/不一致/);
+ await command(restored,g,'verify');
+ current=restored.goals()[0];
+ assert.equal(current.execution.status,'verified');assert.equal(current.execution.receipt,receipt);
+ assert.equal(current.execution.error,undefined);
+ assert.ok(previous.every(id=>restored.mission(g.id).events.some(e=>e.id===id)));
+});

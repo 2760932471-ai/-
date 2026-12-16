@@ -1,4 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
+import {sqliteRows} from '../sqlite-rows.js';
 import {closeSync,constants,existsSync,fchmodSync,fstatSync,openSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {navigationLabel,navigationUrl} from '../browser/report-navigation.js';
@@ -228,7 +229,7 @@ export function createReportStore(filename){
      const origin=new Set((o.batches?.length?o.batches:[{...o,table:i+1}]).map(stamp));
      const match=b=>origin.has(stamp(b));
      let found=false;
-     for(const capture of captures.iterate(sourceKey,scopeHash)){
+     for(const capture of sqliteRows(captures,sourceKey,scopeHash)){
       const parts=[],batches=JSON.parse(capture.batches);
       if(batches.filter(match).length!==origin.size)continue;
       const selected=new Set((o.citations||[]).filter(c=>c.table===i+1).map(c=>JSON.stringify(table[c.row])));

@@ -60,9 +60,10 @@ function imageResult(base64,dimensions,reference,input){
  }
  return result;
 }
-export async function generateImage(config,input,{fetch:request=fetch,resolve,codexCall=runCodexImage}={}){
+export async function generateImage(config,input,{fetch:request=fetch,resolve,codexCall=runCodexImage,onDispatch}={}){
  if(config.provider==='codex_local'){
   const reference=input.upload||(input.referenceUrl?await referenceImage(input.referenceUrl,{request,resolve,supplierPhoto:input.offerPhoto,signal:AbortSignal.timeout(30000)}):null);
+  onDispatch?.();
   const base64=await codexCall({...input,reference});
   let dimensions;try{dimensions=validPNG(base64);}catch{throw safe('Codex 未交付有效的 PNG 图片。','unknown');}
   if(!dimensions.width||!dimensions.height||dimensions.width>8192||dimensions.height>8192)throw safe('Codex 返回的图片尺寸无效。','unknown');
@@ -80,8 +81,11 @@ export async function generateImage(config,input,{fetch:request=fetch,resolve,co
    headers={Authorization:'Bearer '+key};if(ref){body=new FormData();for(const [k,v]of Object.entries({model:config.model,prompt:input.prompt,n:'1',size:input.size,quality:'medium',output_format:'png'}))body.append(k,v);body.append('image',new Blob([ref.buffer],{type:ref.mime}),'product.'+ref.mime.split('/')[1]);}
    else{headers['Content-Type']='application/json';body=JSON.stringify({model:config.model,prompt:input.prompt,n:1,size:input.size,quality:'medium',output_format:'png'});}
   }
-  dispatched=true;const response=await request(endpoint,{method:'POST',headers,body,signal,redirect:'error'});
-  if(!response.ok)throw safe('生图服务返回 HTTP '+response.status+'；请检查额度、模型和权限',response.status>=500?'unknown':'failed');const raw=(await bytes(response,30000000,signal)).toString('utf8');if(raw.includes(key))throw safe('响应包含敏感凭证，已拒绝保存','unknown');let out;try{out=JSON.parse(raw);}catch{throw safe('生图服务未返回有效 JSON','unknown');}const base64=provider==='gemini'?geminiResult(out):out.data?.[0]?.b64_json;const dimensions=validPNG(base64);if(!dimensions.width||!dimensions.height||dimensions.width>8192||dimensions.height>8192)throw safe('返回图片尺寸无效','unknown');return imageResult(base64,dimensions,ref,input);
+  onDispatch?.();dispatched=true;const response=await request(endpoint,{method:'POST',headers,body,signal,redirect:'error'});
+  if(!response.ok)throw safe('生图服务返回 HTTP '+response.status+'；请检查额度、模型和权限',response.status>=500?'unknown':'failed');const raw=(await bytes(response,30000000,signal)).toString('utf8');if(raw.includes(key))throw safe('响应包含敏感凭证，已拒绝保存','unknown');let out;try{out=JSON.parse(raw);}catch{throw safe('生图服务未返回有效 JSON','unknown');}const base64=provider==='gemini'?geminiResult(out):out.data?.[0]?.b64_json;const dimensions=validPNG(base64);if(!dimensions.width||!dimensions.height||dimensions.width>8192||dimensions.height>8192)throw safe('返回图片尺寸无效','unknown');const result=imageResult(base64,dimensions,ref,input);
+  const receipt=response.headers?.get?.('x-request-id');
+  if(receipt&&/^req_[a-zA-Z0-9_-]{8,80}$/.test(receipt)&&!receipt.includes(key))result.billing={receiptId:receipt};
+  return result;
  }catch(e){throw e.imageSafe?e:safe(dispatched?'出图结果未能确认，可能已产生费用。不会自动重新提交':'尚未发起生图，请检查服务域名、参考图域名和网络配置',dispatched?'unknown':'failed');}
 }
 export async function testImageConnection(config,{fetch:request=fetch,resolve}={}){

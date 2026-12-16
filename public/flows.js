@@ -303,7 +303,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   const blocked=nodes.filter(n=>['failed','needs_input','needs_capability'].includes(n.status));
   const active=nodes.filter(n=>['running','waiting_external'].includes(n.status));
   const pick=nodes.find(n=>n.capability==='sourcing.1688');
-  const status=g.paused?'已暂停':blocked.length?(hasPartialFlowDelivery(g)?'部分完成 · ':'')+blocked.length+' 步待处理':
+  const status=g.paused?'已暂停':g.runtimeAttention?(g.runtimeAttention.state==='reviewing'?'复核中':'待核对'):blocked.length?(hasPartialFlowDelivery(g)?'部分完成 · ':'')+blocked.length+' 步待处理':
    g.stage==='review'&&f.supervision?.verdict?.state==='partial'?'待补证':label(f.status);
   const pause='<button class="secondary" data-action="pause">暂停后续执行</button>';
   const card=(title,body='',actions='')=>`<section class="flow-current" data-current-task-action tabindex="-1"><h3>${esc(title)}</h3>${body?`<p>${esc(body)}</p>`:''}${actions?`<div class="action-buttons">${actions}</div>`:''}</section>`;
@@ -334,6 +334,9 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
       manual&&g.tmallBrowser!=='chrome'&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
     return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${startup||''}</section>`;
    }).join('');
+  }else if(g.runtimeAttention){
+   current=card(g.runtimeAttention.state==='reviewing'?'独立复核中':'本轮判断仍有待核对事项',g.runtimeAttention.reason,
+    '<button class="primary" data-runtime-goal="'+esc(g.id)+'">查看依据与分歧</button><button class="text-button" data-tab="artifacts">查看现有交付</button>');
   }else if(g.stage==='review'||g.stage==='completed'){
    const delivered=g.artifacts.filter(a=>a.version===g.version&&a.status!=='superseded').length;
    const files='<button class="secondary" data-tab="artifacts">查看交付物</button>';
@@ -513,14 +516,14 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    (disconnected?'<option value="'+esc(c.reviewModelId)+'" selected>原复核模型待连接测试</option>':'')+reviewOptions+'</select></label>'+
    '<p class="field-hint">选品研究会单独核对原始引文和员工异议。可指定另一个已测试的模型。指定模型不可用时保留阶段结论。</p>'+
    '<label class="confirm-check"><input type="checkbox" name="autoPublish" '+(c.autoPublish!==false?'checked':'')+'>允许通过复核的只读分析技能和岗位在本空间自动上架</label>'+
-   '<p class="field-hint">先查已有能力，再用本次资料试跑。关闭后只在任务内使用新方法，已有岗位和技能保留。</p>';
+   '<p class="field-hint">先查已有能力。新能力需通过缺字段和反例复测，并在不同任务、不同样本中证明有用。关闭后只在任务内试用。</p>';
   return `<header class="page-heading flow-page-heading"><div><h1>任务流</h1><p>保存可复用的执行方法，由总控根据任务目标选择和调整。</p></div></header>
    <div class="config-sections flow-directory"><nav class="config-section-nav" aria-label="任务流范围">${Object.entries(catalogScopes).map(([key,name])=>`<button type="button" data-flow-scope="${key}" aria-pressed="${catalogScope===key}">${name}</button>`).join('')}</nav>
    <section class="panel flow-template-table"><div class="section-title"><h2>任务流列表</h2><span id="flow-catalog-count" aria-live="polite">${templates.length} 项</span><div class="flow-directory-tools">
     <label class="library-query"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="flow-catalog-search" aria-label="搜索任务流名称或内容" placeholder="搜索名称或内容" value="${esc(catalogQuery)}"></label>
     ${state.recordsUI?.bin()||''}<a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
     <div class="flow-table-scroll" role="region" aria-label="任务流目录" tabindex="0"><table><thead><tr><th scope="col">任务流</th><th scope="col">来源</th><th scope="col">步骤</th><th scope="col">操作</th></tr></thead><tbody>${templateRows(templates)}</tbody></table></div></section>
-   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p>${oversight}<div class="data-fields"><label>同时执行的步骤数上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>单条计划的步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>常规任务每轮执行预算（次）<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div>
+   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2><button type="button" class="runtime-trigger" data-runtime-settings>模型路由与岗位指引</button>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p>${oversight}<div class="data-fields"><label>同时执行的步骤数上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>单条计划的步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>常规任务每轮执行预算（次）<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div>
    <p class="field-hint">每启动一个步骤计 1 次，部分规划、复核和浏览决策也会计数。总控会为后续步骤预留次数。模型请求数单独记录。新预算从下次规划起生效。</p>
    <label class="confirm-check"><input type="checkbox" name="monitorReports" ${(c.monitorReports??(c.revision===1&&c.maxCalls===24))?'checked':''}>按数据进展监控报表取数</label>
    <p class="field-hint">使用支持监控的 Chrome 插件读取已授权的达摩盘、生意参谋或边界 BI 报表时，本轮按证据缺口、新增数据和表尾判断何时停止，调用、点击和滚动不设固定次数。单独读取天猫评价等常规任务仍受执行预算限制。模型调用仍会计费。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
@@ -939,8 +942,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const sources=new Set((study?.rows||[]).map(r=>r.source));
   const quote=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers?.length;
   const active=g.flow.modelCalls?.findLast(c=>c.status==='running');
-  const canReplan=!g.paused&&needsTmallBrowser(g.flow.plan?.dispatch)&&!g.flow.model&&state.flows?.modelReady&&
-   g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status==='needs_input');
+  const canReplan=!g.paused&&!g.flow.model&&state.flows?.modelReady&&g.flow.status==='blocked'&&
+   g.flow.nodes.some(n=>n.status==='needs_input'&&(
+    /请连接.*模型|模型.*未连接/.test(n.error||'')||
+    n.capability==='browser.investigate'&&needsTmallBrowser(g.flow.plan?.dispatch)));
   const waiting=!canReplan&&g.flow.nodes.find(n=>handoffSite(g,n));
   const handoff=waiting&&handoffSite(g,waiting);
   const reportWarning=['dmp','sycm','bi'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
@@ -1070,7 +1075,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const role=growth?.role;
   const published=growth?.status==='published';
   const stopped=['blocked','planning_failed','awaiting_context'].includes(g.flow.status)||g.paused;
-  const details=growth?'<p><strong>'+(published?'已上架':growth.status==='held'?'仅本次使用':stopped?'试跑暂停':'能力试跑')+'</strong>　'+
+  const details=growth?'<p><strong>'+(published?'已上架':growth.status==='probation'?'仅本次使用，待其他任务复测':growth.status==='held'?'仅本次使用':stopped?'试跑暂停':'能力试跑')+'</strong>　'+
    esc(growth.message||growth.hold||(stopped?'当前任务有待处理事项，新能力尚未上架。':role?'「'+role.name+'」将依据本轮结果接受独立复核。':'新方法在本任务内核验。'))+
    (published&&role&&state.workforce?.employees?.some(e=>e.id===role.id)?' <a href="#employees/'+encodeURIComponent(role.id)+'">查看数字员工 →</a>':'')+'</p>':'';
   const heading=route.muyajuProcess?'总控分工':'总控分工 · '+esc(route.employeeName);

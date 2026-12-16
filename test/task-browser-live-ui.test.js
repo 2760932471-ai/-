@@ -85,7 +85,7 @@ test('task discussion follows the actual 1688 browser without an extension or lo
   if(port){base='http://127.0.0.1:'+port[1];break;}
  }
  assert(base);
- browser=await chromium.launch({executablePath:BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox','--disable-extensions']});
+ browser=await chromium.launch({executablePath:process.env.BROWSER_UI_EXECUTABLE||BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox','--disable-extensions']});
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[],actions=[];
  page.setDefaultTimeout(20000);
@@ -116,7 +116,13 @@ test('task discussion follows the actual 1688 browser without an extension or lo
   if(BROWSER_TEST_CAPTURE_DIR)await page.screenshot({path:BROWSER_TEST_CAPTURE_DIR+'/task-browser46-'+name+'.png'});
  };
  const verifyLayout=async name=>{
-  await frame.waitFor();
+  try{await frame.waitFor();}
+  catch(error){
+   const current=(await (await page.request.get(base+'/api/goals')).json()).find(g=>g.id===goal.id);
+   t.diagnostic(JSON.stringify({errors,steps:current?.flow.nodes.map(n=>[n.capability,n.status,n.error]),
+    panel:await panel.innerText(),status:(await observe()).status}));
+   throw error;
+  }
   await page.waitForFunction(()=>document.querySelector('img[data-task-browser-frame]')?.naturalWidth>300);
   await capture(name);
   const box=await frame.boundingBox();

@@ -15,7 +15,7 @@ export function researchProgress(g){
  const waiting=active?.reportResearch?.sites?.find(s=>s.status==='reading');
  const reading=active?.capability==='browser.investigate';
  const latest=changes.at(-1);
- const status=g.paused?'已暂停':blocked?(verdict?.state==='partial'?'待补证 · ':'待处理 · ')+blocked.title:
+ const status=g.paused?'已暂停':g.runtimeAttention?(g.runtimeAttention.state==='reviewing'?'独立复核中':'仍有异议待核实'):blocked?(verdict?.state==='partial'?'待补证 · ':'待处理 · ')+blocked.title:
   reading?(latest?'正在补查':'正在取证')+' · '+(waiting?waiting.name+' 已读 '+waiting.rows+' 行':active.title):
   finished.length<methods.length?'专项分析 '+finished.length+'/'+methods.length+(active?' · '+active.title:''):
   verdict?.state==='partial'?'阶段结论 · '+verdict.issues.length+' 项待核实':

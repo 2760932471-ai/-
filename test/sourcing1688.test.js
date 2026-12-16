@@ -85,7 +85,7 @@ test('restart after a failed image resumes the same plan and reports the deliver
  const dir=await mkdtemp('/tmp/pick-resume-');t.after(()=>rm(dir,{recursive:true,force:true}));
  let searches=0,images=0;
  const options={offerDetail:async sku=>({sku,facts:['颜色：白色'],photo:'https://cbu01.alicdn.com/img/ibank/lamp.jpg'}),offerSearch:async()=>{searches++;return rows;},photoDownload:async()=>referencePng,imageReady:()=>true,imageCall:async()=>{
-  if(++images===1)throw new Error('provider failed');
+  if(++images===1)throw Object.assign(new Error('provider failed'),{outcome:'failed'});
   return {base64:png,width:1,height:1};
  }};
  let p=await createPlatform(dir,options);

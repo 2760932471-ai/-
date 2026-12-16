@@ -171,7 +171,7 @@ function researchObjective(research){
  return format(['按调研方案逐项核对来源及适用条件。']);
 }
 
-export async function proposeSelection(goal,{scope,data,sites=[],liveSites,modelCall,knowledge,resolveReferences,sourcingOnly=false,intake={}}){
+export async function proposeSelection(goal,{scope,data,sites=[],liveSites,modelCall,knowledge,resolveReferences,memoryCurrent,onRecall,sourcingOnly=false,intake={}}){
  if(goal.requestedTemplate&&goal.requestedTemplate.id!==branch)return null;
  if(goal.initiative){sites=[];liveSites=null;}
  const preferred=goal.requestedEmployeeId||goal.assignedEmployeeId;
@@ -268,14 +268,18 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const sourceCatalog=()=>{
   const catalog=researchInventory({available,requested,roles:local?[]:roles,bookmark:local?{}:bookmarks,
    hasWorkspaceData:hasWorkspaceData&&(!limit||/附件|工作空间|本地|知识库/.test(limit)),allowReviews:allowReviews&&!disabled.has(insight)});
-  return boundOwner&&canAssign?withMuyajuGuidance(catalog):catalog;
+  return boundOwner&&canAssign?withMuyajuGuidance(catalog,data.selectionGuides?.at(-1)):catalog;
  };
  let inventory=sourceCatalog();
  const noGrowth=/(?:不|别|禁止|无需|不要|不允许|不用)(?:再|要|自动|自主|擅自|自己|进行|替我|帮我)*(?:新建|增加|创建|设立|保存|沉淀|上架|发布)(?:新|任何|新的)?(?:分析)?(?:岗位|专员|员工|数字员工|智能体|技能|skill|能力)?/i.test(brief)||/只(?:在本次|试跑)|仅(?:本次|试跑)/.test(brief);
  const autonomy=!sourcingOnly&&!commissioned&&!goal.initiative&&!noGrowth&&goal.flow.policy.autoPublish!==false;
  const roster=candidates.filter(e=>e.skillIds.some(id=>!disabled.has(id)&&methods.some(m=>m.id===id)));
  const planResearch=(!writing||wantsRole)&&(discover||related);
- const recallFor=category=>recallBusinessMemory(data,goal,{category,sites,allowed:!onlyFiles&&!limit&&!local&&!excluded});
+ const recallFor=category=>{
+  const stored=recallBusinessMemory(data,goal,{category,sites,current:memoryCurrent,allowed:!onlyFiles&&!limit&&!local&&!excluded});
+  if(stored)onRecall?.(stored);
+  return stored;
+ };
  const initialMemory=recallFor(selectionContext(requested).category);
  const permitted=methods.filter(m=>!disabled.has(m.id));
  const agents=agentDirectory(restricted||writing&&!wantsRole?[]:
@@ -501,7 +505,10 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    name:s.name,id:s.id,site:s.site,required:true,purpose:'核对用户指定的原始资料'})),
   steps:['仅核对现有资料与指定来源，标明判断依据的缺口'],gaps:[issue],unverifiedPlan:true
  }:spec?.process;
- if(process&&inventory.selectionGuide&&(opportunity||roleTask||delegate?.id===selectionOwnerId))process.channelGuide='muyaju';
+ if(process&&inventory.selectionGuide&&(opportunity||roleTask||delegate?.id===selectionOwnerId)){
+  process.channelGuide='muyaju';
+  if(data.selectionGuides?.length)process.roleGuide=structuredClone(data.selectionGuides.at(-1));
+ }
  if(qualitative&&process?.research)process.qualitative=true;
  if(spec?.process&&planResearch&&!research){
   spec.process.unverifiedPlan=true;
@@ -678,7 +685,10 @@ export async function delegateSourcingStudy(goal,plan,scope,sites=[],context){
   if(!reports.length){study.skipDefaultReports=true;return;}
   picked=roles.length?selectReports(available,roles,requested):automaticReports(available,reports,{requested,process});
  }
- process.channelGuide='muyaju';
+ {
+  process.channelGuide='muyaju';
+  if(context?.data?.selectionGuides?.length)process.roleGuide=structuredClone(context.data.selectionGuides.at(-1));
+ }
  const reportSites=reportBindings(picked.sites||[]).map((ref,i)=>({...ref,roleId:reportRole(picked.sites[i]).id}));
  const gather={id:'muyaju_evidence',capability:'browser.investigate',title:'慕雅居选品取证',
   objective:process.research?researchObjective(process.research):process.sources.map(s=>s.name+' · '+s.purpose).join('\n').slice(0,1100),

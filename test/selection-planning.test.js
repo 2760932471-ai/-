@@ -86,8 +86,9 @@ test('a normal product-planning task runs all branches, persists metadata and ac
  const restored=await createPlatform(dir);
  assert.equal(restored.goals().find(row=>row.id===g.id).artifacts.filter(a=>a.planning).length,6);
  await assert.rejects(p.action(g.id,{kind:'complete',expectedVersion:g.version}),/验收|通过/);
- for(const file of g.artifacts.filter(a=>a.requiredForAcceptance))await p.action(g.id,{kind:'artifact_review',expectedVersion:g.version,artifactId:file.id,artifactRevision:file.artifactRevision,decision:'accept'});
- assert.equal(p.goals().find(row=>row.id===g.id).stage,'completed');
+ for(const file of g.artifacts.filter(a=>a.requiredForAcceptance))await restored.action(g.id,{kind:'artifact_review',expectedVersion:g.version,artifactId:file.id,artifactRevision:file.artifactRevision,decision:'accept'});
+ assert.equal(restored.goals().find(row=>row.id===g.id).stage,'completed');
+ await restored.close();
 });
 
 test('selection center keeps search-new and history separate, optional data must match day and category',()=>{

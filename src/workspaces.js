@@ -2,13 +2,14 @@ import {randomUUID} from 'node:crypto';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import path from 'node:path';
 import {selectionOwnerId} from '../public/employee-categories.js';
+import {createResourcePool} from './runtime/resources.js';
 import {createPlatform} from './platform.js';
-export async function createWorkspaceManager(root,{factory=createPlatform}={}){
+export async function createWorkspaceManager(root,{factory=createPlatform,resources=createResourcePool()}={}){
  await mkdir(root,{recursive:true});const file=path.join(root,'workspaces.json');let rows;
  try{rows=JSON.parse(await readFile(file,'utf8'));if(!Array.isArray(rows)||!rows.some(x=>x.id==='default'))throw new Error('工作空间目录格式错误');}catch(e){if(e.code!=='ENOENT')throw e;rows=[{id:'default',name:'我的工作空间',revision:1,createdAt:new Date().toISOString()}];await writeFile(file,JSON.stringify(rows));}
  const platforms=new Map(),moving=new Set();let chain=Promise.resolve();
  const find=id=>{const row=rows.find(w=>w.id===id);if(!row||row.deletedAt||moving.has(id))throw Object.assign(new Error(row?'工作空间已删除':'工作空间不存在'),{status:404});return row;};
- const get=async(id='default')=>{find(id);if(!platforms.has(id)){const loading=factory(id==='default'?root:path.join(root,'workspaces',id),{workspace:()=>structuredClone(find(id))}).catch(e=>{platforms.delete(id);throw e;});platforms.set(id,loading);}return platforms.get(id);};
+ const get=async(id='default')=>{find(id);if(!platforms.has(id)){const loading=factory(id==='default'?root:path.join(root,'workspaces',id),{resources,workspace:()=>structuredClone(find(id))}).catch(e=>{platforms.delete(id);throw e;});platforms.set(id,loading);}return platforms.get(id);};
  async function save(id,input){
   const op=chain.then(async()=>{
    const old=id?find(id):null;
@@ -63,6 +64,7 @@ export async function createWorkspaceManager(root,{factory=createPlatform}={}){
    if(!restore){
     platforms.delete(id);
     await platform.closeBrowser?.();
+    await platform.close?.();
    }else await get(id);
    return structuredClone(row);
   });
@@ -81,15 +83,32 @@ export async function createWorkspaceManager(root,{factory=createPlatform}={}){
  }
  // Resume persisted jobs in all workspaces; data and configuration stay in separate files.
  for(const row of rows)if(!row.deletedAt)await get(row.id);
+ // Schedule each workspace independently. A slow provider in one workspace
+ // cannot prevent the next tick in another, nor overlap its own in-flight pump.
+ const active=new Map();
+ function launch(lane,work){
+  const batch=[];
+  for(const [id,ready] of platforms){
+   const key=lane+'/'+id;
+   if(active.has(key)||moving.has(id))continue;
+   const p=ready.then(platform=>work(platform)).finally(()=>active.delete(key));
+   active.set(key,p);batch.push(p);
+  }
+  return Promise.allSettled(batch).then(results=>{
+   const failure=results.find(r=>r.status==='rejected');
+   if(failure)throw failure.reason;
+  });
+ }
  return {
   list:()=>structuredClone(rows.filter(w=>!w.deletedAt)),deleted:()=>structuredClone(rows.filter(w=>w.deletedAt)),
   remove:(id,input)=>move(id,input),restore:(id,input)=>move(id,input,true),get,save,importMuyajuModels,
-  async pumpImages(){await Promise.all([...platforms.values()].map(async p=>(await p).images.pump()));},
-  pumpInitiatives:()=>Promise.all([...platforms.values()].map(async p=>(await p).initiative.pump())),
-  async pump(options){
-   const results=await Promise.allSettled([...platforms.values()].map(async p=>(await p).pump(options)));
-   const failure=results.find(r=>r.status==='rejected');
-   if(failure)throw failure.reason;
+  pumpImages:()=>launch('image',p=>p.images.pump()),
+  pumpInitiatives:()=>launch('initiative',p=>p.initiative.pump()),
+  pump:options=>launch('work',p=>p.pump(options)),
+  async drain(){await Promise.allSettled([...active.values()]);},
+  async close(){
+   await Promise.allSettled([...active.values()]);
+   await Promise.all([...platforms.values()].map(async ready=>(await ready).close?.()));
   }
  };
 }

@@ -77,6 +77,7 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const files=[...currentDeliveryFiles(goal),...goal.artifacts.filter(file=>artifactReviewState(goal,file).awaitingNewVersion&&file.requiredForAcceptance!==false)],passed=files.filter(file=>file.status==='accepted').length;
   let label='待逐份验收';
   if(goal.stage==='completed')label=files.length&&passed===files.length?'全部交付已验收':'任务已结束';
+  else if(goal.runtimeAttention)label=goal.runtimeAttention.state==='reviewing'?'复核中':'待核对';
   else if(goal.stage==='review'&&goal.flow?.supervision?.verdict?.state==='partial')label='待补证';
   else if(goal.deliveryReview?.status==='blocked')label='整体复核需要处理';
   else if(files.length&&passed===files.length)label='待总控复核';
@@ -87,9 +88,9 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
  function summary(goal){
   const current=goal.artifacts.filter(file=>{const view=artifactReviewState(goal,file);return view.current||view.awaitingNewVersion;});
   const {passed,total,label}=progress(goal);
-  const blockers=label==='待补证'?goal.flow.supervision.verdict.issues||[]:Array.isArray(goal.deliveryReview?.blockers)?goal.deliveryReview.blockers:[];
+  const blockers=goal.runtimeAttention?[goal.runtimeAttention.reason]:label==='待补证'?goal.flow.supervision.verdict.issues||[]:Array.isArray(goal.deliveryReview?.blockers)?goal.deliveryReview.blockers:[];
   const selection=label==='待补证'&&goal.flow.plan?.dispatch?.muyajuProcess;
-  const instruction=selection?'本轮证据仍有缺口，需补充依据并重新复核后完成验收。':label==='待补证'?'本轮可以查阅阶段报告。核实下列缺口并重新复核后，才能完成验收。':'每份文件单独验收，全部必需文件通过后，总控再复核整体目标。';
+  const instruction=goal.runtimeAttention?'交付文件可以先查看。独立复核和异议处理结束后才能完成整体验收。':selection?'本轮证据仍有缺口，需补充依据并重新复核后完成验收。':label==='待补证'?'本轮可以查阅阶段报告。核实下列缺口并重新复核后，才能完成验收。':'每份文件单独验收，全部必需文件通过后，总控再复核整体目标。';
   return `<header class="artifact-review-summary"><div><h2>交付文件 <small>${current.length} 份</small></h2><p>${instruction}</p>${qualitativeFile(goal)?'':exampleShortcut(goal,esc)}</div>
    <div class="delivery-count" aria-live="polite"><strong>${passed} / ${total}</strong> 已通过 <span>${esc(label)}</span></div>
    ${blockerList(blockers,esc,selection)}</header>`;

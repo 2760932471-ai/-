@@ -1,2 +1,3 @@
 # Embedded Git diffs need LF and a single space on blank context lines.
 muyaju-0567.sh text eol=lf whitespace=-blank-at-eol
+muyaju-0570.sh text eol=lf whitespace=-blank-at-eol

@@ -260,6 +260,8 @@ test('a private tab can pair, log in on the computer, resume a paused report, an
  await biDialog.locator('[data-switch-extension]').waitFor();
  await hosted.evaluate(()=>{
   const approval=crypto.randomUUID(),device=crypto.randomUUID();
+  // Chromium headless shell omits the Chrome object that this isolated bridge models.
+  window.chrome??={};
   window.chrome.runtime={sendMessage(id,msg,reply){
    const value=msg.action==='authorize'?{approval}:msg.action==='status'?
     {approval,device,sites:[{site:'dmp',savedAt:new Date().toISOString()}]}:

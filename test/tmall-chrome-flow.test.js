@@ -24,7 +24,9 @@ function pageResult({tool,args}){
  return page;
 }
 
-test('the blocked Muyaju task can replan with imported models and its own Chrome tab, without MCP registration',async t=>{
+for(const owner of [true,false])test(owner?
+ 'an imported model can replan a blocked selection without opening Tmall, even when a task tab is ready':
+ 'a separately authorized feedback task can replan with its own Chrome tab, without MCP registration',async t=>{
  const dir=await mkdtemp('/tmp/muyaju-chrome-flow-');
  t.after(()=>rm(dir,{force:true,recursive:true}));
  const secretEnv='MODEL_SECRET_MUYAJU_CHROME_TEST',previous=process.env[secretEnv];
@@ -58,16 +60,18 @@ test('the blocked Muyaju task can replan with imported models and its own Chrome
  await source.workforce.testModel(model.id);
  await source.pump();
 
- const task=await initial.create({executionMode:'flow',text:goalText,requestId:randomUUID()});
+ const task=await initial.create({executionMode:'flow',text:owner?goalText:'只分析天猫花洒消费者的真实使用反馈，不要交给慕雅居选品负责人。',requestId:randomUUID()});
  for(let i=0;i<4;i++)await initial.pump();
  const blocked=initial.goals().find(g=>g.id===task.id);
  assert.equal(blocked.flow.status,'blocked');
  assert.equal(blocked.flow.model,null);
- assert.equal(blocked.flow.nodes[0].capability,'browser.investigate');
+ assert.equal(blocked.flow.nodes[0].capability,owner?'analysis.product_styles':'browser.investigate');
  assert.equal(blocked.flow.nodes[0].status,'needs_input');
 
+ await manager.close();
  // Simulate the upgrade. The original task and its blocked state survive restart.
  const restarted=await createWorkspaceManager(dir,{factory});
+ t.after(()=>restarted.close());
  assert.equal((await restarted.importMuyajuModels()).chat,1);
  const target=await restarted.get(scope.id);
  const current=()=>target.goals().find(g=>g.id===task.id);
@@ -96,16 +100,44 @@ test('the blocked Muyaju task can replan with imported models and its own Chrome
  await Promise.all([run(),respond()]);
  const g=current();
  const diagnostic=JSON.stringify([g.flow.status,g.flow.error,g.flow.nodes.map(n=>[n.capability,n.status,n.error])]);
- assert.equal(g.stage,'review',diagnostic);
+
  assert.equal(g.version,blocked.version+1);
  assert.equal(g.flow.model.model,'gpt-6.3-astra');
  assert.notEqual(g.flow.model.id,model.id);
- assert.equal(g.assignedEmployeeId,selectionOwnerId);
- assert.equal(g.flow.plan.dispatch.workspaceId,scope.id);
- assert.deepEqual(g.flow.nodes.map(n=>n.capability),['browser.investigate','analysis.customer_feedback','analysis.opportunity','result.compile']);
- assert(g.flow.nodes.slice(0,2).every(n=>n.assignment.employeeId===selectionOwnerId));
- assert(g.flow.nodes.slice(2).every(n=>!n.assignment.employeeId&&n.assignment.employeeName==='目标总控'));
- assert.equal(calls.find(c=>c.phase==='analysis.opportunity').muyajuProcess.path,'upgrade');
+ if(owner){
+  assert.equal(g.assignedEmployeeId,selectionOwnerId);
+  assert.equal(g.flow.plan.dispatch.workspaceId,scope.id);
+  assert.equal(g.flow.status,'blocked',diagnostic);
+  assert.match(g.flow.nodes[0].error,/业务资料/);
+  assert.equal(!!g.flow.plan.dispatch.requiresTmall,false);
+  assert(!g.flow.nodes.some(n=>n.capability==='browser.investigate'));
+  assert.deepEqual(requests,[]);
+  assert(!calls.find(c=>c.phase==='employee_proposal')?.availableResearch?.sources?.some(s=>s.id==='tmall'));
+  // The same employee can still investigate a locally supplied, documented sample.
+  const local=await target.create({executionMode:'flow',requestId:randomUUID(),
+   text:'只用附件，做消费者洞察，判断自有款花洒是否值得升级，别查竞品'});
+  await target.action(local.id,{kind:'inputs',expectedVersion:local.version,
+   data:{table:{source:product,csv:'评价内容,问大家,SKU\n'+review+',,白色'}}});
+  await run();
+  const supplied=target.goals().find(x=>x.id===local.id);
+  assert.equal(supplied.stage,'review',JSON.stringify(supplied.flow.nodes.map(n=>[n.status,n.error])));
+  assert.equal(supplied.assignedEmployeeId,selectionOwnerId);
+  assert.deepEqual(supplied.flow.nodes.map(n=>n.capability),['analysis.customer_feedback','analysis.opportunity','result.compile']);
+  assert.equal(supplied.flow.nodes[0].assignment.employeeId,selectionOwnerId);
+  assert(supplied.flow.nodes.slice(1).every(n=>!n.assignment.employeeId&&n.assignment.employeeName==='目标总控'));
+  assert.equal(supplied.flow.plan.dispatch.muyajuProcess.path,'upgrade');
+  const handoff=supplied.artifacts.find(a=>a.opportunity);
+  assert.equal(handoff.opportunity.reasons[0].citations[0].quote,review);
+  assert(handoff.body.includes(product));
+  assert(handoff.body.includes('核实密封圈成本'));
+  assert.deepEqual(requests,[]);
+  return;
+ }
+ assert.equal(g.stage,'review',diagnostic);
+ assert(!g.assignedEmployeeId);
+ assert.equal(g.flow.plan.dispatch.workspaceId,undefined);
+ assert.deepEqual(g.flow.nodes.map(n=>n.capability),['browser.investigate','analysis.customer_feedback','result.compile']);
+ assert(g.flow.nodes.every(n=>!n.assignment.employeeId));
  assert.deepEqual(requests.map(r=>r.args.reviewMode||r.tool),['tmall_search','workbench_browser_release','tmall','workbench_browser_action','workbench_browser_release']);
  assert.equal(requests[0].args.entryUrl,tmallSearchUrl('花洒'));
  assert.equal(requests[2].args.entryUrl,product);
@@ -113,8 +145,5 @@ test('the blocked Muyaju task can replan with imported models and its own Chrome
  assert.equal(requests[3].args.action,'click');
  assert.equal(requests[3].args.sessionId,requests[2].args.sessionId);
  assert.deepEqual(calls.find(c=>c.phase==='analysis.customer_feedback').evidence.map(e=>e.text),[review]);
- const handoff=g.artifacts.find(a=>a.opportunity);
- assert.equal(handoff.opportunity.reasons[0].citations[0].quote,review);
- assert(handoff.body.includes(product));
- assert(handoff.body.includes('核实密封圈成本'));
+ assert(g.artifacts.some(a=>a.body.includes(product)&&a.body.includes(review)));
 });

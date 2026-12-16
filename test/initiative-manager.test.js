@@ -254,3 +254,20 @@ test('manual scans honor observation mode, workspace generation, pending request
  await r.engine.configure({mode:'off'});
  await assert.rejects(r.engine.requestScan(),/先选择/);
 });
+
+test('switching away from automatic launches immediately suspends unfinished automatic work across reactivation',async()=>{
+ const r=rig();await r.engine.configure({mode:'active'});
+ for(let i=0;i<4;i++)await r.engine.pump();
+ assert.equal(r.state().goals.length,1);
+ await r.transaction(d=>{
+  d.goals[0].flow={status:'running',nodes:[{status:'running',runId:'old'}]};
+  d.runs=[{id:'old',status:'running'}];
+  d.goals.push({id:'human',stage:'draft'},{id:'done',initiative:{id:'prior'},stage:'review'});
+ });
+ await r.engine.configure({mode:'observe'});
+ const [job,user,done]=r.state().goals;
+ assert.equal(job.paused,true);assert(job.initiativeControl.revokedAt);
+ assert.equal(job.flow.nodes[0].status,'failed');assert.equal(r.state().runs[0].status,'discarded');
+ assert(!user.paused&&!done.paused);
+ await r.engine.configure({mode:'active'});assert.equal(r.state().goals[0].paused,true);
+});

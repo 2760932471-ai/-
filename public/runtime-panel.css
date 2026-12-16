@@ -1,0 +1,47 @@
+.runtime-trigger{padding:5px 10px;border-radius:6px;white-space:nowrap;background:#edf3ff;color:#124ed5;font-weight:500;font-size:13px}
+.runtime-trigger:hover{background:#dfeaff}
+.runtime-dialog{max-width:calc(100vw - 24px);width:880px;max-height:calc(100dvh - 32px);height:780px;border:0;padding:0;border-radius:16px;color:#182031;background:#fff;box-shadow:0 24px 88px #12244836;overflow:hidden}
+.runtime-dialog[open]{display:flex;flex-direction:column}
+.runtime-dialog::backdrop{background:#15253c6b}
+.runtime-dialog header,.runtime-dialog nav,.runtime-dialog .rt-options{display:flex;align-items:center;gap:12px}
+.runtime-dialog header{padding:22px 26px 12px;justify-content:space-between}
+.runtime-dialog header div:last-child{display:flex;gap:12px}
+.runtime-dialog header span,.runtime-dialog .rt-note,.runtime-dialog time,.runtime-dialog small{color:#56637a;font-size:13px;line-height:1.6}
+.runtime-dialog h2{margin:3px 0;font-size:21px;line-height:1.4}
+.runtime-dialog nav{border-bottom:1px solid #e4e9f1;padding:0 25px;overflow:auto;flex-shrink:0}
+.runtime-dialog nav button{padding:10px 4px;border:0;border-bottom:2px solid transparent;background:none;color:#53627c;white-space:nowrap;border-radius:0}
+.runtime-dialog nav button[aria-pressed=true]{color:#0755db;border-bottom-color:currentColor;font-weight:600}
+.runtime-dialog .rt-alert{background:#fff5e6;color:#904600;padding:10px 25px}
+.runtime-dialog .rt-ok{background:#e7f8f2;color:#146343}
+.runtime-dialog .rt-body{padding:20px 26px 34px;overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
+.runtime-dialog .rt-state{padding:16px 18px;background:#f2f6ff;border-radius:9px;border-left:3px solid #386ee5}
+.runtime-dialog .rt-state strong{color:#124bcc}
+.runtime-dialog h3{font-size:16px;margin:22px 0 8px}
+.runtime-dialog h4,.runtime-dialog p{margin:5px 0;font-size:14px}
+.runtime-dialog article,.runtime-dialog details,.runtime-dialog .rt-line,.runtime-dialog form{padding:12px 0;border-bottom:1px solid #e8ecf4}
+.runtime-dialog summary{cursor:pointer;color:#204b98;line-height:1.75}
+.runtime-dialog form:not([hidden]){display:grid;gap:12px}
+.runtime-dialog form button{justify-self:start}
+.runtime-dialog[aria-busy] form{opacity:.75;pointer-events:none}
+.runtime-dialog .rt-grid,.runtime-dialog .rt-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.runtime-dialog .rt-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:14px 0}
+.runtime-dialog .rt-stats div{padding:12px 14px;border:1px solid #e3e9f1;background:#fafbfe;border-radius:10px;display:grid;align-content:start}
+.runtime-dialog .rt-stats strong{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;margin:5px 0}
+.runtime-dialog textarea{resize:vertical;width:100%;padding:9px}
+.runtime-dialog form label{display:grid;gap:5px;line-height:1.45;min-width:0;font-size:13px}
+.runtime-dialog .rt-options{flex-wrap:wrap;gap:8px 16px;margin:10px 0}
+.runtime-dialog label.rt-check{display:flex;align-items:center}
+.runtime-dialog .rt-check input{width:16px;height:16px;min-height:0;flex-shrink:0}
+.runtime-dialog .rt-line{display:grid;grid-template-columns:108px 1fr;gap:10px}
+.runtime-dialog .rt-line>div{min-width:0}
+.runtime-dialog blockquote{border-left:3px solid #91b1e9;background:#f7f9fc;color:#263d5c;margin:9px 0;padding:10px 14px;white-space:pre-wrap}
+.runtime-dialog em{font-size:12px;line-height:20px;color:#244e9b;background:#f1f6ff;padding:3px 8px;font-style:normal;font-weight:400;border-radius:4px}
+@media(max-width:700px){
+ .runtime-dialog header,.runtime-dialog .rt-body{padding:14px}
+ .runtime-dialog nav{padding:0 14px}
+ .runtime-dialog .rt-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .runtime-dialog .rt-grid,.runtime-dialog .rt-line{grid-template-columns:1fr;gap:4px}
+ .runtime-dialog header div:last-child{gap:2px}
+ .runtime-dialog header button{white-space:nowrap}
+ .goal-header-top .runtime-trigger{padding:5px;font-size:12px}
+}

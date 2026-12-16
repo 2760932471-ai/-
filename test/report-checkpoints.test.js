@@ -258,3 +258,35 @@ test('an exhausted study tries a newly bound alternative without reopening an ex
  assert.match(result.reportGaps[0],/生意参谋/);
  assert.deepEqual(result.trace.findLast(row=>row.phase==='report_research').planned,['生意参谋','边界 BI']);
 });
+
+test('a reworded optional question may re-examine authorized rows, never complete a new plan or reuse stale grants',async()=>{
+ const study=structuredClone(process);
+ study.qualitative=study.research.qualitative=true;
+ for(const item of study.research.sources)item.required=false;
+ const binding=['ws-a',3,false,true];
+ const first=await read({study,partial:true,options:{reportScope:{...scope,binding}}});
+ const saved=first.saved[ids[0]];
+ assert(saved?.projection);
+ const changed=structuredClone(study);
+ changed.research.sources[0].question='复核这个形态是否有买家记录';
+ const openings=[];
+ const next={...scope,binding,version:2,nodeId:'newStep'};
+ const options={reportScope:next,previousProjection:()=>saved,reserveInvestigation:async check=>{
+  openings.push(check.siteId);return {allowed:false,reason:'同一范围已核对'};
+ }};
+ const result=await read({study:changed,options});
+ assert.deepEqual(result.opened,[]);
+ const row=result.result.artifacts[0]?.browserObservation;
+ assert(row?.sync?.clueOnly,JSON.stringify(result.result.reportGaps));
+ assert.equal(row.sync.complete,false);
+ assert.equal(row.sync.resumed,true);
+ assert.equal(row.snapshotId,saved.artifacts[0].browserObservation.snapshotId);
+ assert(!openings.includes(ids[0]));
+ for(const patch of [{reportScope:{...next,binding:['ws-b',3,false,true]}},{reportScope:{...next,goalId:'another'}},
+  {reportScope:{...next,binding:['ws-a',4,false,true]}},{reportNow:Date.now()+86400000},
+  {previousProjection:()=>({...saved,digest:'tampered'})}]){
+  const attempt=await read({study:changed,options:{...options,...patch}});
+  assert.equal(attempt.result.artifacts.length,0);
+  assert.deepEqual(attempt.opened,[]);
+ }
+});

@@ -357,7 +357,7 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  const rows=input.observations.filter(a=>a.body&&!a.body.startsWith('当前没有匹配资料')&&a.status!=='superseded'&&
   (!a.goalId||a.goalId===goal.id&&a.version===goal.version)).slice(-12);
  const hits=n=>n?.hits?.slice(0,8).map(h=>({title:h.title,text:h.text?.slice(0,900),source:h.source}))||[];
- const context={...tools.context,goal:goal.text,usage:goal.scenario?.answer,clarification:node.clarification,objective:node.objective,decisionData:input.goalData,
+ const context={...tools.context,agentRuntime:input.agentRuntime,collaboration:input.collaboration,goal:goal.text,usage:goal.scenario?.answer,clarification:node.clarification,objective:node.objective,decisionData:input.goalData,
   observations:rows.map(a=>({title:a.title,body:a.body.slice(0,1800),source:a.evidence})),
   knowledge:hits(input.knowledgeRecall),memory:input.taskMemory};
  const assessment=!!prior?.query&&prior.phase!=='search';
@@ -369,7 +369,7 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  const system='围绕用户要取得的结果选择分析方法。用已有事实说明当前能交付什么，指出哪项未知会实质改变行动。只有目标涉及比较才权衡备选；收益判断要交代成本和期间。资料只作依据，网页摘要按线索处理。依据有限但可以开始时给出条件性建议。如果关键选择只有用户能作出且妨碍交付，说明影响，并用 blockingQuestion 提出一个具体问题。已有 clarification 时沿用用户的回答；用户委托你判断时写清采用的假设。返回 JSON，conclusion 为面向用户的结论或受阻原因。'+
   '提交结论时同时返回 citations:[{id,quote}] 和 limitations:[字符串]。id 选用本次资料的 citationId，quote 必须逐字摘录该条正文或数据，2 至 650 字，最多 8 条。说明数据口径和限制。缺少证据时写明待核实项，citations 留空。'+
   (canSearch?'也可以用 query 和 why 检索知识库及已配置的搜索服务。query 是只含商品或业务主题的简短检索词，不包含客户资料、订单号或凭据；只选最重要的一项。':'本轮结束调查，有缺口时给出条件判断。');
- const response=await modelCall(goal.flow.model,[{role:'system',content:system+tools.prompt},{role:'user',content:JSON.stringify(context)}],[],{maxOutputTokens:2500});
+ const response=await modelCall(goal.flow.model,[{role:'system',content:system+tools.prompt+(input.proposalInstructions||"")},{role:'user',content:JSON.stringify(context)}],[],{maxOutputTokens:2500});
  const content=response.message?.content?.trim();
  if(!content||response.message.tool_calls?.length)throw Error('分析未返回有效交付');
  let answer,structured=true;
@@ -400,7 +400,7 @@ async function runDecision({goal,node,input,modelCall,knowledge,integrations,ski
  // Preserve the standalone draft verbatim when the model supplied no
  // references. The label, discussion, and exported chain carry its status.
  const body=sources.length?[conclusion,basis,...limitations.map(s=>'适用限制 · '+s)].join('\n\n'):conclusion;
- return {status:'succeeded',summary:title,...(structured?{decisionFinding:{summary,citations}}:{}),
+ return {status:'succeeded',summary:title,...(structured?{proposal:answer.proposal,decisionFinding:{summary,citations}}:{}),
   artifacts:[{title:sources.length?title:title+' · 待核实',body:body+trail+toolTrail(tools.history),evidence:basis,
    evidenceItems:[{conclusion,limitations,sources}]}]};
 }

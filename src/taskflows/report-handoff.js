@@ -12,7 +12,19 @@ export function monitoredNode(g,n){
 // Follow explicit retries only. A refresh or a different commission must start
 // a new chain, even if a previous run happened to visit the same sites.
 export function reportOptions(d,g,n,runId){
- const reportScope={goalId:g.id,version:g.version,nodeId:n.id};
+ const retrying=!!runId;
+ const grants=g.execution?.grants;
+ const reportScope={goalId:g.id,version:g.version,nodeId:n.id,...(grants?{binding:[
+  grants.workspace,grants.bindingRevision,grants.localOnly,grants.tmallBlocked]}:{})};
+ const previousProjection=(siteId,projection)=>{
+  if(!grants||retrying||n.reportResumeRunId||g.flow.plan?.dispatch?.savedStudyOnly)return;
+  for(const run of d.runs){
+   if(run.goalId!==g.id||run.purpose!=='taskflow'||run.input?.capability!==n.capability||
+      run.goalVersion>g.version||run.id===n.runId||!['succeeded','interrupted','failed','needs_input'].includes(run.status))continue;
+   const entry=run.reportReadings?.[siteId]||run.reportCheckpoints?.[siteId];
+   if(entry?.projection===projection)return entry;
+  }
+ };
  const reportCheckpoints=Object.create(null), seen=new Set();
  const eligible=r=>r.goalId===g.id&&r.goalVersion===g.version&&r.flowNodeId===n.id&&
   r.purpose==='taskflow'&&r.input?.capability===n.capability&&
@@ -36,7 +48,7 @@ export function reportOptions(d,g,n,runId){
  // A cleanly exhausted study is distinct from a crash during scrolling.
  // Only the former may reuse partial lines without reopening that site.
  const recoverStudyGaps=previous?.status==='needs_input'&&previous.result?.reportRetryable===true;
- return {reportScope,reportCheckpoints,recoverStudyGaps,resumeTrace:(receipt||previous)?.trace,
+ return {reportScope,reportCheckpoints,previousProjection,recoverStudyGaps,resumeTrace:(receipt||previous)?.trace,
   resumeArtifacts:receipt?.result?.artifacts,resumeGaps:receipt?.result?.reportGaps};
 }
 

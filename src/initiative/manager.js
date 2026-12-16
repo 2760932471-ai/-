@@ -160,6 +160,23 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
           else Object.assign(item,{status:'closed',summary:'观察方向已更新，原议题结束。',changedFocus:true});
         }
       }
+      if(state.mode==='active'&&mode!=='active'){
+        // Reactivating the scanner alone never restarts old tasks.
+        for(const g of data.goals||[]){
+          if(!g.initiative||g.initiativeControl?.adopted||g.stage==='completed'||g.stage==='review')continue;
+          const message='自动立项授权已收回。已暂停任务，保留已核对的记录。恢复后由你接手本次委托。';
+          const at=iso(time());
+          g.paused=true;
+          g.initiativeControl={epoch:state.generation+1,revokedAt:at,adopted:false};
+          for(const node of g.flow?.nodes||[])if(node.status==='running'){
+            node.status='failed';node.error=message;node.finishedAt=at;
+            const run=data.runs?.find(r=>r.id===node.runId&&r.status==='running');
+            if(run)Object.assign(run,{status:'discarded',finishedAt:at,error:message});
+            g.flow.status='blocked';
+          }
+          (g.messages??=[]).push({role:'agent',id:randomUUID(),at,author:'目标总控',text:message});
+        }
+      }
       state.scanQueued=false;
       state.mode = mode;
       state.generation++;

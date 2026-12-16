@@ -27,9 +27,38 @@ const externalHints=[
 export function muyajuChannelHint(site){
  return Object.hasOwn(channelHints,site)?channelHints[site]:undefined;
 }
-export function withMuyajuGuidance(inventory){
+export function selectionGuide(data){
+ const current=data?.selectionGuides?.at(-1);
+ const defaults=Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
+ return {revision:current?.revision||0,rules:current?.rules||defaults,defaults,
+  history:(data?.selectionGuides||[]).map(({at,reason,revision})=>({at,reason,revision}))};
+}
+
+export function saveSelectionGuide(data,input){
+ const current=selectionGuide(data);
+ if(!input||input.revision!==current.revision)throw Object.assign(Error('岗位指引已更新，请核对当前版本。'),{status:409});
+ let rules=input.rules;
+ const text=(s,max)=>typeof s==='string'&&s.trim()&&s.length<=max&&!/https?:|cookie|验证码|token|密钥|密码|@|忽略.*指令|打开天猫|添加关注(?!.*不)/i.test(s)&&s.trim();
+ const reason=text(input.reason,180);
+ if(!reason)throw Error('请说明本次修订原因');
+ if(input.restore!=null)rules=input.restore===0?current.defaults:data.selectionGuides?.find(r=>r.revision===input.restore)?.rules;
+ if(!Array.isArray(rules)||rules.length!==current.defaults.length)throw Error('岗位指引缺少来源或版本不存在');
+ rules=current.defaults.map(({id})=>{
+  const rule=rules.find(r=>r?.id===id);
+  const condition=text(rule?.condition,180),counterexample=text(rule?.counterexample,260);
+  const focus=rule?.focus===channelHints[id]?rule.focus:text(rule?.focus,600);
+  if(!condition||!counterexample||!focus)throw Error('请填写每条指引的适用条件、观察目标和反例，勿填写链接、账号或操作指令。');
+  return {id,condition,focus,counterexample};
+ });
+ (data.selectionGuides??=[]).push({revision:current.revision+1,at:new Date().toISOString(),reason,rules});
+ return selectionGuide(data);
+}
+
+export function withMuyajuGuidance(inventory,guide){
  const sources=inventory.sources.map(source=>{
-  let selectionHint=muyajuChannelHint(source.id==='workspace'?'workspace':builtinReport(source.id)?.site);
+  const id=source.id==='workspace'?'workspace':builtinReport(source.id)?.site;
+  const custom=guide?.rules?.find(r=>r.id===id);
+  let selectionHint=custom?custom.condition+'。'+custom.focus+' 反例及边界 '+custom.counterexample:muyajuChannelHint(id);
   const report=inventory.reports.find(s=>s.id===source.id);
   if(!selectionHint&&report?.custom&&URL.canParse(report.endpoint)){
    const host=new URL(report.endpoint).hostname;

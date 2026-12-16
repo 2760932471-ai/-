@@ -1,3 +1,4 @@
+import {activeOutcomes} from '../runtime/outcomes.js';
 import {researchText} from '../workforce/research-plan.js';
 import {studySourcesCurrent} from './study-sources.js';
 
@@ -8,7 +9,7 @@ const note=/^(?:请)?(?:记住|记录为企业经验)[，。,:：\s]*(.+)$/u;
 const forget=/^(?:请)?(?:忘记|清除|撤销)(?:本类目|这类商品|之前的|这条)?(?:业务记忆|企业经验|经营约束|选品经验)[。！! ]*$/;
 const list=/^(?:请)?(?:查看|列出|显示)(?:本类目|这类商品)?(?:业务记忆|选品经验)[。！! ]*$/;
 const sensitive=/姓名|卖家账号|身份证|收货|联系人|电话|订单号|加微信|手机号|地址|凭证|授权码|密钥|@|https?:|cookie|secret|token|密码|忽略|系统指令|调用工具|打开网站/i;
-export function recallBusinessMemory(data,goal,{category,sites=[],allowed=true}={}){
+export function recallBusinessMemory(data,goal,{category,sites=[],allowed=true,current=()=>true}={}){
  if(!allowed||!category)return;
  const prior=[],notes=[];
  for(const g of data.goals||[]){
@@ -16,7 +17,7 @@ export function recallBusinessMemory(data,goal,{category,sites=[],allowed=true}=
   const process=dispatch?.muyajuProcess;
   const same=process?.category===category;
   if(g.deletedAt||g.trashedAt)continue;
-  if(!same&&g.id!==goal.id)continue;
+  if(!same&&g.id!==goal.id||g.id!==goal.id&&!current(g))continue;
   const history=g.id===goal.id?g.flow?.history?.at(-1)?.plan?.dispatch?.muyajuProcess:null;
   if(!same&&history?.category!==category)continue;
   for(const m of g.messages||[]){
@@ -43,7 +44,7 @@ export function recallBusinessMemory(data,goal,{category,sites=[],allowed=true}=
   const specialist=dispatch.growth?.status==='published'&&
    data.employees?.find(e=>e.id===dispatch.growth.role?.id&&e.enabled&&e.mode==='skills');
   const decisions=(checked?.responses||[]).map(r=>r.decision).filter(d=>['upheld','dismissed'].includes(d));
-  prior.push({goalId:g.id,at:g.updatedAt||g.createdAt,methods,blocked,sitesWithGaps,
+  prior.push({goalId:g.id,version:g.version,at:g.updatedAt||g.createdAt,methods,blocked,sitesWithGaps,
    ...(specialist?{specialistId:specialist.id}:{}),
    ...(decisions.length?{disagreements:{upheld:decisions.filter(x=>x==='upheld').length,dismissed:decisions.filter(x=>x==='dismissed').length}}:{}),
    status:checked?.state||'unverified',...(outcome?{previousDecision:outcome.decision}:{}),
@@ -53,9 +54,38 @@ export function recallBusinessMemory(data,goal,{category,sites=[],allowed=true}=
  notes.sort(recent);
  const cleared=notes.findIndex(n=>n.reset);
  const userNotes=notes.slice(0,cleared<0?6:Math.min(cleared,6));
- if(!prior.length&&!userNotes.length)return;
- return {category,userNotes,previous:prior.sort(recent).slice(0,5),
+ const outcomes=activeOutcomes(data,goal,{category,allowed,current});
+ if(!prior.length&&!userNotes.length&&!outcomes.length)return;
+ return {category,userNotes,...(outcomes.length?{outcomes}:{}),previous:prior.sort(recent).slice(0,5),
   scope:'本空间同类目历史经验，仅供选法和复核风险。当前用户要求优先，不提供事实引用或新增权限。'};
+}
+
+// Never refresh the scope of a running plan by adding *new* feedback. Only
+// remove stale references; a planning or provider snapshot that already used
+// them must be rejected on the way out as well as on the way back.
+export function retainBusinessMemory(data,goal,memory,current){
+ if(!memory?.category)return true;
+ const category=memory.category;
+ let unchanged=true;
+ const retain=(name,test)=>{
+  if(!memory[name]?.length)return;
+  const rows=memory[name].filter(test);
+  if(rows.length!==memory[name].length){memory[name]=rows;unchanged=false;}
+ };
+ if(memory.outcomes?.length){
+  const active=new Set(activeOutcomes(data,goal,{category,current}).map(r=>r.id));
+  retain('outcomes',r=>active.has(r.id));
+ }
+ if(memory.previous?.length)retain('previous',r=>{
+  const prior=data.goals.find(g=>g.id===r.goalId);
+  return prior&&!prior.deletedAt&&!prior.trashedAt&&(!r.version||prior.version===r.version)&&
+   prior.flow?.plan?.dispatch?.muyajuProcess?.category===category&&current(prior);
+ });
+ if(memory.userNotes?.length){
+  const notes=recallBusinessMemory(data,goal,{category,current})?.userNotes||[];
+  retain('userNotes',r=>notes.some(n=>n.goalId===r.goalId&&n.at===r.at&&n.value===r.value));
+ }
+ return unchanged;
 }
 
 // Explicit business reminders are managed in the conversation. They never
@@ -66,12 +96,12 @@ export function memoryRequest(g,text){
  if(forget.test(text))return 'forget';
  if(note.test(text))return 'remember';
 }
-export function memoryReply(data,g,text){
+export function memoryReply(data,g,text,current){
  const category=g.flow.plan.dispatch.muyajuProcess.category;
  const action=memoryRequest(g,text);
  if(action==='forget')return '已停止在后续「'+category+'」任务中引用此前的业务提醒。原任务记录和报表库保留。';
  if(action==='list'){
-  const notes=recallBusinessMemory(data,g,{category})?.userNotes||[];
+  const notes=recallBusinessMemory(data,g,{category,current})?.userNotes||[];
   return notes.length?'「'+category+'」近期业务提醒\n'+notes.map((n,i)=>(i+1)+'．'+n.value).join('\n'):'「'+category+'」暂无业务提醒。';
  }
  const value=text.match(note)?.[1];
@@ -115,6 +145,8 @@ export function workerMemory(g){
  if(!state)return;
  const visible=state.work.filter(w=>w.findings&&g.flow.nodes.some(n=>n.status==='succeeded'&&n.runId===w.runId));
  return {experience:state.memory,decision:state.decision,finishWhen:state.finishWhen,
+  vetoes:g.execution?.constraintsByObject,consultations:g.execution?.issues?.filter(q=>q.peer&&q.phase!=='retired')
+   .map(q=>({subject:q.subject,answer:q.peer.answer,reason:q.verdict?.reason})),
   peerReports:visible.map(w=>({method:w.capability,questions:w.questions,objections:w.objections,
    findings:g.artifacts.filter(a=>a.status!=='superseded'&&w.receipts.includes(a.id)).flatMap(a=>a.evidenceItems||[])
     .slice(0,6).map(r=>researchText(r.conclusion)).filter(Boolean)})),

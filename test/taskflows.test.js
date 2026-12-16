@@ -313,3 +313,59 @@ test('the coordinator discovers tools during analysis, reads a search result aft
  assert.match(get(p,goal).artifacts.at(-1).body,/每单首件计 7 元/);
  assert.match(get(p,goal).artifacts.at(-1).body,/https:\/\/example.com\/rules/);
 });
+
+test('discussion is metered against the original goal and simultaneous retries share one paid request across reloads',async t=>{
+ let calls=0,release,notify;
+ const started=new Promise(done=>{notify=done;});
+ const gate=new Promise(done=>{release=done;});
+ const modelCall=async(model,messages)=>{
+  if(messages.length===1)return {message:{content:'连接正常'}};
+  calls++;notify();await gate;
+  return {message:{content:JSON.stringify({intent:'discussion',answer:'原文仍需核对'})},
+   billing:{amount:0.2,currency:'CNY',receiptId:'unique-chat-1'}};
+ };
+ const {p,dir}=await make(t,{modelCall});
+ const model=await connectModel(t,p),g=await create(p);
+ const msg={kind:'message',requestId:randomUUID(),chatModelId:model.id,text:'请解释一下文案的取舍'};
+ const first=p.action(g.id,msg);
+ await started;
+ const second=p.action(g.id,{...msg});
+ try{
+  await assert.rejects(p.action(g.id,{...msg,text:'其他问题'}),/不能更换/);
+  assert.equal(calls,1);
+ }finally{release();}
+ await Promise.all([first,second]);
+ const saved=await p.action(g.id,msg);
+ assert.equal(saved.messages.filter(m=>m.requestId===msg.requestId).length,1);
+ assert.equal(saved.messages.at(-1).text,'原文仍需核对');
+ const meter=p.usage(g.id);
+ assert.equal(meter.summary.attempts,1);
+ assert.equal(meter.summary.actual.CNY,0.2);
+ assert.equal(meter.rows[0].version,g.version);
+ assert.equal(meter.rows[0].info.phase,'任务讨论与意图判断');
+ assert.equal(meter.rows[0].role,'reasoning');
+ assert.equal(meter.rows[0].model_id,model.id);
+ const restored=await createPlatform(dir,{modelCall});
+ await restored.action(g.id,msg);
+ await assert.rejects(restored.action(g.id,{...msg,text:'换了问题'}),/不能更换/);
+ assert.equal(restored.usage(g.id).summary.attempts,1);
+ assert.equal(calls,1);
+});
+test('unconfirmed discussion is not silently resubmitted after restart and invalid message IDs cost nothing',async t=>{
+ let attempts=0;
+ const modelCall=async(model,messages)=>{
+  if(messages.length===1)return {message:{content:'连接正常'}};
+  attempts++;
+  throw Object.assign(Error('请求结果不明'),{name:'TimeoutError'});
+ };
+ const {p,dir}=await make(t,{modelCall});
+ const model=await connectModel(t,p),g=await create(p);
+ const msg={kind:'message',requestId:randomUUID(),chatModelId:model.id,text:'请解释一下这个判断'};
+ await assert.rejects(p.action(g.id,{...msg,requestId:'bad'}),/请求编号无效/);
+ await assert.rejects(p.action(g.id,msg),/请求结果不明/);
+ assert.equal(p.usage(g.id).summary.unconfirmed,1);
+ const restored=await createPlatform(dir,{modelCall});
+ await assert.rejects(restored.action(g.id,msg),/未重复发送/);
+ assert.equal(attempts,1);
+ assert.equal(restored.usage(g.id).summary.attempts,1);
+});

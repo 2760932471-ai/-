@@ -13,7 +13,8 @@ test('selection intent selects a real team, kickoff persists missing inputs with
  let g=await p.create(input);assert.deepEqual(g.members,recommendation.employeeIds);assert.equal(g.stage,'plan');assert.equal(g.artifacts.length,0);assert.equal(p.runs().length,0);assert(g.collaboration.checks.some(c=>c.status==='missing'));assert(g.messages.some(m=>m.text.includes('网络搜索需先连接')));
  const count=g.messages.length;g=await p.action(g.id,{kind:'kickoff',expectedVersion:g.version});assert.equal(g.messages.length,count);
  assert.equal((await p.create(input)).id,g.id);const restarted=await createPlatform(dir);assert.equal(restarted.goals()[0].messages.length,count);
- await p.action(g.id,{kind:'plan',expectedVersion:g.version});await p.pump();g=p.goals()[0];assert.equal(g.runtime.status,'needs_input');assert.equal(g.artifacts.length,0);assert.equal(g.messages.filter(m=>m.workflow==='delivery').length,0);assert.equal(p.runs().length,1);
+ await assert.rejects(p.action(g.id,{kind:'plan',expectedVersion:g.version}),{code:'RUNTIME_CONFLICT'});
+ await restarted.action(g.id,{kind:'plan',expectedVersion:g.version});await restarted.pump();g=restarted.goals()[0];assert.equal(g.runtime.status,'needs_input');assert.equal(g.artifacts.length,0);assert.equal(g.messages.filter(m=>m.workflow==='delivery').length,0);assert.equal(restarted.runs().length,1);
 });
 test('actual comparison is passed to scoring and included in coordinator output, receipts refer to real artifacts',async t=>{
  const {p}=await setup(t);let g=await p.create(input);g=await p.action(g.id,{kind:'inputs',expectedVersion:g.version,data:{candidates:skillSample('selection.score').candidates}});assert(g.collaboration.checks.every(c=>c.status==='ready'));

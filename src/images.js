@@ -107,7 +107,7 @@ export function validateImageProfile(input){
  if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(model)))fail('Gemini 请选择官方 API 地址与有效图片模型名称');
  return {provider,name,endpoint,model,secretEnv:input.secretEnv,enabled};
 }
-export function createImages({getData,transaction,knowledge,files,selectionEvidence=g=>g.flow.evidenceChain,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
+export function createImages({getData,submitImage=(_job,work)=>work(),transaction,knowledge,files,selectionEvidence=g=>g.flow.evidenceChain,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
  let running=false;
  // Treat the legacy single profile and any jobs pinned to it as the same model.
  const legacyId='image-default';
@@ -315,7 +315,7 @@ export function createImages({getData,transaction,knowledge,files,selectionEvide
   return g.flow.selectionExample={...target,jobId:id,model:config.model,status:'queued',prompt};
  }
  function queueSelectionExample(d,g){
-  if(!automaticSelectionExample(g))return;
+  if(g.flow?.exampleOnHold||!automaticSelectionExample(g))return;
   const target=exampleTarget(d,g);
   if(target)enqueueExample(d,g,target);
  }
@@ -524,7 +524,10 @@ export function createImages({getData,transaction,knowledge,files,selectionEvide
    const direction=j.imageRoute?.variants?'本次是一张创意对比稿。在一张图中分区并排展示不同构图与光影，按用户指定版数，未指定时展示两版。各版保持相同商品外观和颜色。':
     j.imageRoute?.role==='creative'?'探索一种有辨识度的构图和光影，保留商品结构和颜色。':'';
    const prompt=j.trial||j.selectionExample?j.prompt:direction+j.prompt+'\n\n总控为本次交付选用的拍摄方法（遵守实物依据、已确认文案和用户最新画面要求）：\n'+guidance;
-   const out=await imageCall(resolvedConfig(j.config),{prompt,size:j.size,requireDesignedMain,referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})});
+   const out=await submitImage(j,onDispatch=>imageCall(resolvedConfig(j.config),{prompt,size:j.size,requireDesignedMain,referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})},imageCall===generateImage?{onDispatch}:undefined),()=>{
+    current(j);checkExample(getData(),j);
+    assertCurrentImageStep(j,getData().goals.find(g=>g.id===j.goalId));
+   },imageCall===generateImage);
    const native=validPNG(out.base64),originalDigest=imageDigest(out.base64);
    if(requireDesignedMain){
     const referenceSha256=upload?createHash('sha256').update(upload.buffer).digest('hex'):out.referenceSha256;

@@ -28,11 +28,13 @@ async function setup(t,options={}){
   calls.push(c);
   if(c.templates)return result(basicFlow({text:c.goal}));
   if(c.phase==='selection_dispatch')return result(await options.dispatch?.(c)||{fit:'high',reason:'我方商品升级，先看实际使用问题。',skills:[{id:'analysis.customer_feedback',question:'是否有持续漏水反馈？'}]});
+  if(c.phase==='growth_probes')return result(options.challenge?.(c)||{checks:c.cases.map(row=>({id:row.id,
+   state:row.objection?'withdraw':row.rows[0]?.fields?.[0]?.[1]||row.rows[0]?.excerpt?'checkable':'insufficient',reason:'依据可核对的规格与原始凭证作出判断'}))});
   if(c.phase==='goal_review'){
    if(options.review)return result(await options.review(c,_model));
    const refs=c.evidence.map(e=>e.ref);
    return result({state:'enough',reason:'本次资料中的接口记录足以说明所列规格。',refs,
-    publication:{approve:true,reason:'有可复核的规格证据，方法和职责可重复使用。',scope:'只核对有出处的接口规格，不能推断实物性能',refs}});
+    publication:{approve:true,benefit:'准确区分原表中的接口尺寸和配件对应关系',reason:'有可复核的规格证据，方法和职责可重复使用。',scope:'只核对有出处的接口规格，不能推断实物性能',refs}});
   }
   if(c.phase==='analysis_method_design')return result(method);
   if(c.phase==='browser_review_query')return result({query:options.term||'花洒'});
@@ -195,6 +197,7 @@ test('low fit creates a real scoped analysis skill after a successful trial, reu
   return {fit:'low',reason:'需要核对接口，并非标准款式分析。',skills:[],adaptedMethod:existing?{...method,method:'先统一接口口径，再核对材料与配件的对应关系，无法判定时保留疑问。'}:method};
  }});
  const table={csv:'配件,接口\n金属软管,G1/2',source:'我方规格册'};
+ await priorTrial(p,{...input,text:'只用附件做选品分析，重点看配件和接口的兼容性'});
  let g=await run(p,{...input,text:'只用附件做选品分析，重点看配件和接口的兼容性'},table);
  assert.equal(g.stage,'review',diagnostic(g));
  assert.equal(g.flow.plan.dispatch.fit,'low');assert(!g.assignedEmployeeId);
@@ -207,6 +210,7 @@ test('low fit creates a real scoped analysis skill after a successful trial, reu
  const reused=await run(p,{...input,text:'用「配件兼容性复核」分析附件'},table);
  assert.equal(reused.stage,'review',diagnostic(reused));
  assert.equal(reused.flow.nodes[0].capability,first.id);assert.equal(reused.flow.nodes[0].methodVersion,1);
+ await priorTrial(p,{...input,text:'修订技能「配件兼容性复核」，先统一接口口径后再看材料'});
  const revised=await run(p,{...input,text:'修订技能「配件兼容性复核」，先统一接口口径后再看材料'},table);
  assert.equal(revised.stage,'review',diagnostic(revised));
  assert.equal(active().version,2);assert.equal(active().id,first.id);
@@ -230,7 +234,7 @@ test('low fit creates a real scoped analysis skill after a successful trial, reu
  await assert.rejects(other.workforce.runSkill(first.id,{goal:'read',table}),/当前工作空间/);
  const loaded=await createWorkspaceManager(dir,{factory});
  assert.equal((await loaded.get(scope.id)).workforce.view().skills.find(s=>s.id===first.id).version,2);
- assert(trace[1].some(s=>s.id===first.id));assert.equal(manager.list().length,2);
+ assert(!trace[1].some(s=>s.id===first.id));assert(trace[2].some(s=>s.id===first.id));assert.equal(manager.list().length,2);
 });
 
 test('an explicit new method runs only in the task until a checked citation succeeds',async t=>{
@@ -362,9 +366,10 @@ test('removing and then granting the same role mid-call cannot adopt a stale res
 test('another workspace can request a new read-only method from a low-fit decision and never imports an employee',async t=>{
  const {configure,calls,p}=await setup(t,{dispatch:()=>({fit:'low',reason:'现有方法不能处理接口兼容性。',skills:[]})});
  const other=await configure('default');
+ await priorTrial(other,{...input,text:'只用附件，分析现有配件和接口是否适配'});
  const g=await run(other,{...input,text:'只用附件，分析现有配件和接口是否适配'}, {source:'产品部',csv:'配件,接口\n铜软管,G1/2'});
  assert.equal(g.stage,'review',diagnostic(g));
- assert.equal(calls.filter(c=>c.phase==='analysis_method_design').length,1);
+ assert.equal(calls.filter(c=>c.phase==='analysis_method_design').length,2);
  assert.equal(calls[0].employee,null);
  assert(!JSON.stringify(g).includes(selectionOwnerId));
  assert.equal(g.flow.plan.dispatch.trialStatus,'saved');
@@ -474,6 +479,14 @@ test('a consumer-only export cannot be presented as business performance for a s
  assert.equal(result.status,'needs_input');
 });
 
+async function priorTrial(p,request=attachmentTrial){
+ const previous=await run(p,request,{csv:'商品名称,接口\n手持花洒转接头,G3/4',source:'产品部规格单'});
+ const d=previous.flow.plan.dispatch;
+ assert.equal(d.growth?.status,'probation',JSON.stringify([diagnostic(previous),d.growth,previous.flow.supervision?.verdict]));
+ assert(!p.workforce.view().employees.some(e=>e.id===d.growth.role?.id));
+ if(d.trial)assert(!p.workforce.view().skills.some(s=>s.id===d.trial.id&&s.version===d.trial.version));
+ return previous;
+}
 const attachmentTrial={...input,text:'只用附件，分析花洒的接口与配件适配情况。'};
 const attachmentTable={csv:'商品名称,接口\n花洒软管,G1/2',source:'规格册'};
 const localPlan={decision:'核对接口兼容性',hypothesis:'规格可能一致',counterexample:'同名型号的尺寸可能不同',finishWhen:'明确接口和待确认尺寸',
@@ -483,7 +496,7 @@ const proposedRole={fit:'low',reason:'需要核对接口和配件的对应关系
 const approve=({evidence})=>{
  const refs=evidence.map(e=>e.ref);
  return {state:'enough',reason:'有原文支持，可核对接口。',refs,
-  publication:{approve:true,scope:'仅做接口规格的初步核验',reason:'已有试跑的引用且职责可复用',refs}};
+  publication:{approve:true,benefit:'准确区分原表中的接口尺寸和配件对应关系',scope:'仅做接口规格的初步核验',reason:'已有试跑的引用且职责可复用',refs}};
 };
 test('verified specialist and method ship together, survive restart, participate in subsequent work and respect disable',async t=>{
  const {p,scope,dir,factory,calls,configure}=await setup(t,{dispatch:c=>{
@@ -491,6 +504,7 @@ test('verified specialist and method ship together, survive restart, participate
   const saved=c.methods.find(s=>s.name===method.name);
   return saved?{fit:'high',reason:'已有合适方法',employeeId:role?.id,skills:[{id:saved.id}],research:localPlan}:proposedRole;
  }});
+ await priorTrial(p);
  const task=await run(p,attachmentTrial,attachmentTable);
  const growth=task.flow.plan.dispatch.growth;
  assert.equal(growth.status,'published',JSON.stringify([diagnostic(task),growth,task.flow.supervision?.verdict]));
@@ -564,6 +578,7 @@ test('only tested reviewer is used, rejection does not prevent the independently
 test('a job may use an already available method, without new skills or new tools',async t=>{
  const existing='analysis.product_styles';
  const {p}=await setup(t,{dispatch:()=>({...proposedRole,adaptedMethod:null,skills:[{id:existing}],specialist:{...candidate,skillIds:[existing]}})});
+ await priorTrial(p);
  const task=await run(p,attachmentTrial,attachmentTable);
  assert.equal(task.flow.plan.dispatch.growth?.status,'published',JSON.stringify([diagnostic(task),task.flow.plan.dispatch.growth,task.flow.supervision.verdict]));
  assert.equal(task.flow.plan.dispatch.trial,undefined);
@@ -586,6 +601,7 @@ test('untrusted role specs cannot add tool grants or reuse credentials',async t=
 
 test('a repeated proposal for the same approved work reuses its method and employee even if the planner omits their ids',async t=>{
  const {p}=await setup(t,{dispatch:()=>proposedRole});
+ await priorTrial(p);
  const first=await run(p,attachmentTrial,attachmentTable);
  const second=await run(p,attachmentTrial,attachmentTable);
  const approved=first.flow.plan.dispatch;
@@ -633,6 +649,7 @@ test('disabling publication between the review and delivery prevents both catalo
 
 test('concurrent goals requesting a new role leave a single matching employee and method in the workspace',async t=>{
  const {p}=await setup(t,{dispatch:()=>proposedRole});
+ await priorTrial(p);
  const tasks=await Promise.all([1,2].map(async()=>{
   const item=await p.create({...attachmentTrial,requestId:crypto.randomUUID()});
   await p.action(item.id,{kind:'inputs',expectedVersion:item.version,data:{table:attachmentTable}});
@@ -651,6 +668,7 @@ test('concurrent goals requesting a new role leave a single matching employee an
 
 test('recycling a reviewed pair suppresses automatic regeneration and restoring it makes it available again',async t=>{
  const {p}=await setup(t,{dispatch:()=>proposedRole});
+ await priorTrial(p);
  const item=await run(p,attachmentTrial,attachmentTable);
  const {trial,growth}=item.flow.plan.dispatch;
  await p.records.remove('goals',item.id,{revision:item.version});
@@ -665,4 +683,43 @@ test('recycling a reviewed pair suppresses automatic regeneration and restoring 
  const back=await run(p,attachmentTrial,attachmentTable);
  assert.equal(back.flow.nodes[0].assignment.employeeId,growth.role.id,diagnostic(back));
  assert.equal(back.flow.nodes[0].capability,trial.id);
+});
+
+test('a renamed file or a new goal using the same rows does not count as unseen data',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole});
+ const original=await priorTrial(p);
+ const again=await run(p,attachmentTrial,{csv:'商品名称,接口\n手持花洒转接头,G3/4',source:'另外的文件'});
+ assert.equal(again.flow.plan.dispatch.growth.status,'probation');
+ assert.notEqual(original.id,again.id);
+ assert.equal(p.runtimeSettings().growth.staff.length,0);
+ assert.equal(p.runtimeSettings().growth.methods.length,0);
+ assert(!JSON.stringify(p.runtimeSettings().growth).includes('G3/4'));
+});
+test('a new skill failing the withdrawal challenge is withheld without blocking the business result',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole,challenge:c=>({checks:c.cases.map(row=>({id:row.id,
+  reason:'错误地接受已撤销的记录',state:'checkable'}))})});
+ for(const table of [attachmentTable,{csv:'商品名称,接口\n手持花洒转接头,G3/4',source:'产品部规格单'}]){
+  const g=await run(p,attachmentTrial,table);
+  assert.equal(g.stage,'review');
+  assert.equal(g.flow.supervision.verdict.state,'enough');
+  assert.equal(g.flow.plan.dispatch.growth.status,'held');
+  assert.match(g.flow.plan.dispatch.growth.message,/撤销证据复测/);
+ }
+ assert.equal(p.runtimeSettings().growth.methods.length,0);
+});
+test('version quarantine stops new calls and reinstating a skill does not silently enable its previous specialist',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole});
+ await priorTrial(p);
+ const g=await run(p,attachmentTrial,attachmentTable);
+ const {trial,growth}=g.flow.plan.dispatch;
+ const change={id:trial.id,kind:'method',action:'suspend',revision:1,reason:'采购复核发现接口单位不一致'};
+ await p.changeGrowth(change,'owner');
+ await assert.rejects(p.changeGrowth(change,'owner'),/已更新/);
+ await assert.rejects(p.workforce.runSkill(trial.id,{goal:'核查',table:attachmentTable}),/当前工作空间/);
+ assert(!p.workforce.view().employees.find(e=>e.id===growth.role.id).enabled);
+ const versions=await p.changeGrowth({...change,action:'restore',revision:2,restore:1},'owner');
+ assert.equal(versions.methods[0].revision,3);
+ assert.equal(versions.methods[0].change.from,1);
+ assert.equal(p.workforce.view().skills.find(s=>s.id===trial.id).version,3);
+ assert(!p.workforce.view().employees.find(e=>e.id===growth.role.id).enabled);
 });

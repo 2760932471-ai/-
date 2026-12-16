@@ -12,14 +12,14 @@ import {selectionDocument} from '../public/selection-report.js';
 
 // Use the real workspace, scheduler, review and file store. Only the model
 // transports are local replays. The physical product photo path is never used.
-async function fixture(t,{formal=false}={}){
+async function fixture(t,{formal=false,uncertain=false}={}){
  const root=await mkdtemp(join(tmpdir(),'selection-example-'));
  const secretEnv='MODEL_SECRET_SELECTION_EXAMPLE_TEST',saved=process.env[secretEnv];
  process.env[secretEnv]='local-replay';
  let p,manager;
  t.after(async()=>{
   if(saved===undefined)delete process.env[secretEnv];else process.env[secretEnv]=saved;
-  await p?.close();
+  await manager?.close();
   await rm(root,{recursive:true,force:true});
  });
  const png=await readFile(new URL('../scripts/fixtures/muyaju/white.png',import.meta.url),'base64');
@@ -29,7 +29,10 @@ async function fixture(t,{formal=false}={}){
   offerSearch:offline,searchCall:offline,webPageRead:offline,externalCall:offline,connectorRequest:offline,storeCall:offline,
   imageCall:async(config,request)=>{
    renders.push({model:config.model,request});
-   if(formal&&renders.length===1)throw Error('Test service failed');
+   if(formal&&renders.length===1){
+    if(uncertain)throw Error('The image service disconnected without an answer');
+    throw Object.assign(Error('Test service rejected this request'),{outcome:'failed'});
+   }
    return {base64:png};
   }});
  manager=await createWorkspaceManager(root,{factory});
@@ -53,7 +56,7 @@ async function fixture(t,{formal=false}={}){
   assert.fail('The selection did not finish in the replay');
  }
  async function restart(){
-  await p.close();
+  await manager.close();
   manager=await createWorkspaceManager(root,{factory});
   p=await manager.get(space.id);
   await p.pump();
@@ -135,4 +138,20 @@ test('a confirmed product plan never retries a failed render during restart and 
  assert.equal(f.renders.length,2);
  assert.equal(f.calls.length,calls);
  assert.deepEqual(done.flow.nodes,g.flow.nodes);
+});
+
+test('a lost image response preserves the selection and remains unconfirmed across restart',async t=>{
+ const f=await fixture(t,{formal:true,uncertain:true});
+ const intake=await f.run(),card=intake.artifacts.find(a=>a.opportunity);
+ await f.platform.action(intake.id,{kind:'inputs',expectedVersion:intake.version,data:{copyBrief:sampleReply(card.id)}});
+ const g=await f.run();
+ await f.pumpImages();await f.restart();await f.pumpImages();
+ const resumed=f.goal();
+ assert.equal(resumed.stage,'review');
+ assert.equal(resumed.flow.selectionExample.status,'unknown');
+ assert.equal(resumed.flow.selectionExample.jobId,g.flow.selectionExample.jobId);
+ assert.equal(f.renders.length,1);
+ assert.equal(f.platform.usage(resumed.id).summary.unconfirmed,1);
+ await assert.rejects(f.platform.images.requestSelectionExample({goalId:g.id,version:g.version,confirmed:false}),/确认/);
+ await f.pumpImages();assert.equal(f.renders.length,1);
 });

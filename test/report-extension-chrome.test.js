@@ -179,8 +179,14 @@ async function server(cleanup,root,sync,fault){
    }
    if(c.phase==='analysis.opportunity'){
     const citations=c.analyses.flatMap(a=>a.citations);
+    const example=(name,observation,citationIds)=>c.muyajuProcess?.qualitative?{directions:[{
+     name,observation,citationIds,priority:'优先验证',scenario:'家庭淋浴',
+     hypothesis:'用户可能需要在淋浴时单手切换水型。',alternative:'也可能只是因配件低价吸引关注。',
+     test:'拆开配件与单头报价，再安排两款操作对照。',goWhen:'单头可承接且切换更顺手。',stopWhen:'报价仅限配件或无体验差异。'
+    }]}:{};
+
     if((emptySearch||c.goal.includes('标价抽查'))&&citations.length&&citations.every(r=>r.source.includes('ecbis.cn'))){
-     return reply({decision:'verify',path:'new',direction:'核查可调花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
+     return reply({...example('核查可调花洒','竞店标价为线索，实际成交未知。',[citations[0].id]),decision:'verify',path:'new',direction:'核查可调花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
       reasons:[{text:'仅有竞店标价，尚缺销量及搜索依据。',citationIds:[citations[0].id]}],requirements:['核实调节方式'],
       supplyChecks:['核实样品与到货成本'],limits:['仅有边界 BI 样本。'],crossChecks:[]});
     }
@@ -189,7 +195,7 @@ async function server(cleanup,root,sync,fault){
         !['dmp.taobao.com','sycm.taobao.com'].every(host=>citations.some(r=>new URL(r.source).hostname===host&&r.quote.includes('手持花洒'))))
       throw Error('缺少成交或搜索依据');
      const citationIds=[...new Set(citations.map(r=>r.id))];
-     return reply({decision:'verify',path:'new',direction:'核查手持花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
+     return reply({...example('核查手持花洒','成交和搜索线索未能核实单头价格。',citationIds),decision:'verify',path:'new',direction:'核查手持花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
       reasons:[{text:'成交和搜索可作线索，暂未核实目标价带。',citationIds}],requirements:['核实售价'],
       supplyChecks:['核实样品与到货成本'],limits:['缺少价格依据。'],crossChecks:[{citationIds,sku:'unknown',period:'unknown',metric:'different',
        verdict:'insufficient',reason:'销量和搜索人数口径不同。',followUp:'核对商品与价格带。'}]});
@@ -374,6 +380,8 @@ async function mockAPI(t,ctx,base,origins){
    if(cb){pending.then(cb);return;}
    return pending;
   };
+  // Chromium headless shell omits the Chrome object that this isolated bridge models.
+  window.chrome??={};
   window.chrome.runtime={id,sendMessage};
   window.chrome.permissions={request:({origins})=>window.bridgeMV3({op:'request-permissions',origins})};
  },{base,origin,id:extId});
@@ -1578,7 +1586,8 @@ test('goal-directed Chrome research checks the price, reviews original rows and 
  assert.deepEqual(trace.filter(e=>e.phase==='browser_site_selected').map(e=>e.siteId),['agent-browser-bi']);
  assert(!ctx.pages().some(p=>/https:\/\/(?:dmp|sycm)\.taobao\.com/.test(p.url())));
  assert(g.artifacts.some(a=>a.browserObservation?.quotes?.some(q=>q.includes('169'))));
- await page.getByText('交付物已就绪').first().waitFor();
+ assert(g.artifacts.some(a=>a.opportunity?.qualitative&&a.opportunity.directions?.[0]?.alternative));
+ await page.getByText('定性选品报告已生成').first().waitFor();
  await capture(page,'price-research');
  assert.deepEqual([...errors,...unexpected,...leaks],[]);
 });
@@ -1714,6 +1723,7 @@ test('a prototype decision entered as a normal task commissions the owner to cho
   const browser=g.flow.nodes.find(n=>n.capability==='browser.investigate');
   assert.equal(browser?.status,'succeeded');
   assert.equal(g.stage,'review');
+  assert(g.artifacts.some(a=>a.opportunity?.qualitative&&a.opportunity.directions?.[0]?.goWhen));
   assert(!g.flow.nodes.some(n=>n.capability==='sourcing.1688'));
   assert(!ctx.pages().some(p=>/ecbis\.cn|tmall\.com|1688\.com/.test(p.url())));
   await page.locator('.chat-log').getByText(/可选技能/).first().waitFor();

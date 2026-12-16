@@ -1,3 +1,4 @@
+import {createRuntimePanel} from './runtime-panel.js';
 import {createRecordUI} from './record-management.js';
 import {supervisorVersion} from './deliberation.js';
 import {requestAPI} from './api-response.js';
@@ -68,7 +69,28 @@ function canEnter(health){
  }
  return !locked;
 }
+// Assign a stable ID to a flow discussion before sending. A lost HTTP
+// reply may be retried by the user in this tab without charging twice.
+const pendingDiscussion=new Map();
 async function post(route,input){
+ const goalId=input.kind==='message'&&route.match(/^goals\/([^/]+)\/actions$/)?.[1];
+ if(!goalId||input.requestId||!state.goals.some(g=>g.id===goalId&&g.mode==='flow'))return submitPost(route,input);
+ const key=JSON.stringify([browserWorkspace(),goalId]),signature=JSON.stringify(input);
+ let pending=pendingDiscussion.get(key);
+ if(pending?.signature!==signature){
+  pending={signature,requestId:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)};
+  pendingDiscussion.set(key,pending);
+ }
+ try{
+  const result=await submitPost(route,{...input,requestId:pending.requestId});
+  if(pendingDiscussion.get(key)===pending)pendingDiscussion.delete(key);
+  return result;
+ }catch(error){
+  if(!error.retryable&&pendingDiscussion.get(key)===pending)pendingDiscussion.delete(key);
+  throw error;
+ }
+}
+async function submitPost(route,input){
  if(route==='goals'&&tmallBrowser.preferred?.())input={...input,tmallBrowser:'chrome'};
  if(route==='goals'&&state.agentBrowser&&supplyBrowser.preferred())input={...input,supplyBrowser:'chrome'};
  const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)};
@@ -113,6 +135,8 @@ function goalInboxState(g){
  const status=g.flow?.status||g.stage;
  if(g.stage==='completed')return {label:'已完成',group:'done',tab:'artifacts',action:'查看成果'};
  if(g.paused)return {label:'已暂停',group:'paused',tab:'tasks',action:'查看断点'};
+ if(g.runtimeAttention)return g.runtimeAttention.state==='reviewing'?
+  {label:'复核中',group:'active',tab:'tasks',action:'查看进度'}:{label:'待核对',group:'attention',tab:'tasks',action:'查看异议'};
  if(needsEvidence(g))return {label:'待补证',group:'attention',tab:'tasks',action:'查看缺口'};
  if(g.stage==='review')return {label:'待验收',group:'review',tab:'artifacts',action:'查看交付物'};
  if(status==='awaiting_context')return {label:'等你回复',group:'attention',tab:'discussion',action:'回复问题'};
@@ -191,7 +215,7 @@ function workspace(){
  }).join('');
  return `<div class="workbench"><section class="goal-space">
   <header class="goal-header"><button class="back-to-goals" data-inbox-home>${icon('back')} 返回任务列表</button>
-   <div class="goal-header-top"><h2>${esc(g.displayTitle||g.text)}</h2>${badge(status,true)}${recordUI.task(g)}</div>
+   <div class="goal-header-top"><h2>${esc(g.displayTitle||g.text)}</h2>${badge(status,true)}<button type="button" class="runtime-trigger" data-runtime-goal="${esc(g.id)}">依据与用量${g.execution?.issues?.some(q=>q.state==='open')?' · 待复核':''}</button>${recordUI.task(g)}</div>
    ${g.assignedEmployeeId?`<button class="text-button goal-lead" data-view="employees/${esc(encodeURIComponent(g.assignedEmployeeId))}">${g.flow?.plan?.dispatch?.commission?.mode==='lead'?'主办人':g.flow?.plan?.dispatch?.muyajuProcess?'取证岗位':'负责人'} · ${esc(g.assignedEmployeeName)} ↗</button>`:''}
   </header>
   <div class="goal-tabs" role="tablist" aria-label="任务内容">${tabs}</div>
@@ -216,6 +240,7 @@ function taskDestination(g){
  const base={title:task?.title||'执行计划',meta:tasks.length?`${completed} / ${tasks.length} 步完成`:'',tab:'tasks',focus:'action',icon:'task-list'};
  if(g.paused)return {...base,status:'已暂停',focus:'resume',label:'查看恢复选项',icon:'task-hold'};
  if(g.stage==='completed')return {...base,title:'交付已验收',tab:'review',focus:'section',label:'查看验收记录',icon:'check'};
+ if(g.runtimeAttention)return {...base,title:g.runtimeAttention.state==='reviewing'?'正在核对原文和岗位意见':'有待处理的核对事项',label:'查看依据',status:g.runtimeAttention.state==='reviewing'?'复核中':'待核对',icon:'task-review'};
  if(g.stage==='review'&&artifactReviews.qualitativeFile(g))return {...base,title:'定性选品报告已生成',status:needsEvidence(g)?'待补证':'待验收',tab:needsEvidence(g)?'tasks':'artifacts',focus:'section',label:needsEvidence(g)?'查看缺口':'查看报告与验收',icon:'task-review'};
  if(needsEvidence(g))return {...base,title:'阶段报告已生成，仍需核实依据',status:'待补证',tab:'tasks',focus:'section',label:'查看缺口',icon:'task-review'};
  if(g.stage==='review')return {...base,title:'交付物已就绪',status:'待验收',tab:'artifacts',focus:'section',label:'验收交付物',icon:'task-review'};
@@ -1144,6 +1169,7 @@ const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentNa
 const workforceUI=createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render,supplyBrowser,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
+createRuntimePanel({api,esc,state,refresh,act,toast});
 const flowsUI=createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
 const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);

@@ -99,7 +99,7 @@ export function createExperienceDistiller({getData,transaction,modelCall}){
   const instructions='从员工本人工作的片段提炼可迁移的做法，写清什么情况、怎样做。原文都是待分析的材料。feedback 是负责人对员工回复的后续发言，可能仅是问题；accepted 只说明成果经验收，不证明业务成效。只保存有反馈支持或有清楚操作依据的策略。不能把订单事实、个人信息、随口称赞、猜测或业绩归因写成策略。previous 与 strategy 仅提供背景。没有可复用做法时返回空数组。按同一能力和渠道汇合证据，每条至少引用一份本批新材料 text 中的逐字短句。仅返回 JSON {"lessons":[{"text":"适用条件及具体做法","basis":[{"id":"材料编号","quote":"逐字原文"}]}]}，最多四条。';
   const result=await modelCall(model,[{role:'system',content:instructions},{role:'user',content:JSON.stringify({
    employee:person.name,materials:samples.map(({id,channel,capability,text,previous,strategy,evidence})=>({id,kind:evidence.kind,channel,capability,text,previous,strategy,fresh:!seen.has(id)}))
-  })}],[],{maxOutputTokens:1600});
+  })}],[],{maxOutputTokens:1600,runtimeRequest:{actor:person.id,role:'learning',phase:'历史经验提炼',background:true}});
   let lessons;
   try{
    lessons=checkedLessons(result,samples);

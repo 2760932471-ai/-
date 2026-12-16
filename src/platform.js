@@ -1,3 +1,12 @@
+import {retainBusinessMemory} from './taskflows/business-memory.js';
+import {growthCatalog,changeGrowth} from './runtime/growth.js';
+import {activeOutcomes,recordOutcomeEvent,outcomeHistory,outcomeCategory,outcomeSku,summarizeOutcomes} from './runtime/outcomes.js';
+import {selectionGuide,saveSelectionGuide} from './workforce/muyaju-process.js';
+import {decisionTarget} from './runtime/revisions.js';
+import {selectionOwnerId} from '../public/employee-categories.js';
+import {trackMission,missionView,evidenceIndex,missionBlock,recordDecision,stopState} from './runtime/mission.js';
+import {createProviderRuntime} from './runtime/providers.js';
+import {saveRoutingPolicy} from './workforce/routing-catalog.js';
 import {modelProfiles,addModelProfiles} from './workspace-models.js';
 import {reviewedSpecialist} from './taskflows/capability-growth.js';
 import {analysisMethodDefinitions,activeMethods} from './workforce/analysis-methods.js';
@@ -52,7 +61,9 @@ import {diagnoseModel} from './workforce/model-diagnostic.js';
 import {callModel,requireChatModel,analysisRoute,modelTimeout} from './workforce/model.js';
 import {executeSkill} from './workforce/skills.js';
 import {randomUUID} from 'node:crypto';
-import {readFile,mkdir,writeFile,rename} from 'node:fs/promises';
+import {readFile,mkdir} from 'node:fs/promises';
+import {createResourcePool,createLeases} from './runtime/resources.js';
+import {openRuntimeStorage} from './runtime/storage.js';
 import path from 'node:path';
 import {createGoal,goalAction,tickGoal} from './goals.js';
 import {defaultConfigs,publicConfig,validateConfig,invokeAgent} from './agents/registry.js';
@@ -86,9 +97,35 @@ async function prepareGoalUploads(value){
  }
  return uploads;
 }
-export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,agentBrowser,getBrowser=()=>agentBrowser,getSiteDirectory=getBrowser,invoke=invokeAgent,modelCall=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
- await mkdir(dataDir,{recursive:true});const file=path.join(dataDir,'platform.json');
- let data;try{data=JSON.parse(await readFile(file,'utf8'));if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))throw new Error('平台存储格式错误');}catch(e){if(e.code!=='ENOENT')throw e;let goals=[];try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};}
+export async function createPlatform(dataDir,{workspace=()=>null,resources=createResourcePool(),chromeForGoal,agentBrowser,getBrowser=()=>agentBrowser,getSiteDirectory=getBrowser,invoke=invokeAgent,modelCall:invokeModel=callModel,sourceTransport,embed,embeddingConfig,externalCall=invokeExternal,searchCall,webPageRead,skillIndexRead=readGithubSkillIndex,selectImageSkill,storeCall,nativeStoreCall,imageCall,imageReady,imageTest,connectorRequest,flowSkillCall,offerSearch,offerDetail,photoDownload,initiativeClock=Date.now}={}){
+ await mkdir(dataDir,{recursive:true});
+ const storage=openRuntimeStorage(dataDir);
+ const leases=createLeases(storage);
+ function scheduleResource(kind,goalId,work,background=false){
+  const task=data.goals.find(g=>g.id===goalId);
+  const version=task?.version;
+  return resources.run(kind,workspace()?.id||'default',task?.initiative&&!task.initiativeControl?.adopted||background,async wait=>{
+   requireActive();storage.guard();
+   const current=goalId&&data.goals.find(g=>g.id===goalId);
+   if(task&&(!current||current.version!==version||current.paused&&!task.paused||current.initiativeControl?.epoch!==task.initiativeControl?.epoch))throw conflict('等待执行期间目标已更新');
+   storage.metric(kind+'_wait_ms',wait,goalId);
+   const start=performance.now();
+   try{return await work();}
+   finally{storage.metric(kind+'_ms',performance.now()-start,goalId);}
+  });
+ }
+ let data;
+ try{
+  data=await storage.load();
+  if(!data){
+   let goals=[];
+   try{goals=JSON.parse(await readFile(path.join(dataDir,'goals.json'),'utf8'));}
+   catch(e){if(e.code!=='ENOENT')throw e;}
+   data={schemaVersion:1,agents:defaultConfigs(),goals,runs:[],requests:{}};
+  }
+  if(data.schemaVersion!==1||!Array.isArray(data.goals)||!Array.isArray(data.agents)||!Array.isArray(data.runs))
+   throw Error('平台存储格式错误');
+ }catch(e){storage.close();throw e;}
  data.externalSkills??=[];data.employees??=defaultEmployees();data.models??=[];data.sources??=initialSources();data.materials??=[];data.knowledge??=initialKnowledge();
  for(const model of data.models)if(model.provider==='api'&&!model.timeoutPolicy){
   model.timeoutMs=modelTimeout(model);
@@ -100,20 +137,41 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  for(const s of data.sources)if(s.syncing){s.syncing=false;s.lastSync={status:"failed",at:now(),error:"服务重启中断同步，请重试"};}
  // Resolve the current grant for staff and experience lookups. It never
  // becomes part of the saved platform file or a user-supplied task.
+ const providers=createProviderRuntime({getData:()=>data,storage,leases,scheduleResource,invoke:invokeModel});
+ const {modelCall,ledger}=providers;
  const scoped=d=>Object.defineProperty(d,'workspaceScope',{get:workspace,enumerable:false,configurable:true});
  scoped(data);
+ for(const goal of data.goals)if(goal.execution?.schema!==1)trackMission(goal,workspace());
  migrateEmployeeExperiences(data);
  let chain=Promise.resolve(),pumping=false,archived=false;
+ let memoryCurrent=()=>true;
  function requireActive(){
   if(archived)throw Object.assign(Error('工作空间已删除'),{status:404});
  }
  async function transaction(fn){
+  const queued=performance.now();
   const op=chain.then(async()=>{
    requireActive();
+   const waited=performance.now()-queued;
    const next=scoped(structuredClone(data));
    const result=await fn(next);
-   await writeFile(file+'.tmp',JSON.stringify(next),{mode:0o600});
-   await rename(file+'.tmp',file);data=next;
+   storage.guard();
+   const priorGoals=new Map(data.goals.map(g=>[g.id,g]));
+   for(const goal of next.goals){
+    trackMission(goal,workspace(),priorGoals.get(goal.id));
+    const stored=goal.flow?.supervision?.memory;
+    if(stored)retainBusinessMemory(next,goal,stored,memoryCurrent);
+   }
+   await storage.save(next,{asyncFile:true,waited});
+   data=next;
+   // Model adoption is assigned by the orchestrator after validation. Keep
+   // it separate from the provider response and human acceptance.
+   for(const goal of data.goals){
+    if(!goal.flow?.modelCalls?.length)continue;
+    const old=new Map(priorGoals.get(goal.id)?.flow?.modelCalls?.map(c=>[c.id,c.adoption]));
+    for(const call of goal.flow.modelCalls)if(call.adoption&&call.adoption!==old.get(call.id))
+     ledger.adoption(call.id,call.adoption);
+   }
    return structuredClone(result);
   });
   chain=op.catch(()=>{});return op;
@@ -175,7 +233,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    return result.status==='succeeded'&&page?{body:page.body,url:page.evidence}:null;
   }
  };
- const images=createImages({getData:()=>data,selectionEvidence:(g,d)=>flows.selectionEvidence(g,d),transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
+ const images=createImages({getData:()=>data,submitImage:providers.submitImage,selectionEvidence:(g,d)=>flows.selectionEvidence(g,d),transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
  const employeeTools=()=>[...connectors.definitions({includeUnavailable:true}),...activeMethods(data)];
  const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event,connectorDefinitions:employeeTools});
  const connectors=createConnectorManager({getData:()=>data,transaction,integrations,externalCall,request:connectorRequest});
@@ -210,7 +268,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    if(id.startsWith('analysis.custom_')&&!options.analysisMethod){
     const method=analysisMethodDefinitions(data).find(row=>row.id===id);
     if(!method||options.methodVersion&&method.version!==options.methodVersion)throw Error('本空间没有此版本的技能，请刷新页面再试');
-    options={...options,analysisMethod:method};
+    options={...options,methodVersion:method.version,analysisMethod:method};
    }
    const modelId=Object.hasOwn(options,'model')?options.model?.id:analysisRoute(data).id;
    let model;
@@ -247,8 +305,13 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
  function withInitiativeModel(decide){
   return async context=>{
    const model=requireChatModel(data,analysisRoute(data).id);
-   const revision=model.revision;
-   const decision=await decide({...context,model,modelCall});
+   const revision=model.revision,epoch=data.initiative?.generation;
+   const check=()=>{
+    if(data.initiative?.mode==='off'||epoch!==data.initiative?.generation)throw conflict('主动经营授权已变更，本轮不再推进');
+    requireChatModel(data,model.id,revision);
+   };
+   const decision=await decide({...context,model,modelCall:providers.bind({role:'initiative',background:true,phase:decide.name,
+    goalId:context.goal?.id,version:context.goal?.version,check})});
    if(analysisRoute(data).id!==model.id)throw conflict('总控模型已经切换，调查将在下次调度时重试');
    requireChatModel(data,model.id,revision);
    return decision;
@@ -266,10 +329,19 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   createGoal:spec=>create({text:spec.text,requestId:spec.requestId,executionMode:'flow'},spec)
  });
  const methodSearch=createMethodSearch({getData:()=>data,transaction,skillWeb,embed,embeddingConfig});
- const flows=createTaskflowManager({workspace,getData:()=>data,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,
+ const flows=createTaskflowManager({workspace,ledger,leases,getData:()=>data,transaction,readGoalAttachment,inputs,enqueue,event,initiativeEvidenceCurrent,
   knowledge,sources,integrations,images,modelCall,skillWeb,methodSearch,browserSites:goalId=>reviewSites(reviewBrowser(goalId)),getSupply:()=>getBrowser()?.supply,
-  browserRun:(goal,step,perform)=>{const browser=getBrowser();return browser?.run?browser.run(goal,step,perform):perform();},skillCall:flowSkillCall||workspaceSkill,
+  browserRun:(goal,step,perform)=>{
+   const execute=()=>{const browser=getBrowser();return browser?.run?browser.run(goal,step,perform):perform();};
+   if(!['browser.investigate','sourcing.1688','cdp.preview'].includes(step.capability))return execute();
+   return scheduleResource('browser',goal.id,()=>{
+    const live=data.goals.find(g=>g.id===goal.id)?.flow?.nodes?.find(n=>n.id===step.id);
+    if(live?.runId!==step.runId||live.status!=='running')throw conflict('浏览器任务已变化');
+    return execute();
+   });
+  },skillCall:flowSkillCall||workspaceSkill,
   capabilityDefinitions,offerSearch,offerDetail});
+ memoryCurrent=flows.validForReview;
  await transaction(d=>{
   for(const g of d.goals.filter(g=>g.mode==='flow')){
    flows.restoreImageEdit(g);
@@ -277,6 +349,12 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
     if(!g.messages.some(m=>m.runId===run.id))flows.applyDiscussionSkill(d,g,run);
    }
    for(const call of g.flow.modelCalls||[])if(call.status==='running')Object.assign(call,{status:'interrupted',finishedAt:now()});
+   for(const issue of g.execution.issues)if(issue.phase==='pending'&&issue.inflight){
+    issue.phase='held';
+    issue.reason='复核期间服务重启。请先核对请求回执，再决定是否重新复核。';
+    recordDecision(g,'review_interrupted',issue.reason,{issueId:issue.id,callId:issue.inflight.callId});
+    delete issue.inflight;
+   }
    if(flows.recoverExploration(d,g))continue;
    for(const n of g.flow.nodes.filter(n=>n.status==='needs_input'&&!n.missing)){
     n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];
@@ -441,9 +519,34 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
    knowledge.assertRecall(run.input.knowledgeRecall,d);assertResearch(d,run.input.candidateDiscovery);assertContentEvidence(d,run.input.autoContent);
   }
  }
+ // Message routing may itself invoke a paid model. Deduplicate before
+ // routing, with a second check in the transaction that saves the reply.
+ const sendingMessages=new Map();
  async function action(id,input){
   const goal=findGoal(data,id);
-  if(goal.mode==='flow'&&input.kind==='message')input=await flows.routeMessage(goal,input);
+  if(goal.mode!=='flow'||input.kind!=='message')return applyAction(id,input);
+  requireActive();storage.guard();
+  if(typeof input.text!=='string'||!input.text.trim()||input.text.length>2000)throw Error('请输入 1–2000 字消息');
+  const {requestId}=input,text=input.text.trim();
+  if(!requestId)return applyAction(id,await flows.routeMessage(goal,input));
+  if(typeof requestId!=='string'||!/^[-\w]{8,100}$/.test(requestId))throw Error('消息请求编号无效');
+  const prior=goal.messages.find(m=>m.role==='human'&&m.requestId===requestId);
+  if(prior){
+   if(prior.text!==text)throw conflict('消息请求不能更换内容');
+   return structuredClone(goal);
+  }
+  const key=JSON.stringify([id,requestId]);
+  const signature=JSON.stringify([text,input.intent,input.target,input.replyTo,input.chatModelId]);
+  const active=sendingMessages.get(key);
+  if(active){
+   if(active.signature!==signature)throw conflict('消息请求不能更换内容');
+   return structuredClone(await active.result);
+  }
+  const result=flows.routeMessage(goal,input).then(next=>applyAction(id,next));
+  sendingMessages.set(key,{signature,result});
+  try{return await result;}finally{sendingMessages.delete(key);}
+ }
+ async function applyAction(id,input){
   return transaction(async d=>{
   const g=findGoal(d,id),kind=input.kind;
   if(kind==='supplyChrome'){
@@ -492,6 +595,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
     }
    }else if(kind==='complete'&&g.mode!=='flow')await images.verifyArtifacts(g);
   }
+  if(kind==='complete'&&missionBlock(g))throw conflict(missionBlock(g));
   if(g.mode==='flow')return flows.action(d,g,input);
   const employeeMessage=kind==='message'&&(input.workforceChat===true||g.discussionMode==='employees'||(input.chatModelId!=null&&input.chatModelId!==''));
   if(g.mode!=='team'&&(employeeMessage||['inviteDiscussion','chatContext'].includes(kind)||(kind==='pauseReplies'&&g.discussionMode==='employees'))){
@@ -599,19 +703,19 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
       if(current&&(current.version!==run.goalVersion||current.paused))throw new Error('任务暂停或版本已变化，停止本轮执行');
       if(!data.employees.find(e=>e.id===run.agentId)?.enabled)throw new Error('数字员工已停用');
      };
-     result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall,definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments),{...options,...(run.config.model?{model:run.config.model}:{}),check:checkSkillRun});const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
+     result=await runEmployee(run.config.employee,run.config.model,employeeInput,{discussion:!!run.chatModelId,experiences:data.employeeExperiences,resolveExperience:employeeStrategyResolver(()=>data,transaction,run),modelCall:providers.forRun(run),definitions:[...skillDefinitions,...externalDefinitions((run.config.externalSkills||[]).map(publicExternal)),...(run.config.connectorTools||[]).filter(def=>!skillDefinitions.some(s=>s.id===def.id)&&!def.id.startsWith('external_'))],skillCall:async(id,input,options={})=>{if(id.startsWith('connector_tool_'))return connectors.invoke(id,input,options);if(!id.startsWith('external_'))return workspaceSkill(id,withAttachmentMaterial(id,input,attachments),{...options,...(run.config.model?{model:run.config.model}:{}),check:checkSkillRun});const s=(run.config.externalSkills||[]).find(s=>s.id===id),current=data.externalSkills.find(s=>s.id===id);if(!s||current?.revision!==s.revision||externalBlockers(current&&publicExternal(current)).length)throw new Error('外部能力配置已变化或尚未就绪，请检查后重试');const result=await externalCall(s,input);const latest=data.externalSkills.find(x=>x.id===id);if(latest?.revision!==s.revision||!latest.enabled)throw new Error('外部能力在调用期间变更或停用，结果未应用');return result;},onStep:step=>transaction(d=>{const r=d.runs.find(r=>r.id===run.id);(r.trace??=[]).push(step);if(step.phase==='experience')recordEmployeeStrategyDelivery(d,r);}),shouldContinue:()=>{if(run.chatModelId)requireChatModel(data,run.chatModelId,run.chatModelRevision);const g=data.goals.find(g=>g.id===run.goalId);if(g){sources.resolve(g);if(run.purpose==='draft')assertPlanCurrent(data,g);}knowledge.assertRecall(run.input.knowledgeRecall);assertResearch(data,run.input.candidateDiscovery);assertContentEvidence(data,run.input.autoContent);return (!run.contextRevision||contextSettings(g).revision===run.contextRevision)&&data.employees.find(e=>e.id===run.agentId)?.enabled&&(!g||g.version===run.goalVersion&&(!g.paused||run.purpose==='chat'));}});
     }else if(run.config.externalTest){const current=data.externalSkills.find(s=>s.id===run.agentId);if(!current?.enabled||current.revision!==run.configVersion)throw new Error('外部配置已变化，请重新测试');result=await externalCall(run.config.external,run.input);}
     else if(run.config.modelDiagnostic){
      const selected=()=>data.models.find(m=>m.id===run.agentId&&m.revision===run.configVersion&&m.enabled!==false&&m.provider==='api');
      if(!selected())throw new Error('模型配置已变更，请重新联调');
-     result=await diagnoseModel(selected(),{invoke:modelCall,current:selected,progress:step=>transaction(d=>{
+     result=await diagnoseModel(selected(),{invoke:providers.forRun(run),current:selected,progress:step=>transaction(d=>{
       const row=d.runs.find(r=>r.id===run.id);
       const trace=row.trace??=[];
       const index=trace.findIndex(t=>t.phase===step.phase);
       trace[index===-1?trace.length:index]=structuredClone(step);
      })});
     }
-    else if(run.config.modelTest){const answer=await modelCall(run.config.model,[{role:'user',content:'请回复：模型连接正常。'}],[],{purpose:'model_test',maxOutputTokens:4000});result={status:'succeeded',summary:'模型连接测试通过',missing:[],artifacts:[{title:'连接测试',body:answer.transport?.jsonReply?'系统指令与 JSON 回复测试通过。实际任务仍需核对返回内容与执行结果。':answer.message.content||'收到有效响应',evidence:'所配置模型接口实际响应'}],metrics:answer.transport?{modelTransport:answer.transport}:{}};}
+    else if(run.config.modelTest){const answer=await providers.forRun(run)(run.config.model,[{role:'user',content:'请回复：模型连接正常。'}],[],{purpose:'model_test',maxOutputTokens:4000});result={status:'succeeded',summary:'模型连接测试通过',missing:[],artifacts:[{title:'连接测试',body:answer.transport?.jsonReply?'系统指令与 JSON 回复测试通过。实际任务仍需核对返回内容与执行结果。':answer.message.content||'收到有效响应',evidence:'所配置模型接口实际响应'}],metrics:answer.transport?{modelTransport:answer.transport}:{}};}
     else if(run.config.skillId){
      if(run.purpose==='flow_skill'&&run.config.skillId==='service.evidence'&&run.input.question){
       const g=findGoal(data,run.goalId);
@@ -620,7 +724,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
      }
      const material=withAttachmentMaterial(run.config.skillId,run.input,data.goals.find(g=>g.id===run.goalId)?.attachments);
      const skillInput=run.purpose==='flow_skill'?await prepareEmployeeSkill(run.config.skillId,material,data.employeeExperiences,run.agentId,employeeStrategyResolver(()=>data,transaction,run)):material;
-     result=await workspaceSkill(run.config.skillId,skillInput,{methodVersion:run.config.revision});
+     result=await workspaceSkill(run.config.skillId,skillInput,{modelCall:providers.forRun(run),methodVersion:run.config.revision});
     }
     else{const currentConfig=data.agents.find(a=>a.id===run.agentId);if(!currentConfig?.enabled)throw new Error('Agent在运行前已停用');result=await invoke(run.config,run.input);}}catch(e){error=e.name==='TimeoutError'||e.name==='AbortError'?'Agent调用超时，可检查配置后重试':run.config.adapter==='http'?(String(e.message).startsWith('Agent')||String(e.message).startsWith('该Agent')||String(e.message).startsWith('服务端')?e.message:'外部Agent请求失败，请检查连接和服务端配置'):e.message;}
     await transaction(d=>{const r=d.runs.find(r=>r.id===run.id);r.finishedAt=now();r.durationMs=Date.parse(r.finishedAt)-Date.parse(r.startedAt);r.status=error?'failed':result.status;r.error=error||null;r.result=result||null;if(!error&&r.goalId){try{if(r.chatModelId)requireChatModel(d,r.chatModelId,r.chatModelRevision);if(r.purpose==='draft')assertPlanCurrent(d,findGoal(d,r.goalId));sources.resolve(findGoal(d,r.goalId),d);knowledge.assertRecall(r.input.knowledgeRecall,d);assertResearch(d,r.input.candidateDiscovery);assertContentEvidence(d,r.input.autoContent);}catch(e){r.error=e.message;r.status='failed';r.result=null;}}applyRun(d,r);recordEmployeeStrategyDelivery(d,r);});
@@ -697,6 +801,16 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
      const chain=flows.buildEvidenceChain(summary);
      if(chain)summary.flow.evidenceChain=chain;
     }
+    // The inbox never needs the full investigation history. Resolve raw
+    // references and detailed permissions only on the scoped mission route.
+    if(summary.execution){
+     const {schema,id,version,revision,origin,engine}=summary.execution;
+     const pending=missionBlock(goal);
+     const {receipt,status,error,submittedAt,verifiedAt}=summary.execution;
+     summary.execution={schema,id,version,revision,origin,engine,
+      ...(receipt&&{receipt,status,error,submittedAt,verifiedAt})};
+     if(pending)summary.runtimeAttention={...stopState(goal),reason:flows.validForReview(goal)?pending:'授权已变化，相关结论需要重新核对。'};
+    }
     if(summary.attachments)summary.attachments=summary.attachments.map(({text,sheets,...file})=>file);
     return summary;
    });
@@ -715,6 +829,44 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   // Only the workspace manager calls these during explicit startup provisioning.
   modelProfiles:()=>modelProfiles(data),
   addModelProfiles:source=>transaction(d=>addModelProfiles(d,source)),
-  close:()=>chain
+  mission:id=>{
+   const goal=findGoal(data,id),scope=workspace();
+   const trusted=flows.validForReview(goal);
+   const index=trusted?evidenceIndex(goal):[];
+   const view=missionView(goal),target=trusted?decisionTarget(goal):undefined;
+   if(!trusted&&view)Object.assign(view,{state:'authorization',reason:'岗位或来源授权已变化，保留历史记录，暂停使用原引文。',
+    events:[],decisions:[],issues:[],sites:[],constraintsByObject:[],gaps:['请先重新核对当前授权和任务范围。']});
+   const category=outcomeCategory(goal),sku=outcomeSku(goal);
+   const allowed=!goal.execution?.grants.localOnly&&trusted;
+   const report=ledger.report(id,{limit:10});
+   return structuredClone({...view,workspace:scope?.name,evidence:index,accessChanged:!trusted,
+    target,category,sku,canRevise:goal.mode==='flow'&&!!goal.flow?.plan&&goal.stage!=='completed'&&!goal.paused&&trusted,
+    editable:(goal.flow?.nodes||[]).filter(n=>!n.collaboration).map(n=>({id:n.id,title:n.title,status:n.status,
+     capability:n.capability,assignee:n.assignment?.employeeId,required:goal.execution.required.includes(n.id)})),
+    history:trusted?outcomeHistory(goal):[],reminders:activeOutcomes(data,goal,{allowed,category,sku,current:memoryCurrent}),usage:report});
+  },
+  runtimeSettings:()=>{
+   const employees=flows.directory().map(({profile,...safe})=>safe);
+   const published=[...(data.models||[]).map(m=>({...m,kind:'model'})),...(data.imageModels||[]).map(m=>({...m,kind:'image'}))];
+   return structuredClone({mode:storage.mode?.()||'preview',resources:resources.stats(),timings:storage.stats?.(),employees,
+    models:published.map(({id,name,model,revision,kind})=>({id,name,model,revision,kind})),outcomes:summarizeOutcomes(data,memoryCurrent),growth:growthCatalog(data,memoryCurrent),
+    guide:workspace()?.employeeBindings?.includes(selectionOwnerId)?selectionGuide(data):undefined});
+  },
+  changeGrowth:(input,id)=>transaction(d=>changeGrowth(d,input,id,memoryCurrent)),
+  saveGuide:input=>transaction(d=>{
+   if(!workspace()?.employeeBindings?.includes(selectionOwnerId))throw conflict('当前空间未绑定选品负责人。');
+   return saveSelectionGuide(d,input);
+  }),
+  saveOutcome:(id,input)=>transaction(d=>{
+   const g=findGoal(d,id);
+   if(input.kind!=='retract'&&!flows.validForReview(g))throw conflict('来源或岗位权限已变化，请先核实原建议。');
+   return recordOutcomeEvent(g,input);
+  }),
+  reconcile:(id,options)=>ledger.reconcile(id,options),
+  verifyStorage:()=>storage.verify(),
+  usage:(id,options)=>{if(id)findGoal(data,id);return ledger.report(id,options);},
+  routing:()=>structuredClone({...(data.routingPolicy||{mode:'legacy',revision:0,entries:[]}),cooling:ledger.health()}),
+  saveRouting:input=>transaction(d=>saveRoutingPolicy(d,input)),
+  close:()=>chain.then(()=>storage.close())
  };
 }

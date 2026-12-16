@@ -157,7 +157,7 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
       '<button class="secondary" data-initiative-save '+(busy?'disabled':'')+'>保存方向</button>'+
       '<button class="secondary" data-initiative-scan '+(mode==='off'||!data.ready||busy||data.scanQueued||data.remaining===0?'disabled':'')+'>'+
       (data.scanQueued?'已排队':'立即检查')+'</button></div>'+
-      '<small>仅作为选题提示，不增加网站权限。改变方向会结束旧方向中尚未立项的调查，已立项任务保留。</small>':'';
+      '<small>仅作为选题提示，不增加网站权限。改变方向会结束旧方向中尚未立项的调查，已立项任务保留。关闭自动立项会暂停尚未交付的自动任务，需在任务页手动恢复。</small>':'';
     const summary=mode==='off'?'':[data.focus?'当前关注「'+data.focus+'」':'自主选题',data.scanQueued?'等待检查':data.lastScan,
       Number.isInteger(data.remaining)?'今日剩余 '+data.remaining+' 次主动观察操作':''].filter(Boolean).join(' · ');
     const findings = [...data.findings].sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending') || String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));

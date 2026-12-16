@@ -47,9 +47,10 @@ test('context settings persist without editing facts; reset retains transcript a
  const {p,dir}=await make();let g=await goal(p);g=await invite(p,g,'employee-service');await send(p,g);await p.pump();g=latest(p,g);const facts=structuredClone(g.facts),before=g.messages.length;
  g=await p.action(g.id,{kind:'chatContext',revision:1,note:'客户需先核对规格',maxMessages:6,maxChars:4000,pinnedIds:[g.messages.at(-1).id]});assert.deepEqual(g.facts,facts);
  const again=await createPlatform(dir);assert.equal(contextSettings(again.goals()[0]).note,'客户需先核对规格');
- g=await p.action(g.id,{kind:'chatContext',revision:2,reset:true});assert(g.messages.length>before);assert.equal(p.workforce.context(g.id).conversation.length,0);assert.equal(contextSettings(g).note,'');
- await assert.rejects(send(p,g,{replyTo:g.messages[0].id}),/旧话题/);await assert.rejects(p.action(g.id,{kind:'chatContext',revision:1,note:'旧设置'}),/变化/);
- await send(p,g,{text:'现在客户咨询物流'});await p.pump();g=latest(p,g);assert.equal(p.run(g.messages.at(-1).runId).input.conversation.length,1);
+ await assert.rejects(p.action(g.id,{kind:'chatContext',revision:2,reset:true}),{code:'RUNTIME_CONFLICT'});
+ g=await again.action(g.id,{kind:'chatContext',revision:2,reset:true});assert(g.messages.length>before);assert.equal(again.workforce.context(g.id).conversation.length,0);assert.equal(contextSettings(g).note,'');
+ await assert.rejects(send(again,g,{replyTo:g.messages[0].id}),/旧话题/);await assert.rejects(again.action(g.id,{kind:'chatContext',revision:1,note:'旧设置'}),/变化/);
+ await send(again,g,{text:'现在客户咨询物流'});await again.pump();g=latest(again,g);assert.equal(again.run(g.messages.at(-1).runId).input.conversation.length,1);
 });
 test('in-flight model reply is discarded if context is reset; model sees selected history and note',async()=>{
  const old=[process.env.ENABLE_CODEX_LOCAL,process.env.PLATFORM_TOKEN];process.env.ENABLE_CODEX_LOCAL='1';process.env.PLATFORM_TOKEN='test';

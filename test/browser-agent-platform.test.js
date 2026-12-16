@@ -122,9 +122,10 @@ test('registered website names route normal tasks to their bound browser and pre
  assert(run.trace.some(row=>row.phase==='browser_site_selected'&&row.siteId===site.id));
  const restored=await createPlatform(dir);
  assert.equal(restored.connectors.get(site.id).ready,true);
- await p.connectors.save(connector.id,{...connector,enabled:false});
- assert.equal(p.connectors.get(site.id).ready,false);
- assert(!p.connectors.definitions().some(row=>row.description.includes('已登记网站：达摩盘')));
+ await assert.rejects(p.connectors.save(connector.id,{...connector,enabled:false}),{code:'RUNTIME_CONFLICT'});
+ await restored.connectors.save(connector.id,{...connector,enabled:false});
+ assert.equal(restored.connectors.get(site.id).ready,false);
+ assert(!restored.connectors.definitions().some(row=>row.description.includes('已登记网站：达摩盘')));
 });
 
 test('a website edit during observation invalidates its result and releases the browser',async t=>{

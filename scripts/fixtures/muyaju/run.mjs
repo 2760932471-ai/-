@@ -66,6 +66,6 @@ export async function simulateSelection(root,options={}){
   return {goal,intake,files,calls,space,reply,visual};
  }finally{
   if(saved===undefined)delete process.env[secretEnv];else process.env[secretEnv]=saved;
-  await p.close();
+  await manager.close();
  }
 }

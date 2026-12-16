@@ -31,11 +31,15 @@ test('headless login text renders distinct Han glyphs on a Linux installation wi
  // Keep the command and Chromium identical in both cases. Only the set
  // of fonts in a private test directory changes.
  for(const bundled of [false,true]){
-  if(bundled)await copyFile(join(folder,font),join(root,font));
+  if(bundled){
+   await copyFile(join(folder,font),join(root,font));
+   // Fontconfig can retain a same-second negative directory scan across daemons.
+   // Use a fresh, private cache just like a newly installed workbench.
+  }
   let screenshot;
   const run=(file,args,opts)=>{
    assert.equal(resolve(opts.env.FONTCONFIG_FILE),join(folder,'fonts.conf'));
-   const isolated={...opts,env:{...opts.env,FONTCONFIG_FILE:local,XDG_CACHE_HOME:root}};
+   const isolated={...opts,env:{...opts.env,FONTCONFIG_FILE:local,XDG_CACHE_HOME:join(root,bundled?'with-han':'latin-only')}};
    if(args.at(-3)==='eval')screenshot=path=>execute(file,[...args.slice(0,-3),'screenshot',path],isolated);
    return execute(file,args,isolated);
   };
