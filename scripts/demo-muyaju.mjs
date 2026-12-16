@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {readBusinessTable} from '../public/business-csv.js';
 import {period} from './fixtures/muyaju/data.mjs';
+import {simulateGrowth} from './fixtures/muyaju/growth.mjs';
 import {simulateSelection} from './fixtures/muyaju/run.mjs';
 import {scenarios,checkScenario,verifyDemo,matchSources} from './fixtures/muyaju/verify.mjs';
 import {renderReport} from './fixtures/muyaju/report.mjs';
@@ -37,7 +38,12 @@ export async function demoReport(){
   }finally{await rm(root,{recursive:true,force:true});}
  }
  console.log('已核对 '+counts.items+' 条结论、'+counts.references+' 处引用，去重后 '+counts.distinct+' 条记录。');
- return renderReport(sample,checks,counts);
+ const workspace=await mkdtemp(join(tmpdir(),'muyaju-roles-'));
+ try{
+  const {exhibit}=await simulateGrowth(workspace);
+  console.log('  ✓ 新岗位与方法复核上架、复用、缺证据保留缺口、观察后立项');
+  return renderReport(sample,checks,counts,exhibit);
+ }finally{await rm(workspace,{recursive:true,force:true});}
 }
 const {html}=await demoReport();
 const dir=new URL('../deliverables/',import.meta.url);

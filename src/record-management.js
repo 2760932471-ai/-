@@ -51,8 +51,9 @@ function assertRemovable(d,kind,id,row){
  }
  if(kind==='models'){
   ref(d.employees.find(e=>e.modelId===id),'使用');
+  if(d.flowSettings?.reviewModelId===id)fail('这是独立复核模型。请在总控执行设置中先更换复核模型。');
   if(d.flowSettings?.modelId===id)fail('这是指定的分析模型。请先切换到自动分工或选择其他默认模型。');
-  assigned(g=>g.planningModelId===id||g.chatModelId===id||g.flow?.model?.modelId===id||
+  assigned(g=>g.flow?.reviewRoute?.id===id||g.planningModelId===id||g.chatModelId===id||g.flow?.model?.modelId===id||
    g.flow?.model?.id===id||g.flow?.nodes?.some(n=>n.model?.modelId===id&&n.status!=='succeeded'));
  }
  if(kind==='images/models'){

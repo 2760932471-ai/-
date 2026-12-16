@@ -228,3 +228,29 @@ test('an improvement is withheld if baseline access is withdrawn while the model
   assert.deepEqual(finding.outcomeBaselineIds,[]);
   assert.deepEqual(finding.evidence,[]);
 });
+
+test('manual scans honor observation mode, workspace generation, pending requests, focus changes and deduplication',async()=>{
+ const r=rig();
+ await assert.rejects(r.engine.requestScan(),/先选择/);
+ await assert.rejects(r.engine.configure({mode:'observe',focus:'密钥 https://example.com'}),/凭证/);
+ const state=await r.engine.configure({mode:'observe',focus:'关注商品规格的差异'});
+ await assert.rejects(r.engine.requestScan({generation:0}),/已更新/);
+ for(let i=0;i<3;i++)await r.engine.pump();
+ assert.equal(r.engine.view().agenda[0].status,'observed');
+ const remaining=r.engine.view().remaining;
+ await r.engine.requestScan({generation:state.generation});
+ await r.engine.requestScan({generation:state.generation});
+ assert.equal(r.engine.view().scanQueued,true);
+ await r.engine.pump();
+ assert.equal(r.engine.view().scanQueued,false);
+ assert.equal(r.engine.view().remaining,remaining-1);
+ assert.equal(r.engine.view().agenda.length,1);
+ assert.match(r.engine.view().lastScan,/不重复/);
+ await r.engine.configure({mode:'active',focus:'监测物流可达性',generation:state.generation});
+ assert.equal(r.engine.view().agenda[0].status,'closed');
+ await r.engine.pump();
+ assert.equal(r.state().goals.length,0);
+ assert.equal(r.engine.view().agenda[0].focus,'监测物流可达性');
+ await r.engine.configure({mode:'off'});
+ await assert.rejects(r.engine.requestScan(),/先选择/);
+});

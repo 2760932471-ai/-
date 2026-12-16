@@ -38,7 +38,14 @@ export function recallBusinessMemory(data,goal,{category,sites=[],allowed=true}=
     .filter(s=>['gap','blocked'].includes(s.status)).map(s=>researchText(s.name,60)).filter(Boolean);
   if(!methods.length&&!blocked.length&&!sitesWithGaps.length)continue;
   const outcome=(g.artifacts||[]).find(a=>a.version===g.version&&a.status!=='superseded'&&a.opportunity)?.opportunity;
+  // Recall the result of a disagreement, never promote its old figures or
+  // quotations to evidence. Re-check the current catalog before suggesting a job.
+  const specialist=dispatch.growth?.status==='published'&&
+   data.employees?.find(e=>e.id===dispatch.growth.role?.id&&e.enabled&&e.mode==='skills');
+  const decisions=(checked?.responses||[]).map(r=>r.decision).filter(d=>['upheld','dismissed'].includes(d));
   prior.push({goalId:g.id,at:g.updatedAt||g.createdAt,methods,blocked,sitesWithGaps,
+   ...(specialist?{specialistId:specialist.id}:{}),
+   ...(decisions.length?{disagreements:{upheld:decisions.filter(x=>x==='upheld').length,dismissed:decisions.filter(x=>x==='dismissed').length}}:{}),
    status:checked?.state||'unverified',...(outcome?{previousDecision:outcome.decision}:{}),
    ...(checked?.issues?.length?{limitations:checked.issues.map(s=>researchText(s,100)).filter(Boolean).slice(0,3)}:{})});
  }

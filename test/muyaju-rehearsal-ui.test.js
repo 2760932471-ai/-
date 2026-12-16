@@ -6,6 +6,7 @@ import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
+import {simulateGrowth} from '../scripts/fixtures/muyaju/growth.mjs';
 import {simulateSelection} from '../scripts/fixtures/muyaju/run.mjs';
 import {scenarios,verifyDemo} from '../scripts/fixtures/muyaju/verify.mjs';
 
@@ -137,16 +138,26 @@ test('offline selection report is self-contained, traceable and interactive on d
  await page.keyboard.press('Escape');
  await page.locator('nav [href="#compare"]').click();
  await screenshot(page,'mobile-compare');
+ for(const viewport of [phone,desktop]){
+  await page.setViewportSize(viewport);
+  await page.locator('nav [href="#collaboration"]').click();
+  for(const [i,label] of [/新岗位已上架/,/已有岗位已复用/,/等待补证/,/等待经营者确认/].entries()){
+   await page.locator('[data-scenario="'+i+'"]').click();
+   assert.match(await page.locator('[data-scenario-panel]:visible').innerText(),label);
+   await fits(page);
+   if(i===2)await screenshot(page,'collaboration-'+viewport.width);
+  }
+ }
  assert.deepEqual(external,[]);
 });
 
 async function openSample(t,options){
  const root=await mkdtemp(join(tmpdir(),'muyaju-rehearsal-ui-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
- const sample=await simulateSelection(root,options);
+ const sample=options.growth?await simulateGrowth(root):await simulateSelection(root,options);
  const child=spawn(process.execPath,['src/server.js','--no-agent-browser'],{
   cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
-  env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:root,IMAGE_SECRET_EXAMPLE:'demo-local-test',PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
+  env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:root,IMAGE_SECRET_EXAMPLE:'demo-local-test',...(options.growth?{MODEL_SECRET_MUYAJU_GROWTH_FIXTURE:'test-stand-in'}:{}),PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
  });
  t.after(async()=>{if(child.exitCode===null){child.kill();await once(child,'exit');}});
  let base;
@@ -281,4 +292,70 @@ test('a conflicting sample shows an actionable gap, not final acceptance, in the
  assert.match(await page.locator('.artifact-review-summary').first().innerText(),/待补证[\s\S]*冲突/);
  await fits(page);
  await screenshot(page,'conflict');
+});
+
+test('reviewed workspace roles, direct skill and job links, reviewer choice and proactive focus remain available after restart',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
+ const {page,base,sample}=await openSample(t,{growth:true});
+ await page.locator('[data-analysis-jump]').click();
+ const drawer=page.locator('.analysis-summary .selection-dispatch');
+ await drawer.waitFor({timeout:8000});
+ assert.match(await drawer.innerText(),/装箱核验专员/);
+ assert.match(await drawer.innerText(),/上架评估/);
+ assert.match(await drawer.innerText(),/专项核查/);
+ assert.doesNotMatch(await drawer.innerText(),/尚未交办|寻找新款/);
+ assert.match(await drawer.innerText(),/独立连接/);
+ await fits(page);
+ await screenshot(page,'published');
+ await drawer.locator('a[href="#employees/'+sample.employeeId+'"]').click();
+ const profile=page.locator('.staff-overview-grid');
+ await profile.waitFor({timeout:8000});
+ assert.match(await profile.innerText(),/独立复核后上架/);
+ assert.match(await profile.innerText(),/装箱清单交叉核对/);
+ await screenshot(page,'role');
+ await page.goBack();
+ await page.locator('[data-analysis-jump]').click();
+ await drawer.locator('a[href="#ai-config/skills/'+sample.skillId+'"]').click();
+ await page.getByText('复核范围',{exact:true}).waitFor({timeout:8000});
+ await fits(page);
+ await page.goto(base+'/#flows');
+ await page.locator('#flow-directory-settings summary').click();
+ const form=page.locator('#flow-settings-form');
+ assert.equal(await form.locator('input[name=autoPublish]').isChecked(),true);
+ assert.equal(await form.locator('select[name=reviewModelId]').inputValue(),sample.goal.flow.reviewRoute.id);
+ await form.scrollIntoViewIfNeeded();
+ await fits(page);
+ await screenshot(page,'settings');
+ assert.equal(await form.locator('select[name=reviewModelId] option').count(),3);
+ await form.locator('input[name=autoPublish]').uncheck();
+ const updated=page.waitForResponse(r=>r.url().endsWith('/flows/settings')&&r.request().method()==='PUT');
+ await form.locator('button[type=submit]').click();
+ assert.equal((await updated).status(),200);
+ await page.reload();
+ await page.locator('#flow-directory-settings summary').waitFor();
+ if(!await form.isVisible())await page.locator('#flow-directory-settings summary').click();
+ assert.equal(await form.locator('input[name=autoPublish]').isChecked(),false);
+ assert.equal(await form.locator('select[name=reviewModelId]').inputValue(),sample.goal.flow.reviewRoute.id);
+ await page.goto(base+'/#operations/initiative');
+ const input=page.locator('[data-initiative-focus]');
+ await input.waitFor({timeout:8000});
+ assert.equal(await input.inputValue(),sample.exhibit.focus);
+ assert(await page.locator('[data-initiative-scan]').isDisabled());
+ await input.fill('跟踪包装说明是否一致');
+ const saved=page.waitForResponse(r=>r.url().endsWith('/operations/initiative/mode')&&r.request().method()==='PUT');
+ await page.locator('[data-initiative-save]').click();
+ assert.equal((await saved).status(),200);
+ await page.locator('text=观察方向已保存。').first().waitFor({timeout:8000});
+ await page.reload();
+ await input.waitFor({timeout:8000});
+ assert.equal(await input.inputValue(),'跟踪包装说明是否一致');
+ await screenshot(page,'initiative');
+ for(const viewport of [desktop,phone]){
+  await page.setViewportSize(viewport);
+  if(viewport===phone)await screenshot(page,'initiative-phone');
+  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)){
+   t.diagnostic(await page.evaluate(()=>JSON.stringify([...document.querySelectorAll('body *')].filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,16).map(el=>[el.nodeName,el.className,el.getBoundingClientRect().right]))));
+  }
+  await fits(page);
+ }
 });

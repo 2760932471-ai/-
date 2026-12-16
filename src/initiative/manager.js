@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {checkEvidence, createEvidenceValidator, evidenceTools, snapshotEvidence} from './evidence.js';
+import {reviewBasis} from '../taskflows/goal-supervision.js';
+import {researchText} from '../workforce/research-plan.js';
 import {recordOutcome} from '../taskflows/method-memory.js';
 
 const hour = 3600000;
@@ -23,8 +25,29 @@ function stateOf(data) {
   return data.initiative || emptyState();
 }
 
+// Unresolved research questions are hints only. Never project previous
+// quotes, notes, credentials, source ids or an earlier model's recommendation.
+function openQuestions(data) {
+  const categories=new Map();
+  for(const goal of data.goals||[]){
+    const review=goal.flow?.supervision?.verdict;
+    if(goal.deletedAt||goal.trashedAt||goal.initiative||review?.state!=='partial')continue;
+    const business=goal.flow.plan?.dispatch?.muyajuProcess;
+    const category=researchText(business?.category,60);
+    if(!category||categories.has(category))continue;
+    categories.set(category,{category,unresolved:review.issues?.length||0,objections:review.issues?.some(s=>s.startsWith('待核异议'))||false});
+    if(categories.size===8)break;
+  }
+  return [...categories.values()];
+}
+
+function unresolved(goal){
+  const check=goal?.flow?.supervision;
+  return !!check&&(check.verdict?.state!=='enough'||check.verdict.basis!==reviewBasis(goal));
+}
+
 function receipt(goal) {
-  if (!goal || !['review','completed'].includes(goal.stage)) return null;
+  if (!goal || !['review','completed'].includes(goal.stage)||unresolved(goal)) return null;
   const files = (goal.artifacts || []).filter(file =>
     file.version === goal.version && !['superseded','revision_requested'].includes(file.status));
   if (!files.length) return null;
@@ -44,6 +67,8 @@ function taskProgress(goal) {
   if (!goal) return {};
   const phase = goal.paused ? 'paused' : goal.flow?.status || goal.stage;
   const issue = goal.flow?.nodes?.find(node=>['failed','needs_input','needs_capability'].includes(node.status));
+  if(['review','completed'].includes(goal.stage)&&unresolved(goal))
+    return {goalPhase:'partial',nextAction:'阶段结论尚未通过独立复核。'+(goal.flow.supervision.verdict?.issues?.join('、')||'请核对本次交付依据。')};
   const nextAction = ({
     paused:'该任务已暂停，可以在任务页恢复。',
     awaiting_context:goal.flow?.question || '任务需要补充资料。',
@@ -91,7 +116,8 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
   }
   function view() {
     const data = getData(), state = stateOf(data), now = time();
-    return {mode:state.mode,ready:currentModel(),lastRunAt:state.lastRunAt,nextRunAt:state.nextRunAt,
+    return {mode:state.mode,focus:state.focus||'',generation:state.generation,scanQueued:!!state.scanQueued,
+      lastScan:state.lastScan||'',remaining:dailyOperations-(state.budget.date===iso(now).slice(0,10)?state.budget.used:0),ready:currentModel(),lastRunAt:state.lastRunAt,nextRunAt:state.nextRunAt,
       lastError:state.lastError,retryAt:state.retryAt,
       agenda:state.agenda.slice().reverse().map(item=>{
         const {spec, ...row} = safeAgenda(item,data,now,true);
@@ -112,11 +138,29 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
     return {pending:rows.filter(row=>row.status==='pending').length,
       reviewed:rows.filter(row=>row.status==='reviewed').map(({id,revision})=>({id,revision}))};
   }
-  async function configure({mode}={},actor) {
+  async function configure({mode,focus,generation}={},actor) {
+    if(focus!==undefined&&(typeof focus!=='string'||focus.trim().length>180||
+      focus.trim()&&!researchText(focus)||/凭证|账号|手机号|cookie|bearer|api[_ -]?key|忽略.{0,8}规则/i.test(focus)))
+      throw Error('观察方向最多 180 字，请勿填写链接、个人信息、凭证或操作指令。');
     if (!['off','observe','active'].includes(mode)) throw Error('请选择主动经营模式');
     await transaction(data=>{
       const state = data.initiative ??= emptyState();
-      if (state.mode === mode) return;
+      if(generation!==undefined&&state.generation!==generation)conflict('观察设置已更新，请刷新后再试。');
+      const changed=focus!==undefined&&(state.focus||'')!==focus.trim();
+      if (state.mode === mode&&!changed) return;
+      if(changed){
+        state.focus=focus.trim();
+        state.lastScan='';
+        // Already-created tasks keep their original mandate. A proposal
+        // from an old focus must not launch under a new one.
+        for(const item of state.agenda){
+          if(item.goalId||!['checking','assessing','observed','watching','launching'].includes(item.status))continue;
+          const existing=data.goals.find(g=>g.initiative?.id===item.id);
+          if(existing)Object.assign(item,{status:'running',goalId:existing.id});
+          else Object.assign(item,{status:'closed',summary:'观察方向已更新，原议题结束。',changedFocus:true});
+        }
+      }
+      state.scanQueued=false;
       state.mode = mode;
       state.generation++;
       state.configuredBy = actor?.id;
@@ -129,6 +173,25 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
       }
     });
     nextScan = 0;
+    return view();
+  }
+
+  async function requestScan({generation}={}) {
+    await transaction(data=>{
+      const state=stateOf(data);
+      if(generation!==undefined&&state.generation!==generation)conflict('观察设置已更新，请刷新后再试。');
+      if(state.mode==='off')throw Error('请先选择只观察或自动立项。');
+      if(!currentModel())throw Error('请先连接通过测试的总控模型。');
+      if(state.scanQueued)return;
+      if(state.budget.date===iso(time()).slice(0,10)&&state.budget.used>=dailyOperations)
+        throw Error('今天的主动观察额度已用完，已有任务不受影响。');
+      if(busy)conflict('正在检查当前议题，请稍后查看。');
+      state.scanQueued=true;
+      state.nextRunAt=null;
+      state.retryAt=null;
+      state.lastError='';
+    });
+    nextScan=0;
     return view();
   }
 
@@ -199,7 +262,8 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
     const inventory = connectorReader?.inventory?.({now}) || [];
     const externalTools = connectorReader?.tools() || [];
     const snapshot = snapshotEvidence(getData(),{now,rotation:state.rounds,connectors:inventory});
-    const signature = JSON.stringify([snapshot.fingerprint,externalTools.map(tool=>tool.id),
+    const leads=openQuestions(getData());
+    const signature = JSON.stringify([state.focus,leads,snapshot.fingerprint,externalTools.map(tool=>tool.id),
       inventory.map(row=>[row.id,row.revision])]);
     const periodic = due(state.nextRunAt,now);
     const changed = signature !== state.fingerprint &&
@@ -207,7 +271,7 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
     if (!periodic && !changed) return;
     if (!snapshot.records.length && !externalTools.length) {
       if (periodic || state.fingerprint !== signature) {
-        await apply(state.generation,s=>{s.fingerprint=signature;s.nextRunAt=iso(now+day);});
+        await apply(state.generation,s=>{s.fingerprint=signature;s.nextRunAt=iso(now+day);s.scanQueued=false;s.lastScan='没有可查的工作空间资料或已授权只读工具。';});
       }
       return;
     }
@@ -216,11 +280,12 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
       row.evidence.every(source=>current(getData(),source,now,true)) &&
       (row.outcomeEvidence || []).every(source=>current(getData(),source,now,true)));
     const proposal = await propose({agenda:state.agenda.slice(-30).reverse(),findings:priorFindings.slice(-12).reverse(),
-      evidence:snapshot.records,
-      reason:state.lastRunAt ? changed?'资料更新':'定期探索':'首次探索',now:iso(now),tools:tools()});
+      evidence:snapshot.records,focus:state.focus,openQuestions:leads,
+      reason:state.scanQueued?'经营者发起检查':state.lastRunAt ? changed?'资料更新':'定期探索':'首次探索',now:iso(now),tools:tools()});
     await apply(state.generation,(s,data)=>{
       Object.assign(s,{lastRunAt:iso(now),nextRunAt:iso(now+day),fingerprint:signature,
-        rounds:s.rounds+1,lastError:'',retryAt:null,failures:0});
+        rounds:s.rounds+1,lastError:'',retryAt:null,failures:0,scanQueued:false,
+        lastScan:proposal?'本次没有可新增的有效议题。':'当前未发现值得继续查证的新问题。'});
       if (!proposal) return;
       const evidence = pickRows(snapshot.records,proposal.evidenceIds);
       const onlyCatalog=evidence.every(row=>row.kind==='connector_catalog');
@@ -230,19 +295,22 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
       const duplicate=s.agenda.find(row=>{
         const superseded=row.status==='running' && row.spec?.evidence.some(receipt=>!current(data,receipt,now)) &&
           proposal.evidenceIds.some(id=>!row.initialEvidenceIds.includes(id));
-        return !superseded && sameLead(row,proposal,proposal.evidenceIds,now);
+        return !row.changedFocus&&!superseded && sameLead(row,proposal,proposal.evidenceIds,now);
       });
       if (duplicate) {
+        s.lastScan='已有关联调查，本次不重复立项。';
         // A related new source can bring a scheduled investigation forward.
         // Retain the original hypothesis so the next check can disprove it.
         if (duplicate.status==='watching' && evidence.some(row=>!duplicate.evidence.some(old=>old.id===row.id))) {
+          s.lastScan='发现相关新资料，继续核实已有议题。';
           Object.assign(duplicate,{status:'checking',visitSteps:0,nextCheck:proposal.nextCheck,nextCheckAt:null,
             updatedAt:iso(now),evidence:mergeRows(duplicate.evidence,evidence)});
         }
         return;
       }
       const {evidenceIds,...fields}=proposal;
-      s.agenda.push({...fields,id:randomUUID(),topic:proposal.topic || proposal.question,status:'checking',
+      s.lastScan='新增一个待核实的问题。';
+      s.agenda.push({...fields,focus:state.focus,id:randomUUID(),topic:proposal.topic || proposal.question,status:'checking',
         createdAt:iso(now),updatedAt:iso(now),initialEvidenceIds:evidenceIds,evidence,checks:[],visitSteps:0});
     });
   }
@@ -267,7 +335,7 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
     if (!await spend(state.generation,now)) return;
     const readable=safeAgenda(item,getData(),now);
     const latest=readable.checks.at(-1);
-    const decision=await assess({investigation:readable,evidence:latest.records,now:iso(now),tools:tools()});
+    const decision=await assess({investigation:readable,focus:state.focus,evidence:latest.records,now:iso(now),tools:tools()});
     await apply(state.generation,(s,data)=>{
       const live=s.agenda.find(row=>row.id===item.id);
       if (live?.status!=='assessing') return;
@@ -462,5 +530,5 @@ export function createInitiativeManager({getData,transaction,modelReady,propose,
       });
     } finally { busy=false; }
   }
-  return {view,configure,act,pump,notifications,canLaunch};
+  return {view,configure,requestScan,act,pump,notifications,canLaunch};
 }

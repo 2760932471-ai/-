@@ -11,7 +11,7 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
   const endpoint = 'operations/initiative';
   const visible = () => state.view === 'operations' && state.operationsTab === 'initiative';
   let workspace, data, busy, loading, error, notice, lastRead, lastCount, counter, opened, readOutcomes;
-  let sequence = 0;
+  let sequence = 0,focusDraft;
 
   function resetWorkspace() {
     const current = workspaceId();
@@ -19,6 +19,7 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
     workspace = current;
     sequence++;
     data = null;
+    focusDraft=undefined;
     busy = loading = false;
     error = notice = opened = '';
     lastRead = lastCount = 0;
@@ -80,7 +81,7 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
     resetWorkspace();
     if (busy || loading) return;
     if (visible()) {
-      if (Date.now()-lastRead > 8000 && !document.querySelector('.select-trigger[aria-expanded=true]')) await load();
+      if (Date.now()-lastRead > 8000 && !document.activeElement?.matches?.('[data-initiative-focus]') && !document.querySelector('.select-trigger[aria-expanded=true]')) await load();
     } else if (Date.now()-lastCount > 15000) {
       const current = workspace, seq = sequence;
       lastCount = Date.now();
@@ -150,9 +151,18 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
     const hint = data.previewOnly ? '此预览使用本地记录。开启主动观察需要在完整工作台配置总控模型。' : !data.ready ? '总控模型待配置。请在任务流的总控执行设置中选择已通过测试的模型。' : {off:'已暂停后台调查。',observe:'总控会记录假设和查证结果。',active:'查证通过后，总控会创建任务并在交付物就绪时提醒你。'}[mode];
     const options = Object.entries(modes).map(([value,label])=>`<option value="${value}" ${value===mode?'selected':''}>${label}</option>`).join('');
     const control = data.canReview ? `<label class="ops-filter initiative-mode">观察模式<select data-initiative-mode aria-label="观察模式" ${data.previewOnly || busy?'disabled':''}>${options}</select></label>` : `<span>${esc(modes[mode])}</span>`;
+    const controls=data.canReview&&!data.previewOnly;
+    const topic=controls?'<div class="initiative-focus"><label>观察方向<input type="text" maxlength="180" data-initiative-focus value="'+esc(focusDraft??data.focus??'')+
+      '" placeholder="例如，关注花洒退货原因是否变化。留空时由总控选题" '+(busy?'disabled':'')+'></label>'+
+      '<button class="secondary" data-initiative-save '+(busy?'disabled':'')+'>保存方向</button>'+
+      '<button class="secondary" data-initiative-scan '+(mode==='off'||!data.ready||busy||data.scanQueued||data.remaining===0?'disabled':'')+'>'+
+      (data.scanQueued?'已排队':'立即检查')+'</button></div>'+
+      '<small>仅作为选题提示，不增加网站权限。改变方向会结束旧方向中尚未立项的调查，已立项任务保留。</small>':'';
+    const summary=mode==='off'?'':[data.focus?'当前关注「'+data.focus+'」':'自主选题',data.scanQueued?'等待检查':data.lastScan,
+      Number.isInteger(data.remaining)?'今日剩余 '+data.remaining+' 次主动观察操作':''].filter(Boolean).join(' · ');
     const findings = [...data.findings].sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending') || String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));
     const next = mode!=='off' && data.ready && data.nextRunAt ? ` · 下次观察 ${when(data.nextRunAt)}` : '';
-    return `${issue}${notice?`<p class="exp-feedback" role="status">${esc(notice)}</p>`:''}<div class="initiative-page"><section class="panel initiative-settings"><div><h2>主动观察</h2><p>${esc(hint)}${!data.ready&&!data.previewOnly?' <a class="text-button" href="#flows">前往任务流 ↗</a>':''}</p>${data.lastRunAt?`<small>上次观察 ${esc(when(data.lastRunAt))}${esc(next)}</small>`:''}</div>${control}</section>
+    return `${issue}${notice?`<p class="exp-feedback" role="status">${esc(notice)}</p>`:''}<div class="initiative-page"><section class="panel initiative-settings"><div><h2>主动观察</h2><p>${esc(hint)}${!data.ready&&!data.previewOnly?' <a class="text-button" href="#flows">前往任务流 ↗</a>':''}</p>${data.lastRunAt?`<small>上次观察 ${esc(when(data.lastRunAt))}${esc(next)}</small>`:''}</div>${control}${topic}${summary?'<small role="status">'+esc(summary)+'</small>':''}</section>
       ${data.lastError?`<p class="exp-feedback" role="alert">调查暂缓 · ${esc(data.lastError)}</p>`:''}
       ${panel('经营发现',findings,'查证后的任务完成时，将在这里呈现交付物与依据。',finding)}
       ${panel('观察议程',data.agenda,'总控开始调查后，这里会记录关注的问题和查证进展。',observation)}</div>`;
@@ -169,7 +179,10 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
     render(true);
     try {
       await api(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if (current === workspaceId()) notice = message;
+      if (current === workspaceId()){
+        notice=message;
+        if(Object.hasOwn(payload,'focus'))focusDraft=undefined;
+      }
     } catch (err) { problem = err.message; }
     finally {
       if (current === workspaceId()) {
@@ -180,10 +193,13 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
       }
     }
   }
+  document.addEventListener('input',event=>{
+    if(visible()&&event.target.matches?.('[data-initiative-focus]'))focusDraft=event.target.value;
+  });
   document.addEventListener('change',event=>{
     if (visible() && event.target.matches('select[data-initiative-mode]')) {
       const mode = event.target.value;
-      if (Object.hasOwn(modes,mode) && mode !== data?.mode) write(endpoint+'/mode','PUT',{mode},'观察模式已更新。');
+      if (Object.hasOwn(modes,mode) && mode !== data?.mode) write(endpoint+'/mode','PUT',{mode,generation:data.generation,...(focusDraft!==undefined?{focus:focusDraft}:{})},'观察模式已更新。');
     }
   });
   document.addEventListener('click',event=>{
@@ -191,6 +207,15 @@ export function createInitiativeUI({state,api,esc,render,goalPhaseLabel}) {
     const button = event.target.closest('button');
     if (!button) return;
     if (button.hasAttribute('data-initiative-reload')) { load(); return; }
+    if(button.hasAttribute('data-initiative-save')){
+      write(endpoint+'/mode','PUT',{mode:data.mode,generation:data.generation,focus:focusDraft??data.focus??''},'观察方向已保存。');
+      return;
+    }
+    if(button.hasAttribute('data-initiative-scan')){
+      if(focusDraft!==undefined&&focusDraft.trim()!==(data.focus||'')){notice='请先保存新的观察方向。';render(true);return;}
+      write(endpoint+'/scan','POST',{generation:data.generation},'已请求检查，进展会显示在观察议程中。');
+      return;
+    }
     const key = button.dataset.initiativeToggle;
     if (key) {
       opened = opened === key ? '' : key;

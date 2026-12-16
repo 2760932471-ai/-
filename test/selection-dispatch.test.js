@@ -28,6 +28,12 @@ async function setup(t,options={}){
   calls.push(c);
   if(c.templates)return result(basicFlow({text:c.goal}));
   if(c.phase==='selection_dispatch')return result(await options.dispatch?.(c)||{fit:'high',reason:'我方商品升级，先看实际使用问题。',skills:[{id:'analysis.customer_feedback',question:'是否有持续漏水反馈？'}]});
+  if(c.phase==='goal_review'){
+   if(options.review)return result(await options.review(c,_model));
+   const refs=c.evidence.map(e=>e.ref);
+   return result({state:'enough',reason:'本次资料中的接口记录足以说明所列规格。',refs,
+    publication:{approve:true,reason:'有可复核的规格证据，方法和职责可重复使用。',scope:'只核对有出处的接口规格，不能推断实物性能',refs}});
+  }
   if(c.phase==='analysis_method_design')return result(method);
   if(c.phase==='browser_review_query')return result({query:options.term||'花洒'});
   if(c.phase==='browser_review_selection')return result({ids:[options.forged?'not-a-candidate':'t0']});
@@ -466,4 +472,197 @@ test('a consumer-only export cannot be presented as business performance for a s
  const result=await runSelectionAnalysis('analysis.market_trend',{goal:'查看成交额走势',table:reviews},
   {model:{},modelCall:async()=>{throw Error('不应该用评论表计算成交额');}});
  assert.equal(result.status,'needs_input');
+});
+
+const attachmentTrial={...input,text:'只用附件，分析花洒的接口与配件适配情况。'};
+const attachmentTable={csv:'商品名称,接口\n花洒软管,G1/2',source:'规格册'};
+const localPlan={decision:'核对接口兼容性',hypothesis:'规格可能一致',counterexample:'同名型号的尺寸可能不同',finishWhen:'明确接口和待确认尺寸',
+ outcome:'answer',sources:[{id:'workspace',question:'花洒接口规格是什么',signals:['接口'],why:'避免错配',subject:'any',comparison:'single',enoughWhen:'有原始规格记录'}]};
+const candidate={name:'接口核验专员',purpose:'核对规格和接口能否互换',why:'需要独立复核不同接口的尺寸口径',skillIds:[]};
+const proposedRole={fit:'low',reason:'需要核对接口和配件的对应关系',skills:[],adaptedMethod:method,specialist:candidate,research:localPlan};
+const approve=({evidence})=>{
+ const refs=evidence.map(e=>e.ref);
+ return {state:'enough',reason:'有原文支持，可核对接口。',refs,
+  publication:{approve:true,scope:'仅做接口规格的初步核验',reason:'已有试跑的引用且职责可复用',refs}};
+};
+test('verified specialist and method ship together, survive restart, participate in subsequent work and respect disable',async t=>{
+ const {p,scope,dir,factory,calls,configure}=await setup(t,{dispatch:c=>{
+  const role=c.specialists.find(s=>s.name===candidate.name);
+  const saved=c.methods.find(s=>s.name===method.name);
+  return saved?{fit:'high',reason:'已有合适方法',employeeId:role?.id,skills:[{id:saved.id}],research:localPlan}:proposedRole;
+ }});
+ const task=await run(p,attachmentTrial,attachmentTable);
+ const growth=task.flow.plan.dispatch.growth;
+ assert.equal(growth.status,'published',JSON.stringify([diagnostic(task),growth,task.flow.supervision?.verdict]));
+ assert.equal(task.flow.nodes[0].assignment.provisional,true);
+ assert.equal(calls.find(c=>c.phase==='goal_review').publicationCandidate.employee.name,candidate.name);
+ const other=await configure('default');
+ assert(!other.workforce.view().employees.some(e=>e.id===growth.role.id));
+ const again=await createWorkspaceManager(dir,{factory});
+ const current=await again.get(scope.id);
+ const employee=current.workforce.view().employees.find(e=>e.id===growth.role.id);
+ assert.equal(employee.readiness.ready,true);
+ assert.equal(employee.origin.goalId,task.id);
+ assert.deepEqual(employee.skillIds,[task.flow.plan.dispatch.trial.id]);
+ const reused=await run(current,attachmentTrial,attachmentTable);
+ assert.equal(reused.flow.nodes[0].assignment.employeeId,employee.id,diagnostic(reused));
+ assert.equal(reused.flow.nodes[0].assignment.provisional,undefined);
+ assert.equal(reused.flow.plan.dispatch.growth,undefined);
+ assert(calls.some(c=>c.phase==='employee_proposal'&&c.role===employee.name));
+ const direct=await run(current,{...attachmentTrial,executionMode:'team',assignedEmployeeId:employee.id},attachmentTable);
+ assert.equal(direct.mode,'flow');
+ assert.equal(direct.flow.supervision.verdict.state,'enough',diagnostic(direct));
+ assert.equal(direct.flow.nodes[0].assignment.employeeId,employee.id);
+ assert.deepEqual(calls.findLast(c=>c.phase==='selection_dispatch').methods.map(m=>m.id),employee.skillIds);
+ await current.workforce.saveEmployee(employee.id,{...employee,enabled:false});
+ const stopped=await run(current,attachmentTrial,attachmentTable);
+ assert.notEqual(stopped.flow.nodes[0].assignment.employeeId,employee.id);
+ assert.equal(current.workforce.view().employees.find(e=>e.id===employee.id).origin.goalId,task.id);
+ assert.equal(current.workforce.view().employees.filter(e=>e.name===employee.name).length,1);
+});
+
+for(const [label,change] of [
+ ['missed publication review',a=>({...a,publication:undefined})],
+ ['unsupported approval',a=>({...a,publication:{...a.publication,refs:['made-up']}})],
+ ['insufficient facts',a=>({...a,state:'missing'})],
+ ['explicit refusal',a=>({...a,publication:{...a.publication,approve:false}})],
+ ['conflicting evidence',a=>({...a,state:'conflict'})]
+])test('automatic publication is atomic and fails closed on '+label,async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole,review:c=>change(approve(c))});
+ const g=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(g.flow.plan.dispatch.growth.status,'held',diagnostic(g));
+ assert.equal(g.flow.plan.dispatch.trialStatus,'not_saved');
+ assert(!p.workforce.view().employees.some(e=>e.name===candidate.name));
+ assert(!p.workforce.view().skills.some(s=>s.name===method.name));
+});
+test('workspace publication switch and explicit user restrictions win over the generated proposal',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole,review:approve});
+ const task=await run(p,{...attachmentTrial,text:attachmentTrial.text+'不要自动上架。'},attachmentTable);
+ assert.equal(task.flow.plan.dispatch.growth.status,'held',diagnostic(task));
+ await p.flows.saveSettings({...p.flows.view().settings,autoPublish:false});
+ const again=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(again.flow.plan.dispatch.growth.status,'held');
+ assert(!p.workforce.view().skills.some(s=>s.name===method.name));
+});
+test('only tested reviewer is used, rejection does not prevent the independently accepted analysis',async t=>{
+ let used;
+ const {p}=await setup(t,{dispatch:()=>proposedRole,review:(c,m)=>{used=m.id;return {...approve(c),publication:{approve:false,reason:'职责暂时不能复用'}};}});
+ const reviewer=await p.workforce.saveModel(null,{name:'复核',model:'review-a',provider:'api',secretEnv:'MODEL_SECRET_MUYAJU_TRIAL',
+  endpoint:'https://review.example.com/v1/chat/completions',timeoutMs:5000});
+ const settings={...p.flows.view().settings,reviewModelId:reviewer.id};
+ await assert.rejects(p.flows.saveSettings(settings),/连接并通过测试/);
+ await p.workforce.testModel(reviewer.id);await p.pump();
+ await p.flows.saveSettings(settings);
+ const task=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(used,reviewer.id);
+ assert.equal(task.flow.supervision.verdict.reviewer.separate,true);
+ assert.equal(task.flow.supervision.verdict.state,'enough');
+ assert.equal(task.flow.plan.dispatch.growth.status,'held');
+ assert.equal(task.flow.modelCalls.filter(c=>c.modelId===reviewer.id).length,1);
+ assert.equal(task.flow.modelCalls.find(c=>c.modelId===reviewer.id).roleLabel,'独立复核');
+});
+test('a job may use an already available method, without new skills or new tools',async t=>{
+ const existing='analysis.product_styles';
+ const {p}=await setup(t,{dispatch:()=>({...proposedRole,adaptedMethod:null,skills:[{id:existing}],specialist:{...candidate,skillIds:[existing]}})});
+ const task=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(task.flow.plan.dispatch.growth?.status,'published',JSON.stringify([diagnostic(task),task.flow.plan.dispatch.growth,task.flow.supervision.verdict]));
+ assert.equal(task.flow.plan.dispatch.trial,undefined);
+ const person=p.workforce.view().employees.find(e=>e.name===candidate.name);
+ assert.deepEqual(person.skillIds,[existing]);
+ assert.equal(person.mode,'skills');
+ assert.equal(person.modelId,null);
+ assert(!p.workforce.view().skills.some(s=>s.type==='analysis_method'));
+ const again=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(again.flow.nodes[0].assignment.employeeId,person.id);
+ assert.equal(p.workforce.view().employees.filter(e=>e.name===candidate.name).length,1);
+});
+test('untrusted role specs cannot add tool grants or reuse credentials',async t=>{
+ const {p}=await setup(t,{dispatch:()=>({...proposedRole,specialist:{...candidate,endpoint:'https://example.com',skillIds:['browser.investigate']}})});
+ const task=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(task.flow.plan.dispatch.growth.status,'held',diagnostic(task));
+ assert(!p.workforce.view().employees.some(e=>e.name===candidate.name));
+ assert(!p.workforce.view().skills.some(s=>s.name===method.name));
+});
+
+test('a repeated proposal for the same approved work reuses its method and employee even if the planner omits their ids',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole});
+ const first=await run(p,attachmentTrial,attachmentTable);
+ const second=await run(p,attachmentTrial,attachmentTable);
+ const approved=first.flow.plan.dispatch;
+ assert.equal(approved.growth.status,'published');
+ assert.equal(second.flow.supervision?.verdict?.state,'enough',diagnostic(second));
+ assert.equal(second.flow.nodes[0].capability,approved.trial.id);
+ assert.equal(second.flow.nodes[0].assignment.employeeId,approved.growth.role.id);
+ assert.equal(second.flow.plan.dispatch.growth,undefined);
+ assert.equal(p.workforce.view().employees.filter(e=>e.name===candidate.name).length,1);
+ assert.equal(p.workforce.view().skills.filter(s=>s.name===method.name).length,1);
+});
+
+test('a reviewer changed while the analyst is working never falls back to the planner',async t=>{
+ let reviewer,changed=false;
+ const spec={name:'复核',model:'review-a',provider:'api',secretEnv:'MODEL_SECRET_MUYAJU_TRIAL',
+  endpoint:'https://review.example.com/v1/chat/completions',timeoutMs:5000};
+ const {p,calls}=await setup(t,{dispatch:()=>proposedRole,beforeAnalysis:async()=>{
+  if(changed)return;
+  await p.workforce.saveModel(reviewer.id,{...spec,model:'review-b',revision:reviewer.revision});
+  changed=true;
+ }});
+ reviewer=await p.workforce.saveModel(null,spec);
+ await p.workforce.testModel(reviewer.id);await p.pump();
+ await p.flows.saveSettings({...p.flows.view().settings,reviewModelId:reviewer.id});
+ const task=await run(p,attachmentTrial,attachmentTable);
+ assert(changed,diagnostic(task));
+ assert.equal(calls.filter(c=>c.phase==='goal_review').length,0);
+ assert.equal(task.flow.supervision?.verdict?.reviewer.status,'unavailable',diagnostic(task));
+ assert.equal(task.flow.plan.dispatch.growth.status,'held');
+ assert(!p.workforce.view().skills.some(s=>s.name===method.name));
+ assert(!p.workforce.view().employees.some(e=>e.name===candidate.name));
+});
+
+test('disabling publication between the review and delivery prevents both catalog changes',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole,review:async c=>{
+  await p.flows.saveSettings({...p.flows.view().settings,autoPublish:false});
+  return approve(c);
+ }});
+ const task=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(task.flow.supervision.verdict.publication.approved,true);
+ assert.equal(task.flow.plan.dispatch.growth.status,'held');
+ assert(!p.workforce.view().skills.some(s=>s.name===method.name));
+ assert(!p.workforce.view().employees.some(e=>e.name===candidate.name));
+});
+
+test('concurrent goals requesting a new role leave a single matching employee and method in the workspace',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole});
+ const tasks=await Promise.all([1,2].map(async()=>{
+  const item=await p.create({...attachmentTrial,requestId:crypto.randomUUID()});
+  await p.action(item.id,{kind:'inputs',expectedVersion:item.version,data:{table:attachmentTable}});
+  return item.id;
+ }));
+ const results=[];
+ for(const id of tasks)results.push(await drain(p,id));
+ const roles=p.workforce.view().employees.filter(e=>e.name===candidate.name);
+ const methods=p.workforce.view().skills.filter(e=>e.name===method.name);
+ assert.equal(roles.length,1);
+ assert.equal(methods.length,1);
+ assert.deepEqual(roles[0].skillIds,[methods[0].id]);
+ assert.equal(results.filter(g=>g.flow.plan.dispatch.growth?.status==='published').length,1);
+ for(const g of results)assert.equal(g.flow.supervision?.verdict?.state,'enough',diagnostic(g));
+});
+
+test('recycling a reviewed pair suppresses automatic regeneration and restoring it makes it available again',async t=>{
+ const {p}=await setup(t,{dispatch:()=>proposedRole});
+ const item=await run(p,attachmentTrial,attachmentTable);
+ const {trial,growth}=item.flow.plan.dispatch;
+ await p.records.remove('goals',item.id,{revision:item.version});
+ const staff=await p.records.remove('employees',growth.role.id,{revision:growth.role.revision});
+ const skill=await p.records.remove('methods',trial.id,{revision:trial.version});
+ const rerun=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(rerun.flow.plan.dispatch.growth.status,'held');
+ assert(!p.workforce.view().employees.some(e=>e.name===candidate.name));
+ assert(!p.workforce.view().skills.some(e=>e.name===method.name));
+ await p.records.restore(skill.token);
+ await p.records.restore(staff.token);
+ const back=await run(p,attachmentTrial,attachmentTable);
+ assert.equal(back.flow.nodes[0].assignment.employeeId,growth.role.id,diagnostic(back));
+ assert.equal(back.flow.nodes[0].capability,trial.id);
 });

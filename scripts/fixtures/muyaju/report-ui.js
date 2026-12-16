@@ -5,6 +5,10 @@
  const buttonGroup=(selector,selected)=>{
   for(const b of all(selector))b.setAttribute('aria-pressed',String(b===selected));
  };
+ for(const button of all('[data-scenario]'))button.addEventListener('click',()=>{
+  buttonGroup('[data-scenario]',button);
+  for(const panel of all('[data-scenario-panel]'))panel.hidden=panel.dataset.scenarioPanel!==button.dataset.scenario;
+ });
  const selectPicture=button=>{
   buttonGroup('[data-view]',button);
   const img=one('#'+button.dataset.view);
@@ -93,7 +97,8 @@
  const tabs=all('.top nav a');
  const update=()=>{
   const pos=one('.top').getBoundingClientRect().bottom+48;
-  const current=tabs.filter(t=>one(t.hash).getBoundingClientRect().top<=pos).at(-1)||tabs[0];
+  const atEnd=scrollY>0&&innerHeight+scrollY>=document.documentElement.scrollHeight-2;
+  const current=atEnd?tabs.at(-1):tabs.filter(t=>one(t.hash).getBoundingClientRect().top<=pos).at(-1)||tabs[0];
   if(current.getAttribute('aria-current'))return;
   for(const t of tabs)t.removeAttribute('aria-current');
   current.setAttribute('aria-current','location');

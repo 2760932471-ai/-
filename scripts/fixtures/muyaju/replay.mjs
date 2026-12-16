@@ -126,7 +126,7 @@ export function fixtureModel(calls){
    const units=sku=>Object.fromEntries(current(sku).fields).销量;
    const resolution=state==='enough'&&current('B26')?'本周三挡款 B26 销量 '+units('B26')+' 件，可拆款 A17 销量 '+units('A17')+' 件。绝对销量与增速应分开判断。':'成交记录还不能相互验证，无法用搜索热度补齐缺口。';
    return reply({state,refs,reason:conflict?'同款同期销量不一致，暂不主张采购。':!comparable?'缺少另一份同款、同周、按件统计的销量记录。':'两张表可对照本周销量，也有实际使用反馈。初筛可以结束，采购仍需核对样品和成本。',
-    objections:c.objections.map(o=>({id:o.id,resolution,refs:sales.map(r=>r.ref)}))});
+    objections:c.objections.map(o=>({id:o.id,decision:'upheld',resolution,refs:sales.map(r=>r.ref)}))});
   }
   if(c.phase==='goal_replan')return reply({reason:'本次仅允许用附件，需补充来源方的说明。',skillId:null,source:null});
   if(c.phase==='analysis.opportunity')return reply(decision(c));

@@ -593,6 +593,10 @@
 .initiative-settings h2,.initiative-panel h2 {font-size:16px;font-weight:600;line-height:1.5;margin:0}
 .initiative-settings p,.initiative-settings small {margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.6}
 .initiative-settings small {display:block;font-size:12px}
+.initiative-focus {flex:1 0 100%;min-width:0;display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.initiative-focus label {display:grid;flex:1 1 320px;min-width:0;gap:6px;font-size:13px}
+.initiative-focus input {width:100%;min-width:0;min-height:36px;padding:8px 10px;font-size:14px}
+.initiative-focus~small {flex-basis:100%;margin:0;overflow-wrap:anywhere}
 .initiative-mode {display:flex;align-items:center;gap:10px;font-size:13px;white-space:nowrap}
 .initiative-panel h2 {display:flex;align-items:center;gap:10px;padding:18px 24px}
 .initiative-panel h2 small,.initiative-row-date {font-size:12px;font-weight:400;color:var(--secondary-text)}

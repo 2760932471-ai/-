@@ -58,7 +58,7 @@ export function validateEmployee(input,previous,externals=[],definitions=[]){
  const profile=validateProfile(input.profile,previous?.profile);
  if(input.department!==undefined&&!employeeCategories.some(category=>category.id===input.department))throw new Error('请选择有效的所属岗位');
  const department=input.department??employeeCategory(previous??{name,roleId:role.id,profile});
- const common={id:previous?.id,name,roleId:role.id,department,instructions,profile,revision:(previous?.revision||0)+1};
+ const common={id:previous?.id,...(previous?.origin?{origin:previous.origin}:{}),name,roleId:role.id,department,instructions,profile,revision:(previous?.revision||0)+1};
  if(code){
   const codeLanguage=input.codeLanguage??previous?.codeLanguage;
   if(!['javascript','python'].includes(codeLanguage))throw new Error('请选择 JavaScript 或 Python');

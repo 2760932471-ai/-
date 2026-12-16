@@ -24,7 +24,10 @@ export async function employeeProposal({owner,research,goal,methods,assigned,man
   const skills=raw.skills.map(s=>({id:s?.id,question:researchText(s?.question)}));
   const used=new Set(skills.map(s=>s.id));
   if(used.size!==skills.length||skills.some(s=>!s.question||!options.some(m=>m.id===s.id)))return;
-  return {employeeId:owner.id,employeeName:owner.name,reason,objection:researchText(raw.objection),skills,
-   original:assigned.map(s=>s.id).filter(id=>options.some(m=>m.id===id))};
+  const original=assigned.map(s=>s.id).filter(id=>options.some(m=>m.id===id));
+  const changed=original.length>0&&(original.length!==used.size||original.some(id=>!used.has(id)));
+  const label=ids=>ids.map(id=>options.find(m=>m.id===id)?.name).join('、');
+  const objection=researchText(raw.objection)||(changed?'总控初议使用「'+label(original)+'」，员工建议「'+label([...used])+'」。请核实调整后是否遗漏目标依据。':'');
+  return {employeeId:owner.id,employeeName:owner.name,reason,objection,skills,original,changed};
  }catch{return;}
 }

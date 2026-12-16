@@ -143,6 +143,8 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    content=`<div class="staff-overview-grid"><section class="staff-overview-card">
     <header class="staff-overview-profile">${employeeMark()}<div><h2>${esc(e.name)}</h2><p>${esc(departmentNames.get(employeeCategory(e)))}</p></div>${staffStatusTag(employeeStatus(e))}</header>
     ${selectionExamples(e)}
+    ${e.origin?.kind==='reviewed_trial'?'<section class="staff-overview-section"><h3>独立复核后上架</h3><p>'+esc(e.origin.scope)+
+     (state.goals?.some(g=>g.id===e.origin.goalId)?' <a class="staff-link" href="#overview/goal/'+encodeURIComponent(e.origin.goalId)+'">查看试跑任务 ↗</a>':'')+'</p></section>':''}
     ${block('岗位职责',duties)||block('岗位职责','尚未填写职责')}
     ${block('工作安排',[e.instructions!==duties&&e.instructions!==strategy?e.instructions:'',profile.deliverable&&'交付要求：'+profile.deliverable,profile.audience&&'服务对象：'+profile.audience].filter(Boolean).join(' · ')||e.readiness?.blockers?.join(' · ')||'尚未单独设置工作安排')}
     <section class="staff-overview-section"><div class="staff-overview-heading"><h3>当前执行策略</h3>${link('experiences','查看策略 →')}</div><p>${esc(strategy||'尚未设置岗位策略')}</p></section>
@@ -428,7 +430,9 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   const access=id==='analysis.customer_feedback'||browser?browserGuidance(browser):'';
 
   const edit=skill.type==='analysis_method'?'修订':'改编';
-  const methodDetails=skill.type==='analysis_method'?'<dt>试跑来源</dt><dd><a href="#overview/goal/'+encodeURIComponent(skill.goalId)+'/tasks">查看验证任务 ↗</a></dd><dt>核查问题</dt><dd>'+esc(skill.questions.join('　'))+'</dd>'+
+  const methodDetails=skill.type==='analysis_method'?'<dt>试跑来源</dt><dd>'+
+   (state.goals?.some(g=>g.id===skill.goalId)?'<a href="#overview/goal/'+encodeURIComponent(skill.goalId)+'/tasks">查看验证任务 ↗</a>':'历史试跑任务')+'</dd>'+
+   (skill.origin?.kind==='reviewed_trial'?'<dt>复核范围</dt><dd>'+esc(skill.origin.scope)+'</dd>':'')+'<dt>核查问题</dt><dd>'+esc(skill.questions.join('　'))+'</dd>'+
    (skill.history?.length?'<dt>历史版本</dt><dd>'+skill.history.map(row=>'<details><summary>v'+esc(row.version)+'</summary><p>'+esc(row.method)+'</p></details>').join('')+'</dd>':''):'';
   const actions=analysis||browser?launchSkill(skill,true)+(analysis?'<button class="secondary" data-seed="'+esc(edit+'技能「'+skill.name+'」，新的分析要求是')+'">'+edit+'技能</button>':'')+
    (skill.sample&&!browser?'<button class="text-button" data-skill-test="'+esc(id)+'">用样例测试</button>':''):id==='cdp.preview'?'<button class="primary" data-seed="在公司 CDP 预览人群，">创建预览任务</button><a class="secondary" href="#ai-config/connectors">管理连接器</a>':`${skillLibrary.includes(id)?`<button class="primary" data-launch-skill="${esc(id)}">使用技能</button>`:''}<button class="secondary" data-skill-test="${esc(id)}">配置测试</button>`;

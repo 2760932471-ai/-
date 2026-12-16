@@ -69,8 +69,8 @@ async function workspace(t, decide, beforeFlowReply) {
     if (['propose', 'assess', 'review'].includes(request.phase)) {
       answer = decide(request);
     } else {
-      await beforeFlowReply?.(request);
-      answer = request.availableCapabilities ? basicFlow({text:taskText}) : {conclusion:renderedConclusion};
+      const response=await beforeFlowReply?.(request);
+      answer = response??(request.availableCapabilities ? basicFlow({text:taskText}) : {conclusion:renderedConclusion});
     }
     return {message:{content:JSON.stringify(answer)}};
   }
@@ -252,3 +252,54 @@ for (const phase of ['before planning', 'during planning', 'during analysis']) {
     assert.equal(p.initiative.view().findings.length, 0);
   });
 }
+
+for(const supported of [true,false])test('evidence-backed selection from proactive monitoring '+(supported?'produces an independently checked result':'retains a visible gap and no adoptable finding'),async t=>{
+ const topic='花洒接口是否有更换风险';
+ const sourceTitle='花洒商品复核';
+ const confirmTitle='花洒接口检验单';
+ const focus='关注花洒接口适配问题';
+ const {platform:p,requests}=await workspace(t,request=>{
+  if(request.phase==='propose')return {action:'propose',topic,question:topic,whyNow:'收到检验单',hypothesis:'替换用花洒规格可能不符',
+   alternative:'标注单位不同',falsifier:'同一尺寸即可推翻',evidenceIds:[rowId(request.evidence,sourceTitle)],nextCheck:{tool:'workspace.search',query:'检验单'}};
+  return {action:'launch',conclusion:'接口尺寸存在差异',evidenceIds:[rowId(request.evidence,confirmTitle)],
+   goal:{text:'仅用工作空间资料做花洒选品分析，核对商品接口，仅做分析',acceptance:'交付原始规格和对应来源，验证能否替换。'},
+   outcomeCheck:{tool:'workspace.search',query:'复检',criterion:'观察替换是否成功'},reviewAfterDays:1};
+ },c=>{
+  if(c.phase==='selection_dispatch')return {fit:'high',reason:'核对花洒接口',skills:[{id:'analysis.product_styles'}],
+   specialist:{name:'试图建岗',purpose:'不应该保存',skillIds:['analysis.product_styles']},
+   research:{decision:'商品是否同一规格',hypothesis:'标注不同',counterexample:'相同口径',finishWhen:'确认两份原文中商品接口的标注',outcome:'answer',
+    sources:[{id:'workspace',question:'两个接口是否一致',why:'防止不匹配',signals:['接口'],enoughWhen:'两份原文有明确标注',comparison:'single',subject:'any'}]}};
+  if(c.phase==='analysis.product_styles')return {findings:[{conclusion:'两份原文的接口规格不同',evidence:c.evidence.map(r=>({id:r.id,quote:r.text})),limitations:['只核对该批商品']}]};
+  if(c.phase==='goal_review')return {state:supported?'enough':'missing',reason:supported?'有两份分别可核对的记录':'需要原始测量单',
+   refs:c.evidence.map(r=>r.ref)};
+  if(c.phase==='goal_replan')return {skillId:null,reason:'暂无其他可查的原始记录'};
+ });
+ await document(p,sourceTitle,'商品花洒的标注为四分接口。');
+ await document(p,confirmTitle,'检验单记录替换花洒的标注为六分接口。');
+ await p.initiative.configure({mode:'observe',focus});
+ await runUntil(p,()=>p.initiative.view().agenda[0]?.status==='observed');
+ assert.equal(p.goals().length,0);
+ assert.equal(requests.find(c=>c.phase==='propose').focus,focus);
+ await p.initiative.configure({mode:'active'});
+ await runUntil(p,()=>p.goals()[0]?.stage==='review');
+ await p.pump();
+ const goal=p.goals()[0];
+ const state=p.initiative.view();
+ const selection=requests.find(c=>c.phase==='selection_dispatch');
+ assert.equal(selection.autonomy,false);
+ assert.equal(selection.local,true);
+ assert.equal(selection.hasWorkspaceData,true);
+ assert.equal(selection.initiative.acceptance,goal.initiative.acceptance);
+ assert.equal(requests.find(c=>c.phase==='goal_review').initiative.acceptance,goal.initiative.acceptance);
+ assert.equal(goal.flow.plan.dispatch.sources,'workspace');
+ assert.equal(goal.flow.supervision.verdict.state,supported?'enough':'partial',JSON.stringify(goal.flow.supervision.verdict));
+ assert(!goal.flow.nodes.some(n=>n.capability==='browser.investigate'));
+ assert.equal(goal.flow.plan.dispatch.growth,undefined);
+ assert(!p.workforce.view().employees.some(e=>e.name==='试图建岗'));
+ if(supported)assert.equal(state.findings[0]?.status,'pending');
+ else{
+  assert.equal(state.findings.length,0);
+  assert.equal(state.agenda[0].goalPhase,'partial');
+  assert.match(state.agenda[0].nextAction,/独立复核.*需要原始测量单/);
+ }
+});

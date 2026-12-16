@@ -49,7 +49,11 @@ export function researchProgress(g){
  for(const change of changes)add('调整分工',[change.source,change.method,change.question,change.reason].filter(Boolean).join(' · '));
  if(verdict?.state!=='checking'&&verdict){
   add('独立复核',verdict.reason);
-  for(const item of verdict.responses)add('异议核对',item.text+' · '+item.resolution);
+  if(verdict.reviewer)add('复核模型',verdict.reviewer.status==='returned'?
+   (verdict.reviewer.model||'已连接模型')+' · '+(verdict.reviewer.separate?'独立连接':'单独请求'):'本轮无法取得复核结果');
+  if(verdict.publication)add('上架评估',verdict.publication.reason);
+  for(const item of verdict.responses)add('异议核对',(item.decision==='upheld'?'采纳 · ':item.decision==='dismissed'?'驳回 · ':'')+item.text+' · '+item.resolution+
+   (item.refs?.length?'（'+item.refs.join('、')+'）':''));
   for(const issue of verdict.issues)if(issue!==verdict.reason)add('尚待核实',issue);
   add('停止补查',verdict.stopReason);
  }

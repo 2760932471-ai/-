@@ -158,7 +158,10 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
  nav{gap:16px;margin-right:0}
  .brand span{display:none}
 }
-@media(max-width:850px){
+#collaboration .case-heading{flex-wrap:wrap;margin-bottom:12px}
+#collaboration .compared div{display:block}
+#collaboration .compared b{display:block;margin-bottom:8px;color:var(--primary)}
+@media(max-width:940px){
  html{scroll-padding-top:112px}
  .top .wrap{height:auto;flex-wrap:wrap;padding-top:8px;gap:4px 12px}
  .top button{margin-left:auto;font-size:12px}
@@ -226,6 +229,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
  .wrap{width:100%}
  .top,.actions,figcaption,.visual figcaption,.choices,.workflow,.sources,.search,.finding,.secondary,dialog,.back,footer,article .link,.caption .link,.handoff .link{display:none!important}
  .chapter{margin:0;padding:0;border-radius:0;box-shadow:none;break-after:page}
+ #collaboration{display:none}
  #proof{break-after:auto}
  .chapter:before{content:'慕雅居      /      手持花洒选品报告      ·      模拟数据      /      仅作流程演示';font-size:12px;letter-spacing:1px;color:var(--muted);display:block;border-bottom:1px solid var(--input-line);padding-bottom:12px;margin-bottom:24px;white-space:pre}
  .opening{grid-template-columns:1fr;gap:24px}

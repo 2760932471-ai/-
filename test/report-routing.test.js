@@ -658,7 +658,7 @@ test('employee changes method, flags an objection and independent review trigger
    skills:[{id:'analysis.product_styles',question:'核对商品和价格'}]}),
   judge:c=>c.evidence.some(e=>e.source==='agent-browser-dmp')?
    {state:'enough',reason:'核实了当期销量和对应标价，无法据此推出增长。',refs:c.evidence.map(e=>e.ref),
-    objections:[{id:'o1',resolution:'价格不能替代交易记录，已另查销量。',refs:c.evidence.map(e=>e.ref)}]}:
+    objections:[{id:'o1',decision:'upheld',resolution:'价格不能替代交易记录，已另查销量。',refs:c.evidence.map(e=>e.ref)}]}:
    {state:'missing',reason:'只有标价，缺少实际成交依据。',refs:c.evidence.map(e=>e.ref),focus:'该款是否有交易'},
   adjust:()=>({reason:'核实成交与价格是否一致',skillId:'analysis.market_trend',question:'核对销量',
    source:{id:'agent-browser-dmp',question:'同类商品销量',why:'标价仅为供应线索',signals:['销量'],subject:'product',comparison:'single',enoughWhen:'核实当期销量'}})});
@@ -764,4 +764,22 @@ test('a supervisor cannot use a supplemental investigation to override an explic
  assert.equal(g.flow.supervision.verdict.state,'partial');
  assert.equal(g.flow.supervision.changes.length,0);
  assert.deepEqual(calls.find(c=>c.phase==='goal_replan')?.remaining,[]);
+});
+
+for (const kind of ['open','duplicate','dismissed'])test('method change without an explicit objection still requires one cited ruling - '+kind,async t=>{
+ const {run,enter,calls}=await setup(t,{withModel:true,planner:()=>researchAnswer(['bi'],{skill:'analysis.market_trend'}),
+  employee:()=>({reason:'本题只有规格与标价。',skills:[{id:'analysis.product_styles',question:'核对商品和价格'}]}),
+  judge:c=>{
+   const refs=c.evidence.map(e=>e.ref),objection={id:'o1',decision:kind==='open'?'open':'dismissed',resolution:'记录对应原来的规格与标价，只能回答本次报价。',refs};
+   return {state:'enough',reason:'只核对报价。',refs,objections:kind==='duplicate'?[objection,{...objection,decision:'upheld'}]:[objection]};
+  }});
+ await enter('bi');
+ const g=await run('给慕雅居做花洒选品，只看边界 BI，判断这个品类');
+ const check=calls.find(c=>c.phase==='goal_review');
+ assert.equal(check.division.changed,true);
+ assert.deepEqual(check.division.proposed,['analysis.market_trend']);
+ assert.deepEqual(check.division.chosen,['analysis.product_styles']);
+ assert.match(check.objections[0].text,/总控初议/);
+ assert.equal(g.flow.supervision.verdict.state,kind==='dismissed'?'enough':'partial',JSON.stringify(g.flow.supervision.verdict));
+ if(kind==='dismissed')assert.equal(g.flow.supervision.verdict.responses[0].decision,kind);
 });

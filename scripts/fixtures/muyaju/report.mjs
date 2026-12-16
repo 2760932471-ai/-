@@ -52,7 +52,30 @@ function sheets(files){
  }).join('');
 }
 
-export async function renderReport(result,checks,counts){
+
+function collaboration(exhibit){
+ if(!exhibit)return '';
+ const entries=[
+  ['试跑上架','新岗位已上架','总控发现现有方法只能分析款式，无法按型号确认装箱范围。',exhibit.source,
+   '试跑「'+exhibit.skill+'」',exhibit.first,'通过独立复核，在当前空间新增「'+exhibit.name+'」。'+exhibit.scope+'。'],
+  ['再次交办','已有岗位已复用','第二次提出相同的问题，工作台从当前空间查找可用的岗位和方法。',exhibit.source,
+   '交给「'+exhibit.reused+'」',exhibit.first,'重新核对本次清单。两次任务合计保留一个新岗位和一个新技能。'],
+  ['清单缺失','等待补证','把同一款花洒的配件栏改成“未注明”，看历史经验能否代替原始依据。','M11 手持花洒，装箱内容未注明。',
+   '核对当前清单',exhibit.missing,'停止重复查询。请采购补充对应型号的装箱清单，不能沿用上次的结论。'],
+  ['主动观察','等待经营者确认','关注方向为“'+exhibit.focus+'”。新资料里出现消费者关于软管的询问。',exhibit.source,
+   '只观察时记录问题，自动立项时重新查证',exhibit.followup,'复用「'+exhibit.reused+'」核对清单。系统只交付建议，商品说明保持原样。']
+ ];
+ const controls=entries.map(([name],i)=>'<button type="button" data-scenario="'+i+'" aria-pressed="'+(i===0)+'">'+name+'</button>').join('');
+ const panels=entries.map(([,outcome,context,original,act,review,decision],i)=>
+  '<div class="case" data-scenario-panel="'+i+'" '+(i?'hidden':'')+'><div class="case-heading"><span class="tag '+(i<2?'advance':'')+'">'+
+  esc(outcome)+'</span><strong>'+esc(act)+'</strong></div><p>'+esc(context)+'</p><div class="compared"><div><b>本次资料</b>'+
+  esc(original)+'</div><div><b>独立复核</b>'+esc(review)+'</div></div><p><strong>处理结果</strong>　'+esc(decision)+'</p></div>').join('');
+ return '<section id="collaboration" class="chapter">'+title('05','总控怎样处理新问题','配件核对 · 模拟资料与模型回放，展示工作台实际运行的结果。')+
+  '<h3>'+esc(exhibit.decision)+'</h3><div class="choices" role="group" aria-label="切换协作情形">'+controls+'</div>'+
+  '<div aria-live="polite">'+panels+'</div></section>';
+}
+
+export async function renderReport(result,checks,counts,exhibit){
  const {goal,files,visual}=result;
  const o=cardFor(goal).opportunity,items=goal.flow.evidenceChain.items;
  const {supervision,plan}=goal.flow;
@@ -99,7 +122,7 @@ ${css}</style></head>
 <body>
 <header class="top"><div class="wrap">
  <a class="brand" href="#decision">${logo}<strong>慕雅居</strong><span>选品报告</span></a><span class="tag demo">模拟数据</span>
- <nav aria-label="报告章节"><a href="#decision">选品结论</a><a href="#compare">交叉核对</a><a href="#costs">采购测算</a><a href="#creative">产品策划</a><a href="#proof">证据链</a></nav>
+ <nav aria-label="报告章节"><a href="#decision">选品结论</a><a href="#compare">交叉核对</a><a href="#costs">采购测算</a><a href="#creative">产品策划</a><a href="#proof">证据链</a>${exhibit?'<a href="#collaboration">总控协作</a>':''}</nav>
  <button class="secondary" type="button" id="print">打印报告</button>
  </div></header>
 <main class="wrap">
@@ -174,6 +197,7 @@ ${css}</style></head>
   ${evidence(items,files)}
   <textarea hidden id="markdown">${esc(file)}</textarea>
  </section>
+ ${collaboration(exhibit)}
  <footer>慕雅居 · 选品流程演示　|　工作台 v${esc(supervisorVersion)}　|　仅限模拟数据</footer>
 </main>
 ${sheets(files)}

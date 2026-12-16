@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-So/LZLUAvkIsqzxljWy3YAdoYBwUYPAeBjgCvuoZ/yo='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WHqiHrlhtk0xnVDzcu3OaLJSWJa+TZYaAqbOkWyYxtI='; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
 <title>慕雅居 · 花洒选品报告（模拟数据）</title>
 <style>:root {--font-ui: system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--font-mono: ui-monospace,SFMono-Regular,Consolas,monospace;--ink: #20232b;--muted: #535d6d;--secondary-text: #646d7b;--line: #f0f1f3;--input-line: #dcdde1;--canvas: #f3f3f4;--surface: #fff;--surface-subtle: #f7f8fa;--primary: #0052d9;--primary-hover: #003cab;--tint: #f2f3ff;--sidebar: #f2f5fa;--success: #006c45;--danger: #ad352f;--warning: #954500;--radius-card: 10px;--radius-control: 6px;--shadow-card: 0 2px 5px rgba(32,35,43,.025),0 8px 24px rgba(32,35,43,.045);--shadow-popup: 0 3px 14px 2px rgba(0,0,0,.05),0 8px 10px 1px rgba(0,0,0,.06),0 5px 5px -3px rgba(0,0,0,.1);--shadow-dialog: 0 6px 30px 5px rgba(0,0,0,.05),0 16px 24px 2px rgba(0,0,0,.04),0 8px 10px -5px rgba(0,0,0,.08);--shell-ink: var(--ink);--shell-muted: var(--muted);--shell-line: var(--line);--shell-blue: var(--primary);--rail-ink: var(--muted);--rail-fill: var(--sidebar)}
 *{box-sizing:border-box}
@@ -163,7 +163,10 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
  nav{gap:16px;margin-right:0}
  .brand span{display:none}
 }
-@media(max-width:850px){
+#collaboration .case-heading{flex-wrap:wrap;margin-bottom:12px}
+#collaboration .compared div{display:block}
+#collaboration .compared b{display:block;margin-bottom:8px;color:var(--primary)}
+@media(max-width:940px){
  html{scroll-padding-top:112px}
  .top .wrap{height:auto;flex-wrap:wrap;padding-top:8px;gap:4px 12px}
  .top button{margin-left:auto;font-size:12px}
@@ -231,6 +234,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
  .wrap{width:100%}
  .top,.actions,figcaption,.visual figcaption,.choices,.workflow,.sources,.search,.finding,.secondary,dialog,.back,footer,article .link,.caption .link,.handoff .link{display:none!important}
  .chapter{margin:0;padding:0;border-radius:0;box-shadow:none;break-after:page}
+ #collaboration{display:none}
  #proof{break-after:auto}
  .chapter:before{content:'慕雅居      /      手持花洒选品报告      ·      模拟数据      /      仅作流程演示';font-size:12px;letter-spacing:1px;color:var(--muted);display:block;border-bottom:1px solid var(--input-line);padding-bottom:12px;margin-bottom:24px;white-space:pre}
  .opening{grid-template-columns:1fr;gap:24px}
@@ -270,7 +274,7 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
 <header class="top"><div class="wrap">
  <a class="brand" href="#decision"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#0052D9" d="m4 25 16-9 16 9-16 10z"/><path fill="#528EFF" d="m4 18 16-9 16 9-16 10z"/><path fill="#8BB8FF" d="m4 11 16-9 16 9-16 10z"/></svg>
 <strong>慕雅居</strong><span>选品报告</span></a><span class="tag demo">模拟数据</span>
- <nav aria-label="报告章节"><a href="#decision">选品结论</a><a href="#compare">交叉核对</a><a href="#costs">采购测算</a><a href="#creative">产品策划</a><a href="#proof">证据链</a></nav>
+ <nav aria-label="报告章节"><a href="#decision">选品结论</a><a href="#compare">交叉核对</a><a href="#costs">采购测算</a><a href="#creative">产品策划</a><a href="#proof">证据链</a><a href="#collaboration">总控协作</a></nav>
  <button class="secondary" type="button" id="print">打印报告</button>
  </div></header>
 <main class="wrap">
@@ -1118,7 +1122,8 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
 - 演示回执只用于测试。上线前需同款实拍、核对包装、实测复装密封并确认所投图位要求。
 </textarea>
  </section>
- <footer>慕雅居 · 选品流程演示　|　工作台 v0.54.0　|　仅限模拟数据</footer>
+ <section id="collaboration" class="chapter"><h2><span class="num">05</span>总控怎样处理新问题</h2><p class="sub">配件核对 · 模拟资料与模型回放，展示工作台实际运行的结果。</p><h3>M11 是否包含软管？</h3><div class="choices" role="group" aria-label="切换协作情形"><button type="button" data-scenario="0" aria-pressed="true">试跑上架</button><button type="button" data-scenario="1" aria-pressed="false">再次交办</button><button type="button" data-scenario="2" aria-pressed="false">清单缺失</button><button type="button" data-scenario="3" aria-pressed="false">主动观察</button></div><div aria-live="polite"><div class="case" data-scenario-panel="0" ><div class="case-heading"><span class="tag advance">新岗位已上架</span><strong>试跑「装箱清单交叉核对」</strong></div><p>总控发现现有方法只能分析款式，无法按型号确认装箱范围。</p><div class="compared"><div><b>本次资料</b>M11 手持花洒，单头装，不含软管和支架。</div><div><b>独立复核</b>M11 装箱记录明确不含软管和支架。其他包装需单独核实。</div></div><p><strong>处理结果</strong>　通过独立复核，在当前空间新增「装箱核验专员」。仅核对有明确型号和配件清单的商品。</p></div><div class="case" data-scenario-panel="1" hidden><div class="case-heading"><span class="tag advance">已有岗位已复用</span><strong>交给「装箱核验专员」</strong></div><p>第二次提出相同的问题，工作台从当前空间查找可用的岗位和方法。</p><div class="compared"><div><b>本次资料</b>M11 手持花洒，单头装，不含软管和支架。</div><div><b>独立复核</b>M11 装箱记录明确不含软管和支架。其他包装需单独核实。</div></div><p><strong>处理结果</strong>　重新核对本次清单。两次任务合计保留一个新岗位和一个新技能。</p></div><div class="case" data-scenario-panel="2" hidden><div class="case-heading"><span class="tag ">等待补证</span><strong>核对当前清单</strong></div><p>把同一款花洒的配件栏改成“未注明”，看历史经验能否代替原始依据。</p><div class="compared"><div><b>本次资料</b>M11 手持花洒，装箱内容未注明。</div><div><b>独立复核</b>记录只写了型号，无法确认是否随附软管。</div></div><p><strong>处理结果</strong>　停止重复查询。请采购补充对应型号的装箱清单，不能沿用上次的结论。</p></div><div class="case" data-scenario-panel="3" hidden><div class="case-heading"><span class="tag ">等待经营者确认</span><strong>只观察时记录问题，自动立项时重新查证</strong></div><p>关注方向为“关注手持花洒的配件说明与装箱单是否一致”。新资料里出现消费者关于软管的询问。</p><div class="compared"><div><b>本次资料</b>M11 手持花洒，单头装，不含软管和支架。</div><div><b>独立复核</b>M11 装箱记录明确不含软管和支架。其他包装需单独核实。</div></div><p><strong>处理结果</strong>　复用「装箱核验专员」核对清单。系统只交付建议，商品说明保持原样。</p></div></div></section>
+ <footer>慕雅居 · 选品流程演示　|　工作台 v0.55.0　|　仅限模拟数据</footer>
 </main>
 <template id="table-0"><h3>达摩盘 · 热销新品（模拟）.csv</h3><div class="table-wrap" tabindex="0"><table>
    <thead><tr><th scope="col">行</th><th scope="col">商品名称</th><th scope="col">SKU</th><th scope="col">统计周期</th><th scope="col">售价</th><th scope="col">销量</th><th scope="col">计量单位</th><th scope="col">上架日期</th></tr></thead><tbody><tr data-tr="2"><th scope="row">2</th><td>全套恒温花洒</td><td>X90</td><td>2026-11-24至2026-11-30</td><td>799</td><td>921</td><td>件</td><td>2026-11-01</td></tr><tr data-tr="3"><th scope="row">3</th><td>厨房水龙头</td><td>Y10</td><td>2026-11-24至2026-11-30</td><td>149</td><td>680</td><td>件</td><td>2026-11-04</td></tr><tr data-tr="4"><th scope="row">4</th><td>面盖可拆手持花洒</td><td>A17</td><td>2026-11-24至2026-11-30</td><td>139</td><td>84</td><td>件</td><td>2026-11-11</td></tr><tr data-tr="5"><th scope="row">5</th><td>三挡手持花洒</td><td>B26</td><td>2026-11-24至2026-11-30</td><td>119</td><td>96</td><td>件</td><td>2026-11-08</td></tr><tr data-tr="6"><th scope="row">6</th><td>面盖可拆手持花洒</td><td>A17</td><td>2026-11-17至2026-11-23</td><td>139</td><td>60</td><td>件</td><td>2026-11-11</td></tr><tr data-tr="7"><th scope="row">7</th><td>三挡手持花洒</td><td>B26</td><td>2026-11-17至2026-11-23</td><td>119</td><td>94</td><td>件</td><td>2026-11-08</td></tr>
@@ -1144,6 +1149,10 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
  const buttonGroup=(selector,selected)=>{
   for(const b of all(selector))b.setAttribute('aria-pressed',String(b===selected));
  };
+ for(const button of all('[data-scenario]'))button.addEventListener('click',()=>{
+  buttonGroup('[data-scenario]',button);
+  for(const panel of all('[data-scenario-panel]'))panel.hidden=panel.dataset.scenarioPanel!==button.dataset.scenario;
+ });
  const selectPicture=button=>{
   buttonGroup('[data-view]',button);
   const img=one('#'+button.dataset.view);
@@ -1232,7 +1241,8 @@ dialog::backdrop{background:rgba(20,30,45,.48)}
  const tabs=all('.top nav a');
  const update=()=>{
   const pos=one('.top').getBoundingClientRect().bottom+48;
-  const current=tabs.filter(t=>one(t.hash).getBoundingClientRect().top<=pos).at(-1)||tabs[0];
+  const atEnd=scrollY>0&&innerHeight+scrollY>=document.documentElement.scrollHeight-2;
+  const current=atEnd?tabs.at(-1):tabs.filter(t=>one(t.hash).getBoundingClientRect().top<=pos).at(-1)||tabs[0];
   if(current.getAttribute('aria-current'))return;
   for(const t of tabs)t.removeAttribute('aria-current');
   current.setAttribute('aria-current','location');

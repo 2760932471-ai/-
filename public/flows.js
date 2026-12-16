@@ -487,13 +487,22 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    return flowHeading(title,'定义可复用的工作步骤和交付要求。')+`<div class="flow-edit-page">${backLink(template?detailRoute(template.id):'flows',template?'返回任务流详情':'返回任务流')}<div id="flow-editor-slot"></div></div>`;
   }
   const c=d.settings,templates=filteredTemplates();
+  const reviewers=(state.workforce?.models||[]).filter(m=>m.enabled!==false&&m.credentialConfigured&&
+   m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision&&!/^gpt-image-/i.test(m.model));
+  const disconnected=c.reviewModelId&&!reviewers.some(m=>m.id===c.reviewModelId);
+  const reviewOptions=reviewers.map(m=>'<option value="'+esc(m.id)+'" '+(m.id===c.reviewModelId?'selected':'')+'>'+esc(m.name+' · '+m.model)+'</option>').join('');
+  const oversight='<label>独立复核模型<select name="reviewModelId"><option value="">跟随分析模型 · 单独复核</option>'+
+   (disconnected?'<option value="'+esc(c.reviewModelId)+'" selected>原复核模型待连接测试</option>':'')+reviewOptions+'</select></label>'+
+   '<p class="field-hint">选品研究会单独核对原始引文和员工异议。可指定另一个已测试的模型。指定模型不可用时保留阶段结论。</p>'+
+   '<label class="confirm-check"><input type="checkbox" name="autoPublish" '+(c.autoPublish!==false?'checked':'')+'>允许通过复核的只读分析技能和岗位在本空间自动上架</label>'+
+   '<p class="field-hint">先查已有能力，再用本次资料试跑。关闭后只在任务内使用新方法，已有岗位和技能保留。</p>';
   return `<header class="page-heading flow-page-heading"><div><h1>任务流</h1><p>保存可复用的执行方法，由总控根据任务目标选择和调整。</p></div></header>
    <div class="config-sections flow-directory"><nav class="config-section-nav" aria-label="任务流范围">${Object.entries(catalogScopes).map(([key,name])=>`<button type="button" data-flow-scope="${key}" aria-pressed="${catalogScope===key}">${name}</button>`).join('')}</nav>
    <section class="panel flow-template-table"><div class="section-title"><h2>任务流列表</h2><span id="flow-catalog-count" aria-live="polite">${templates.length} 项</span><div class="flow-directory-tools">
     <label class="library-query"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg><input type="search" id="flow-catalog-search" aria-label="搜索任务流名称或内容" placeholder="搜索名称或内容" value="${esc(catalogQuery)}"></label>
     ${state.recordsUI?.bin()||''}<a class="primary" href="#flows/new" data-flow-template-create>＋ 新建任务流</a></div></div>
     <div class="flow-table-scroll" role="region" aria-label="任务流目录" tabindex="0"><table><thead><tr><th scope="col">任务流</th><th scope="col">来源</th><th scope="col">步骤</th><th scope="col">操作</th></tr></thead><tbody>${templateRows(templates)}</tbody></table></div></section>
-   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p><div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>常规任务每轮调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><label class="confirm-check"><input type="checkbox" name="monitorReports" ${(c.monitorReports??(c.revision===1&&c.maxCalls===24))?'checked':''}>按数据进展监控报表取数</label>
+   <details id="flow-directory-settings" ${settingsOpen?'open':''}><summary>总控执行设置</summary><section class="panel"><div class="section-title"><h2>执行设置</h2>${badge(d.modelReady?'模型可用':'基础组合')}</div><form id="flow-settings-form"><label>规划与分析模型<select name="modelId"><option value="@auto" ${d.analysisRoute?.source==='auto'?'selected':''}>自动 · 按任务和步骤分工</option><option value="" ${d.analysisRoute?.source==='rules'?'selected':''}>基础组合 · 不调用规划模型</option>${(state.workforce?.models||[]).map(m=>`<option value="${esc(m.id)}" ${m.id===c.modelId?'selected':''}>${esc(m.name)}${m.enabled!==false&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest.revision===m.revision?'':' · 待连接测试'}</option>`).join('')}</select></label><p class="field-hint">${esc(d.analysisRoute?.model?'当前分析模型为 '+d.analysisRoute.model:'当前使用基础组合。'+(d.analysisRoute?.reason||''))}。自动模式按规划、写作、提取和看图分工。只使用当前版本测试通过的对话模型。图片步骤按成品、精修或创意试稿选择图片模型。</p>${oversight}<div class="data-fields"><label>并行任务上限<input name="parallel" type="number" min="1" max="4" value="${c.parallel}" required></label><label>每条流程步骤上限<input name="maxNodes" type="number" min="2" max="16" value="${c.maxNodes}" required></label><label>常规任务每轮调用上限<input name="maxCalls" type="number" min="4" max="40" value="${c.maxCalls}" required></label></div><label class="confirm-check"><input type="checkbox" name="monitorReports" ${(c.monitorReports??(c.revision===1&&c.maxCalls===24))?'checked':''}>按数据进展监控报表取数</label>
    <p class="field-hint">适用于已授权总控浏览的达摩盘、生意参谋和边界 BI 任务。启用后本轮调用、点击和滚动不设固定次数，检测重复滚动、新增数据和表尾。实际模型调用仍会计费。取消勾选可使用常规任务上限。已有计划沿用原设置。</p><p class="form-error" id="flow-settings-error" role="alert"></p><button class="primary" type="submit">保存总控设置</button></form>
     <p class="field-hint">新能力设计可保留为待验证方案。真实店铺操作需要单独授权。</p></section></details></div>`;
  }
@@ -669,14 +678,20 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const plan=route?.muyajuProcess;
   if(!plan)return '';
   const paths={opportunity:'寻找新款',upgrade:'在售款升级',extension:'基础款衍生',external:'站外机会验证',internal:'内部推品评估'};
-  const scope=[paths[plan.path],plan.category,plan.priceBand].filter(Boolean).join(' · ');
+  const focused=plan.research?.outcome==='answer';
+  const scope=[focused?'专项核查':paths[plan.path],plan.category,plan.priceBand].filter(Boolean).join(' · ');
+  const people=[...new Set((g.flow.nodes||[]).filter(n=>n.assignment?.employeeId&&
+   route.skills?.some(s=>s.id===n.capability)).map(n=>n.assignment.employeeName).filter(Boolean))];
+  const division=people.length?people.join('、')+'负责专项核查，总控汇总依据并检查分歧。':
+   route.employeeId?route.employeeName+'按目标分工，总控交叉核对依据。':
+   plan.research?'总控直接组织取证和复核。':'本轮由总控负责，尚未交办给选品岗位。';
   const line=(label,text)=>text?`<p><strong>${esc(label)}</strong><span>${esc(text)}</span></p>`:'';
   const progress=goalResearchProgress(g);
   return '<section class="selection-plan" aria-label="本轮选品计划">'+
    (progress?'<p class="research-progress" data-state="'+(progress.partial?'partial':'active')+'"><strong>总控进展</strong><span>'+esc(progress.status)+'</span></p>':'')+
    line('选品计划',scope||'按本次委托核对资料')+
    (progress?progress.rows.map(([label,text])=>line(label,text)).join(''):'')+
-   line('岗位分工',route.employeeId?route.employeeName+'分渠道取证并汇报。总控组织专项分析，交叉核对后决定是否交给采购。':'本轮由总控负责，尚未交办给选品岗位。')+
+   line('岗位分工',division)+
    (progress?'':line('工作安排',(plan.steps||[]).join(' → ')))+
    (plan.sources||[]).map(row=>line(row.name,row.purpose)).join('')+
    line('规划时待补',(plan.gaps||[]).join('　'))+
@@ -747,7 +762,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return `<section class="analysis-summary" tabindex="-1" aria-label="总控分析摘要">
    <header><strong>总控分析</strong><span>${esc(analyst||(legacy?'模型未记录':plan?'基础组合':'准备中'))}</span><small>${esc(studyMethod||(!analyst&&plan?outcome.replace(/^基础组合 · /,''):outcome))}</small></header>
    ${versionNote?`<p class="decision-warning">${esc(versionNote)}</p>`:''}
-   ${selectionPlan(g)}
+   ${plan?.dispatch?.growth?dispatchSummary(g):selectionPlan(g)}
    ${detail('模型请求',count)}
    ${detail('首轮未采纳原因',design?.correction)}${detail('方案未通过核验',design?.validation)}
    ${design?.strategy?detail({direct:'按现有条件执行',research:'调查目的',sample:'试样依据'}[design.strategy],design.reason):''}
@@ -938,11 +953,20 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    return s.id===route.trial?.id&&route.trialStatus!=='saved'?label:'<a href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+label+'</a>';
   }).join('、');
   const result=route.trialStatus==='saved'?'已验证并保存为本空间技能':route.trialStatus==='not_saved'?'仅保留本次结果，未保存技能':route.trial?'试跑中，尚未保存技能':'';
+  const growth=route.growth;
+  const role=growth?.role;
+  const published=growth?.status==='published';
+  const stopped=['blocked','planning_failed','awaiting_context'].includes(g.flow.status)||g.paused;
+  const details=growth?'<p><strong>'+(published?'已上架':growth.status==='held'?'仅本次使用':stopped?'试跑暂停':'能力试跑')+'</strong>　'+
+   esc(growth.message||growth.hold||(stopped?'当前任务有待处理事项，新能力尚未上架。':role?'「'+role.name+'」将依据本轮结果接受独立复核。':'新方法在本任务内核验。'))+
+   (published&&role&&state.workforce?.employees?.some(e=>e.id===role.id)?' <a href="#employees/'+encodeURIComponent(role.id)+'">查看数字员工 →</a>':'')+'</p>':'';
   const heading=route.muyajuProcess?'总控分工':'总控分工 · '+esc(route.employeeName);
   const sequence=[route.sources==='browser'&&'<a href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>',skills,
    route.mixedSourcing&&'总控核对零售依据',route.mixedSourcing&&'1688 查价',route.planning&&'产品策划'].filter(Boolean).join('　→　');
-  return '<section class="selection-dispatch"><h3>'+heading+'</h3><p>'+esc(route.fitTarget||'任务')+'适配度 · '+esc(fit)+'　'+esc(route.reason)+'</p>'+
-   selectionPlan(g)+'<small>'+sequence+(result?'　·　'+result:'')+'</small>'+
+  const fitNote='<p>'+esc(route.fitTarget||'任务')+'适配度 · '+esc(fit)+'　'+esc(route.reason)+'</p>';
+  const methods='<small>'+sequence+(result&&!growth?'　·　'+result:'')+'</small>';
+  return '<section class="selection-dispatch"><h3>'+heading+'</h3>'+
+   (growth?details+methods+selectionPlan(g)+'<details><summary>查看最初分工依据</summary>'+fitNote+'</details>':fitNote+selectionPlan(g)+methods)+
    (!route.planning&&g.stage==='review'&&opportunityCard(g)?'<button type="button" class="text-button" data-tab="facts">回填采购资料，继续产品策划 →</button>':'')+'</section>';
  }
  function opportunityCard(g){
@@ -1033,7 +1057,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function extraFacts(g){
   return businessForms(g)+`<details class="task-extra-facts"><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。仅更新受影响的步骤。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存数据并继续</button></form></details>`;
  }
- document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls),monitorReports:values.monitorReports==='on'})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
+ document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,reviewModelId:values.reviewModelId||null,autoPublish:values.autoPublish==='on',framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls),monitorReports:values.monitorReports==='on'})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-cdp-preview]');if(!button)return;

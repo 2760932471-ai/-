@@ -1,4 +1,5 @@
 import {modelProfiles,addModelProfiles} from './workspace-models.js';
+import {reviewedSpecialist} from './taskflows/capability-growth.js';
 import {analysisMethodDefinitions,activeMethods} from './workforce/analysis-methods.js';
 import {createConnectorManager} from './connectors.js';
 import {createInitiativeManager} from './initiative/manager.js';
@@ -352,7 +353,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,chromeForGoal,a
   if(initiativeSpec&&!initiative.canLaunch(d,initiativeSpec))throw conflict('调查、资料或工作空间的自动立项设置已变化');
   let employee;
   if(input.assignedEmployeeId!==undefined){
-   if(flows.view().employees.some(e=>e.id===input.assignedEmployeeId)){
+   if(flows.view().employees.some(e=>e.id===input.assignedEmployeeId)||reviewedSpecialist(d,input.assignedEmployeeId)){
     input={...input,executionMode:'flow'};
    }else{
     employee=d.employees.find(e=>e.id===input.assignedEmployeeId);
