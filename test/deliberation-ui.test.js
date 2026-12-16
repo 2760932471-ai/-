@@ -153,6 +153,43 @@ test('only current monitored selection work offers a stage report and checks the
  assert.equal(writes.length,2);
 });
 
+test('a monitored study can finish from checkpoints without reopening a legacy Tmall handoff',async t=>{
+ const {clicks}=browser(t),goal=pickGoal(),node=goal.flow.nodes[0],writes=[],notices=[];
+ const state={agentBrowser:true,goal:goal.id,goals:[goal],flows:{capabilities:[],modelReady:true}};
+ goal.messages=[];goal.tmallBrowser='chrome';goal.flow.model={id:'m1'};
+ Object.assign(node,{capability:'browser.investigate',browserHandoff:'tmall',reportResearch:{runId:'r1',mode:'study',sites:[]}});
+ goal.flow.policy.watchReportProgress=true;
+ const d=goal.flow.plan.dispatch={skills:[],requiresTmall:true,reportSites:[{id:'agent-browser-sycm'}],
+  muyajuProcess:{research:{},sources:[],steps:[],gaps:[]}};
+ const {ui}=supervisedUI(state,{toast:text=>notices.push(text),act:async(...args)=>writes.push(args)});
+ const view=()=>ui.discussion(goal,null,()=>null);
+ assert.doesNotMatch(view(),/data-finish-research|data-browser-start="tmall"/);
+ node.reportSaved=['生意参谋'];
+ for(const status of ['running','failed','needs_input']){
+  node.status=status;
+  assert.match(view(),/data-finish-research="goal-1".*停止补采，跳过天猫评价.*用已有数据出报告/);
+  assert.doesNotMatch(view(),/data-browser-start="tmall"/);
+ }
+ delete node.reportSaved;
+ node.stageArtifactId='stage';
+ goal.artifacts=[{reportStage:true,id:'stage',version:goal.version}];
+ assert.match(view(),/查看阶段报告.*用已有数据出报告/);
+ const button={dataset:{finishResearch:goal.id,stageNode:node.id,stageRun:'r1',stageVersion:'2'}};
+ const click=()=>Promise.all(clicks.map(fn=>fn({target:{closest:selector=>selector==='[data-finish-research]'?button:null}})));
+ for(const [target,field,value] of [[node,'status','succeeded'],[node,'supplementalSite','bi'],[node.reportResearch,'mode','daily'],
+  [node.reportResearch,'mode','full'],[goal,'paused',true],[goal.flow.policy,'watchReportProgress',false],
+  [d,'reportSites',[]],[d,'savedStudyOnly',true],[d.muyajuProcess,'research',null],[node,'stageArtifactId',null]]){
+  const old=target[field];
+  target[field]=value;assert.doesNotMatch(view(),/data-finish-research/);await click();target[field]=old;
+ }
+ goal.version=3;await click();goal.version=2;
+ node.runId='r2';await click();node.runId='r1';
+ assert.equal(writes.length,0);
+ await Promise.all([click(),click()]);
+ assert.deepEqual(writes,[['finishResearch',{expectedVersion:2,nodeId:node.id,runId:'r1'},goal.id]]);
+ assert.match(notices.at(-1),/已停止补采/);
+});
+
 test('station progress and diagnostics distinguish saved records from reused records',t=>{
  browser(t);
  const goal=pickGoal(),node=goal.flow.nodes[0],state={agentBrowser:true,goals:[goal]};
@@ -468,4 +505,39 @@ test('a Chrome handback requires a positive Tmall probe for this attempt, even a
  await Promise.all([ui.switchTask(goal,node),ui.switchTask(goal,node)]);
  assert.deepEqual(events,[['tmallChrome',node.runId]]);
  assert(!ui.waiting(goal,node));
+});
+
+test('the Tmall relay ignores old selection retries and a late verification callback',async t=>{
+ const goal=pickGoal(),node=goal.flow.nodes[0],events=[],commands=[];
+ goal.id=crypto.randomUUID();
+ goal.tmallBrowser='chrome';
+ const d=goal.flow.plan.dispatch={requiresTmall:true,muyajuProcess:{},reportSites:[{id:'agent-browser-sycm'}]};
+ Object.assign(node,{id:'tmall',runId:crypto.randomUUID(),capability:'browser.investigate',browserHandoff:'tmall'});
+ const state={agentBrowser:true,goals:[goal]};
+ let answer;
+ browser(t,(cmd,reply)=>{
+  commands.push(cmd.action);
+  if(cmd.action==='call')reply({challenge:'original',value:{blocked:'verification'}});
+  else if(cmd.action==='check')answer=reply;
+  else reply({installed:true,ready:true,version:'1.13.11'});
+ });
+ const locationBefore=Object.getOwnPropertyDescriptor(globalThis,'location');
+ Object.defineProperty(globalThis,'location',{configurable:true,value:{hash:'#overview/goal/'+goal.id}});
+ t.after(()=>locationBefore?Object.defineProperty(globalThis,'location',locationBefore):delete globalThis.location);
+ document.querySelector=()=>null;document.querySelectorAll=()=>[];
+ const api=async(path,{body})=>JSON.parse(body).action==='poll'?
+  {request:{tool:'workbench_browser_snapshot',args:{sessionId:node.runId+'-item-0'}}}:{};
+ const ui=createTmallBrowser({state,api,esc:String,currentWorkspace:()=>'default',act:async kind=>events.push(kind)});
+ await ui.tick();
+ await ui.switchTask(goal,node);
+ assert.deepEqual(commands,[]);
+ delete d.reportSites;
+ const pending=ui.tick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(typeof answer,'function');
+ d.commission={employeeId:'flow-muyaju-selection'};
+ answer({readable:true});await pending;
+ await ui.tick();await ui.switchTask(goal,node);
+ assert.deepEqual(commands,['status','call','check']);
+ assert.deepEqual(events,[]);
 });

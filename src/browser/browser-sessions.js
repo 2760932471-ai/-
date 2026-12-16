@@ -5,6 +5,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash,randomUUID} from 'node:crypto';
 import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {skipSelectionTmall} from '../../public/deliberation.js';
 import {createAgentTmall} from './agent-tmall.js';
 import {createAgent1688} from './agent-1688.js';
 import {safeSearchEntry,sourcingSearch} from '../../public/sourcing.js';
@@ -42,6 +43,7 @@ export function checkBrowserStep(goal,site,target){
     goal.flow.calls>=goal.flow.policy?.maxCalls||target.runId&&step.runId!==target.runId)changed();
  if(site==='1688'&&step.capability==='sourcing.1688'&&/采购检索的品类|采购检索方向|未获得可验证的采购方向/.test(step.error))changed();
  const dispatch=goal.flow.plan?.dispatch;
+ if(site==='tmall'&&skipSelectionTmall(dispatch))changed();
  const allowed=step.browserHandoff?step.browserHandoff===site:
   site==='1688'?(step.capability==='sourcing.1688'||
    /^(image|copy)\./.test(step.capability)&&step.preparation?.candidate&&(step.detailDeadline||step.error?.includes('所选商品的参考图'))):

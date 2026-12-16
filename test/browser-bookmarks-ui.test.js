@@ -56,7 +56,7 @@ test('workbench bookmarks add, log in, reuse, clear and remove in both browser v
   const file=new URL(route.request().url()).pathname.slice(1);
   if(!file)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'+
    css.map(f=>'<link rel="stylesheet" href="/'+f+'">').join('')+'<body><main class="ability-detail"><section class="panel"></section></main></body>'});
-  if(![...css,'task-browser.js','deliberation.js','browser-sessions.js','browser-bookmarks.js','report-computer.js','report-extension.js'].includes(file))return route.abort();
+  if(![...css,'task-browser.js','deliberation.js','employee-categories.js','browser-sessions.js','browser-bookmarks.js','report-computer.js','report-extension.js'].includes(file))return route.abort();
   return readFile(new URL('../public/'+file,import.meta.url)).then(body=>route.fulfill({contentType:file.endsWith('js')?'text/javascript':'text/css',body}));
  });
  await page.goto('https://workbench.test/');

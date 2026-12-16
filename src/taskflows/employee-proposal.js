@@ -1,5 +1,5 @@
 import {agentRuntime,agentMessages} from '../workforce/agent-runtime.js';
-import {readResearchPlan,researchInstruction,researchText} from '../workforce/research-plan.js';
+import {readResearchPlan,researchInstruction,researchText,scopeReviewProposal} from '../workforce/research-plan.js';
 
 // A role may choose HOW to answer its commission. Only the controller
 // can grant sources or change the acceptance conditions.
@@ -8,7 +8,7 @@ export async function employeeProposal({owner,commission,research,inventory,cont
  if(!options.length)return;
  try{
   const runtime=agentRuntime({actor:owner,goal:commission?.goal||goal,completionCriteria:commission?.completionCriteria||research?.finishWhen,
-   constraints:[context.only,context.excluded,commission?.mode==='consult'?'本次只提供意见，不接管执行。':''],
+   constraints:[context.only,context.excluded,inventory.skipTmall?'本轮暂不打开天猫页面，缺少评价时注明局限并继续完成报告。':'',commission?.mode==='consult'?'本次只提供意见，不接管执行。':''],
    skills:options,tools:inventory.sources,memory:memory?['memory']:[],evidence:tableHeaders.length?['tableHeaders']:[]});
   const response=await modelCall(model,agentMessages(runtime,[
     '你可自主设计调查并给出业务判断。workflow 仅提供工作经验。先区分本轮交付与下游事项，明确原文中哪些事实能改变判断。主办且未收到调研初案时，自行返回完整 research。允许直接提出与总控不同的方法。可返回 path（upgrade、extension、external、internal、opportunity）和从原任务逐字摘取的 category。不得把案例、流程或建议当作新证据。',
@@ -22,6 +22,7 @@ export async function employeeProposal({owner,commission,research,inventory,cont
     options:options.map(({id,name,purpose,method})=>({id,name,purpose,method}))}),[],{modelNeed:'reasoning',maxOutputTokens:2600});
   if(response.message?.tool_calls?.length)return;
   const raw=JSON.parse(response.message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''));
+  scopeReviewProposal(raw,inventory);
   const reason=researchText(raw?.reason);
   if(!reason||!Array.isArray(raw.skills)||!raw.skills.length||raw.skills.length>options.length)return;
   const skills=raw.skills.map(s=>({id:s?.id,question:researchText(s?.question)}));

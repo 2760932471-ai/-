@@ -1,4 +1,4 @@
-import {readResearchPlan,researchInstruction,researchText} from '../workforce/research-plan.js';
+import {readResearchPlan,researchInstruction,researchText,scopeReviewProposal} from '../workforce/research-plan.js';
 import {agentMessages} from '../workforce/agent-runtime.js';
 
 // Dispatch, employee initiative and a supervisor's own work are different
@@ -44,6 +44,7 @@ export async function repairResearch({model,modelCall,runtime,brief,commission,i
     ...(handoff?{methods:options.map(({id,name,purpose})=>({id,name,purpose}))}:{})}),[],{modelNeed:'reasoning',maxOutputTokens:2600});
   if(reply.message?.tool_calls?.length)return;
   const data=JSON.parse(reply.message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''));
+  scopeReviewProposal(data,inventory);
   const candidate=data?.research||data;
   const research=readResearchPlan(candidate,inventory);
   if(!research)return;

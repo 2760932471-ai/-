@@ -1,4 +1,4 @@
-import {interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute} from './deliberation.js';
+import {interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute,skipSelectionTmall} from './deliberation.js';
 import {reportIssues} from './report-extension.js';
 // This panel follows only the task on screen. Browser pixels live outside the
 // application state, discussion history, draft capture and diagnostic export.
@@ -32,6 +32,7 @@ function expectedSite(g){
   if(site)return site;
  }
  if(nodes.some(n=>n.capability==='sourcing.1688'))return '1688';
+ if(skipSelectionTmall(dispatch))return '';
  if(dispatch?.requiresTmall)return dispatch.siteId?'':'tmall';
  if(dispatch?.siteId||dispatch?.reportSites?.length)return '';
  if(nodes.length&&!nodes.some(n=>n.capability==='browser.investigate'))return '';
@@ -138,7 +139,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
  function panel(g,waiting,handoff){
   if(missingResearchRoute(g))return '';
   const previous=visits(g).at(-1)?.[0];
-  const planned=handoff||expectedSite(g)||previous;
+  const planned=handoff||expectedSite(g)||(previous==='tmall'&&skipSelectionTmall(g.flow.plan?.dispatch)?'':previous);
   const nativeSearch=planned==='1688'&&g.supplyBrowser==='chrome'&&g.flow.nodes.some(n=>n.status==='needs_input'&&n.capability==='sourcing.1688');
   // A dedicated execution node does not provide a local browser stream.
   const choose=!planned&&g.flow.status==='awaiting_context'&&/浏览器|agent[- ]?browser/i.test(g.text);

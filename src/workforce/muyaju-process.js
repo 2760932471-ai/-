@@ -13,7 +13,8 @@ const questions={
 };
 export const muyajuDuties=[
  '可独立承接选品目标。先说本次要做的取舍、已有事实与能改变判断的未知项。分清目标零售价、我方可做价格和供应成本。',
- '按证据价值选入口。新款可以看达摩盘热销新品、生意参谋市场与价带、边界 BI 竞店上新。基础款衍生核对已有 SKU 和配件适配。自有爆品升级核对本款反复出现的使用问题，问大家只代表购买顾虑。竞品反馈不能证明自家有爆品。站外或部门推荐先当线索，回到天猫核实我方布局、同行和需求。未接入渠道列待补，不虚构查过。',
+ '选品期间暂不打开天猫页面，不采集在线评价或问大家。可参考已提供的评价原文。缺少评价时说明影响，继续用可核实的资料完成分析和报告，不等待登录或补采。',
+ '按证据价值选入口。新款可以看达摩盘热销新品、生意参谋市场与价带、边界 BI 竞店上新。基础款衍生核对已有 SKU 和配件适配。自有爆品升级核对本款反复出现的使用问题，问大家只代表购买顾虑。竞品反馈不能证明自家有爆品。站外或部门推荐先当线索，从授权报表核实我方布局、同行和需求。未接入渠道列待补，不虚构查过。',
  '从榜单或店铺落到具体商品、主图、SKU，比较已有商品、起量解释与反例。上架天数与成交窗口分开。搜索新品和单榜增长分别判断，单期名次不推增长。示例、排名和筛选阈值都不能代替判断。',
  '给出场景和需求、功能或款式、目标价带、对标商品、依据与局限、保留或改进的要求、采购待核事项。说明继续、补证或暂缓的原因。仅在新证据会影响取舍时补查。'
 ].join('');
@@ -61,7 +62,7 @@ export function selectionProcess({requested,excluded,local,material=[],roles=[],
  const sources=reports.map(r=>({name:r.name,site:r.site,required:true,
   purpose:r.site==='sycm'&&ids.includes(keyword)?'按委托核对搜索排行，分别记录搜索人气、搜索人数或搜索次数。':
    '按委托查证，分清对象、口径和统计时间。'}));
- if(ids.includes(feedback))sources.push({name:local||hasReviews||/天猫/.test(excluded)?'评论与问答资料':'天猫商品评价',purpose:questions[feedback]});
+ if(ids.includes(feedback))sources.push({name:'已有评论与问答资料',purpose:questions[feedback]});
  const gaps=[];
  if(!sources.length&&!material.length)gaps.push('尚未确定可核对的资料，请重新生成调研方案或补充资料。');
  const steps=[...sources.map(s=>s.purpose),'核对原始记录与业务限制'];

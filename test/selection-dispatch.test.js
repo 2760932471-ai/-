@@ -423,7 +423,7 @@ test('a pre-task connection probe checks the intended item without retaining its
  assert.equal(requests.filter(r=>r.name==='workbench_browser_snapshot').length,1);
 });
 
-test('workbench to browser worker and back: search, read a real DOM review, cite it in a handoff, close the tabs',async t=>{
+test('standalone review tool searches, reads and cites a DOM review, and closes the tabs',async t=>{
  if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to test the Chromium integration');
  const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
  const {readFile}=await import('node:fs/promises');
@@ -443,10 +443,10 @@ test('workbench to browser worker and back: search, read a real DOM review, cite
  });
  const {p,calls,requests,connect}=await setup(t,{worker,search:true});
  await connect();
- const g=await run(p,{...input,text:'去天猫查花洒的买家评价，判断自有花洒是否值得升级'},null);
+ const g=await run(p,{...input,text:'去天猫查花洒的买家评价，只做消费者洞察'},null);
  assert.equal(g.stage,'review',diagnostic(g));
- assert.equal(g.assignedEmployeeId,selectionOwnerId);
- const card=g.artifacts.find(a=>a.opportunity);
+ assert(g.flow.plan.dispatch.requiresTmall);
+ const card=g.artifacts.find(a=>a.skillId==='analysis.customer_feedback');
  assert(card);assert.match(card.body,/装好后两天就漏水了/);
  assert.match(card.body,/https:\/\/detail.tmall.com\/item.htm\?id=131/);
  assert(!JSON.stringify([g,calls,requests]).includes('昵称不可外发'));

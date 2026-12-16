@@ -11,9 +11,9 @@ import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts} from '../../public/goal-language.js';
-import {supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute} from '../../public/deliberation.js';
+import {skipSelectionTmall,supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute} from '../../public/deliberation.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
-import {monitoredNode,reportOptions,saveStation,stageReport} from './report-handoff.js';
+import {monitoredNode,reportOptions,saveStation,stageReport,finishReportStudy,retireReviews} from './report-handoff.js';
 import {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
 import {searchPublicOffers,fetchOfferDetail} from './offer-search.js';
 import {applyCandidateSourcingMethod,sourcingMethods,sourcingMethodReport} from '../workforce/sourcing-skill-routing.js';
@@ -550,11 +550,18 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const kind=input.kind;
   if(g.paused&&!['message','pause','pauseReplies'].includes(kind))fail('请先恢复目标推进');
   if(!['message','pauseReplies'].includes(kind)&&input.expectedVersion!==g.version)fail('目标版本已更新，请刷新后重试');
-  if(kind==='stageReport'){
+  if(kind==='stageReport'||kind==='finishResearch'){
    const n=g.flow.nodes.find(row=>row.id===input.nodeId);
    if(!n||!n.runId||n.runId!==input.runId||!['running','needs_input','failed'].includes(n.status)||
       g.stage==='completed'||g.flow.refreshNodes?.length)fail('取证步骤已变化，请刷新后再查看。');
    assertGrant(g);
+   if(kind==='finishResearch'){
+    await finishReportStudy(d,g,n,browserSites(g.id));
+    retireReviews(g,n,analysisMethodDefinitions(d));
+    event(g,'已停止网页取证，跳过天猫评价。将用原任务已保存且可核对的报表继续分析和独立复核，未核实的部分会标明缺口。');
+    sync(g);
+    return g;
+   }
    if(!await stageReport(d,g,n,browserSites(g.id)))fail('尚无当前授权下可引用的原始记录。仅有读行数无法判断，核实样本后会自动生成阶段报告。');
    return g;
   }
@@ -1158,7 +1165,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    const employee=n.assignment?.employeeId?{id:n.assignment.employeeId,name:n.assignment.employeeName,
     revision:n.assignment.employeeRevision,profile:n.assignment.profile,skillIds:[n.capability]}:undefined;
    input.agentRuntime=agentRuntime({actor:employee,stage:'execute',goal:n.objective||brief,skills:[n.capability],
-    constraints:[...(g.flow.plan.contract?.excludedRequests||[]),workspaceOnly?'只使用本地资料':''],
+    constraints:[...(g.flow.plan.contract?.excludedRequests||[]),workspaceOnly?'只使用本地资料':'',
+     skipSelectionTmall(dispatch)?'本轮暂不访问天猫。缺少评价时注明局限，继续核对已有证据。':''],
     memory:input.workerMemory?['sharedContext']:[],evidence:[n.capability==='analysis.opportunity'?'analyses':'evidence'],
     completionCriteria:dispatch?.commission?.completionCriteria||n.acceptance});
   }
@@ -1208,7 +1216,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    // A browser-only template or a mixed sourcing task may skip the
    // selection dispatcher. Bind the same Tmall tools as the review reader.
    input.goal=brief.split('；使用场景：')[0];
-   const lookup=dispatch?!n.supplementalSite&&(dispatch.requiresTmall??dispatch.consumer):requestsTmallReviews(requestParts(input.goal).requested);
+   const lookup=dispatch?!skipSelectionTmall(dispatch)&&!n.supplementalSite&&(dispatch.requiresTmall??dispatch.consumer):requestsTmallReviews(requestParts(input.goal).requested);
    const supplement=dispatch&&lookup&&reviewSamples(analysisEvidence({table:g.skillData.table,document:g.skillData.document})).scope;
    const fromExport=supplement&&(supplement.reviews||supplement.questions&&!/评论|评价|差评/.test(brief))&&n.attempts>1;
    let report;
@@ -1225,7 +1233,8 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      g.flow.policy.maxCalls-g.flow.calls+1-pendingCalls(g.flow,n.id))}:{};
     const resume=monitoredNode(g,n)?{
      ...reportOptions(getData(),g,n,n.reportResumeRunId),
-     supplementReport:!n.supplementalSite&&g.flow.supervision?.sources?.length?async issues=>{
+     savedStudyOnly:dispatch.savedStudyOnly===true,
+     supplementReport:!dispatch.savedStudyOnly&&!n.supplementalSite&&g.flow.supervision?.sources?.length?async issues=>{
       check();
       const change=await additionalSource(find(getData(),g.id),{
        goal:input.goal,sites:browserSites(g.id),issues,modelCall,reserveCall,check});
@@ -1253,6 +1262,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     if(report.status!=='succeeded'||!lookup||fromExport)return report;
     input.observations=[...input.observations,...report.artifacts];
    }
+   if(skipSelectionTmall(dispatch))return blocked('本轮不访问天猫，当前没有可用报表。请使用已授权的分析网站或已有资料。');
    if(fromExport)return output('本次补充的评论资料','改用任务中补充的评论导出资料，未访问天猫。','本任务 · 评论导出资料');
    if(dispatch?.siteId){
     const site=browserSites(g.id).find(row=>row.id===dispatch.siteId);
@@ -2052,7 +2062,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     }
    }
    if(n.capability==='browser.investigate'){
-    const note=configureReportBudget(g,g.flow.plan?.dispatch);
+    const dispatch=g.flow.plan?.dispatch;
+    if(skipSelectionTmall(dispatch)&&(dispatch.requiresTmall??dispatch.consumer)){
+     retireReviews(g,n,analysisMethodDefinitions(d));
+     event(g,'已从原选品计划中移除天猫评价，沿用可核对的报表记录。');
+    }
+    const note=configureReportBudget(g,dispatch);
     if(note)event(g,note);
    }
    if(g.flow.calls>=(g.flow.policy.maxCalls??Infinity)){
@@ -2113,6 +2128,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   }catch(e){error=String(e.message).slice(0,1000);failureKind=classifyFlowFailure(e);result=null;}
   await transaction(async d=>{const g=find(d,id),r=d.runs.find(r=>r.id===snapshot.n.runId);
    const n=g.flow.nodes.find(n=>n.id===nodeId);
+   if(r?.stoppedForStudy)return;
    if(g.version!==snapshot.g.version||n?.runId!==snapshot.n.runId||n.status!=='running'){r.status='discarded';r.error='目标或步骤已变更，旧结果不应用';r.finishedAt=now();return;}
    if(!selectionGrantCurrent(g.flow.plan?.dispatch,workspace())){
     r.status='discarded';r.finishedAt=now();r.error='专属岗位的绑定已变更，结果未采用。请重新规划。';
@@ -2183,6 +2199,12 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     n.reportGaps=result?.reportGaps||[];
     if(result?.reportRetryable&&n.status==='needs_input')n.reportRetryable=true;
     if(n.status==='succeeded'){
+     // Keep checking grants for every cited site at analysis and delivery.
+     // An unavailable station with no adopted records is a gap, not a dependency.
+     if(dispatch.savedStudyOnly){
+      const cited=new Set(result.artifacts.map(a=>a.browserObservation?.siteId));
+      dispatch.reportSites=dispatch.reportSites.filter(s=>cited.has(s.id));
+     }
      const research=n.reportResearch?.runId===n.runId&&n.reportResearch;
      if(research?.mode==='study')event(g,'分站取证结束，开始核对各渠道依据。\n'+research.sites.map(s=>s.name+(s.status==='skipped'?' · 本次未查。':' · 已读 '+s.rows+' 行。')+s.summary+(s.review||'')).join('\n'));
      const process=dispatch.muyajuProcess;

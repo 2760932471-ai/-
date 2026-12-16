@@ -14,7 +14,7 @@ test('task browser separates sampling, complete reads, handoff and analysis for 
  await page.route('**/*',async route=>{
   const file=new URL(route.request().url()).pathname.slice(1);
   if(!file)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/browser-sessions.css"><body><main class="conversation-page"><div class="chat-area" style="height:80vh;max-width:960px"></div></main></body>'});
-  if(!['style.css','browser-sessions.css','task-browser.js','deliberation.js','report-extension.js'].includes(file))return route.abort();
+  if(!['style.css','browser-sessions.css','task-browser.js','deliberation.js','employee-categories.js','report-extension.js'].includes(file))return route.abort();
   return route.fulfill({contentType:file.endsWith('.js')?'text/javascript':'text/css',body:await readFile(new URL('../public/'+file,import.meta.url))});
  });
  await page.goto('https://workbench.test/');

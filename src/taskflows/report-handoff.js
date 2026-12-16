@@ -95,3 +95,93 @@ export function saveStation(d,g,n,entry){
  if(!dispatch.muyajuProcess||n.supplementalSite||n.reportResearch?.mode!=='study')return;
  publish(g,n,saved.flatMap(e=>e.artifacts),saved.flatMap((e,i)=>e.reportGap?[n.reportSaved[i]+' '+e.reportGap]:[]));
 }
+
+// The persisted plan uses node ids for edges, but the acceptance contract
+// uses capability ids. Retire an unstarted review branch in both graphs.
+export function retireReviews(g,n,methods){
+ const f=g.flow,{plan,supervision}=f,{dispatch,contract}=plan;
+ const process=dispatch.muyajuProcess;
+ const feedback=new Set(['analysis.customer_feedback',...[...methods,dispatch.trial].filter(m=>m?.consumerEvidence).map(m=>m.id)]);
+ const webReviews=dispatch.requiresTmall??dispatch.consumer;
+ // A local review export is still usable. Only remove branches that depended
+ // on the online reader, never a user's attachment or completed analysis.
+ const removed=new Set(f.nodes.filter(s=>webReviews&&feedback.has(s.capability)&&s.status==='pending').map(s=>s.id));
+ const keep=s=>!removed.has(s.id);
+ const keepMethod=s=>!feedback.has(s.id);
+ const keepSite=s=>s.id!=='tmall'&&s.name!=='天猫商品评价';
+ const prune=nodes=>nodes.filter(keep).map(s=>{
+  s.dependsOn=s.dependsOn.filter(id=>!removed.has(id));
+  return s;
+ });
+ if(removed.size){
+  // Some old plans contain just one feedback analyst. Keep the handoff
+  // connected to a read-only analysis of the report, never to an empty list.
+  if(dispatch.skills.length&&dispatch.skills.every(s=>feedback.has(s.id))&&dispatch.reportSites?.length){
+   const first=f.nodes.find(s=>removed.has(s.id)),prior=first.capability;
+   const replacement={id:'analysis.market_trend',name:'市场趋势分析',version:1};
+   const spec={capability:replacement.id,title:replacement.name,objective:'用已核实的报表回答本次选品问题，说明证据缺口，不推断买家评价。',
+    acceptance:'仅引用可核对的报表记录，缺少可比期间时不判断增长。'};
+   for(const list of [f.nodes,plan.nodes,contract.requirements]){
+    const step=list?.find(s=>s.capability===prior);
+    if(step)Object.assign(step,spec);
+   }
+   delete first.assignment;
+   removed.delete(first.id);
+   for(const check of plan.checks||[])if(check.capability===prior)Object.assign(check,{capability:replacement.id,label:replacement.name});
+   const rename=id=>id===prior?replacement.id:id;
+   for(const req of contract.requirements||[])req.dependsOn=req.dependsOn.map(rename);
+   if(contract.decision?.deliverables)contract.decision.deliverables=contract.decision.deliverables.map(rename);
+   dispatch.skills=[replacement];
+  }
+  f.nodes=prune(f.nodes);
+  if(plan.nodes)plan.nodes=prune(plan.nodes);
+  const remaining=new Set(f.nodes.map(s=>s.capability));
+  const used=id=>!feedback.has(id)||remaining.has(id);
+  if(contract.requirements)contract.requirements=contract.requirements.filter(r=>used(r.capability))
+   .map(r=>({...r,dependsOn:r.dependsOn.filter(used)}));
+  if(contract.decision?.deliverables)contract.decision.deliverables=contract.decision.deliverables.filter(used);
+  if(plan.checks)plan.checks=plan.checks.filter(c=>used(c.capability));
+  dispatch.skills=dispatch.skills.filter(m=>used(m.id));
+  if(dispatch.trial&&!used(dispatch.trial.id))delete dispatch.trial;
+ }
+ if(supervision?.methods)supervision.methods=supervision.methods.filter(keepMethod);
+ dispatch.requiresTmall=false;
+ if(webReviews)dispatch.consumer=false;
+ delete dispatch.reviewQuery;
+ delete n.tmallResumeRunId;
+ if(process){
+  if(process.sources)process.sources=process.sources.filter(keepSite);
+  if(process.research)process.research.sources=process.research.sources.filter(keepSite);
+  if(webReviews)process.gaps=[...new Set([...(process.gaps||[]),'已停止访问天猫，不根据缺失的评价推断买家体验。'])];
+ }
+}
+
+// Recheck the original scope, grants and citations before interrupting an
+// active reader. The same projection is verified again by the next run.
+export async function finishReportStudy(d,g,n,sites){
+ const dispatch=g.flow.plan?.dispatch;
+ if(!monitoredNode(g,n)||!dispatch.muyajuProcess?.research||n.supplementalSite||
+    n.reportResearch?.mode!=='study'||dispatch.savedStudyOnly||g.flow.nodes.some(s=>s.supplementalSite))
+  throw Error('只支持用当前选品调研的报表收尾，逐日和全量任务仍需核对完整范围。');
+ const run=d.runs.find(r=>r.id===n.runId&&r.goalId===g.id&&r.goalVersion===g.version&&r.flowNodeId===n.id);
+ if(!run||!['running','needs_input','failed','interrupted'].includes(run.status))throw Error('取证记录已变化，请刷新任务。');
+ const result=await runBrowserAgent({goal:businessBrief(g).split('；使用场景：')[0],muyajuProcess:dispatch.muyajuProcess},
+  {...reportOptions(d,g,n,n.runId),savedStudyOnly:true,guidedReports:true,watchReportProgress:true,
+   reviewMode:'report',reportSites:dispatch.reportSites,sites});
+ if(result.status!=='succeeded'||!result.artifacts?.length)
+  throw Error('当前授权下没有可用于分析的相关报表行。已保留原任务和阶段记录。');
+ if(run.status==='running'){
+  run.status='interrupted';
+  run.finishedAt=new Date().toISOString();
+  run.stoppedForStudy=true;
+ }
+ dispatch.savedStudyOnly=true;
+ if(g.flow.supervision)g.flow.supervision.sources=[];
+ n.reportResumeRunId=n.runId;
+ n.status='pending';
+ n.error=null;
+ n.missing=[];
+ delete n.browserHandoff;
+ delete n.browserHandoffIssue;
+ delete n.reportRetryable;
+}

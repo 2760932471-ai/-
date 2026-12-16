@@ -35,7 +35,9 @@ test('only the bound employee offers editable, channel-neutral selection commiss
  assert.deepEqual(plans[0].dispatch.muyajuProcess.sources,[]);
  assert(!plans[0].nodes.some(n=>n.capability==='browser.investigate'));
  assert.match(plans[0].dispatch.muyajuProcess.gaps.join(''),/未确定/);
- assert.deepEqual(plans[1].dispatch.muyajuProcess.sources.map(s=>s.name),['天猫商品评价']);
+ assert.equal(plans[1].dispatch.requiresTmall,false);
+ assert(!plans[1].nodes.some(n=>n.capability==='browser.investigate'));
+ assert.match(employees[0].instructions,/暂不打开天猫页面/);
  state.employeeId='flow-sourcing';
  assert.doesNotMatch(ui.employeesPage(),/data-employee-example|智能体运行机制/);
  state.flows.employees=workspaceFlowEmployees({id:'other',name:'慕雅居'});
@@ -152,7 +154,7 @@ test('the employee example goes to a real workspace task and separates planned s
   await page.click('#submit-task');
   await plan.filter({hasText:'在售款升级'}).waitFor();
   const upgrade=await plan.innerText();
-  assert.match(upgrade,/天猫商品评价/);
+  assert.doesNotMatch(upgrade,/天猫商品评价/);
   assert.doesNotMatch(upgrade,/达摩盘|生意参谋|边界 BI/);
   await page.locator('[data-analysis-jump]').click();
   await capture('upgrade');

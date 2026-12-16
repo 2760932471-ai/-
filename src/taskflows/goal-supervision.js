@@ -284,7 +284,7 @@ export async function assessGoal(g,{goal,sites,review,replan,advise,reserveCall,
   citations:ids.map(id=>({id,record:refs.get(id).id,location:refs.get(id).location})),
   ...(advice?{advice,adviceReview}:{}),evidenceCount:evidence.length};
  if(dispatch.growth)verdict.publication=publicationVerdict(dispatch.growth,inspection?.publication,verdict,reports);
- if(!valid||!issues.length)return verdict;
+ if(!valid||!issues.length||dispatch.savedStudyOnly)return verdict;
  const remaining=availableSources(state,sites);
  const methods=state.methods.filter(m=>remaining.length||!dispatch.skills.some(s=>s.id===m.id));
  if(!methods.length)return verdict;

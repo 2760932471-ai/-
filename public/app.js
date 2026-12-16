@@ -224,7 +224,7 @@ function taskDestination(g){
   const blocked=flow.nodes.find(n=>['needs_input','failed','needs_capability'].includes(n.status));
   if(blocked){
    if(blocked.question)return {...base,title:blocked.question,status:'等你回复',tab:'discussion',focus:'reply',node:blocked.id,label:'回复问题'};
-   if(blocked.capability==='browser.investigate'&&flow.plan?.dispatch?.requiresTmall&&!flow.model&&state.flows?.modelReady)
+   if(blocked.capability==='browser.investigate'&&flowsUI.needsTmallBrowser(flow.plan?.dispatch)&&!flow.model&&state.flows?.modelReady)
     return {...base,title:'分析模型已就绪',status:'原任务需要重新规划',focus:'intervention',node:blocked.id,label:'查看继续选项',icon:'task-hold'};
    const label=flowsUI.needsResearchSources(g,blocked)?'查看缺少的资料':blocked.capability==='sourcing.1688'?'查看采集进度':blocked.capability==='product.compare'?'核对候选报价':'处理这一步';
    return {...base,title:blocked.title,status:flowsUI.stepLabel(blocked),focus:'intervention',node:blocked.id,label,icon:'task-hold'};

@@ -7,6 +7,8 @@ import {reportEntries} from '../src/browser/report-sites.js';
 import {flowDefaults} from '../src/taskflows/catalog.js';
 import {goalContractVersion} from '../src/taskflows/contract.js';
 import {createTaskflowManager} from '../src/taskflows/manager.js';
+import {runSelectionAnalysis} from '../src/workforce/selection-analysis.js';
+import {runOpportunity} from '../src/workforce/selection-opportunity.js';
 import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 
 const sycm='agent-browser-sycm',dmp='agent-browser-dmp';
@@ -47,6 +49,12 @@ function setup({beforeDecision,searchRanking=false,noMatch=false,irrelevant=fals
   manager=createTaskflowManager({workspace:()=>workspace,getData:()=>data,transaction,browserSites:reader.sites,
    inputs:()=>({}),sources:{resolve:()=>[]},event:(g,text)=>g.messages.push({text}),
    skillCall:async(id,input,options)=>{
+    const answer=value=>async()=>({message:{content:JSON.stringify(value)}});
+    if(id==='analysis.market_trend')return runSelectionAnalysis(id,input,{model:{},modelCall:answer({
+     findings:[],nextQuestions:['核实成交的统计期间']})});
+    if(id==='analysis.opportunity')return runOpportunity(input,{model:{},modelCall:answer({
+     decision:'hold',path:'unknown',direction:'暂缓打样',reasons:[{text:'单次报表不能证明增长趋势。',citationIds:['q1']}],
+     competitors:[],requirements:[],supplyChecks:[],limits:[]})});
     assert.equal(id,'browser.investigate');
     return runBrowserAgent(input,{...reader,...options,modelCall:async(_,messages)=>{
      const c=JSON.parse(messages[1].content);
@@ -253,4 +261,138 @@ test('irrelevant rows are explained on exhaustion without manufacturing an accep
  assert.doesNotMatch(gap.body,/厨房水槽|987/);
  assert.equal(task.runs[0].result.artifacts.length,0);
  assert.deepEqual(task.opened,['sycm','dmp']);
+});
+
+function legacySelection(task){
+ const {flow:f}=task.g,{dispatch,contract}=f.plan;
+ const consumer='analysis.customer_feedback',trend='analysis.market_trend';
+ f.supervisorVersion='0.56.3';
+ dispatch.requiresTmall=dispatch.consumer=true;
+ dispatch.reviewQuery='手持花洒';
+ dispatch.skills=[{id:trend},{id:consumer}];
+ const tmall={id:'tmall',name:'天猫商品评价'};
+ dispatch.muyajuProcess.research.sources.push(tmall);
+ dispatch.muyajuProcess.sources=[tmall];
+ task.n.browserHandoff='tmall';
+ task.n.tmallResumeRunId=task.n.runId;
+ const step=(id,capability,dependsOn)=>({id,capability,dependsOn,status:'pending',artifactIds:[],attempts:0,title:id});
+ f.nodes.push(step('trend',trend,['gather']),step('feedback',consumer,['gather']),
+  step('decision','analysis.opportunity',['trend','feedback']),step('summary','result.compile',['decision']));
+ f.plan.nodes=structuredClone(f.nodes);
+ contract.decision.deliverables=[trend,consumer];
+ contract.requirements=f.nodes.map(s=>({...s,dependsOn:s.dependsOn.map(id=>f.nodes.find(x=>x.id===id).capability)}));
+ f.plan.checks=f.nodes.slice(0,-1).map(({capability,title})=>({kind:'artifact',minimum:1,label:title,capability}));
+ f.supervision={sources:[],methods:structuredClone(dispatch.skills),work:[],records:{},changes:[]};
+}
+
+test('0.56.3 选品旧任务用已有报表交给后续分析，不重开任何页面，也不把天猫标为已完成',async()=>{
+ const task=setup();
+ await task.pump();
+ legacySelection(task);
+ task.restart();
+ const runId=task.n.runId,opened=[...task.opened],calls=[...task.calls];
+ await assert.rejects(task.action('finishResearch',{runId:'stale'}),/已变化/);
+ await task.action('finishResearch');
+ const f=task.g.flow;
+ assert.equal(task.n.reportResumeRunId,runId);
+ assert.equal(task.n.browserHandoff,undefined);
+ assert.equal(task.n.tmallResumeRunId,undefined);
+ for(const nodes of [f.nodes,f.plan.nodes]){
+  assert.deepEqual(nodes.map(s=>s.id),['gather','trend','decision','summary']);
+  assert.deepEqual(nodes.at(-2).dependsOn,['trend']);
+ }
+ assert.deepEqual(f.plan.contract.requirements.at(-2).dependsOn,['analysis.market_trend']);
+ assert.deepEqual(f.plan.contract.decision.deliverables,['analysis.market_trend']);
+ assert.equal(f.plan.dispatch.requiresTmall,false);
+ assert.doesNotMatch(JSON.stringify([f.plan.checks,f.plan.dispatch.skills,f.supervision.methods]),/customer_feedback/);
+ assert.ok(f.plan.dispatch.muyajuProcess.research.sources.every(s=>s.id!=='tmall'));
+ await assert.rejects(task.action('finishResearch'),/已变化/);
+ task.restart();
+ await task.pump();
+ assert.equal(task.n.status,'succeeded',task.n.error);
+ assert.equal(task.g.flow.nodes[1].status,'pending');
+ assert.equal(task.runs[0].reportParentRunId,runId);
+ assert.equal(task.runs[0].result.artifacts[0].browserObservation.sync.resumed,true);
+ assert.match(task.n.reportGaps.join(' '),/达摩盘/);
+ for(const id of ['trend','decision','summary']){
+  await task.pump();
+  const node=task.g.flow.nodes.find(s=>s.id===id);
+  assert.equal(node.status,'succeeded',id+' '+node.error);
+ }
+ assert.equal(task.g.stage,'review');
+ assert.equal(task.g.flow.supervision.verdict.state,'partial');
+ assert.match(task.g.artifacts.find(a=>a.taskId==='summary').body,/单次报表不能证明增长趋势/);
+ assert.deepEqual(task.opened,opened);
+ assert.deepEqual(task.calls,calls);
+});
+
+test('仅用已有报表要求可核对的同任务断点，不接受已撤权、全量或被改写的记录',async()=>{
+ const task=setup();
+ await task.pump();
+ const before=task.snapshot();
+ task.n.reportResearch.mode='daily';
+ await assert.rejects(task.action('finishResearch'),/逐日/);
+ task.restart(before);
+ task.runs[0].reportCheckpoints[sycm].digest='invalid';
+ await assert.rejects(task.action('finishResearch'),/相关报表行/);
+ task.restart(before);
+ task.revokeSycm();
+ await assert.rejects(task.action('finishResearch'),/相关报表行/);
+ assert.equal(task.n.status,'needs_input');
+ assert.deepEqual(task.opened,['sycm','dmp']);
+});
+
+test('取证进行中转入分析，迟到的页面决定不覆盖断点，不发起新的访问',async()=>{
+ const waiting=Promise.withResolvers(),release=Promise.withResolvers();
+ const task=setup({searchRanking:true,beforeDecision:page=>{waiting.resolve(page);return release.promise;}});
+ const running=task.pump();
+ try{
+  await Promise.race([waiting.promise,running]);
+  assert.equal(task.n.status,'running');
+  await task.action('finishResearch');
+ }finally{release.resolve();await running;}
+ assert.equal(task.runs[0].status,'interrupted');
+ assert.equal(task.n.status,'pending');
+ await task.pump();
+ assert.equal(task.n.status,'succeeded',task.n.error);
+ const o=task.runs[0].result.artifacts[0].browserObservation;
+ assert.equal(o.sync.complete,false);
+ assert.equal(o.sync.clueOnly,true);
+ assert.deepEqual(task.opened,['sycm']);
+ assert.equal(task.calls.length,1);
+});
+
+test('旧计划只有线上评价专项，转为核对已有报表时仍能交付有引用的阶段结论',async()=>{
+ const task=setup();
+ await task.pump();
+ legacySelection(task);
+ const f=task.g.flow;
+ for(const nodes of [f.nodes,f.plan.nodes,f.plan.contract.requirements]){
+  nodes.splice(1,1);
+  nodes.find(s=>s.id==='decision').dependsOn.shift();
+ }
+ f.plan.contract.decision.deliverables.shift();
+ f.plan.checks.splice(1,1);
+ f.plan.dispatch.skills.shift();
+ await task.action('finishResearch');
+ for(let i=0;i<4;i++)await task.pump();
+ assert.equal(task.g.stage,'review',task.g.flow.nodes.map(s=>s.error).join(' '));
+ assert.equal(task.g.flow.supervision.verdict.state,'partial');
+ assert.deepEqual(task.opened,['sycm','dmp']);
+ assert.ok(task.g.artifacts.some(a=>a.opportunity&&a.evidenceItems.length));
+ assert.ok(task.g.artifacts.some(a=>a.skillId==='analysis.market_trend'&&a.citations.length));
+});
+
+test('旧任务直接重试时也不回到天猫，已完成的分站保持复用',async()=>{
+ const task=setup();
+ await task.pump();
+ legacySelection(task);
+ task.restart();
+ task.authorize();
+ await task.action('retry');
+ await task.pump();
+ assert.equal(task.n.status,'succeeded',task.n.error);
+ assert.equal(task.g.flow.plan.dispatch.requiresTmall,false);
+ assert.deepEqual(task.opened,['sycm','dmp','dmp']);
+ assert.equal(task.g.flow.nodes.some(n=>n.id==='feedback'),false);
 });

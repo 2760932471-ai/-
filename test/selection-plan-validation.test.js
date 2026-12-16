@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {selectionOwnerId} from '../public/employee-categories.js';
 import {flowDefaults} from '../src/taskflows/catalog.js';
 import {proposeFlow,validateFlow} from '../src/taskflows/planner.js';
-import {proposeSelection} from '../src/taskflows/selection-dispatch.js';
+import {proposeSelection,requestsOnlineFeedback} from '../src/taskflows/selection-dispatch.js';
 import {describeResearch} from '../src/workforce/research-plan.js';
 import {reportRoles} from '../src/workforce/report-routing.js';
 
@@ -12,6 +12,45 @@ const reply=value=>({message:{content:JSON.stringify(value)}});
 const sites=reportRoles.map(({site,name,question})=>({id:'agent-browser-'+site,name,description:question,
  endpoint:'https://'+site+'.example.invalid/',revision:1,scope:'website.read',executorId:'test-only',
  executorRevision:1,supervised:true,ready:true}));
+
+test('选品员工和总控都不能把旧方案里的天猫评价加回调研，已有报表照常交付',async()=>{
+ const scope={id:'sample',employeeBindings:[selectionOwnerId],bindingRevision:1};
+ const tmall={...sites[0],id:'chrome-tmall',name:'天猫商品页',endpoint:'https://detail.tmall.com/'};
+ const skills=['analysis.market_trend','analysis.customer_feedback'].map(id=>({id,question:'判断需求是否持续'}));
+ const research={decision:'核实市场需求',hypothesis:'需求持续',counterexample:'促销导致短期增长',
+  finishWhen:'按已核实的交易样本判断',outcome:'recommend',sources:[sites[0].id,'tmall'].map(id=>({
+   id,question:'需求是否持续',why:'支持选品判断',signals:['销量'],enoughWhen:'有原始记录'}))};
+ for(const text of ['分析一下，近期有哪些产品方向值得打样啊','看看天猫商品评价，帮助决定投什么款','结合买家评价选品，但不要打开天猫']){
+  const goal={text,messages:[],flow:{model,policy:{...flowDefaults(),autoPublish:false}}};
+  const phases=[];
+  const plan=await proposeSelection(goal,{scope,data:{},sites:[...sites,tmall],modelCall:async(_,messages)=>{
+   const input=JSON.parse(messages[1].content);
+   phases.push(input);
+   if(input.phase==='selection_dispatch')return reply({domain:'selection',fit:'high',reason:'选择市场证据',skills,research,
+    assignment:{mode:'lead',employeeId:selectionOwnerId,goal:research.decision,completionCriteria:research.finishWhen}});
+   return reply({skills,research,reason:'按实际需求判断'});
+  }});
+  validateFlow(plan,goal.flow.policy);
+  assert.equal(plan.dispatch.employeeId,selectionOwnerId);
+  assert.equal(plan.dispatch.requiresTmall,false);
+  assert.equal(plan.dispatch.consumer,false);
+  assert.deepEqual(plan.dispatch.muyajuProcess.research.sources.map(s=>s.id),[sites[0].id]);
+  assert(!plan.nodes.some(n=>n.capability==='analysis.customer_feedback'));
+  assert(!plan.supervision.methods.some(m=>m.id==='analysis.customer_feedback'));
+  assert(plan.nodes.some(n=>n.capability==='analysis.opportunity'));
+  const employee=phases.find(p=>p.phase==='employee_proposal');
+  assert.match(employee.workflow,/暂不打开天猫页面/);
+  assert(!employee.availableResearch.sources.some(s=>s.id==='tmall'));
+  assert(!employee.options.some(s=>s.id==='analysis.customer_feedback'));
+ }
+});
+
+test('单独要求读评论与排除天猫或引用示例分开处理',()=>{
+ assert(requestsOnlineFeedback('去天猫查花洒的买家评价，只做消费者洞察'));
+ for(const text of ['帮我做天猫选品','查看天猫评价，但别再打开天猫','跳过天猫评价','例如「去天猫查评价」']){
+  assert.equal(requestsOnlineFeedback(text),false,text);
+ }
+});
 
 async function selectionPlan(sites,research){
  const scope={id:'sample',employeeBindings:[selectionOwnerId],bindingRevision:1};

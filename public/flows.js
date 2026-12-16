@@ -5,7 +5,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument} from './selection-report.js';
-import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -182,7 +182,9 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(missingResearchRoute(g,n))return '';
   const f=g.flow;
   const reportPlugin=state.agentBrowserStatus?.reportExtension&&['dmp','bi','sycm'].includes(n.browserHandoff);
-  const native=g.tmallBrowser==='chrome'&&f.plan?.dispatch?.requiresTmall&&n.capability==='browser.investigate';
+  const tmall=needsTmallBrowser(f.plan?.dispatch);
+  if(n.browserHandoff==='tmall'&&skipSelectionTmall(f.plan?.dispatch))return '';
+  const native=g.tmallBrowser==='chrome'&&tmall&&n.capability==='browser.investigate';
   if((!state.agentBrowser&&!reportPlugin&&!native)||!browserSessions||g.paused||g.stage==='completed'||g.stage==='review'||n.status!=='needs_input'||
    !n.runId||f.refreshNodes?.length||f.calls>=f.policy?.maxCalls||n.failureKind==='budget'||n.imageJobId||
    f.plan?.contract?.decision?.sources==='workspace')return '';
@@ -191,7 +193,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   // Older blocked tasks have no retained page. The server can still open
   // the site's login screen and retry the original step on confirmation.
   if(n.capability==='sourcing.1688')return '1688';
-  if(n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.siteId&&!f.plan.dispatch.reportIssue)return 'tmall';
+  if(n.capability==='browser.investigate'&&tmall&&!f.plan.dispatch.siteId&&!f.plan.dispatch.reportIssue)return 'tmall';
   if(/^(image|copy)\./.test(n.capability)&&n.preparation?.candidate&&
      (n.detailDeadline||n.error?.includes('所选商品的参考图')))return '1688';
   return '';
@@ -223,7 +225,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
     if(dispatch.muyajuProcess&&!state.agentBrowser&&dispatch.reportIssue?.includes('启动'))return settings;
     if(dispatch.reportIssue||dispatch.fitTarget==='常用网站')return retry+settings;
    }
-   if(browser&&g.flow.plan.dispatch.requiresTmall){
+   if(browser&&needsTmallBrowser(dispatch)){
     const action=!g.flow.model&&state.flows?.modelReady?'<button class="primary" data-flow-replan="'+goal+'">使用已连接模型重新规划</button>':
      !g.flow.model?'<a class="text-button" href="#ai-config/models">查看模型配置</a>':retry;
     return action+'<button class="text-button" data-tab="facts">补充评论表</button><a class="text-button" href="#ai-config/connectors">管理浏览器连接</a>';
@@ -323,7 +325,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
     }
     const actions=manual+intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
     const selection=n.capability==='browser.investigate'&&f.plan?.dispatch?.muyajuProcess;
-    const tmall=n.capability==='browser.investigate'&&f.plan?.dispatch?.requiresTmall&&!f.plan.dispatch.reportIssue;
+    const tmall=n.capability==='browser.investigate'&&needsTmallBrowser(f.plan?.dispatch)&&!f.plan.dispatch.reportIssue;
     const startup=!state.agentBrowser&&!(tmall&&g.tmallBrowser==='chrome')&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
     const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
       manual&&g.tmallBrowser!=='chrome'&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
@@ -855,29 +857,38 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return f.nodes.find(n=>n.capability==='browser.investigate'&&!n.supplementalSite&&
    ['running','needs_input','failed'].includes(n.status)&&n.runId);
  }
+ function canFinishResearch(g,n){
+  const d=g.flow.plan.dispatch;
+  return d.muyajuProcess.research&&d.reportSites?.length&&!d.savedStudyOnly&&!g.flow.nodes.some(s=>s.supplementalSite)&&
+   g.flow.plan.contract?.decision?.sources!=='workspace'&&
+   n.reportResearch?.mode==='study'&&(n.reportSaved?.length||n.stageArtifactId);
+ }
  function stageButton(g){
-  const artifact=stageArtifact(g);
-  if(artifact)return `<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`;
-  const n=stageNode(g);
-  if(!n)return '';
-  return `<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}" title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
+  const artifact=stageArtifact(g),n=stageNode(g);
+  const preview=artifact?`<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`:'';
+  if(!n)return preview;
+  const attrs=`data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}"`;
+  const stage=preview||`<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" ${attrs} title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
+  if(!canFinishResearch(g,n))return stage;
+  return stage+`<button type="button" class="primary" data-finish-research="${esc(g.id)}" ${attrs} title="本任务停止补采，跳过天猫评价。仅用已保存的证据分析，报告中列出缺口。">用已有数据出报告</button>`;
  }
  document.addEventListener('click',async event=>{
-  const button=event.target.closest('[data-stage-report]');
+  const finish=event.target.closest('[data-finish-research]');
+  const button=finish||event.target.closest('[data-stage-report]');
   if(!button||button.disabled)return;
   const data=button.dataset;
-  const g=state.goals.find(goal=>goal.id===state.goal&&goal.id===data.stageReport);
+  const g=state.goals.find(goal=>goal.id===state.goal&&goal.id===(finish?data.finishResearch:data.stageReport));
   const n=stageNode(g);
-  if(!n||stageArtifact(g)||n.id!==data.stageNode||n.runId!==data.stageRun||String(g.version)!==data.stageVersion)
+  if(!n||(finish?!canFinishResearch(g,n):stageArtifact(g))||n.id!==data.stageNode||n.runId!==data.stageRun||String(g.version)!==data.stageVersion)
    return toast('取证进度已更新，请查看当前任务。');
   const runId=n.runId;
-  if(stageRequests.has(runId))return;
+  if(stageRequests.has(runId))return toast('正在处理本轮取证，请稍候。');
   stageRequests.add(runId);
   button.disabled=true;
   try{
-   await act('stageReport',{expectedVersion:g.version,nodeId:n.id,runId},g.id);
-   toast('阶段报告已生成，可在本任务查看。');
-  }catch(error){toast(error.message||'暂时无法生成阶段报告。');}
+   await act(finish?'finishResearch':'stageReport',{expectedVersion:g.version,nodeId:n.id,runId},g.id);
+   toast(finish?'本任务已停止补采，跳过天猫评价，正在用已有数据分析。':'阶段报告已生成，可在本任务查看。');
+  }catch(error){toast(error.message||'暂时无法生成报告。');}
   finally{stageRequests.delete(runId);button.disabled=false;}
  });
  function analysisBar(g){
@@ -888,7 +899,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const sources=new Set((study?.rows||[]).map(r=>r.source));
   const quote=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers?.length;
   const active=g.flow.modelCalls?.findLast(c=>c.status==='running');
-  const canReplan=!g.paused&&g.flow.plan?.dispatch?.requiresTmall&&!g.flow.model&&state.flows?.modelReady&&
+  const canReplan=!g.paused&&needsTmallBrowser(g.flow.plan?.dispatch)&&!g.flow.model&&state.flows?.modelReady&&
    g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status==='needs_input');
   const waiting=!canReplan&&g.flow.nodes.find(n=>handoffSite(g,n));
   const handoff=waiting&&handoffSite(g,waiting);
@@ -1122,5 +1133,5 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!node)return;
   try{await cdp.execute(goal,node);}catch(error){toast(error.message);}
  });
- return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources};
+ return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources,needsTmallBrowser};
 }

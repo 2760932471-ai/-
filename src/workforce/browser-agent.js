@@ -191,7 +191,8 @@ export async function runBrowserAgent(input,options={}){
  if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
  const reviews=options.reviewMode==='tmall'||options.reviewMode!=='report'&&!options.snapshotOnly&&requestsTmallReviews(requested);
  const registered=typeof options.sites==='function'?options.sites():options.sites||[];
- if(options.stageOnly===true&&(reviews||!options.reportSites?.length))return analysisBlocked('当前步骤没有可核实的报表断点。');
+ if((options.stageOnly===true||options.savedStudyOnly===true)&&(reviews||!options.reportSites?.length))
+  return analysisBlocked('当前步骤没有可核实的报表断点。');
  if(!reviews){
   if(options.reportSites?.length)return readReports(input,options,options.reportSites);
   if(!input.browserSiteId&&!input.browserConnectionId&&!options.snapshotOnly){
@@ -311,7 +312,13 @@ async function readReports(input,options,reports){
  };
  const guided=watched||options.guidedReports===true&&Number.isSafeInteger(allowance)&&allowance>=0&&!options.snapshotOnly;
  const stageOnly=options.stageOnly===true;
- const stageGap=async(index,summary)=>{
+ const savedStudyOnly=options.savedStudyOnly===true;
+ // Previews can show unfinished raw rows. Analysis must use a verified site
+ // receipt or the narrower projection returned by checkpoint.clues().
+ if(savedStudyOnly&&(options.stageOnly||!watched||mode!=='study'||!options.reportScope))
+  return analysisBlocked('仅可使用本任务受监控的调研断点，未重新访问网页。');
+ const savedOnly=stageOnly||savedStudyOnly;
+ const savedGap=async(index,summary)=>{
   reportGaps.push(planned[index]+' '+summary);
   await reportProgress(index,{status:'gap',rows:0,subjects:0,summary});
  };
@@ -331,7 +338,7 @@ async function readReports(input,options,reports){
  let focus;
  for(;;){
   if(!queue.length){
-   if(!adaptive||stageOnly||!watched||artifacts.length||!options.supplementReport||
+   if(!adaptive||savedOnly||!watched||artifacts.length||!options.supplementReport||
       !reportGaps.length||reportGaps.some(g=>/登录|授权|验证码|访问受限|暂不可访问/.test(g)))break;
    const extra=await options.supplementReport(reportGaps.slice());
    if(!extra||reports.some(s=>s.id===extra.binding.id)||!extra.process.research.sources.some(s=>s.id===extra.binding.id))break;
@@ -352,17 +359,18 @@ async function readReports(input,options,reports){
   else if((site.supervised||guided&&builtin)&&!ref.supervised)issue=site.name+' 总控浏览授权已变化，请重新授权后继续。';
   else if(monitored&&!ref.monitored)issue=site.name+' 插件版本或授权已变化，请重新连接最新版插件。';
   if(issue){
-   if(!stageOnly)return stop(analysisBlocked(issue));
-   await stageGap(i,'当前授权或入口已变化，未引用本站记录。');
+   if(!savedOnly)return stop(analysisBlocked(issue));
+   await savedGap(i,'当前授权或入口已变化，未引用本站记录。');
    continue;
   }
   const checkpoint=monitored&&reportCheckpoint(ref,i,mission,mode,input,options);
   const completed=checkpoint&&checkpoint.read();
-  const recovered=!completed&&adaptive&&options.recoverStudyGaps&&checkpoint&&checkpoint.clues();
+  const recovered=!completed&&(savedStudyOnly||adaptive&&options.recoverStudyGaps)&&checkpoint&&checkpoint.clues();
   const saved=completed||(recovered?.artifacts?.length?recovered:null);
   if(saved?.clueOnly)for(const file of saved.artifacts)file.browserObservation.sync.resumed=true;
-  if(stageOnly&&!saved){
-   await stageGap(i,'尚无已核实的本站断点，阶段报告未使用该来源。');
+  if(savedOnly&&!saved){
+   await savedGap(i,stageOnly?'尚无已核实的本站断点，阶段报告未使用该来源。':
+    recovered?.excluded?'已排除原始记录，'+recovered.excluded+'。':'没有可核实的本站记录，未重新访问。');
    continue;
   }
   const share=monitored?Infinity:guided&&ref.supervised&&builtin?Math.ceil(allowance/(queue.length+1)):null;
@@ -411,7 +419,7 @@ async function readReports(input,options,reports){
   }
   if(gap)reportGaps.push(site.name+' '+gap);
   if(result.status==='succeeded')artifacts.push(...files);
-  if(stageOnly||!adaptive||!queue.length)continue;
+  if(savedOnly||!adaptive||!queue.length)continue;
   const observed=researchRows(files,site.id).map(row=>({...row,source:site.id,ref:'s'+(i+1)+'-'+row.ref}));
   evidence.push(...observed);
   const pending=queue.map(missionAt);
@@ -456,8 +464,8 @@ async function readReports(input,options,reports){
   await reportProgress(i,{review:review.reason+(nextSite?' 下一步核对「'+nextSite+'」。':' 转入分析。')});
  }
  if(!artifacts.length)return stop({...analysisBlocked(reportGaps.join(' ')||'未取得可用报表。'),
-  ...(watched&&reportGaps.length===reports.length?{reportRetryable:true}:{})});
- return {status:'succeeded',...(stageOnly?{stageOnly:true}:{}),summary:(stageOnly?'阶段取证，仅使用已有断点。':'')+'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,
+  ...(!savedStudyOnly&&watched&&reportGaps.length===reports.length?{reportRetryable:true}:{})});
+ return {status:'succeeded',...(stageOnly?{stageOnly:true}:{}),summary:(stageOnly?'阶段取证，仅使用已有断点。':savedStudyOnly?'仅使用原任务已保存的记录，未重新访问网页。':'')+'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,
   artifacts,reportGaps,...(reviews.length?{researchReviews:reviews}:{}),metrics:{pages:artifacts.length}};
 }
 

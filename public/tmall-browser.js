@@ -1,3 +1,5 @@
+import {needsTmallBrowser} from './deliberation.js';
+
 // The relay lives in the task tab. A Chrome grant, a live relay and a
 // readable Tmall page are separate facts. Never forward login details.
 export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=>{}}){
@@ -66,7 +68,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
   if(!g||g.mode!=='flow'||g.paused||!g.flow||['completed','review'].includes(g.stage))return null;
   const plan=g.flow.plan,d=plan?.dispatch;
   if(plan?.contract?.decision?.sources==='workspace'||d?.siteId||d?.reportIssue||d?.sources==='files')return null;
-  if(plan)return d?.requiresTmall&&g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status!=='succeeded')?g:null;
+  if(plan)return needsTmallBrowser(d)&&g.flow.nodes.some(n=>n.capability==='browser.investigate'&&n.status!=='succeeded')?g:null;
   return /天猫|消费者洞察|评价|评论|tmall/i.test(g.text)?g:null;
  };
  const exchange=(tab,action,params={})=>api('tmall-browser',{method:'POST',headers:{'Content-Type':'application/json'},

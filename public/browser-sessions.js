@@ -1,4 +1,4 @@
-import {initialReportGoal,missingResearchRoute} from './deliberation.js';
+import {initialReportGoal,missingResearchRoute,skipSelectionTmall} from './deliberation.js';
 import {createBrowserBookmarks} from './browser-bookmarks.js';
 import {createReportComputer} from './report-computer.js';
 import {reportIssues} from './report-extension.js';
@@ -123,6 +123,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  }
  function button(site,g,n){
   if(!validId(site)||!g||!n||missingResearchRoute(g,n))return '';
+  if(site==='tmall'&&skipSelectionTmall(g.flow?.plan?.dispatch))return '';
   const native=site==='tmall'&&g.tmallBrowser==='chrome'&&tmallBrowser;
   if(!canOpen(site)&&!native)return '';
   if(!enabled(site))return '<a href="#ai-config/connectors">网站已删除，去恢复入口 →</a>';
@@ -669,6 +670,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  }
  async function open(site,g,n,entry='login',server=false){
   if(!validId(site)||!active()||view||clearing||!canOpen(site))return;
+  if(site==='tmall'&&skipSelectionTmall(g?.flow?.plan?.dispatch))return;
   // A direct task link can be opened before the workspace site list arrives.
   if(site==='bi'||!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
   if(reports[site])await computer.restore(true);
