@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {selectionStage} from '../src/workforce/selection-stage.js';
+import {selectionClues,selectionExclusions,selectionStage} from '../src/workforce/selection-stage.js';
 
 const goal='99–199 元手持花洒，近期哪些产品方向值得打样。';
 const sites=[{id:'a',name:'生意参谋',revision:3},{id:'b',name:'达摩盘',revision:1}];
@@ -64,4 +64,69 @@ test('遵循实际任务和自有来源的指标，未读到统计期时明确�
  assert.match(report.body,/未标明统计期/);
  assert.match(report.body,/工厂进度表/);
  assert.doesNotMatch(report.body,/达摩盘|生意参谋|打样/);
+});
+
+const projection=(table,overrides={})=>siteFile(table,{
+ citations:table.slice(1).map((_,i)=>({table:1,row:i+1,sourceTable:4,sourceRow:i+20})),
+ quotes:table.slice(1).map(row=>row.join('\t')),sync:{complete:false,inProgress:true},...overrides
+});
+const input=file=>({goal,process,site:sites[0],file});
+
+test('同一批原始行有大类词和近义词时，只用搜索指标解释线索，分开统计已排除行',()=>{
+ const table=[['搜索词','搜索人气','统计日期'],['花洒','315','2026-04-02'],['手持喷头','820','2026-04-02'],
+  ['增压花洒','105','2026-04-02'],['水槽','900','2026-04-02'],['厨房手持喷头','550','2026-04-02'],
+  ['手持花洒软管','220','2026-04-02'],['花洒','--','2026-04-02']];
+ const file=projection(table),before=structuredClone(file);
+ assert.deepEqual(selectionClues(input(file)),[1,2,3].map(row=>({table:1,row,quote:table[row].join('\t'),related:true})));
+ assert.match(selectionExclusions(input(file)),/3 条未匹配目标品类，1 条缺少可核对/);
+ const report=stage([file]);
+ for(const value of ['3 条仅作相关线索','0 条直接匹配','3 个不同搜索词','原表 4 · 数据行 20','原表 4 · 数据行 21',
+  '仅作近义检索词线索','仅作上级品类线索','2 个相关搜索词','最高为「花洒」315','最低为「增压花洒」105','暂缓打样'])assert(report.body.includes(value),value);
+ assert.doesNotMatch(report.body,/厨房手持喷头|软管|水槽|可进入打样前复核|最高为「手持喷头」/);
+ assert.deepEqual(before,file);
+});
+
+test('恢复时逐行校验投影和准确坐标，保留第 12 行之后的可用词，不能冒认交易和其他站点的样本',()=>{
+ const table=[['搜索词','搜索人气'],...Array.from({length:12},(_,i)=>['水槽'+i,'300']),['手持花洒','620']];
+ const file=projection(table);
+ assert.deepEqual(selectionClues(input(file)),[{table:1,row:13,quote:'手持花洒\t620',related:false}]);
+ assert.match(stage([file]).body,/原表 4 · 数据行 32/);
+ for(const change of [{quotes:undefined},{quotes:table.slice(1).map(()=>'-')},{siteRevision:1},{siteId:'unknown'},
+  {supervised:false,snapshotOnly:true},{siteName:'其他来源'}]){
+  assert.deepEqual(selectionClues(input(projection(table,change))),[]);
+ }
+ for(const table of [
+  [['搜索词','销量'],['花洒','103']],
+  [['搜索词','类目','搜索人气'],['手持花洒','水槽套餐','128']],
+  [['商品','价格','销量'],['增压花洒','119','40']],
+  [['商品','价格','销量'],['手持花洒配件','119','40']],
+  [['商品','价格','销量'],['手持花洒','249','40']],
+  [['搜索词','搜索人气','价格'],['花洒','105','299']]
+ ]){
+  const sample=projection(table);
+  assert.deepEqual(selectionClues(input(sample)),[]);
+  assert(selectionExclusions(input(sample)));
+  assert.equal(stage([sample]),null);
+ }
+});
+
+test('仅作线索的商品即使字段齐全也不能进入打样复核，词表比较不混用日期、区间和人气人数',()=>{
+ const file=projection([['商品','价格','销量','统计日期'],['手持花洒','119','40','2026-04-01']],
+  {sync:{complete:false,clueOnly:true}});
+ const words=projection([['搜索词','搜索人气','搜索人数','统计日期'],['便携花洒','120','--','2026-04-01'],
+  ['静音花洒','300','--','2026-04-02'],['增压花洒','100~200','--','2026-04-01'],['节水花洒','--','156','2026-04-01']]);
+ const report=stage([file,words]);
+ assert.match(report.body,/暂缓打样/);
+ assert.doesNotMatch(report.body,/可进入打样前复核|最高为|最低为/);
+ assert.match(report.body,/4 个不同搜索词/);
+});
+
+test('旧任务的大类搜索词可保留站点原始字段，含隐私列的整行不能向后续分析转交',()=>{
+ const header=['搜索热词','近7日搜索人气','类目'],row=['花洒','1,204','卫浴/花洒'];
+ const file=projection([header,row]);
+ assert.deepEqual(selectionClues(input(file)),[{table:1,row:1,quote:row.join('\t'),related:true}]);
+ assert.match(stage([file]).body,/近7日搜索人气 1,204/);
+ const privateFile=projection([[...header,'买家昵称'],[...row,'私人昵称']]);
+ assert.deepEqual(selectionClues(input(privateFile)),[]);
+ assert.doesNotMatch(stage([privateFile]).body,/私人昵称/);
 });

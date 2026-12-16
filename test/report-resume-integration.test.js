@@ -12,7 +12,7 @@ import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 const sycm='agent-browser-sycm',dmp='agent-browser-dmp';
 const workspace={id:'demo',name:'慕雅居',bindingRevision:1,employeeBindings:[selectionOwnerId]};
 const text='99–199 元手持花洒，近期哪些产品方向值得打样。';
-function setup({beforeDecision,searchRanking=false}={}){
+function setup({beforeDecision,searchRanking=false,noMatch=false,irrelevant=false}={}){
  let blocked=true,granted=true,manager,data;
  const opened=[],calls=[],beforeDmp=[];
  const reader=createAgentReports({enabled:()=>true,supervised:site=>granted||site!=='sycm',monitored:()=>true,openSession:async site=>{
@@ -20,7 +20,7 @@ function setup({beforeDecision,searchRanking=false}={}){
   if(site==='dmp')beforeDmp.push(!!data.runs[0].reportCheckpoints?.[sycm]);
   return {async open(){},async close(){},async blocked(){return false;},async handoff(){},
    async localSnapshot(){return {condition:blocked&&site==='dmp'?'login':'ok',controls:[],url:reportEntries[site],
-    tables:site==='sycm'&&searchRanking?[[['搜索词','搜索人数','支付转化率'],['静音手持花洒','113','2.1%']]]:
+    tables:irrelevant?[[['商品名称','商品价格','成交量'],['厨房水槽','139','987']]]:site==='sycm'&&searchRanking?[[['搜索词','搜索人数','支付转化率'],['静音手持花洒','113','2.1%']]]:
      [[['商品名称','商品价格','成交量'],['静音手持花洒','129','113']]],
     scroll:{position:0,up:false,down:false,more:false,report:true,truncated:false}};}};
  }});
@@ -52,7 +52,7 @@ function setup({beforeDecision,searchRanking=false}={}){
      const c=JSON.parse(messages[1].content);
      calls.push(c.phase);
      if(c.page)await beforeDecision?.(c.page);
-     const decision=c.page?{action:'finish',evidence:[{snapshotId:c.page.snapshotId,table:1,row:1}]}:{};
+     const decision=c.page&&noMatch?{action:'no_data'}:c.page?{action:'finish',evidence:[{snapshotId:c.page.snapshotId,table:1,row:1}]}:{};
      return {message:{content:JSON.stringify(decision)}};
     }});
    }});
@@ -198,4 +198,59 @@ test('0.56.1 interruption recovers only a verifiable prior receipt and promotes 
  await task.pump();
  assert.equal(task.n.status,'succeeded',task.n.error);
  assert.deepEqual(task.opened,['sycm','dmp','dmp','dmp']);
+});
+
+test('a clean no-match in a selection study yields cited clues and can resume an exhausted 0.56.2 station',async()=>{
+ const task=setup({searchRanking:true,noMatch:true});
+ task.authorize();
+ await task.pump();
+ assert.equal(task.n.status,'succeeded',task.n.error);
+ const run=task.runs[0];
+ assert.equal(run.result.artifacts.length,2);
+ const line=run.result.artifacts.find(f=>f.browserObservation.siteId===sycm);
+ assert.ok(line.browserObservation.sync.clueOnly);
+ assert.equal(line.browserObservation.sync.complete,false);
+ assert.deepEqual(line.browserObservation.quotes,['静音手持花洒\t113\t2.1%']);
+ assert.match(run.result.reportGaps.join(' '),/仅用于局部分析/);
+ assert.match(task.g.artifacts.findLast(a=>a.reportStage).body,/搜索人数 113/);
+ // The previous release saved the raw projection and returned no artifacts.
+ const raw=JSON.parse(JSON.stringify(run.reportReadings[sycm]));
+ assert.equal(raw.inProgress,true);
+ const snapshot=JSON.parse(task.snapshot()),prior=snapshot.runs[0],g=snapshot.goals[0],n=g.flow.nodes[0];
+ const reportGaps=['生意参谋 未读到匹配的报表数据行。','达摩盘 未读到匹配的报表数据行。'];
+ const error=reportGaps.join(' ');
+ Object.assign(prior,{status:'needs_input',error,reportCheckpoints:{[sycm]:raw},
+  result:{status:'needs_input',summary:error,reportGaps,reportRetryable:true,artifacts:[]}});
+ delete prior.reportReadings;
+ Object.assign(n,{status:'needs_input',error,missing:[error],reportGaps,reportRetryable:true,artifactIds:[],reportSaved:['生意参谋'],reportSavedRows:{生意参谋:1}});
+ delete n.stageArtifactId;
+ g.flow.status='blocked';
+ g.flow.supervisorVersion='0.56.2';
+ g.artifacts=[];
+ task.restart(JSON.stringify(snapshot));
+ task.opened.length=0;
+ await task.action('retry');
+ await task.pump();
+ assert.equal(task.n.status,'succeeded',task.n.error);
+ assert.deepEqual(task.opened,['dmp']);
+ const next=task.runs[0];
+ assert.deepEqual(next.reportReadings[sycm],raw);
+ const reused=next.result.artifacts.find(a=>a.browserObservation.siteId===sycm).browserObservation;
+ assert.ok(reused.sync.resumed&&reused.sync.clueOnly&&!reused.sync.complete);
+ assert.equal(reused.snapshotId,line.browserObservation.snapshotId);
+});
+
+test('irrelevant rows are explained on exhaustion without manufacturing an accepted report',async()=>{
+ const task=setup({irrelevant:true,noMatch:true});
+ task.authorize();
+ await task.pump();
+ assert.equal(task.n.status,'needs_input');
+ assert.equal(task.n.reportRetryable,true);
+ const gap=task.g.artifacts.find(a=>a.reportStage);
+ assert.ok(gap?.partial,task.n.error);
+ assert.match(gap.body,/排除原因/);
+ assert.match(gap.body,/未匹配目标品类/);
+ assert.doesNotMatch(gap.body,/厨房水槽|987/);
+ assert.equal(task.runs[0].result.artifacts.length,0);
+ assert.deepEqual(task.opened,['sycm','dmp']);
 });

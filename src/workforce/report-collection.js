@@ -1,3 +1,5 @@
+import {marketSampleScope} from './report-monitor.js';
+
 const nextPage=page=>page.controls?.some(c=>c.label==='下一页');
 const unconfirmed=page=>page.monitor?.coverage||'尚未核实当前榜单末尾。';
 
@@ -13,12 +15,14 @@ function tableRuns(pages,sessionId){
    runs.set(page,headers.map((header,i)=>{
     // A unique header can move when a neighbouring table leaves view.
     // Parallel tables with identical columns must retain their own slot.
-    const slot=headers.indexOf(header)===headers.lastIndexOf(header)?null:i;
+    const sample=page.marketSample;
+    const slot=sample?[sample.target,sample.category,sample.source[i].table]:
+     headers.indexOf(header)===headers.lastIndexOf(header)?null:i;
     const key=JSON.stringify([page.scanId,page.scopeHash,page.url,page.title,header,slot]);
     const run=previous.get(key)||{parts:[],long:false};
     run.parts.push({page,table:i+1});
     run.report||=page.scroll?.report===true;
-    run.long||=page.scroll?.truncated===true||page.scroll?.more===true||
+    run.long||=!!sample||page.scroll?.truncated===true||page.scroll?.more===true||
      run.report&&(run.parts.length>1||page.monitor?.atEnd!==true||page.scroll?.up||nextPage(page));
     if(Number.isSafeInteger(page.scanId))current.set(key,run);
     return run;
@@ -40,12 +44,13 @@ function merge(parts,used){
    if(!seen.has(key)){seen.set(key,rows.length);rows.push(cells);}
    return seen.get(key);
   });
-  batches.push({snapshotId,observedAt,table,rows:positions});
+  const source=page.marketSample?.source[table-1],sourceTable=source?.table??table;
+  batches.push({snapshotId,observedAt,table:sourceTable,rows:positions,...(source?{sourceRows:source.rows}:{})});
   for(const ref of used.get(page)||[]){
    if(ref.table!==table)continue;
    const row=positions[ref.row-1];
    if(citations.some(c=>c.row===row))continue;
-   citations.push({table:1,row,snapshotId,observedAt,sourceTable:table,sourceRow:ref.row});
+   citations.push({table:1,row,snapshotId,observedAt,sourceTable,sourceRow:source?.rows[ref.row-1]??ref.row});
    quotes.push(ref.quote);
   }
  }
@@ -89,10 +94,15 @@ export function collectReportArtifacts({pages,used,sessionId,site,stop}){
    const data=merge(parts,used),table=data.tables[0];
    const limits=[];
    if(stop)limits.push(stop);
-   if(parts.some(p=>p.page.scroll?.truncated))limits.push('报表部分行或列被截断。');
+   const sample=last.marketSample;
+   if(sample){
+    const marketScope=marketSampleScope(sample);
+    data.sync={marketScope};
+    limits.push(marketScope);
+   }else if(parts.some(p=>p.page.scroll?.truncated))limits.push('报表部分行或列被截断。');
    if(parts.every(p=>p.page.scroll?.up===true))limits.push('从表格中段开始读取，未核实上方是否还有数据行。');
    if(last.scroll?.more||nextPage(last))limits.push('页面仍提示有更多数据。');
-   if(last.monitor?.atEnd!==true)limits.push(unconfirmed(last));
+   if(last.monitor?.atEnd!==true&&!limits.includes(unconfirmed(last)))limits.push(unconfirmed(last));
    const coverage=limits.length?'仅采集到部分可见数据。':last.monitor?.coverage||'已读至当前可见表尾。';
    const analysis=analysisClipped(table)?clipping:'';
    for(const limit of limits)gaps.add(limit);

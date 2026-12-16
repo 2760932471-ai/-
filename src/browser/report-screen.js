@@ -1,5 +1,5 @@
 import {reportView} from './report-sites.js';
-import {navigationLabel,navigationUrl} from './report-navigation.js';
+import {navigationLabel,navigationUrl,biReportCardLabel} from './report-navigation.js';
 import {dmpMarketControls} from './dmp-filters.js';
 import {dmpButtonLink} from './dmp-navigation.js';
 import {readReport,reportTables} from './report-page.js';
@@ -146,9 +146,42 @@ function menuContext(node){
  return /^(?:市场|行业|交易|成交|销量|销售|搜索|热搜|热销|新品|商品|货品|竞店|竞品|品牌|品类|类目|机会|价格|需求|店铺|流量|人群|营销|洞察|分析|排行|趋势|监控|上新|热门|榜单|榜){1,5}$/.test(title)?title:'';
 }
 
+// BI renders the entire app tile as the action. Visit outer nodes first,
+// including framework-delegated cards where the heading has no listener.
+// Keep both description and destination local for the pre-click check.
+function biWorkCards(entry,groups){
+ const cards=[];
+ const candidates=surfaceTargets+',article,li,div,span,p,h1,h2,h3,h4,h5,h6,[role=heading]';
+ for(const node of document.querySelectorAll(candidates)){
+  if(node.textContent.length>160||cards.some(card=>card.contains(node))||
+     !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
+  const text=screenLabel(node),label=biReportCardLabel(text);
+  if(label===undefined||node.parentElement?.closest(surfaceTargets))continue;
+  if(!node.matches(surfaceTargets)){
+   // A decorative frame may itself contain the actual link. Its href
+   // must be checked on the link, not inferred from the frame.
+   if(node.querySelector(surfaceTargets))continue;
+   if(getComputedStyle(node).cursor!=='pointer'&&
+      !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i]'))continue;
+  }
+  cards.push(node);
+  if(!label||!navigationLabel(label)||getComputedStyle(node).pointerEvents==='none'||
+     node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset],[type=submit],[data-href],[data-url]')||
+     node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[tabindex],[data-href],[data-url]')||
+     ['aria-label','title'].some(name=>node.hasAttribute(name)&&node.getAttribute(name).trim()!==label))continue;
+  const link=node.closest('a[href]');
+  if(link&&(!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
+  const list=groups.get(label)||[];
+  list.push({node,label,link,href:link?.href,selected:marked(node),cardText:text});
+  groups.set(label,list);
+ }
+ return cards;
+}
+
 function screenActions(entry,site){
  const filters=site==='dmp'?dmpMarketControls(screenVisible,screenLabel,marked):{};
  const groups=new Map();
+ const cards=site==='bi'?biWorkCards(entry,groups):[];
  const shopCards=new Set();
  for(const [node,item] of filters.targets||[]){
   const list=groups.get(item.label)||[];
@@ -156,7 +189,7 @@ function screenActions(entry,site){
   groups.set(item.label,list);
  }
  for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
-  if(el.childElementCount>8||el.textContent.length>75||!screenVisible(el))continue;
+  if(el.childElementCount>8||el.textContent.length>75||cards.some(card=>card.contains(el))||!screenVisible(el))continue;
   let node=el.closest(surfaceTargets)||el;
   // Some headers own an entire dropdown, including hidden links. Use the
   // visible title within that menu, never a substring of a link or button.
@@ -531,7 +564,8 @@ export async function interactScreen(site,entry,session,ref,scroll){
  const {items,condition,market,marketDay}=screenActions(entry,site);
  if(condition)return condition;
  if(JSON.stringify(state.market)!==JSON.stringify(market)||marketDay!==state.marketDay)return 'changed';
- const current=items.find(i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href);
+ const sameControl=i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href&&i.cardText===item.cardText;
+ const current=items.find(sameControl);
  if(!current)return 'changed';
  if(coveredControl(current.node))return 'popup';
  screenStatus('总控选择了「'+current.label+'」');
@@ -558,7 +592,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
   if(next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
      i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
      screenScroll().node!==beforeHover)return 'acted';
-  if(!next.items.some(i=>i.node===node&&i.label===item.label&&i.href===item.href&&!i.selected))return 'changed';
+  if(!next.items.some(sameControl))return 'changed';
   if(coveredControl(node))return 'popup';
  }
  const target=link?.getAttribute('target');

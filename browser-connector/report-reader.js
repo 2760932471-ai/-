@@ -814,11 +814,25 @@ function navigationUrl(entry,href){
  }catch{return '';}
 }
 
+const unsafeNavigationText=/\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|续订|订阅|退订|日程|试用|专卖店|选店|寄送|令牌|转发|cookie|token|secret|password/i;
+
+// On the BI workbench the report name and its explanation share one
+// clickable card. Only project an exact report title. A rejected card
+// must not fall through to an inherited pointer on a nested title.
+function biReportCardLabel(text){
+ const title=/^(?:竞店上新监控|上新监控|竞店上新|店铺上新|近期上新|竞品分析|商品监控)/.exec(text)?.[0];
+ if(!title)return;
+ const description=text.slice(title.length).replace(/^NEW|NEW$/gi,'');
+ if(unsafeNavigationText.test(text)||/立即|扣费|签署|操作|跳转|链接|重试/.test(description))return '';
+ if(description&&!/^(?:实时|快速|持续|动态|每日|及时)?(?:追踪|跟踪|监控|监测|洞察|查看|了解|分析|掌握|查询)(?:竞店|竞品|店铺|同类|市场|行业|商品|产品|新品|上新|新款|对手)[\u4e00-\u9fff，、。,！!]{0,70}$/.test(description))return '';
+ return title;
+}
+
 // A safety boundary on what the planner may see and operate. It does
 // not prescribe a route or the order of the decisions.
 function navigationLabel(label){
  if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||
-   /\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|续订|订阅|退订|日程|试用|专卖店|选店|寄送|令牌|转发|cookie|token|secret|password/i.test(label))return false;
+   unsafeNavigationText.test(label))return false;
  if(/^(?:近[1-9]\d{0,2}[天日]|昨天|昨日|前天|日期|统计日期|选择日期|日期筛选|时间范围|本月|上月|下一屏|下页)$/.test(label))return true;
  if(/\d{4}[-年]\d/.test(label)){
   const parts=label.match(/^([1-9]\d{3})(?:-(\d{2})-(\d{2})|年(\d{1,2})月(\d{1,2})日)$/);
@@ -1178,9 +1192,42 @@ function menuContext(node){
  return /^(?:市场|行业|交易|成交|销量|销售|搜索|热搜|热销|新品|商品|货品|竞店|竞品|品牌|品类|类目|机会|价格|需求|店铺|流量|人群|营销|洞察|分析|排行|趋势|监控|上新|热门|榜单|榜){1,5}$/.test(title)?title:'';
 }
 
+// BI renders the entire app tile as the action. Visit outer nodes first,
+// including framework-delegated cards where the heading has no listener.
+// Keep both description and destination local for the pre-click check.
+function biWorkCards(entry,groups){
+ const cards=[];
+ const candidates=surfaceTargets+',article,li,div,span,p,h1,h2,h3,h4,h5,h6,[role=heading]';
+ for(const node of document.querySelectorAll(candidates)){
+  if(node.textContent.length>160||cards.some(card=>card.contains(node))||
+     !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
+  const text=screenLabel(node),label=biReportCardLabel(text);
+  if(label===undefined||node.parentElement?.closest(surfaceTargets))continue;
+  if(!node.matches(surfaceTargets)){
+   // A decorative frame may itself contain the actual link. Its href
+   // must be checked on the link, not inferred from the frame.
+   if(node.querySelector(surfaceTargets))continue;
+   if(getComputedStyle(node).cursor!=='pointer'&&
+      !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i]'))continue;
+  }
+  cards.push(node);
+  if(!label||!navigationLabel(label)||getComputedStyle(node).pointerEvents==='none'||
+     node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset],[type=submit],[data-href],[data-url]')||
+     node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[tabindex],[data-href],[data-url]')||
+     ['aria-label','title'].some(name=>node.hasAttribute(name)&&node.getAttribute(name).trim()!==label))continue;
+  const link=node.closest('a[href]');
+  if(link&&(!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
+  const list=groups.get(label)||[];
+  list.push({node,label,link,href:link?.href,selected:marked(node),cardText:text});
+  groups.set(label,list);
+ }
+ return cards;
+}
+
 function screenActions(entry,site){
  const filters=site==='dmp'?dmpMarketControls(screenVisible,screenLabel,marked):{};
  const groups=new Map();
+ const cards=site==='bi'?biWorkCards(entry,groups):[];
  const shopCards=new Set();
  for(const [node,item] of filters.targets||[]){
   const list=groups.get(item.label)||[];
@@ -1188,7 +1235,7 @@ function screenActions(entry,site){
   groups.set(item.label,list);
  }
  for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
-  if(el.childElementCount>8||el.textContent.length>75||!screenVisible(el))continue;
+  if(el.childElementCount>8||el.textContent.length>75||cards.some(card=>card.contains(el))||!screenVisible(el))continue;
   let node=el.closest(surfaceTargets)||el;
   // Some headers own an entire dropdown, including hidden links. Use the
   // visible title within that menu, never a substring of a link or button.
@@ -1563,7 +1610,8 @@ async function interactScreen(site,entry,session,ref,scroll){
  const {items,condition,market,marketDay}=screenActions(entry,site);
  if(condition)return condition;
  if(JSON.stringify(state.market)!==JSON.stringify(market)||marketDay!==state.marketDay)return 'changed';
- const current=items.find(i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href);
+ const sameControl=i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href&&i.cardText===item.cardText;
+ const current=items.find(sameControl);
  if(!current)return 'changed';
  if(coveredControl(current.node))return 'popup';
  screenStatus('总控选择了「'+current.label+'」');
@@ -1590,7 +1638,7 @@ async function interactScreen(site,entry,session,ref,scroll){
   if(next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
      i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
      screenScroll().node!==beforeHover)return 'acted';
-  if(!next.items.some(i=>i.node===node&&i.label===item.label&&i.href===item.href&&!i.selected))return 'changed';
+  if(!next.items.some(sameControl))return 'changed';
   if(coveredControl(node))return 'popup';
  }
  const target=link?.getAttribute('target');

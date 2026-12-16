@@ -23,7 +23,7 @@ import {taskMemory,relatedMethods,recalledReply} from './memory.js';
 import {randomUUID} from 'node:crypto';
 import {selectionOwnerId} from '../../public/employee-categories.js';
 import {memoryRequest,memoryReply,rememberProgress,workerMemory} from './business-memory.js';
-import {assessGoal,isReviewGate,recordReview,reviewBasis,reviewSummary} from './goal-supervision.js';
+import {additionalSource,bindAdditionalSource,assessGoal,isReviewGate,recordReview,reviewBasis,reviewSummary} from './goal-supervision.js';
 import {agentRuntime,agentMessages} from '../workforce/agent-runtime.js';
 import {proposeSelection,selectionGrantCurrent,extendSelectionPlanning,retryReportDispatch,delegateSourcingStudy} from './selection-dispatch.js';
 import {commitGrowth,reviewedSpecialist} from './capability-growth.js';
@@ -311,7 +311,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.10。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.11。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -331,7 +331,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.10，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.11，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -1225,6 +1225,23 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
      g.flow.policy.maxCalls-g.flow.calls+1-pendingCalls(g.flow,n.id))}:{};
     const resume=monitoredNode(g,n)?{
      ...reportOptions(getData(),g,n,n.reportResumeRunId),
+     supplementReport:!n.supplementalSite&&g.flow.supervision?.sources?.length?async issues=>{
+      check();
+      const change=await additionalSource(find(getData(),g.id),{
+       goal:input.goal,sites:browserSites(g.id),issues,modelCall,reserveCall,check});
+      if(!change)return;
+      return transaction(data=>{
+       check();
+       const live=find(data,g.id),step=live.flow.nodes.find(row=>row.id===n.id);
+       const process=bindAdditionalSource(live,change,browserSites(g.id));
+       if(!process)return;
+       const {name}=change.binding;
+       if(step.reportResearch?.runId===n.runId)
+        step.reportResearch.sites.push({name,status:'pending',rows:0,subjects:0,summary:change.reason});
+       event(live,'现有来源未取得匹配行，补查已授权的「'+name+'」。'+change.reason);
+       return structuredClone({binding:change.binding,process});
+      });
+     }:undefined,
      saveReportCheckpoint:entry=>transaction(data=>{
       check();
       const live=find(data,g.id),step=live.flow.nodes.find(row=>row.id===n.id);
@@ -2198,7 +2215,11 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     review.reason='后续交叉核查发现矛盾，原复核结果已撤销。';
    }
    if(result?.trace?.length)r.trace=result.trace;
-   Object.assign(r,{status:result?.nextReadSource?'needs_input':result?.continueAnalysis?'succeeded':n.status,result:result||null,error:result?.nextReadSource?result.missing[0]:n.error,finishedAt:n.finishedAt});recordEmployeeStrategyDelivery(d,r);if(result?.report&&!g.flow.refreshNodes?.length)g.messages.push({id:randomUUID(),role:'coordinator',author:'目标总控',at:now(),text:result.report.text,artifactIds:result.report.artifactIds||result.report.imageIds,links:result.report.source?[{title:'查看所选商品',url:result.report.source,snippet:''}]:[],reportVersion:g.version});
+   Object.assign(r,{status:result?.nextReadSource?'needs_input':result?.continueAnalysis?'succeeded':n.status,result:result||null,error:result?.nextReadSource?result.missing[0]:n.error,finishedAt:n.finishedAt});recordEmployeeStrategyDelivery(d,r);
+   if(n.reportRetryable&&n.reportResearch?.mode==='study'&&n.reportSaved?.length&&n.status==='needs_input'&&!g.flow.refreshNodes?.length){
+    await stageReport(d,g,n,browserSites(g.id));
+   }
+   if(result?.report&&!g.flow.refreshNodes?.length)g.messages.push({id:randomUUID(),role:'coordinator',author:'目标总控',at:now(),text:result.report.text,artifactIds:result.report.artifactIds||result.report.imageIds,links:result.report.source?[{title:'查看所选商品',url:result.report.source,snippet:''}]:[],reportVersion:g.version});
    else if(!g.flow.refreshNodes?.length&&n.status==='succeeded'&&dispatch?.muyajuProcess&&n.assignment?.employeeId===selectionOwnerId&&
      (n.capability==='browser.investigate'||dispatch.skills.some(s=>s.id===n.capability))){
     const files=g.artifacts.filter(a=>a.runId===n.runId&&a.status!=='superseded');

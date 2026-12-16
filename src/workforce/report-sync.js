@@ -67,7 +67,7 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
  const priorArtifacts=()=>previous.flatMap(r=>r.artifacts).map(file=>({...file,browserObservation:{
   ...file.browserObservation,sync:{...file.browserObservation.sync,fromStore:true,complete:true}
  }}));
- const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,optionalDays?()=>[]:missing,selectDay,mission?.subject):null;
+ const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,optionalDays?()=>[]:missing,selectDay,mission?.subject,optionalDays):null;
  const hints=resumeMenus(site,resumeTrace);
  function next(page){
   if(page.blocked||page.market||page.tables.length||page.scroll?.report){
@@ -162,6 +162,7 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
   }
  }
  function commit(artifacts,complete){
+  if(artifacts.some(a=>a.browserObservation.sync?.marketScope))complete=false;
   let counts,failed=false;
   try{
    if(store&&artifacts.every(a=>a.scopeHash)){
@@ -187,7 +188,8 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
    (failed?'增量记录未能全部保存。':'');
   for(const file of artifacts){
    delete file.scopeHash;
-   file.browserObservation.sync={reused,complete,counts,revalidated};
+   const marketScope=file.browserObservation.sync?.marketScope;
+   file.browserObservation.sync={reused,complete,counts,revalidated,...(marketScope?{marketScope}:{})};
   }
   return {reused,complete,counts,revalidated,summary};
  }

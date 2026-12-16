@@ -13,12 +13,43 @@ function selectedCategory(path){
  return parts.at(-1);
 }
 function subjectCategory(goal,category){
- if(category)return /^(恒温|增压)?花洒$/.test(category)?'花洒':category;
+ if(category)return category;
  const typed=goal.match(/(?:品类|类目|商品词|选品范围)\s*[：:为是]\s*([\u4e00-\u9fff]{2,12})(?=[，。；,;\s]|$)/u);
  if(typed)return typed[1];
  const terms=new Set(goal.match(/花洒|水龙头|角阀|地漏|浴室柜|毛巾架|置物架|马桶盖|卫浴/g));
  if(terms.size===1)return [...terms][0];
  return '';
+}
+// Category labels are taxonomy nodes. A product name can contain a
+// modifier absent from the tree, e.g. 手持花洒 under 花洒. Treat the
+// nearest visible parent as a search area only, never as the requested board.
+const leaf=path=>path.split('/').at(-1);
+const parentOf=(name,target)=>name&&name!==target&&(
+ name.length>=2&&target.endsWith(name)||/花洒$/.test(target)&&bathroomParent.test(name));
+const title=/^(?:天猫)?(?:产品|宝贝|商品)(?:名称|标题|名|款式|信息)?$/;
+const compact=s=>s.normalize('NFKC').replace(/\s/g,'');
+function productSample(page,target,category){
+ const tables=[],source=[];
+ for(const [index,[header,...rows]] of page.tables.entries()){
+  const columns=header.map(compact);
+  const names=columns.flatMap((label,i)=>title.test(label)?[i]:[]);
+  if(names.length!==1)continue;
+  const qualifiers=columns.flatMap((label,i)=>/^(?:品类|类目|类目名称|商品类目|SKU(?:名称|规格)?|规格|型号|款式)$/i.test(label)?[i]:[]);
+  const accepted=[header],positions=[];
+  for(const [i,cells] of rows.entries()){
+   if(cells.length!==header.length||!compact(cells[names[0]]).includes(target))continue;
+   if(qualifiers.some(j=>/(?:品类|类目)/.test(columns[j])&&cells[j]&&
+    selectedCategory(cells[j])!==target&&!parentOf(selectedCategory(cells[j]),target)))continue;
+   const description=[names[0],...qualifiers].map(j=>compact(cells[j])).join(' ');
+   if(/套装|套餐|套件|组合装|件套|配件|适用|专用|替换件|收纳架/.test(description)||
+      /花洒$/.test(target)&&/水槽|厨房|龙头|软管|支架|底座|顶喷|套组|淋浴柱|滤芯|喷头架|花洒架/.test(description))continue;
+   accepted.push(cells);positions.push(i+1);
+  }
+  if(!positions.length)continue;
+  tables.push(accepted);source.push({table:index+1,rows:positions});
+ }
+ if(tables.length)page.marketSample={target,category,source};
+ return tables;
 }
 const labels=page=>page.controls.filter(c=>c.actions.includes('click'));
 const unique=(options,test)=>{
@@ -29,7 +60,7 @@ const unique=(options,test)=>{
 // Resolve only unambiguous read-only choices supported by the current
 // filter panel. Free exploration remains with the supervisor. In particular,
 // the selected store in a DMP ranking is unrelated to the signed-in shop.
-export function createMarketTarget(goal,category,missing,selectDay,requestedSubject){
+export function createMarketTarget(goal,category,missing,selectDay,requestedSubject,study=false){
  const target=subjectCategory(goal,category);
  const shopGoal=requestedSubject==='shop'||/(?:达摩盘|市场).{0,10}店铺(?:榜|排行|排名|销量)|店铺(?:榜|排行|排名)|榜单主体.{0,3}店铺/.test(goal);
  const itemGoal=!shopGoal&&(requestedSubject?requestedSubject==='product':!!(target||/选品|新品|商品|宝贝|单品/.test(goal)));
@@ -63,6 +94,8 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    return once(page,unique(controls,label=>label==='选择日期'));
  }
  function inspect(page){
+  // Source positions are derived here, never accepted from the page.
+  delete page.marketSample;
   if(page.blocked)return;
   if(page.market)boards.add(page.url);
   // A panel may unmount while new rows are coming in. A known board
@@ -73,18 +106,26 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    if(page.tables.length)gap='';
    return;
   }
+  const controls=labels(page),one=pattern=>unique(controls,label=>pattern.test(label));
+  const choices=controls.filter(c=>c.label.startsWith('类目 · '));
+  const menuOpen=choices.length>0||page.scroll?.filter==='category';
+  const canScan=page.scroll?.report&&page.scroll.down&&!page.scroll.filter;
   const market=page.market||{};
   const {category:current,period,subject}=market;
   const wantsDay=missing().length>0;
   const byShop=([header])=>header.some(h=>shop.test(h))&&!header.some(h=>product.test(h));
   const itemTable=([header,...rows])=>rows.length>0&&rows.every(row=>row.some((value,i)=>value&&product.test(header[i])));
-  const wrongCategory=target&&selectedCategory(current)!==target;
+  const selected=selectedCategory(current);
+  const wrongCategory=target&&selected!==target;
+  const parentStudy=study&&!wantsDay&&itemGoal&&wrongCategory&&parentOf(selected,target);
   const wrongSubject=itemGoal&&(subject==='店铺'||page.tables.length&&page.tables.every(byShop))||
    shopGoal&&(subject==='宝贝'||subject==='商品');
   const issues=[];
-  if(wrongCategory)issues.push(current?'类目为「'+current+'」，未切到「'+target+'」':'类目不可核实，无法确认属于「'+target+'」');
+  if(wrongCategory&&!parentStudy)issues.push(current?'类目为「'+current+'」，未切到「'+target+'」':'类目不可核实，无法确认属于「'+target+'」');
   if(wrongSubject)issues.push(itemGoal?'显示店铺榜，未确认宝贝榜':'显示商品榜，未确认店铺榜');
-  let tables=wrongCategory||wrongSubject?[]:page.tables.filter(table=>!itemGoal||itemTable(table));
+  let tables=wrongSubject||parentStudy&&menuOpen?[]:parentStudy?productSample(page,target,current):
+   wrongCategory?[]:page.tables.filter(table=>!itemGoal||itemTable(table));
+  if(parentStudy&&!menuOpen&&!wrongSubject&&!tables.length)issues.push('上级类目为「'+current+'」，未见名称可核对的「'+target+'」单品');
   if(itemGoal&&page.tables.length&&!tables.length&&!wrongCategory&&!wrongSubject)issues.push('未取得可核对的商品名称或编号');
   let needDate=false;
   if(wantsDay){
@@ -102,15 +143,14 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    else if(needDate&&!wrongCategory&&!wrongSubject)issues.push(dated.length?'当前日期已覆盖或不在待补日期内':'未读到可核实统计日的明细');
   }
   gap=issues.length?'市场榜单的'+issues.join('，')+'。':'';
-  if(tables.length!==page.tables.length){
+  if(page.marketSample||tables.length!==page.tables.length){
    page.tables=tables;
    page.text=tables.map(table=>table.map(row=>row.join('\t')).join('\n')).join('\n\n');
    if(page.scroll){
     // An omitted batch cannot establish complete coverage for a mixed grid.
-    page.scroll={...page.scroll,report:!!tables.length,contentHash:undefined,...(tables.length?{truncated:true}:{})};
+    page.scroll={...page.scroll,report:!!tables.length,contentHash:undefined,contentRows:undefined,...(tables.length?{truncated:true}:{})};
    }
   }
-  const controls=labels(page),one=pattern=>unique(controls,label=>pattern.test(label));
   const scan=kind=>{
    if(page.scroll?.filter!==kind)return;
    if(page.scroll.down)return {action:'scroll',value:'down',label:'向下滚动'};
@@ -119,25 +159,48 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   if(wrongCategory){
    if(!expanded.has(page.url))expanded.set(page.url,new Set());
    const tried=expanded.get(page.url);
-   const choices=controls.filter(c=>c.label.startsWith('类目 · '));
    const option=match=>unique(choices,label=>match(label.slice('类目 · '.length)));
-   const all=option(name=>whole.test(name.split('/').at(-1))&&selectedCategory(name)===target);
-   const picked=enter(tried,all)||enter(tried,option(name=>name.split('/').at(-1)===target));
+   const all=option(name=>whole.test(leaf(name))&&selectedCategory(name)===target);
+   const picked=enter(tried,all)||enter(tried,option(name=>leaf(name)===target));
    if(picked)return picked;
-   if(target==='花洒'){
-    const parent=enter(tried,option(name=>name.split('/').at(-1)==='卫浴'))||
-     enter(tried,option(name=>name!=='卫浴'&&bathroomParent.test(name)));
+   const parents=choices.map(c=>leaf(c.label.slice('类目 · '.length)))
+    .filter(name=>parentOf(name,target)&&target.endsWith(name)).sort((a,b)=>b.length-a.length);
+   const nearest=parents[0];
+   if(nearest&&(!parentStudy||!target.endsWith(selected)||nearest.length>selected.length)){
+    const parent=enter(tried,option(name=>leaf(name)===nearest));
+    if(parent)return parent;
+   }
+   if(/花洒$/.test(target)&&!parentStudy&&!nearest){
+    const parent=enter(tried,option(name=>leaf(name)==='卫浴'))||
+     enter(tried,option(name=>leaf(name)!=='卫浴'&&bathroomParent.test(leaf(name))));
     if(parent)return parent;
    }
    const step=once(page,scan('category'));
    if(step)return step;
-   if((target==='花洒'||target==='卫浴')&&![...tried].some(name=>name.startsWith('类目 · '))){
+   if(study&&itemGoal&&!wantsDay){
+    const wider=enter(tried,option(name=>whole.test(leaf(name))&&parentOf(selectedCategory(name),target)&&
+     (!parentStudy||!target.endsWith(selected)&&target.endsWith(selectedCategory(name)))));
+    if(wider)return wider;
+    if(parentStudy){
+     // A menu masks the underlying grid. Re-observe it after the menu
+     // closes rather than quoting the stale rows behind the options.
+     if(menuOpen)return once(page,one(/^分析类目$/));
+     if(wrongSubject)return once(page,one(/^榜单主体 · (?:宝贝|商品)$/));
+     if(!tables.length){
+      const open=!tried.size&&enter(tried,one(/^分析类目$/));
+      if(open)return open;
+      if(canScan)return {action:'scroll',value:'down',label:'向下滚动'};
+     }
+     return;
+    }
+   }
+   if((/花洒$/.test(target)||target==='卫浴')&&![...tried].some(name=>name.startsWith('类目 · '))){
     const root=enter(tried,option(name=>name==='家装主材'));
     if(root)return root;
    }
-   const open=!choices.length&&page.scroll?.filter!=='category'&&enter(tried,one(/^分析类目$/));
+   const open=!menuOpen&&enter(tried,one(/^分析类目$/));
    if(open)return open;
-   if(choices.length||page.scroll?.filter==='category'||tried.size){
+   if(menuOpen||tried.size){
     return {action:'gap',reason:'当前类目菜单未能选中「'+target+'」'+
      (target==='卫浴'?'，无法用单个子类推断全类目':'')+'。'};
    }

@@ -11,6 +11,7 @@ export function researchMode(request,planned=false){
 const product=/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|款式|信息)?$/;
 const ident=/^(?:天猫)?(?:商品|宝贝|产品)(?:ID|编号)$/i;
 const term=/^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/;
+const scopedItem=(page,scope,item)=>page.marketSample?.target===scope&&item?.normalize('NFKC').replace(/\s/g,'').includes(scope);
 const shop=/^(?:店铺|竞店)(?:名称|名)?$/;
 const price=/^(?:单价|价格|售价|到手价|标价|成交价|零售价)$/;
 const demand=/搜索(?:人数|量|次数|人气|热度|指数|涨幅|榜?排名)$/;
@@ -62,7 +63,7 @@ function questionCheck({mission,category,goal,days=[],site}){
     const get=re=>cells[names.findIndex((h,i)=>re.test(h)&&informative(cells[i]))]||'';
     const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
     const item=get(product),word=get(term),label=item||word;
-    if(scope&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
+    if(scope&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
     const window=get(windowHeader)||page.market?.period;
     const day=reportRowDay(header,cells,site)||(trend&&asDay(get(absoluteDate)));
     if(days.length&&(day?!days.includes(day):!/^近(?:5|五)[日天]$/.test(window)))continue;
@@ -76,7 +77,7 @@ function questionCheck({mission,category,goal,days=[],site}){
     const fields=matches.map(indices=>indices.find(i=>informative(cells[i])));
     const board=get(/^(?:来源)?榜单(?:名称|类型)?$/);
     const valid=fields.map(i=>i!==undefined);
-    const key=JSON.stringify([path,header,cells,window]);
+    const key=JSON.stringify([path,page.marketSample?.category,header,cells,window]);
     if(!seen.has(key)){
      seen.add(key);
      // Unrecognized columns still go to the model. This cheap check never
@@ -97,7 +98,7 @@ function questionCheck({mission,category,goal,days=[],site}){
       if(valid.length&&valid.every(Boolean)){
        facts.add('paired');
        if(compare&&id){
-        const group=JSON.stringify([path,board,header,day,window,page.scopeHash]);
+        const group=JSON.stringify([path,page.marketSample?.category,board,header,day,window,page.scopeHash]);
         if(peers.has(group)&&peers.get(group)!==id)facts.add('comparison');
         else peers.set(group,id);
        }
@@ -106,7 +107,7 @@ function questionCheck({mission,category,goal,days=[],site}){
        if(!present)continue;
        facts.add(i);
        if(trend&&id&&day&&valid.every(Boolean)&&!identifierOrTime.test(names[fields[i]])&&numeric(cells[fields[i]])){
-        const seriesId=JSON.stringify([path,board,owner,id,names[fields[i]],asDay(window)===day?'':window]);
+        const seriesId=JSON.stringify([path,page.marketSample?.category,board,owner,id,names[fields[i]],asDay(window)===day?'':window]);
         if(series.has(seriesId)&&series.get(seriesId)!==day)facts.add('series:'+i);
         else series.set(seriesId,day);
        }
@@ -193,7 +194,7 @@ export function createResearchCheck(options){
     const title=get(product),label=search?get(term):title||get(ident)||(!launches&&get(term));
     if(!label)continue;
     const path=get(/^(?:品类|类目|类目名称)$/)||page.market?.category;
-    if(target&&!(path?path.includes(target):label.includes(target)))continue;
+    if(target&&!scopedItem(page,target,title)&&!(path?path.includes(target):label.includes(target)))continue;
     // A report end date paired with a rolling window identifies a
     // series point. It never establishes complete daily coverage.
     const day=reportRowDay(header,cells,site)||(trend&&!strictDays&&asDay(get(absoluteDate)));
@@ -218,7 +219,7 @@ export function createResearchCheck(options){
     if(metric>=0)features.add(header[metric]);
     const window=get(windowHeader);
     const basis=trend?(asDay(window)===day?'':window):launches?(days.length?'目标日期内上新':'已注明上架日期的记录'):period;
-    const group=JSON.stringify([board,path,header[metric],basis]);
+    const group=JSON.stringify([board,path,page.marketSample?.category,header[metric],basis]);
     if(!groups.has(group))groups.set(group,new Set());
     const objects=groups.get(group);
     if(trend){

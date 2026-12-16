@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto';
 import {navigationUrl} from '../browser/report-navigation.js';
+import {keywordMatch} from './selection-measures.js';
+import {selectionClues,selectionExclusions} from './selection-stage.js';
 import {recentReportDays} from './report-sync.js';
 
 // A checkpoint is a receipt for one finished investigation in this task,
@@ -50,6 +52,28 @@ function previousReceipt(site,index,mission,mode,day,options){
   summary:progress.summary};
 }
 
+// A cited observation can still answer a narrower question when the
+// investigator cannot substantiate the requested comparison. Project only
+// eligible rows and keep source coordinates separate from the new indices.
+function projectClues(file,site,input){
+ const o=file.browserObservation,tables=[],citations=[],quotes=[],positions=new Map();
+ const refs=new Map(o.citations.map(c=>[c.table+'-'+c.row,c]));
+ const args={goal:input.goal,process:input.muyajuProcess,site,file};
+ const rows=selectionClues(args);
+ if(!rows.length)return {excluded:selectionExclusions(args)};
+ for(const {table,row,quote} of rows){
+  const original=o.tables[table-1],citation=refs.get(table+'-'+row);
+  if(!positions.has(table))positions.set(table,tables.push([original[0]]));
+  const number=positions.get(table);
+  citations.push({...citation,table:number,row:tables[number-1].push(original[row])-1});
+  quotes.push(quote);
+ }
+ const scope=(o.sync?.marketScope||'')+'仅作调研线索，未核实完整范围及目标商品的成交归属。'+
+  (rows.some(r=>r.related)?'含相关品类或近义检索词，不能据此推算目标商品的需求。':'');
+ return {file:{...file,scope,body:[scope,...tables.map(t=>t.map(r=>r.join('\t')).join('\n'))].join('\n'),
+  browserObservation:{...o,tables,citations,quotes,sync:{...o.sync,complete:false,inProgress:false,clueOnly:true}}}};
+}
+
 export function reportCheckpoint(site,index,mission,mode,input,options){
  const scope=options.reportScope;
  if(!scope?.goalId||!scope.nodeId||!Number.isSafeInteger(scope.version)||!site.supervised||!site.monitored)return;
@@ -87,7 +111,18 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
      entry.artifacts.some(a=>!a.browserObservation.sync.complete)))return;
   const {artifacts,progress,summary,reportGap,limitedEvidence}=structuredClone(entry);
   for(const file of artifacts)file.browserObservation.sync.resumed=true;
-  return {status:'succeeded',summary,reportGap,limitedEvidence,artifacts,progress};
+  return {status:'succeeded',summary,reportGap,limitedEvidence,artifacts,progress,
+   ...(artifacts.every(a=>a.browserObservation.sync.clueOnly)?{clueOnly:true}:{})};
+ }
+ function clues(){
+  if(mode!=='study'||!mission||!batches.length||site.loginRequired||options.stageOnly)return;
+  const selected=batches.map(file=>projectClues(file,site,input));
+  const artifacts=selected.flatMap(row=>row.file?[row.file]:[]);
+  const rows=artifacts.reduce((n,a)=>n+a.browserObservation.citations.length,0);
+  if(!rows)return {excluded:selected.map(s=>s.excluded).filter(Boolean).join('，').slice(0,180)};
+  const note='已核对 '+rows+' 行相关原文，仅用于局部分析。尚未证实本题要求的完整口径，不能据此认定成交或优先打样。';
+  return {status:'succeeded',artifacts,reportGap:note,summary:note,limitedEvidence:true,clueOnly:true,
+   progress:{status:'sample',question:mission.question,criterion:mission.enoughWhen,summary:note,rows,subjects:0}};
  }
  // Keep only projected report cells, not the page, action handles or
  // credentials. Deduplicate overlaps in a scrolling window, retaining a
@@ -95,6 +130,8 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  async function observe(page,progress){
   if(!options.saveReportCheckpoint||!page.tables.length||page.blocked||page.monitor?.filterGap||
      options.stageOnly||navigationUrl(site.endpoint,page.url)!==page.url)return;
+  const target=input.muyajuProcess?.category;
+  const sample=mode==='study'&&site.id==='agent-browser-dmp'&&target&&page.marketSample?.target===target?page.marketSample:null;
   const tables=[],citations=[],quotes=[],positions=new Map();
   // The authorized reader has already projected these tables through
   // reportTables on the server. Keep the observed values independent of
@@ -104,24 +141,31 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
    const path=header.findIndex(h=>/^(?:类目|品类|类目名称)$/.test(h));
    for(const [j,row] of rows.entries()){
     const category=row[path]||page.market?.category;
-    if(category&&input.muyajuProcess?.category&&!category.includes(input.muyajuProcess.category))continue;
+    if(!sample&&category&&target&&!category.includes(target)){
+     // A broader category can contain an exact search term. Save it as
+     // an observation only. Final scope is checked again per citation.
+     const term=header.findIndex(h=>/^(?:搜索词|搜索关键词|搜索关键字|搜索热词|热搜词|关键词)$/.test(h));
+     if(mode!=='study'||!mission||term<0||!keywordMatch(row[term],category,input.muyajuProcess,
+        header.map((h,k)=>[h,row[k]])))continue;
+    }
     if(row.length!==header.length||!row.every(v=>typeof v==='string')||!row.some(v=>/\d/.test(v)))continue;
     const identity=key(page,header,row);
     if(seen.has(identity))continue;
     seen.add(identity);
     if(!positions.has(i))positions.set(i,tables.push([header]));
     const table=positions.get(i);
-    citations.push({table,row:tables[table-1].push(row)-1,sourceTable:i+1,sourceRow:j+1,
+    citations.push({table,row:tables[table-1].push(row)-1,sourceTable:sample?.source[i]?.table??i+1,sourceRow:sample?.source[i]?.rows[j]??j+1,
      snapshotId:page.snapshotId,observedAt:page.observedAt});
     quotes.push(row.join('\t'));
    }
   }
   if(!citations.length)return;
-  const note='已保存当前读到的原始行，本站仍待核对。未确认读完或通过独立复核。';
+  const marketScope=sample?'在上级类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
+  const note=marketScope+'已保存当前读到的原始行，本站仍待核对。未确认读完或通过独立复核。';
   const file={title:page.title,evidence:page.url,body:note,scope:note,browserObservation:{
    sessionId:page.sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,supervised:true,
    siteId:site.id,siteName:site.name,siteRevision:site.revision,tables,citations,quotes,
-   sync:{complete:false,inProgress:true,scopeHash:page.scopeHash}}};
+   sync:{complete:false,inProgress:true,scopeHash:page.scopeHash,...(marketScope?{marketScope}:{})}}};
   if(!validArtifact(file,site))return;
   batches.push(file);
   await save({status:'succeeded',artifacts:batches,summary:note,reportGap:note,limitedEvidence:true},progress,true);
@@ -134,5 +178,5 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   // copies. Never let these mutations alter the persisted receipt.
   await options.saveReportCheckpoint(structuredClone({...payload,digest:hash(payload)}));
  }
- return {read,save,observe};
+ return {read,save,observe,clues};
 }

@@ -168,3 +168,57 @@ test('read-time receipts retain raw coordinates across overlapping windows and a
  assert.equal(last.quotes[0],'手持花洒\t121');
  assert.doesNotMatch(JSON.stringify(reading),/not for storage|private/);
 });
+
+test('an in-scope projected clue retains its original row after filtering and never certifies a full export',async()=>{
+ const site={id:ids[0],name:'生意参谋',revision:1,monitored:true,supervised:true,endpoint:reportEntries.sycm};
+ const input={goal:brief,muyajuProcess:{...process,category:'手持花洒'}};
+ const options={reportScope:scope,saveReportCheckpoint(){}};
+ for(const mode of ['study','daily','full']){
+  const checkpoint=reportCheckpoint(site,0,mission(site.id),mode,input,options);
+  await checkpoint.observe({url:site.endpoint,title:site.name,snapshotId:'original',observedAt:new Date().toISOString(),
+   tables:[[['搜索词','搜索人气'],['水槽套餐','1987'],['增压手持花洒','586']]]},{});
+  const result=checkpoint.clues();
+  if(mode!=='study'){assert.equal(result,undefined);continue;}
+  const o=result.artifacts[0].browserObservation;
+  assert.equal(o.citations[0].sourceRow,2);
+  assert.equal(o.citations[0].row,1);
+  assert.deepEqual(o.quotes,['增压手持花洒\t586']);
+  assert.equal(o.sync.complete,false);
+  assert.equal(o.sync.clueOnly,true);
+  assert.doesNotMatch(JSON.stringify(result),/水槽套餐|1987/);
+ }
+});
+
+test('an exhausted study tries a newly bound alternative without reopening an exhausted dashboard',async()=>{
+ const opened=[],decisions=[];
+ const reader=createAgentReports({enabled:()=>true,supervised:()=>true,monitored:()=>true,
+  openSession:async site=>{
+   opened.push(site);
+   return {async open(){},async close(){},async blocked(){return false;},async handoff(){},
+    async localSnapshot(){return {condition:'ok',controls:[],url:reportEntries[site],
+     tables:[[['商品名称','售价','成交量'],[site==='bi'?'手持花洒':'厨房水槽','129','106']]],
+     scroll:{position:0,up:false,down:false,more:false,report:true,truncated:false}};}};
+  }});
+ const byId=id=>reader.sites().find(s=>s.id===id);
+ const initial={...process,research:{...process.research,sources:[mission(ids[0])]}};
+ const result=await runBrowserAgent({goal:brief,muyajuProcess:initial},{
+  ...reader,model:{},reportSites:[byId(ids[0])],reportScope:scope,guidedReports:true,watchReportProgress:true,
+  saveReportCheckpoint:async()=>{},supplementReport:async gaps=>{
+   decisions.push(gaps);
+   return {binding:byId(ids[2]),process:{...initial,research:{...initial.research,sources:[mission(ids[0]),mission(ids[2])]}}};
+  },
+  modelCall:async(_,messages)=>{
+   const {page}=JSON.parse(messages[1].content);
+   const decision=page?.url.includes('ecbis.cn')?{action:'finish',evidence:[{snapshotId:page.snapshotId,table:1,row:1}]}:{action:'no_data'};
+   return {message:{content:JSON.stringify(decision)}};
+  }
+ });
+ assert.equal(result.status,'succeeded',result.summary);
+ assert.equal(decisions.length,1);
+ assert.match(decisions[0].join(' '),/未匹配目标品类/);
+ assert.deepEqual(opened,['sycm','bi']);
+ assert.equal(result.artifacts.length,1);
+ assert.equal(result.artifacts[0].browserObservation.siteId,ids[2]);
+ assert.match(result.reportGaps[0],/生意参谋/);
+ assert.deepEqual(result.trace.findLast(row=>row.phase==='report_research').planned,['生意参谋','边界 BI']);
+});

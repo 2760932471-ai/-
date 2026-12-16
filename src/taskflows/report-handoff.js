@@ -33,14 +33,17 @@ export function reportOptions(d,g,n,runId){
   const prior=d.runs.slice(d.runs.indexOf(previous)+1).find(r=>r.goalId===g.id&&r.flowNodeId===n.id);
   if(prior&&eligible(prior)&&prior.status==='needs_input')receipt=prior;
  }
- return {reportScope,reportCheckpoints,resumeTrace:(receipt||previous)?.trace,
+ // A cleanly exhausted study is distinct from a crash during scrolling.
+ // Only the former may reuse partial lines without reopening that site.
+ const recoverStudyGaps=previous?.status==='needs_input'&&previous.result?.reportRetryable===true;
+ return {reportScope,reportCheckpoints,recoverStudyGaps,resumeTrace:(receipt||previous)?.trace,
   resumeArtifacts:receipt?.result?.artifacts,resumeGaps:receipt?.result?.reportGaps};
 }
 
-function publish(g,n,files,gaps){
+function publish(g,n,files,gaps,explainEmpty=false){
  const dispatch=g.flow.plan.dispatch;
  const stage=selectionStage({goal:g.text,process:dispatch.muyajuProcess,sites:dispatch.reportSites,
-  files,gaps,employee:n.assignment?.employeeName||dispatch.employeeName});
+  files,gaps,explainEmpty,employee:n.assignment?.employeeName||dispatch.employeeName});
  if(!stage)return;
  const prior=g.artifacts.find(a=>a.id===n.stageArtifactId&&a.status!=='superseded'&&a.version===g.version);
  if(prior?.body===stage.body)return prior;
@@ -54,7 +57,8 @@ function publish(g,n,files,gaps){
  if(note)note.artifactIds=[file.id];
  else g.messages.push({id:randomUUID(),role:'coordinator',author:'目标总控',at:new Date().toISOString(),
   goalVersion:g.version,reportStageFor:n.id,artifactIds:[file.id],
-  text:'已生成阶段选品报告，可先查看已核实的样本和缺口。补到新证据时会更新，最终建议仍需独立复核。'});
+  text:stage.title.includes('证据缺口')?'已核对保存的原始行，未找到能支持本题的记录。阶段报告列出排除原因和需要补查的依据。':
+   '已生成阶段选品报告，可先查看已核实的样本和缺口。补到新证据时会更新，最终建议仍需独立复核。'});
  return file;
 }
 
@@ -64,7 +68,10 @@ export async function stageReport(d,g,n,sites){
  const result=await runBrowserAgent({goal:businessBrief(g).split('；使用场景：')[0],muyajuProcess},
   {...reportOptions(d,g,n,n.runId),stageOnly:true,guidedReports:true,watchReportProgress:true,
    reviewMode:'report',reportSites,sites});
- if(result.stageOnly)return publish(g,n,result.artifacts,result.reportGaps);
+ if(result.stageOnly){
+  const exhausted=n.reportRetryable&&n.reportResearch?.mode==='study';
+  return publish(g,n,result.artifacts,exhausted?n.reportGaps||[]:result.reportGaps,!!exhausted);
+ }
 }
 
 export function saveStation(d,g,n,entry){
@@ -72,7 +79,9 @@ export function saveStation(d,g,n,entry){
  const dispatch=g.flow.plan.dispatch;
  if(run?.status!=='running'||!monitoredNode(g,n)||!dispatch.reportSites.some(s=>s.id===entry.siteId))
   throw Error('报表步骤或来源已变化，停止保存本轮记录。');
- const old=run.reportCheckpoints?.[entry.siteId];
+ const old=run.reportCheckpoints?.[entry.siteId]||(
+  entry.artifacts.some(file=>file.browserObservation.sync.clueOnly)&&run.reportParentRunId?
+   reportOptions(d,g,n,run.reportParentRunId).reportCheckpoints[entry.siteId]:null);
  if(old?.inProgress&&!entry.inProgress){
   // Final citations may cover only some of the observed rows. Preserve
   // the original projection separately, never as additional evidence.

@@ -440,7 +440,7 @@ test('a Chrome handback requires a positive Tmall probe for this attempt, even a
  browser(t,(cmd,reply)=>{
   if(cmd.action==='call')reply({challenge:'original',value:{blocked:'verification'}});
   else if(cmd.action==='check')reply(answer);
-  else reply({installed:true,ready:true,version:'1.13.10'});
+  else reply({installed:true,ready:true,version:'1.13.11'});
  });
  const locationBefore=Object.getOwnPropertyDescriptor(globalThis,'location');
  Object.defineProperty(globalThis,'location',{configurable:true,value:{hash:'#overview/goal/'+goal.id}});

@@ -85,10 +85,12 @@ function crossReview(rows,references){
   if(sources.length<2)continue;
   const {sku,period,metric,disagreement,figures,indicator,positive,relative}=comparisonFields(row,citations);
   const aligned=sku==='same'&&period==='same'&&metric==='same';
-  const overclaim=row.verdict==='support'&&!aligned;
+  const clues=citations.some(c=>c.clueOnly);
+  const overclaim=row.verdict==='support'&&(!aligned||clues);
   const conflict=aligned&&disagreement;
   const verdict=conflict?'conflict':overclaim?'insufficient':row.verdict;
   const reason=conflict?'同一指标的数值不一致，需要核实统计范围、更新时间和计量单位。':
+   overclaim&&clues?'部分引文仅为样本线索，不能据此确认目标商品表现。':
    overclaim?'商品、期间或口径尚未对齐，不能据此相互印证。':
    verdict==='support'?'记录数值一致。'+(relative?'相对周期仍需确认两表的截止日相同。':''):claimText(row.reason);
   const followUp=claimText(row.followUp)||'按相同 SKU、统计窗口和指标定义补查原始记录。';
@@ -148,7 +150,8 @@ function reviewHandoff(opportunity,process){
  });
  const weak=!crossChecks.length||crossChecks.some(c=>['conflict','insufficient'].includes(c.verdict));
  const onlyLeads=!crossChecks.some(c=>c.verdict==='support'&&c.positive&&transactionMetric(c.indicator))&&
-  !refs.some(ref=>ref.ownSku&&(ref.feedbackKind?ref.feedbackKind==='使用评价':/使用评价/.test(ref.location)));
+  !refs.some(ref=>!ref.clueOnly&&ref.ownSku&&(ref.feedbackKind?ref.feedbackKind==='使用评价':/使用评价/.test(ref.location)));
+ if(refs.some(ref=>ref.clueOnly))checks.push('部分引文仅为相关线索，不能认定目标价带或具体商品已获成交验证。');
  if(!crossChecks.length)checks.push(sources.length<2?'本次判断只引用单一来源，未交叉验证。需补独立来源核对。':'本次引用多个来源，但缺少可核对的对应关系，未交叉验证。请补查同款、同期、同口径数据。');
  else if(weak)checks.push('交叉分析存在冲突或证据缺口，补查后再判断。');
  else if(!crossChecks.some(c=>c.verdict==='support'))checks.push('各渠道仅提供互补线索，尚未按同款、同期、同口径相互印证。');
@@ -217,15 +220,17 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
  if(!reports.length)return analysisBlocked('还没有经核对的分析依据，请先补充资料完成相关分析。');
  if(!model||!modelCall)return analysisBlocked('需要连接可用分析模型才能判断产品方向。');
  const process=input.muyajuProcess;
- const instructions=process?operatorGuide+(list(process.reportGaps).length?
+ const cluesOnly=!!process&&reports.every(r=>r.citations.every(ref=>ref.clueOnly));
+ const instructions=process?operatorGuide+(cluesOnly?
+  '当前只有可核对的原表线索，先给阶段报告。列举具体原词或商品和原指标，说明它能回答什么、不能回答什么。未知的规格、场景和供应条件明确写待核实，提出最小补证动作。':'')+(list(process.reportGaps).length||cluesOnly?
   '本次报表取数有缺口。请指出未核实的渠道及影响，只能给出 verify 或 hold，不能宣称已完成全部渠道核对。':''):'';
  const references=new Map();
  const analyses=reports.map(row=>({name:row.title,summary:row.body.slice(0,3600),
-  ...(process?{sourceReports:row.sourceReports?.slice(0,20)}:{}),
+  ...(process?{sourceReports:row.sourceReports?.slice(0,20),gap:row.analysisGap}:{}),
   citations:row.citations.slice(0,15).map(ref=>{
    const id='q'+(references.size+1);references.set(id,ref);
    return {id,quote:ref.quote,source:ref.source,feedbackKind:ref.feedbackKind,...(process?{channel:channel(ref),title:ref.title,location:ref.location,
-    observedAt:ref.observedAt,period:ref.period,variant:ref.variant,ownSku:ref.ownSku,productUrl:productLink(ref)}:{})};
+    observedAt:ref.observedAt,period:ref.period,variant:ref.variant,ownSku:ref.ownSku,productUrl:productLink(ref),clueOnly:ref.clueOnly}:{})};
   })}));
  check();
  const reply=await modelCall(model,agentMessages(input.agentRuntime,
@@ -240,6 +245,16 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   if(reply.message.tool_calls?.length)throw Error();
   result=JSON.parse(reply.message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''));
  }catch{return analysisBlocked('选品交接内容不完整，请重试该步骤。');}
+ // A provisional handoff may have no defensible product specification.
+ // Keep citations and reason validation identical, and explicitly defer
+ // non-evidence sections rather than asking for an invented product brief.
+ if(cluesOnly&&['verify','hold'].includes(result?.decision)){
+  if(!line(result.scenario))result.scenario='样本尚不能核实具体使用场景。';
+  if(!line(result.ownFit))result.ownFit='尚未核实我方承接条件。';
+  if(!list(result.requirements).length)result.requirements=['暂不确定规格，待同款表现和使用场景核实。'];
+  if(!list(result.supplyChecks).length)result.supplyChecks=['补证前暂不交采购。'];
+  if(!list(result.limits).length)result.limits=['目前仅有局部线索，无法确认目标商品的实际成交。'];
+ }
  const reasons=result?.reasons;
  if(!Object.hasOwn(choices,result?.decision)||!Object.hasOwn(paths,result?.path)||!line(result.direction)||
     !line(result.scenario)||!line(result.ownFit)||!Array.isArray(reasons)||!reasons.length||reasons.length>10||
@@ -266,7 +281,7 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   opportunity.crossChecks.push(...omittedConflicts(opportunity.crossChecks,opportunity.reasons,audited));
  }
  const scope=process?reviewHandoff(opportunity,process):[];
- const heading=(process?'总控判断　':'')+choices[opportunity.decision]+' · '+paths[opportunity.path]+' · '+opportunity.direction;
+ const heading=(cluesOnly?'阶段报告 · ':'')+(process?'总控判断　':'')+choices[opportunity.decision]+' · '+paths[opportunity.path]+' · '+opportunity.direction;
  if(process)opportunity.briefing=briefReport(opportunity,heading,process);
  const shown=new Set((opportunity.crossChecks||[]).flatMap(c=>c.citations));
  const reasonsText=opportunity.reasons.map(r=>[r.text,...r.citations.filter(ref=>!shown.has(ref)).map(process?cite:ref=>'「'+ref.quote+'」 '+ref.source)].join('\n'));
@@ -279,7 +294,7 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
  return {status:'succeeded',summary:heading,artifacts:[{title:'选品机会与采购交接单',body,opportunity,
    evidenceItems:findings.map(reason=>({conclusion:reason.verdict?'总控交叉分析　'+reason.text:heading+'。'+reason.text,
    limitations:reason.followUp?['下一步　'+reason.followUp,...opportunity.limits]:opportunity.limits,
-     sources:reason.citations,...(process&&(opportunity.decision==='verify'||['conflict','insufficient'].includes(reason.verdict))?{status:'unverified'}:{})})),
+     sources:reason.citations,...(process&&(opportunity.decision==='verify'||reason.citations.some(c=>c.clueOnly)||['conflict','insufficient'].includes(reason.verdict))?{status:'unverified'}:{})})),
    evidence:[...new Set(findings.flatMap(r=>r.citations.map(ref=>ref.source)))].join('\n')}],
    metrics:{decision:opportunity.decision,path:opportunity.path},missing:[]};
 }

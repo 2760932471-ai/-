@@ -1,4 +1,5 @@
 import {readBusinessTable} from '../../public/business-csv.js';
+import {selectionContext} from './muyaju-process.js';
 
 // Only values recoverable from the cited row may establish agreement.
 // A sale measured in units is not an order count. Retrieval time is not
@@ -10,6 +11,29 @@ export const cleanCell=value=>{
  const text=String(value??'').trim().normalize('NFKC').replace(/\s+/g,'');
  return /^(?:未知|未提供|待确认|暂无|未标注|待核实?|[-—–]+|null|N\/?A|无)$/i.test(text)?'':text;
 };
+export const searchMetric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|本期|上期|昨日|今日|累计|日均)?(?:搜索(?:人气|人数|热度|热度指数|指数|量|次数|访客数|热度排名)|热搜指数|搜索排名)(?:[（(](?:人|次|名)[）)])?$/;
+export function conflictingProduct(value,target){
+ return target==='手持花洒'&&/支架|软管|底座|配件|套装|套件|套餐|件套|水槽|园艺|厨房|顶喷|龙头|淋浴柱|滤芯|花洒架/.test(value);
+}
+
+// These weaker matches are for search-term leads only. Never substitute an
+// alias or a parent category for a product, listing or transaction.
+export function keywordMatch(word,path,scope,metrics){
+ const term=cleanCell(word).toLowerCase(),target=cleanCell(scope.category).toLowerCase();
+ if(!term)return;
+ if(!target)return 'direct';
+ // An older saved plan may not name a parent. Consider only a known
+ // product suffix, not arbitrary fragments of a product name.
+ const suffix=cleanCell(scope.keywordCategory||selectionContext(target.slice(1)).category).toLowerCase();
+ const parent=suffix.length>=2&&suffix!==target&&target.endsWith(suffix)?suffix:'';
+ const category=cleanCell(path).toLowerCase();
+ if(category&&!category.includes(target)&&!(parent&&category.includes(parent)))return;
+ if(conflictingProduct(term+' '+category,target))return;
+ if(term.includes(target))return 'direct';
+ if(!metrics.some(([key,value])=>searchMetric.test(cleanCell(key))&&/\d/.test(cleanCell(value))))return;
+ if(parent&&term.includes(parent))return '上级品类';
+ if(target==='手持花洒'&&term.includes('手持喷头'))return '近义检索词';
+}
 export function tableRow(ref){
  const header=ref.location?.split('字段 ').at(1);
  if(!header)return;

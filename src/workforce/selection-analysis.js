@@ -1,8 +1,10 @@
 import {agentMessages} from './agent-runtime.js';
 import {createHash} from 'node:crypto';
 import {selectionSignals} from './selection-signals.js';
-import {misquotedMetric} from './selection-measures.js';
+import {keywordMatch,misquotedMetric} from './selection-measures.js';
 import {reportRoles,reportRole} from './report-routing.js';
+import {researchMode} from './report-research.js';
+import {requestParts} from '../../public/goal-language.js';
 import {reviewSamples,reviewTableRows,tmallProductUrl,safeBusinessMaterial} from './consumer-evidence.js';
 import {readBusinessTable} from '../../public/business-csv.js';
 
@@ -31,9 +33,9 @@ export const selectionAnalysisDefinitions = selectionAnalyses.map(spec => ({
   description:spec.method+' 输出引用原句的结论、限制和补查问题。需要已连接的分析模型。'
 }));
 
-export function analysisEvidence(input,sourceLines) {
+export function analysisEvidence(input,sourceLines,receipts) {
   const entries=[];
-  const add=(title,body,source,kind='document',observation)=>{
+  const add=(title,body,source,kind='document',observation,tableIndex)=>{
     if(typeof body!=='string'||!body.trim()||!source||/^(?:当前没有匹配资料|未召回相关知识|尚未选用参考资料)/.test(body))return;
     const truncated=body.length>12000;
     if(kind==='table'&&truncated)body=body.slice(0,12000).replace(/\n[^\n]*$/,'');
@@ -46,18 +48,34 @@ export function analysisEvidence(input,sourceLines) {
     // contact field. Keep offsets only, never the removed data.
     if(sourceLines&&kind==='table'&&original!==body)
       sourceLines.set(id,csvRecords(original).slice(1).map(({from,to})=>({from,to})));
-    entries.push({id,title:String(title||source).slice(0,160),text:body,
+    const clueOnly=observation?.sync?.clueOnly===true;
+    if(receipts&&kind==='table'&&observation?.supervised&&observation.siteId&&
+       input.muyajuProcess?.research?.sources?.some(s=>s.id===observation.siteId)){
+      const table=observation.tables[tableIndex];
+      const cited=new Map();
+      for(const [i,ref] of (Array.isArray(observation.citations)?observation.citations:[]).entries()){
+        if(ref?.table!==tableIndex+1||!Number.isSafeInteger(ref.row)||ref.row<1)continue;
+        const cells=table[ref.row];
+        if(cells&&cells.length===table[0]?.length&&cells.join('\t')===observation.quotes?.[i])cited.set(ref.row,ref);
+      }
+      if(cited.size)receipts.set(id,cited);
+    }
+    entries.push({id,title:String(title||source).slice(0,160),text:body,...(clueOnly?{clueOnly}:{}),
+      ...(observation?.supervised&&observation.sync?.marketScope?{marketScope:observation.sync.marketScope}:{}),
       source:String(source).slice(0,1000),kind,truncated,...(observation?.siteId?{siteId:observation.siteId}:{}),...(observation?.observedAt?{observedAt:observation.observedAt}:{})});
   };
   for(const row of input.observations||[]){
     if(row.partial||(row.evidenceItems&&!row.browserObservation)||row.skillId||row.planning||row.opportunity)continue;
     // A table's raw text is the same record, not a second independent source.
     const snapshot=row.browserObservation;
+    if(snapshot?.sync?.clueOnly&&(!receipts||!snapshot.supervised||!snapshot.tables?.length||
+       !input.muyajuProcess?.research?.sources?.some(s=>s.id===snapshot.siteId)||
+       researchMode(requestParts(input.goal).requested,true)!=='study'))continue;
     if(!snapshot?.reviewOnly&&!((snapshot?.snapshotOnly||snapshot?.supervised)&&snapshot.tables?.length))
       add(row.title,row.body,row.evidence,'document',snapshot);
     for(const [i,table] of (row.browserObservation?.tables||[]).entries()){
       const csv=table.map(cells=>cells.map(cell=>'"'+String(cell).replaceAll('"','""')+'"').join(',')).join('\n');
-      add(row.title+' · 可见表格 '+(i+1),csv,row.evidence,'table',snapshot);
+      add(row.title+' · 可见表格 '+(i+1),csv,row.evidence,'table',snapshot,i);
     }
   }
   if(input.document)add(input.document.source,input.document.text||input.document.body,input.document.source);
@@ -135,11 +153,12 @@ const normalizeLabel=value=>String(value||'').normalize('NFKC').toLowerCase().re
 // Shared with candidate discovery so a review lookup uses the same category
 // and price scope as the later analysis. The evidence index is server-side.
 export function scopedSelectionEvidence(input){
- const process=input.muyajuProcess,offsets=new Map(),source=analysisEvidence(input,process?offsets:null),tables=new Map();
+ const process=input.muyajuProcess,offsets=new Map(),receipts=new Map(),tables=new Map();
+ const source=analysisEvidence(input,process?offsets:null,process?.research?receipts:null);
  if(!process)return {materials:source,limitations:[],tables};
  const category=normalizeLabel(process.category),band=priceRange(process.priceBand);
  const parent=normalizeLabel(process.keywordCategory);
- let broaderKeywords=0;
+ let broaderKeywords=0,relatedKeywords=0;
  let other=0,outside=0,unknownCategory=0,unknownPrice=0;
  const materials=source.flatMap(entry=>{
   if(entry.kind!=='table')return [entry];
@@ -156,11 +175,21 @@ export function scopedSelectionEvidence(input){
   const kept=[];
   const keywordOnly=parent.length>=2&&category.endsWith(parent)&&subject.length===1&&!feedback&&
    /^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/.test(names[subject[0]]);
+  const keyword=entry.clueOnly&&!feedback&&!names.some(s=>/^(?:天猫)?(?:商品|宝贝|产品)(?:名|名称|标题|信息)?$|^品名$/.test(s))?
+   names.findIndex(s=>/^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/.test(s)):-1;
+  const path=names.findIndex(s=>/^(?:类目(?:名称)?|品类)$/.test(s));
   const table={head:head.raw,header,rows:kept,other:0,outside:0,unknownPrice:0,unknownCategory:0};
   tables.set(entry.id,table);
   for(const [i,cells] of rows.entries()){
+   const cited=receipts.get(entry.id)?.get(i+1);
+   if(entry.clueOnly&&!cited)continue;
    const identifiers=subject.map(j=>normalizeLabel(cells[j])).filter(s=>s.length>=2&&!/^[\d._-]+$|^未知$/.test(s));
-   if(category&&identifiers.length&&!identifiers.some(s=>s.includes(category)||category.includes(s))){
+   if(keyword>=0){
+    const metrics=names.map((name,j)=>[name,cells[j]]).filter(([,v])=>/^[<>＜＞≤≥约+-]?\s*\d/.test(v));
+    const match=keywordMatch(cells[keyword],cells[path],process,metrics);
+    if(!match){table.other++;continue;}
+    if(match!=='direct')relatedKeywords++;
+   }else if(category&&identifiers.length&&!identifiers.some(s=>s.includes(category)||category.includes(s))){
     if(!keywordOnly||!identifiers.some(s=>s.includes(parent))){table.other++;continue;}
     broaderKeywords++;
    }
@@ -173,7 +202,7 @@ export function scopedSelectionEvidence(input){
     if(value&&(value.max<band.min||value.min>band.max)){table.outside++;continue;}
     if(!value||value.min<band.min||value.max>band.max)table.unknownPrice++;
    }
-   kept.push({...records[i],...product,cells});
+   kept.push({...records[i],...product,cells,...(cited?{cited}:{})});
   }
   other+=table.other;outside+=table.outside;
   unknownCategory+=table.unknownCategory;unknownPrice+=table.unknownPrice;
@@ -181,7 +210,9 @@ export function scopedSelectionEvidence(input){
   return [{...entry,text:[head.raw,...kept.map(row=>row.raw)].join('\n')}];
  });
  const limitations=scopeLimits(process,{other,outside,unknownCategory,unknownPrice});
+ limitations.push(...new Set(materials.map(m=>m.marketScope).filter(Boolean)));
  if(broaderKeywords)limitations.push(broaderKeywords+' 条搜索词仅匹配上级品类「'+process.keywordCategory+'」，只能作为需求线索，不能证明「'+process.category+'」的实际需求。');
+ if(relatedKeywords)limitations.push(relatedKeywords+' 条搜索词属于上级品类或近义检索词，仅提示搜索方向，不能证明「'+process.category+'」的实际需求。');
  return {materials,limitations,tables,source};
 }
 function scopeLimits(process,{other,outside,unknownCategory,unknownPrice}){
@@ -242,9 +273,13 @@ function reference(row,quote,tables){
     location.push('摘录第 '+row.text.slice(0,row.text.indexOf(quote)).split('\n').length+' 行');
   }
   if(record)location.unshift('取数表第 '+record.from+(record.to===record.from?'':'–'+record.to)+' 行');
+  const {sourceTable,sourceRow}=record?.cited||{};
+  if(row.clueOnly&&Number.isSafeInteger(sourceTable)&&sourceTable>0&&Number.isSafeInteger(sourceRow)&&sourceRow>0)
+    location.unshift('原表 '+sourceTable+' · 数据行 '+sourceRow);
   const title=row.materialTitle||row.title;
   if(!/^https?:/.test(row.source)&&!title.includes(row.source))location.unshift(row.source);
   return {id:row.id,title,quote,source:row.source,
+    ...(row.clueOnly?{clueOnly:true}:{}),
     ...(['使用评价','购前提问'].includes(row.kind)?{feedbackKind:row.kind}:{}),...(row.siteId?{siteId:row.siteId}:{}),location:location.filter(Boolean).join(' · '),
     ...(record?.variant?{variant:record.variant}:{}),...(record?.period?{period:record.period}:{}),...(record?.ownSku?{ownSku:record.ownSku}:{}),...(record?.productUrl?{productUrl:record.productUrl}:{}),
     ...(row.observedAt?{observedAt:row.observedAt}:{})};
@@ -288,6 +323,7 @@ function rankingMaterials(evidence){
 }
 
 const reportInstructions=[
+ '标为 clueOnly 的样本只支持原表可见字段的局部观察，不能证明目标商品成交、增速或推荐打样。先说现有记录能回答哪部分问题，再列最可能改变判断的待查项。',
  '你是慕雅居选品负责人，负责向总控汇报这项专项调查。按渠道分别列出取得的原始记录、指标、统计期间、样本范围、能说明什么和缺失项。采集时间不等于指标期间。搜索人气、搜索指数、搜索量、搜索人数和搜索次数各按原字段汇报。不得将人气当人数，或用搜索和点击指标推断支付、销量或成交增长。',
  '每条发现只引用同一来源的记录，每张表的每条引文必须来自一行能唯一定位的原文，多行分开引用。只有实际取到的商品编号和规格可作对照，同名不能证明同款。',
  'muyajuProcess 仅说明取证计划与委托边界。资料未覆盖的部分写入 limitations。跨渠道验证、最终选品与是否交采购由总控统一判断，不得替总控拍板或联系采购。'
@@ -297,7 +333,7 @@ const reportInstructions=[
 // matching products. A planned channel or model-supplied URL cannot enter it.
 function sourceReports(materials,tables,findings){
  const used=new Set(findings.flatMap(item=>item.sources.map(ref=>ref.id.replace(/^(e-\w+)-\d+$/,'$1'))));
- return materials.map(({id,title,source,observedAt,truncated})=>{
+ return materials.map(({id,title,source,observedAt,truncated,clueOnly})=>{
   const table=tables.get(id);
   const limitations=[];
   if(table){
@@ -308,6 +344,7 @@ function sourceReports(materials,tables,findings){
    if(!table.header.some(s=>/日期|周期|统计时间|统计期间|窗口|月份|本周|本月|近\d+[天日月]/.test(s)))limitations.push('表头未注明统计期间');
   }
   if(truncated)limitations.push('仅读取部分内容');
+  if(clueOnly)limitations.push('仅取得相关样本，未核实本题所需的全部依据');
   if(!used.has(id))limitations.push('本项未引用');
   return {id,title,source,used:used.has(id),limitations,...(observedAt?{observedAt}:{}),
    ...(table?{fields:table.header,rowCount:table.rows.length}:{})};
@@ -333,6 +370,38 @@ function channelText(reports,items,checked){
 
 export const analysisBlocked = summary => ({status:'needs_input',summary,missing:[summary],artifacts:[],metrics:{}});
 
+// A specialist can abstain when a neighbouring question has usable evidence.
+// Keep the receipt separate from an answered question. Only cite the exact
+// rows signed off by this task's observer and retained by the scope filter.
+function partialReceipts(input,materials,tables){
+ const process=input.muyajuProcess;
+ if(!process?.research||!materials.some(m=>m.clueOnly||process.reportGaps?.length&&m.siteId)||
+    researchMode(requestParts(input.goal).requested,true)!=='study')return [];
+ return materials.flatMap(item=>{
+  const table=tables.get(item.id);
+  if(!table)return [];
+  const refs=[];
+  for(const row of table.rows){
+   if(!row.cited||row.raw.length>650||quotedRecord(table,row.raw)!==row)continue;
+   refs.push({...reference(item,row.raw,tables),clueOnly:true});
+   if(refs.length===3)break; // Examples for the gap note only, not a collection limit.
+  }
+  return refs;
+ });
+}
+
+function specialistGap(spec,refs,limits,questions,objections=[]){
+ const follow=questions[0]||spec.questions?.[0];
+ const gap=spec.name+'缺少直接依据，暂不作判断。';
+ const limitations=[...new Set([gap,'原表样本仅作线索，不能代替成交或打样验证。',...limits])];
+ const body=[...limitations,...refs.map(r=>'线索　'+r.quote+'\n'+r.source+' · '+r.location),follow&&'待核对　'+follow].filter(Boolean).join('\n');
+ return {status:'succeeded',summary:gap,missing:[],
+  artifacts:[{title:spec.name+' · 待核实',skillId:spec.id,methodVersion:spec.version||1,body,
+    evidence:[...new Set(refs.map(r=>r.source))].join('\n'),citations:refs,verifiedQuotes:refs.length,analysisGap:gap,
+    evidenceItems:[...Map.groupBy(refs,r=>r.source).values()].map(sources=>({conclusion:gap,sources,limitations,status:'unverified'}))}],
+  metrics:{findings:0,nextQuestions:follow?[follow]:[],objections}};
+}
+
 export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{},analysisMethod}={}) {
   const spec=selectionAnalyses.find(row=>row.id===id)||(analysisMethod?.id===id&&analysisMethod);
   if(!spec)throw Error('专项分析不存在');
@@ -348,6 +417,7 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
     return row.kind==='table'&&/成交|销售|支付|交易|流量|价格带|价带|搜索词|关键词|搜索关键字|搜索热词|热搜词|排名|市场份额|销量/.test(row.text.split('\n')[0]);
   }):materials);
   const evidence=process&&!process.research&&!process.unverifiedPlan&&!consumer?focusMaterials(candidates,focus,tables):candidates;
+  const receipts=partialReceipts(input,materials,tables);
   const rankings=focus==='analysis.market_trend'?selectionSignals(input.goal,process?rankingMaterials(evidence):evidence):null;
   const checks=samples?null:businessChecks(focus,evidence);
   // Calculations and quotes must refer to the same original line even if
@@ -365,6 +435,7 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
    for(const {current,previous} of rankings?.history?.examples||[]){align(current);align(previous);}
   }
   if(process&&!materials.length&&limitations.length)return analysisBlocked(spec.name+'未取得符合委托范围的记录。'+limitations.join('')+'请补充同类目、对应价带的资料。');
+  if(receipts.length&&!evidence.length&&!consumer)return specialistGap(spec,receipts,limitations,[]);
   if(consumer&&(!evidence.length||!samples.scope.reviews&&/评论|评价|差评/.test(input.goal)&&!/只(?:看|查|做|分析)问大家/.test(input.goal)))return analysisBlocked('消费者洞察需要真实评论。请提供天猫商品链接并连接执行浏览器，或上传含「评价内容」列的评论表。购前提问可单列「问大家」。');
   if(!evidence.length)return analysisBlocked(spec.name+'需要本任务带来源的业务资料，可由浏览器采集或任务附件提供。');
   check();
@@ -373,6 +444,7 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
     {phase:id,goal:input.goal,sharedContext:input.workerMemory,question:input.question||input.goal,
       questions:spec.questions,method:input.exploration?.criteria||[],evidence,
       ...(process?{muyajuProcess:process,scopeLimits:limitations}:{}),
+      ...(receipts.length&&!consumer?{partialAnalysis:'可据实报告单一来源的有限观察。若无依据回答本专项，返回 findings:[]，在 nextQuestions 中说明需补哪项原始记录。'}:{}),
       ...(spec.version?{methodSpec:{name:spec.name,purpose:spec.purpose,method:spec.method,version:spec.version}}:{}),
       ...(samples?{sampleScope:samples.scope}:{businessChecks:checks}),
       ...(rankings?{selectionCenter:rankings}:{}),tableChecks:tableEvidenceSummary(evidence),employeeProfile:input.employeeProfile}),
@@ -394,7 +466,12 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
     const body=item.text.slice(lineEnd+1);
     return ref.quote.includes('\n')?!!ref.quote.split('\n').slice(1).join('').trim():body.includes(ref.quote);
   };
+  const objections=(Array.isArray(value?.objections)?value.objections:[]).filter(x=>typeof x==='string'&&x.trim()).slice(0,6).map(s=>s.slice(0,200));
+  const nextQuestions=(Array.isArray(value?.nextQuestions)?value.nextQuestions:[]).filter(x=>typeof x==='string'&&x.trim()).slice(0,8);
   const findings=Array.isArray(value?.findings)?value.findings.slice(0,12):[];
+  if(receipts.length&&!consumer&&Array.isArray(value?.findings)&&!findings.length){
+    return specialistGap(spec,receipts,limitations,nextQuestions.map(q=>q.slice(0,200)),objections);
+  }
   if(!findings.length||findings.some(item=>!item||typeof item.conclusion!=='string'||!item.conclusion.trim()||
     !Array.isArray(item.evidence)||!item.evidence.length||item.evidence.length>12||item.evidence.some(ref=>!matches(ref)))){
     return analysisBlocked(spec.name+'的结论缺少可匹配的原文依据，请补查或重做该步骤。');
@@ -405,8 +482,6 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
   };
   if(process&&findings.some(item=>new Set(item.evidence.map(channel)).size>1))
     return analysisBlocked(spec.name+'需要按渠道分别提交证据，请将不同来源的发现分列后重试。');
-  const objections=(Array.isArray(value.objections)?value.objections:[]).filter(x=>typeof x==='string'&&x.trim()).slice(0,6).map(s=>s.slice(0,200));
-  const nextQuestions=(Array.isArray(value.nextQuestions)?value.nextQuestions:[]).filter(x=>typeof x==='string').slice(0,8);
   const scope=samples?.scope;
   const checked=[...limitations,...(process?.research||process?.unverifiedPlan?[...new Set(process.gaps||[]),
    process.sampleSources?.length&&process.sampleSources.join('、')+' 仅核对了已读样本，未确认整表覆盖。']:[]),rankings?.newProducts&&'搜索新品　'+rankings.newProducts.basis+' 共 '+rankings.newProducts.count+' 条，缺上架天数 '+rankings.newProducts.unknownAge+' 条，同日重复 '+rankings.newProducts.ambiguous+' 组。',
@@ -422,7 +497,9 @@ export async function runSelectionAnalysis(id,input,{model,modelCall,check=()=>{
    const local=process?[...citedTables].flatMap(table=>scopeLimits(process,table)).concat(checked.slice(limitations.length)):checked;
    return {
     conclusion:item.conclusion.slice(0,1500),sources,
+    ...(sources.some(ref=>ref.clueOnly)?{status:'unverified'}:{}),
     limitations:[...new Set([...(Array.isArray(item.limitations)?item.limitations.filter(x=>typeof x==='string').slice(0,5):[]),
+     ...(sources.some(ref=>ref.clueOnly)?['仅取得相关样本，本项只能提供局部线索。']:[]),
      ...(scope?['仅限本次去重后的 '+scope.reviews+' 条评价、'+scope.questions+' 条购前提问，不能外推全类目。']:[]),
      ...local])]
    };

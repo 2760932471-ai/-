@@ -83,7 +83,12 @@ function batch(source,ids){
  const {snapshotId,observedAt,table}=source;
  valid(typeof snapshotId==='string'&&/^[a-zA-Z0-9_:-]{1,200}$/.test(snapshotId)&&
   Number.isSafeInteger(table)&&table>0&&Number.isFinite(Date.parse(observedAt))&&ids.length&&ids.every(Number.isSafeInteger));
- return {snapshotId,observedAt:new Date(observedAt).toISOString(),table,ids};
+ // A filtered snapshot preserves the original (pre-filter) row numbers.
+ // Unfiltered and older captures implicitly use positions 1..n.
+ const {sourceRows}=source;
+ if(sourceRows!==undefined)valid(Array.isArray(sourceRows)&&sourceRows.length===ids.length&&
+  sourceRows.every((row,i)=>Number.isSafeInteger(row)&&row>(sourceRows[i-1]??0)));
+ return {snapshotId,observedAt:new Date(observedAt).toISOString(),table,ids,...(sourceRows?{sourceRows}:{})};
 }
 
 export function createReportStore(filename){
@@ -188,10 +193,10 @@ export function createReportStore(filename){
    const get=db.prepare('SELECT payload FROM report_rows WHERE source=? AND scope=? AND id=?');
    const result=captures.map(c=>{
     const rows=new Map(),batches=JSON.parse(c.batches);
-    for(const {snapshotId,observedAt,table,ids} of batches)for(const [i,id] of ids.entries()){
+    for(const {snapshotId,observedAt,table,ids,sourceRows} of batches)for(const [i,id] of ids.entries()){
      if(rows.has(id))continue;
      const [url,header,cells]=JSON.parse(get.get(key,scope,id).payload);
-     rows.set(id,{url,header,cells,snapshotId,observedAt,table,row:i+1});
+     rows.set(id,{url,header,cells,snapshotId,observedAt,table,row:sourceRows?.[i]??i+1});
     }
     return {complete:!!c.complete,observedAt:c.observed,rows:[...rows.values()]};
    });
@@ -277,7 +282,8 @@ export function createReportStore(filename){
      const seen=new Map(),table=[],citations=[],batches=[];
      let evidence,first;
      for(const part of ref.parts){
-      const {snapshotId,observedAt,table:sourceTable,ids}=original[part.index];
+      const {snapshotId,observedAt,table:sourceTable,ids,sourceRows}=original[part.index];
+      const originalRow=i=>sourceRows?.[i-1]??i;
       const rows=part.rows.map(sourceRow=>{
        const id=ids[sourceRow-1];
        if(!seen.has(id)){
@@ -287,12 +293,12 @@ export function createReportStore(filename){
         seen.set(id,table.length);table.push(cells);
        }
        const row=seen.get(id);
-       const citation={snapshotId,observedAt,sourceTable,sourceRow,table:1,row};
+       const citation={snapshotId,observedAt,sourceTable,sourceRow:originalRow(sourceRow),table:1,row};
        first??=citation;
        if(part.citations.includes(sourceRow)&&!citations.some(c=>c.row===row))citations.push(citation);
        return row;
       });
-      batches.push({snapshotId,observedAt,table:sourceTable,rows,sourceRows:part.rows});
+      batches.push({snapshotId,observedAt,table:sourceTable,rows,sourceRows:part.rows.map(originalRow)});
      }
      if(!citations.length)citations.push({...first,sample:true});
      return {title:siteName+' · '+day,body:table.map(r=>r.join('\t')).join('\n'),evidence,

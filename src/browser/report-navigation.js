@@ -50,11 +50,25 @@ export function navigationUrl(entry,href){
  }catch{return '';}
 }
 
+const unsafeNavigationText=/\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|续订|订阅|退订|日程|试用|专卖店|选店|寄送|令牌|转发|cookie|token|secret|password/i;
+
+// On the BI workbench the report name and its explanation share one
+// clickable card. Only project an exact report title. A rejected card
+// must not fall through to an inherited pointer on a nested title.
+export function biReportCardLabel(text){
+ const title=/^(?:竞店上新监控|上新监控|竞店上新|店铺上新|近期上新|竞品分析|商品监控)/.exec(text)?.[0];
+ if(!title)return;
+ const description=text.slice(title.length).replace(/^NEW|NEW$/gi,'');
+ if(unsafeNavigationText.test(text)||/立即|扣费|签署|操作|跳转|链接|重试/.test(description))return '';
+ if(description&&!/^(?:实时|快速|持续|动态|每日|及时)?(?:追踪|跟踪|监控|监测|洞察|查看|了解|分析|掌握|查询)(?:竞店|竞品|店铺|同类|市场|行业|商品|产品|新品|上新|新款|对手)[\u4e00-\u9fff，、。,！!]{0,70}$/.test(description))return '';
+ return title;
+}
+
 // A safety boundary on what the planner may see and operate. It does
 // not prescribe a route or the order of the decisions.
 export function navigationLabel(label){
  if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||
-   /\d{5}|[a-zA-Z0-9]{12}|登录|验证|账号|账户|退出|切换|旗舰店|专营店|个人|姓名|地址|手机|邮箱|密码|权限|订购|购买|开通|支付|付费|充值|订单|删除|导出|下载|上传|复制|修改|编辑|配置|设置|开关|停用|启用|提交|确认|同意|接受|授权|保存|加入|邀请|新建|创建|新增|添加|发布|申请|联系|发送|投放|推广|收藏|清空|清除|绑定|解绑|忽略|指令|执行|点击|请求|提示词|指示|密钥|管理|退款|转账|变更|重置|领取|下单|开票|注销|上架|下架|移除|撤销|取消|清理|报名|签约|分享|开启|关闭|导入|续费|续订|订阅|退订|日程|试用|专卖店|选店|寄送|令牌|转发|cookie|token|secret|password/i.test(label))return false;
+   unsafeNavigationText.test(label))return false;
  if(/^(?:近[1-9]\d{0,2}[天日]|昨天|昨日|前天|日期|统计日期|选择日期|日期筛选|时间范围|本月|上月|下一屏|下页)$/.test(label))return true;
  if(/\d{4}[-年]\d/.test(label)){
   const parts=label.match(/^([1-9]\d{3})(?:-(\d{2})-(\d{2})|年(\d{1,2})月(\d{1,2})日)$/);
