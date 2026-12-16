@@ -1,3 +1,4 @@
+import {selectionBriefText,reviewedSelectionPlan} from '../../public/selection-brief.js';
 import {canReassessSelection} from '../../public/selection-mode.js';
 import {buildEvidenceChain,recordFindings,attachCalculationEvidence} from './evidence-chain.js';
 import {imageRoles} from '../../public/image-routing.js';
@@ -1903,7 +1904,10 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const text=card?.opportunity?.qualitative?[main,verdict?.state==='enough'?'独立复核通过，范围限于选品方向和验证方案。':verdict?.reason||'仍需复核关键依据。'].join('\n\n'):[verdict?.state==='partial'?reviewSummary(verdict):'',main,verdict?.state==='enough'?reviewSummary(verdict):'',planning.length?'已按我方确认资料交付　'+planning.map(row=>row.title).join('、')+'。未执行出图或发布。':'',
      reports.length>1?'分析依据　'+reports.map(row=>row.title).join('、'):'',notes].filter(Boolean).join('\n\n');
     const ordered=[...new Set([primary,...delivered])].filter(Boolean);
-    return {...output('目标交付汇总',text,ordered.map(a=>a.evidence).filter(Boolean).join('\n')),report:{text,artifactIds:ordered.map(a=>a.id),imageIds:[]}};
+    const reviewed=card&&planning.length?reviewedSelectionPlan(g,card,new Map((buildEvidenceChain(g)?.items||[]).map(item=>[item.id,item]))):null;
+    const proposal=card?.opportunity?.handoff?selectionBriefText(card.opportunity,reviewed):'';
+    const summary=reviewed?text+'\n\n核心定位　'+reviewed.strategy.position+'\n已复核本轮策划，详见交付汇总。':text;
+    return {...output('目标交付汇总',[summary,proposal].filter(Boolean).join('\n\n'),ordered.map(a=>a.evidence).filter(Boolean).join('\n')),report:{text:summary,artifactIds:ordered.map(a=>a.id),imageIds:[]}};
    }
    const analysisIds=new Set(steps.filter(step=>step.capability==='analysis.reason').map(step=>step.id));
    const sections=delivered.map(a=>{

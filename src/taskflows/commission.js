@@ -38,7 +38,7 @@ export async function repairResearch({model,modelCall,runtime,brief,commission,i
    '本轮没有核准可用的岗位方案。总控收回任务，在原验收要求内自己选用必要方法。只返回 {skills:[{id,question}],research}。不得再次转派、增设权限或声称已完成。':
    '上次方案缺少问题、判断条件或指定来源的指标。只返回补全后的 research 对象，包括所有 required 来源。';
   const actor={...runtime,identity:{...runtime.identity,stage:'repair'},authority:{...runtime.authority,delegateTo:[]}};
-  const reply=await modelCall(model,agentMessages(actor,researchInstruction+' '+scope,
+  const reply=await modelCall(model,agentMessages(actor,researchInstruction+(inventory.selectionGuide||'')+' '+scope,
    {phase:'selection_research_repair',goal:brief,commission,availableResearch:{sources:inventory.sources,only:limit,excluded},
     files,tableHeaders,previous:previous||null,skills:skills.map(s=>researchText(s?.id||s,100)),
     ...(handoff?{methods:options.map(({id,name,purpose})=>({id,name,purpose}))}:{})}),[],{modelNeed:'reasoning',maxOutputTokens:2600});

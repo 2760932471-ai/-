@@ -234,6 +234,8 @@ test('production workbench reopens the selection, shows source-filtered evidence
  const text=html.toString('utf8');
  assert.match(text,/模拟数据 · 仅供演示/);
  assert.match(text,/花洒选品报告/);
+ assert.match(text,/产品与内容策划方案/);
+ assert.doesNotMatch(text,/内容策划提案 · 待实物核验/);
  assert.match(text,/共 29 条结论.*保留 25 条依据/);
  assert.doesNotMatch(text,/MODEL_SECRET|IMAGE_SECRET|demo\.invalid|undefined|<script/i);
  const printed=await page.context().browser().newPage();
@@ -289,6 +291,8 @@ test('qualitative workbench opens the current report, retains evidence and expor
  await page.locator('.analysis-bar a[data-stage-report-action]').click();
  await page.locator('.delivery-body').waitFor();
  assert.equal(await page.locator('.delivery-body h3').count(),5);
+ assert.deepEqual(await page.locator('.delivery-body h4').allTextContents(),['选品与采购交接单','内容策划提案 · 待实物核验']);
+ assert.equal(await page.locator('.delivery-body h5').count(),11);
  await page.locator('.delivery-backrow [data-tab=artifacts]').click();
  const report=page.locator('.delivery-content .selection-lead');
  assert.match(await report.innerText(),/可拆面盖[\s\S]*复装后漏水/);

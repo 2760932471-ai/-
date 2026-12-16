@@ -71,6 +71,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   }).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''))[0];
   const intro='总控交办目标和验收条件。主办时可提出方法、来源和反例，咨询时只提供意见。历史经验用于提出假设，结论需用本轮证据核实。';
   const title='<h3>智能体运行机制 <small>Agent Runtime</small></h3>';
+  const fields=rows=>`<dl>${rows.filter(([,v])=>v).map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
   let receipt='<p>本岗位当前版本暂无主办或咨询委托记录。</p>';
   if(latest){
    const {plan:{dispatch:d},supervision:s}=latest.flow;
@@ -93,10 +94,32 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    receipt=`<div class="staff-runtime-receipt">
     <div class="staff-overview-heading"><strong>最近委托 · ${mode}</strong><a class="staff-link" href="#overview/goal/${encodeURIComponent(latest.id)}">查看任务 ↗</a></div>
     <p>${esc(job.goal)}</p>
-    <details><summary>查看验收条件与任务记录</summary><dl>${rows.filter(([,v])=>v).map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></details>
+    <details><summary>查看验收条件与任务记录</summary>${fields(rows)}</details>
    </div>`;
   }
-  return `<section class="staff-overview-section staff-runtime">${title}<p>${intro}</p>${receipt}</section>`;
+  const channels=fields([
+   ['哪个价位有需求？','生意参谋按类目和价格带看市场排名、交易总量或增速。用搜索词找场景和功能需求，搜索热度不能证明成交。'],
+   ['新品卖得怎样？','达摩盘重点看热销新品，分开记录上架天数与统计期成交。用搜索热门、销量明星作对照，判断新款与成熟款的差别。'],
+   ['同行上了什么？','边界 BI 从上新监控看已关注店铺的近期新品，比较主图、价格、SKU 与配件组合。上新只能说明供给变化。'],
+   ['哪些地方值得改？','只看已提供的评价与问大家。分开记录自有款和竞品的实际使用问题、购买顾虑，核对哪些问题反复出现。'],
+   ['还有哪些线索？','可用已授权的抖音、拼多多、小红书资料或产品部、数据部推品发现新场景。再核对本店布局、同行商品和供给条件。']
+  ]);
+  const handoff=fields([
+   ['选品交接','写清产品方向与场景、参考竞品及特点、机会依据与反例、产品要求、供给待核实项。请采购反馈目标售价下的成本空间、规格与交期。'],
+   ['整理输入','区分我方产品资料与竞品线索，列出品牌、材质、规格、人群和价格带。缺少经核实的我方实物资料时，策划只交验证提案。'],
+   ['分析消费者与竞品','梳理购买任务、使用条件、痛点和顾虑，对照竞品功能与表达，找出我方能解决的问题。'],
+   ['确定核心定位','根据已核实的我方产品事实，选一个核心卖点，其他卖点围绕它展开。'],
+   ['将特点转成价值','说明产品特点在具体场景中带来什么改善，附上证据和适用边界。'],
+   ['形成内容方案','围绕核心卖点安排详情页逐屏内容、主图、SKU 展示、视频分镜和答疑，另列待核实清单。']
+  ]);
+  return `<section class="staff-overview-section staff-runtime">${title}<p>${intro}</p>${receipt}
+   <div class="staff-runtime-receipt">
+    <details><summary>按问题选渠道</summary>
+     <p>先明确类目与可做价格带，按任务范围和授权选用资料，暂不打开天猫。少量样本也可支持初步判断，需说明依据和缺口。</p>${channels}
+    </details>
+    <details><summary>选品交接与产品策划</summary>${handoff}</details>
+   </div>
+  </section>`;
  }
  function selectionExamples(e){
   if(e?.id!==selectionOwnerId||!e.exclusive)return '';

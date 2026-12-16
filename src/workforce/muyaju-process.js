@@ -1,4 +1,4 @@
-import {reportRole} from './report-routing.js';
+import {reportRole,builtinReport} from './report-routing.js';
 
 // Operational policy of the workspace-bound role. A source describes a
 // question to investigate. It cannot grant access to a website or an account.
@@ -11,12 +11,41 @@ const questions={
  [styles]:'对照候选链接、主图与 SKU 和本店基础款，逐项列已覆盖、重复或可能补足的功能与配件。缺图、缺自有款时明确说明。',
  [feedback]:'按实际商品链接、SKU 汇报重复问题、使用场景、原文和样本量。区分自家与竞品，区分使用评价和购买前提问。'
 };
+// Guidance is attached only to entries already in the authorized inventory.
+// It is never a browser action, a list of required columns, or a source of facts.
+const channelHints={
+ sycm:'判断类目和价带机会时，看市场洞察的市场排行，在对应类目和价格带核对商品排名、交易总量或增速，区分支付金额、支付买家数和交易指数。要解释需求时再看搜索排行中的功能词、场景词、问题词和搜索人气。搜索关注不能证明成交。',
+ dmp:'找刚有市场反应的商品，优先看市场榜单的热销新品，对照商品上架天数、统计周期、成交表现与可比变化。搜索热门看关注，销量明星看成交参照，营销明星仅作补充。区分搜索新品与单榜增长，老链接高排名不能证明起量，不能用周期成交除以上架天数推日销。',
+ bi:'判断同行在试什么，查看上新监控中已关注的对标店铺，按近期上新找到具体商品。比较上架日期、商品标识、可见主图、SKU、价格与配件组合，区分新款和已有款衍生。上新不证明成交。只读，不添加关注，不跳转外部商品页。',
+ workspace:'仅看已有资料。用我方在售清单核对同款、配件适配与价格空间。评价与问大家按自有款和竞品分开，区分反复使用问题与购买前顾虑。产品部、数据部的供应商新品与站外发现只作线索，另核我方布局、同行表现、需求与供给。'
+};
+const externalHints=[
+ [/(?:^|\.)douyin\.com$/,'抖音榜单、搜索或推荐视频里的具体用法与场景'],
+ [/(?:^|\.)(?:pinduoduo|yangkeduo)\.com$/,'拼多多可见榜单、近期成交提示和对应商品规格'],
+ [/(?:^|\.)xiaohongshu\.com$/,'小红书热搜中的场景词、痛点和购买顾虑']
+];
+export function muyajuChannelHint(site){
+ return Object.hasOwn(channelHints,site)?channelHints[site]:undefined;
+}
+export function withMuyajuGuidance(inventory){
+ const sources=inventory.sources.map(source=>{
+  let selectionHint=muyajuChannelHint(source.id==='workspace'?'workspace':builtinReport(source.id)?.site);
+  const report=inventory.reports.find(s=>s.id===source.id);
+  if(!selectionHint&&report?.custom&&URL.canParse(report.endpoint)){
+   const host=new URL(report.endpoint).hostname;
+   const topic=externalHints.find(([domain])=>domain.test(host))?.[1];
+   if(topic)selectionHint='仅从已授权入口的可见表格中找'+topic+'。只作站外线索，不能据此推定站内需求或销量。';
+  }
+  return selectionHint?{...source,selectionHint}:source;
+ });
+ return {...inventory,sources,selectionGuide:'仅在选品时参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。可选其他已授权来源，不照抄清单。'};
+}
 export const muyajuDuties=[
  '可独立承接选品目标。先说本次要做的取舍、已有事实与能改变判断的未知项。分清目标零售价、我方可做价格和供应成本。',
  '选品期间暂不打开天猫页面，不采集在线评价或问大家。可参考已提供的评价原文。缺少评价时说明影响，继续用可核实的资料完成分析和报告，不等待登录或补采。',
- '按证据价值选入口。新款可以看达摩盘热销新品、生意参谋市场与价带、边界 BI 竞店上新。基础款衍生核对已有 SKU 和配件适配。自有爆品升级核对本款反复出现的使用问题，问大家只代表购买顾虑。竞品反馈不能证明自家有爆品。站外或部门推荐先当线索，从授权报表核实我方布局、同行和需求。未接入渠道列待补，不虚构查过。',
- '从榜单或店铺落到具体商品、主图、SKU，比较已有商品、起量解释与反例。上架天数与成交窗口分开。搜索新品和单榜增长分别判断，单期名次不推增长。示例、排名和筛选阈值都不能代替判断。',
- '给出场景和需求、功能或款式、目标价带、对标商品、依据与局限、保留或改进的要求、采购待核事项。说明继续、补证或暂缓的原因。仅在新证据会影响取舍时补查。'
+ '按证据价值选入口。生意参谋市场洞察核对类目和价带，达摩盘热销新品看新链接的市场反应，边界 BI 上新监控看竞店新款。基础款衍生先核实已有 SKU 和配件适配。自有爆品升级要有本款表现和反复出现的使用问题，竞品反馈只能提示新品机会。站外或部门推品先当线索。未接入渠道列待补，不虚构查过。',
+ '从榜单或店铺落到具体商品、主图、SKU，对照本店同款和相近款，判断是补空白、补弱项还是重复。解释可能起量的原因与反例，单期名次不推增长。分别核实消费者在意什么、竞品没满足或没讲清什么、我方能否兑现。缺一项就标明差异化假设和验证办法。示例、排名和筛选阈值都不能代替判断。',
+ '按场景和需求、功能或款式、目标价带说明继续、补证或暂缓的原因。交付产品方向、参考竞品、机会依据、产品要求、供给待核实项。先给内部策划提案，以我方已核实的产品事实定稿。仅在新证据会影响取舍时补查。'
 ].join('');
 export const muyajuIntent=/(?:找|挑|选|挖掘|发现|寻找|评估|跟进|跟做|做|开发|上|推).{0,14}(?:新品|新款|潜力款|机会款|新方向|选品机会)|(?:上新|新品|新款|爆品|爆款|推品|选品).{0,18}(?:机会|推荐|方向|升级|改进|值得|要不要|跟进|潜力)|(?:最近|近期|有什么).{0,16}(?:卖什么|适合卖|适合做|好卖|值得卖|值得跟)|(?:自家|本店|在售|自有|现有|慕雅居).{0,20}(?:升级|衍生|迭代)|(?:产品部|数据部).{0,8}(?:推品|推荐|推了)|(?:评估|看看|判断).{0,20}(?:能不能做|能不能跟|能否做|能否跟)/;
 

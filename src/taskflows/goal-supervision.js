@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {readResearchPlan,processForResearch,researchText} from '../workforce/research-plan.js';
+import {withMuyajuGuidance} from '../workforce/muyaju-process.js';
 import {referenceCheck} from '../workforce/research-review.js';
 import {omittedConflicts} from '../workforce/selection-opportunity.js';
 import {cleanCell,keywordMatch,tableRow} from '../workforce/selection-measures.js';
@@ -181,6 +182,11 @@ function availableSources(state,sites){
  return state.sources.filter(ref=>studySourcesCurrent({bindings:[ref]},sites.filter(s=>!s.loginRequired)));
 }
 
+function replanSources(remaining,sites,process){
+ const sources=remaining.map(({id,name})=>({id,name}));
+ return process.channelGuide==='muyaju'?withMuyajuGuidance({sources,reports:sites}).sources:sources;
+}
+
 function proposedChange(g,raw,remaining){
  const state=g.flow.supervision,dispatch=g.flow.plan.dispatch;
  const reason=researchText(raw?.reason),question=researchText(raw?.question);
@@ -221,7 +227,7 @@ export async function additionalSource(g,{goal,sites,issues,modelCall,reserveCal
  const raw=await ask(model,modelCall,replanPrompt+(qualitative===true?qualitativeReplan:'')+' 本轮没有可用于分析的原始行。只允许为待执行的方法选择能解决缺口的新来源，无合适来源就停止。',{
   phase:'goal_replan',goal,decision:research.decision,finishWhen,
   agentRuntime:agentRuntime({stage:'adjust',goal,tools:remaining,skills:methods,completionCriteria:finishWhen,evidence:['issues']}),
-  remaining:remaining.map(({id,name})=>({id,name})),issues,methods,used:dispatch.skills.map(s=>s.id),
+  remaining:replanSources(remaining,sites,dispatch.muyajuProcess),issues,methods,used:dispatch.skills.map(s=>s.id),
   previous:research.sources.map(s=>s.question)
  },reserveCall,check);
  const change=proposedChange(g,raw,remaining);
@@ -344,7 +350,7 @@ export async function assessGoal(g,{goal,sites,review,replan,advise,reserveCall,
  if(!methods.length)return verdict;
  const raw=await ask(model,replan,replanPrompt+(qualitative?qualitativeReplan:''),{phase:'goal_replan',goal,decision:research.decision,finishWhen,
    agentRuntime:agentRuntime({stage:'adjust',goal,tools:remaining,skills:methods,completionCriteria:finishWhen,evidence:['issues']}),
-   issues:verdict.issues,focus:researchText(inspection.focus),remaining:remaining.map(({id,name})=>({id,name})),
+   issues:verdict.issues,focus:researchText(inspection.focus),remaining:replanSources(remaining,sites,dispatch.muyajuProcess),
    methods,used:dispatch.skills.map(m=>m.id),previous:state.changes.map(c=>c.question),objections,reports},reserveCall,check);
  const change=proposedChange(g,raw,remaining);
  if(change)return {...verdict,change};

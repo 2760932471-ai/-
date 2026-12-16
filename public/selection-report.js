@@ -1,3 +1,4 @@
+import {selectionBriefSections,reviewedSelectionPlan} from './selection-brief.js';
 import {researchProgress} from './research-progress.js';
 import {currentMainPlan,referencesPlan} from './selection-design.js';
 import {evidenceFindings} from './evidence-chain.js';
@@ -45,8 +46,14 @@ async function authorizedPicture(file,api){
 export async function selectionDocument(goal,{api}={}){
  const card=currentSelection(goal);
  if(!card)throw Error('任务结果已变化，请重新核对本轮证据链。');
- const items=evidenceFindings(goal),o=card.opportunity,scope=goal.flow.plan.dispatch.muyajuProcess;
- const hero=heroFor(goal);
+ const published=evidenceFindings(goal),o=card.opportunity,scope=goal.flow.plan.dispatch.muyajuProcess;
+ const byId=new Map(published.map(item=>[item.id,item]));
+ const reviewed=['review','completed'].includes(goal.stage)?reviewedSelectionPlan(goal,card,byId):null;
+ // Do not reintroduce stale or unreviewed copy via the generic findings list.
+ // Older handoffs without a structured plan retain their original export.
+ const planned=new Set(goal.artifacts.filter(f=>f.planning).map(f=>f.id));
+ const items=o.handoff?published.filter(item=>!planned.has(item.id?.replace(/-\d+$/,''))||reviewed?.ids.has(item.id)):published;
+ const hero=o.handoff&&!reviewed?null:heroFor(goal);
  let picture='';
  try{picture=await authorizedPicture(hero,api);}catch{/* A revoked picture must stay omitted. */}
  if(!picture.startsWith('data:image/png;base64,iVBORw0KGgo')||/[^a-zA-Z0-9+/=]/.test(picture.slice(22)))picture='';
@@ -68,7 +75,6 @@ export async function selectionDocument(goal,{api}={}){
  };
  const unique=values=>[...new Set(list(values).map(esc).filter(Boolean))];
  const bullets=values=>'<ul>'+unique(values).map(text=>'<li>'+text+'</li>').join('')+'</ul>';
- const byId=new Map(items.map(item=>[item.id,item]));
  const tagged=(text,item,pending='待核实')=>{
   const links=item?.sources.map(linkTo)||[];
   return '<p>'+esc(text)+(item?.pending||!links.length?' <mark>'+(links.length?pending:'待核实')+'</mark>':'')+' '+[...new Set(links)].join(' ')+'</p>';
@@ -87,16 +93,28 @@ export async function selectionDocument(goal,{api}={}){
  }).join('');
  const trials=directions.map(d=>`<article><h3>${esc(d.name)}</h3><p>${esc(d.test)}</p>
   <p><b>继续条件</b>　${esc(d.goWhen)}</p><p><b>停止条件</b>　${esc(d.stopWhen)}</p></article>`).join('');
+ const brief=selectionBriefSections(o,reviewed);
+ const briefNav=brief.map(s=>'<a href="#'+s.id+'">'+s.title+'</a>').join('');
+ const plans=brief.map(s=>'<section class="plan" id="'+s.id+'"><h2>'+s.title+'</h2><aside>'+esc(s.note)+'</aside>'+
+  s.rows.map(r=>'<article><h3>'+r.label+'</h3>'+bullets(r.lines)+'</article>').join('')+'</section>').join('');
  const sections=new Map();
  for(const item of items){
   if(item.id?.startsWith(card.id+'-'))continue;
+  // Keep references navigable even when a section was shown in full above.
+  if(reviewed?.ids.has(item.id)){
+   const label='策划引用的产品资料';
+   const group=sections.get(label)||{items:[],limits:[]};
+   group.items.push(...item.sources.map(linkTo));
+   sections.set(label,group);
+   continue;
+  }
   const label=esc(item.step)||'分析记录';
   const group=sections.get(label)||{items:[],limits:[]};
   group.items.push(tagged(item.conclusion,item));
   group.limits.push(...item.limitations);
   sections.set(label,group);
  }
- const findings=[...sections].map(([name,{items,limits}])=>'<article><h3>'+name+'</h3>'+items.join('')+
+ const findings=[...sections].map(([name,{items,limits}])=>'<article><h3>'+name+'</h3>'+[...new Set(items)].join('')+
   (limits.length?'<small>范围与限制　'+unique(limits).join(' ')+'</small>':'')+'</article>').join('');
  const sources=refs.map(({title,quote,location,time,url},index)=>'<article id="r'+(index+1)+'"><h3>['+(index+1)+']　'+esc(title)+'</h3><small>'+
   [location,time].filter(Boolean).map(esc).join('　')+
@@ -125,7 +143,7 @@ export async function selectionDocument(goal,{api}={}){
 ${picture?'<figure><img alt="商品主图，发布前核对实物和图位" src="'+picture+'"><figcaption>'+esc(hero.sku)+' 主图　·　发布前请对照实物</figcaption></figure>':''}
 </section>
 ${hero?'<aside>'+(picture?esc(hero.imageReport||'使用前核实款号、文字、配件和渠道规格。'):'本文件未附主图，请在工作台核对这张图片的读取权限和状态。')+'</aside>':''}
-<nav>${qualitative?'<a href="#directions">候选方向</a><a href="#compare">替代方案</a><a href="#supply">打样验证</a><a href="#limits">判断边界</a>':'<a href="#compare">交叉核对</a><a href="#supply">采购交接</a>'}<a href="#analysis">员工汇报与策划</a><a href="#sources">依据原文（${refs.length}）</a></nav>
+<nav>${qualitative?'<a href="#directions">候选方向</a><a href="#compare">替代方案</a><a href="#supply">打样验证</a><a href="#limits">判断边界</a>':'<a href="#compare">交叉核对</a><a href="#supply">采购交接</a>'}${briefNav}<a href="#analysis">员工汇报与策划</a><a href="#sources">依据原文（${refs.length}）</a></nav>
 ${qualitative?`<section id="directions"><h2>2. 候选方向</h2>${candidates||'<p>当前证据不足以提出具体方向。</p>'}</section>
 <section id="compare"><h2>3. 与现有商品和替代品的比较</h2>${products}</section>
 <section id="supply"><h2>4. 打样验证与供给核对</h2>${trials}`:`<section id="compare"><h2>总控交叉核对</h2>
@@ -135,9 +153,10 @@ ${limits}</section>
 <section id="supply"><h2>产品方向与采购交接</h2>
 ${o.decision!=='advance'?'<p><mark>暂不推进采购</mark> 以下内容用于补查。</p>':''}
 ${products}`}
-${qualitative?'':'<h3>拟验证的产品要求</h3>'+bullets(o.requirements)}<h3>采购需核实</h3>${bullets(o.supplyChecks)}
+${o.handoff?'':(qualitative?'':'<h3>拟验证的产品要求</h3>'+bullets(o.requirements))+'<h3>采购需核实</h3>'+bullets(o.supplyChecks)}
 <p>这份报告仅记录建议与依据。下单、发布和实物验收须另行确认。</p></section>
 ${qualitative?`<section id="limits"><h2>5. 依据与判断边界</h2>${questions}${limits}</section>`:''}
+${plans}
 <section id="analysis"><h2>员工汇报与策划</h2><p>仅列出本轮已形成的结论。点击方括号内的编号查看原文。</p>${findings}</section>
 <section id="sources"><h2>原始依据</h2><p>共 ${items.length} 条结论，按来源、位置、时间和引文去重后保留 ${refs.length} 条依据。原网页可能需要登录。</p>
 ${sources||'<p>尚无可公开的引文。</p>'}</section>
@@ -165,6 +184,9 @@ nav{margin:20px 0}a{color:#0052d9;text-underline-offset:3px}a.ref{white-space:no
 ul,ol{padding-left:20px}
 p,li{margin:8px 0}article{padding:8px 0 16px;scroll-margin:24px}
 article+article{border-top:1px solid #f0f1f3}article:target{background:#eef6ff;outline:8px solid #eef6ff}
+.plan h3{color:#21416c}.plan li{white-space:pre-line}.plan article{display:grid;grid-template-columns:10em minmax(0,1fr);align-items:baseline;gap:10px}
+.plan ul{margin:0}.plan article:last-child{padding-bottom:0}
+@media(max-width:720px){.plan article{display:block}}
 @media(max-width:720px){main{padding:16px 20px;margin:0}.decision{display:block}figure{max-width:320px;width:100%;margin:16px auto 0}h1{font-size:24px}}
-@media print{body{background:white}main{padding:0;margin:0}nav,main>a{display:none}h2,h3{break-after:avoid}article,figure,li{break-inside:avoid}.decision{display:flex}.decision figure{width:30%}article:target{background:transparent;outline:0}}
+@media print{.plan article{display:block;break-inside:auto}.plan li{break-inside:avoid}body{background:white}main{padding:0;margin:0}nav,main>a{display:none}h2,h3{break-after:avoid}article,figure,li{break-inside:avoid}.decision{display:flex}.decision figure{width:30%}article:target{background:transparent;outline:0}}
 `;

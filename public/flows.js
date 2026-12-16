@@ -1073,7 +1073,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    html+='<section class="selection-data"><h3>我方产品资料</h3>'+
     (card?'<p>选品方向　'+esc(card.opportunity.direction)+'　<button class="text-button" data-preview="'+esc(card.id)+'" data-parent="'+esc(g.id)+'">查看交接单 ↗</button></p>':'')+
     '<p class="field-hint">'+(waiting?'等待本轮选品交接单。收到采购反馈后，在这里填写我方能兑现的产品事实。':'仅填写采购、样品或我方产品资料已经确认的内容。竞品描述和采购目标不作为我方承诺。')+'</p>';
-   if(dispatch?.muyajuProcess&&card&&card.opportunity.decision!=='advance')html+='<p class="field-hint">本轮选品仍需补证或暂缓。请先核对交接单。补充产品资料可以评估方案，不表示总控已建议采购。</p>';
+   if(card?.opportunity?.concept&&!planning)html+='<p class="field-hint">交接单附有内部策划提案。确认实物资料后，可沿用本轮依据生成内容方案，采购决定仍需另行确认。</p>';
+   else if(dispatch?.muyajuProcess&&card&&card.opportunity.decision!=='advance')html+='<p class="field-hint">本轮选品仍需补证或暂缓。请先核对交接单。补充产品资料可以评估方案，不表示总控已建议采购。</p>';
    if(!waiting)html+='<form data-biz-input="product" '+fields+' data-opportunity="'+esc(card?.id||'')+'">'+
     '<div class="supply-grid">'+input('productName','产品名称','已确认的商品名称')+input('sku','SKU 或规格（按策划出图时需要）','款号、规格或颜色',false)+
     input('source','事实来源','样品记录、采购回执或产品手册')+input('channel','销售渠道（可选）','例如天猫店铺',false)+'</div>'+

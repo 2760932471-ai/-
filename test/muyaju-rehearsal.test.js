@@ -28,6 +28,9 @@ test('six uploads run five skills through the human gate and six planning steps,
  const goal=p.goals().find(g=>g.id===result.goal.id);
  assert.equal(goal.stage,'review');
  assert.deepEqual(matchSources({...result,goal}),counts);
+ const summary=goal.artifacts.findLast(a=>a.title==='目标交付汇总'&&a.status!=='superseded');
+ assert.match(summary?.body||'',/选品与采购交接单[\s\S]*产品与内容策划方案[\s\S]*形成内容方案/);
+ assert.doesNotMatch(summary.body,/内容策划提案 · 待实物核验/);
  const ref=goal.flow.evidenceChain.items.flatMap(i=>i.sources).find(s=>s.quote.includes('A17'));
  ref.location=ref.location.replace(/第 \d+ 行/,'第 2 行');
  assert.throws(()=>matchSources({...result,goal}),/行号或原句不匹配/);

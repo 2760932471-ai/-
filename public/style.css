@@ -944,6 +944,8 @@ input:not([type=checkbox]):not([type=radio]):focus,textarea:focus {border-color:
 .delivery-paper-title .artifact-review-status {flex:none}
 .delivery-caption {margin:16px 0 24px;color:var(--muted);font-size:13px}
 .delivery-body p {white-space:pre-wrap;color:var(--ink);font-size:14px;line-height:26px;margin:12px 0 0}
+.delivery-body h4 {margin:24px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:16px;color:var(--ink)}
+.delivery-body h5 {margin:18px 0 0;font-size:14px}
 .delivery-body h3 {margin:24px 0 0;font-size:16px}
 .delivery-paper>footer {display:flex;gap:14px;flex-wrap:wrap;margin-top:24px;padding:14px 0 0}
 .delivery-paper>footer button,.delivery-image>.text-button {min-height:30px;padding-inline:0}

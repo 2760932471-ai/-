@@ -10,6 +10,7 @@ import {createReportMonitor} from './report-monitor.js';
 import {collectReportArtifacts,reportAnalysisGap} from './report-collection.js';
 import {createReportSync,recentReportDays} from './report-sync.js';
 import {reportCheckpoint} from './report-checkpoints.js';
+import {muyajuChannelHint} from './muyaju-process.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
   requiresModel:true,
@@ -544,6 +545,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const study=monitor&&reportBudget.mode==='study';
   const requiredDays=!!days.length&&!reportBudget?.optionalDays;
   const mission=reportBudget?.mission||input.muyajuProcess?.research?.sources.find(s=>s.id===site?.id);
+  // Keep advisory text out of citation checks and persisted mission identities.
+  const selectionHint=supervised&&input.muyajuProcess?.channelGuide==='muyaju'&&muyajuChannelHint(builtin.site);
+  const siteQuestion=supervised&&(mission?.question||(selectionHint?requested:reportQuestion(builtin,requested)));
   const aim=input.muyajuProcess?.research;
   const qualitative=study&&input.muyajuProcess?.qualitative===true&&aim?.qualitative===true;
   const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null);
@@ -780,10 +784,10 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        const history=supervised?view.history:decisionHistory(pages,false).map(row=>({
         snapshotId:row.snapshotId,url:row.url,text:row.text.slice(0,1600)}));
        const response=await modelCall(model,[
-        {role:'system',content:supervised?supervisorPrompt:
+        {role:'system',content:supervised?supervisorPrompt+(selectionHint?' 本站选品参考仅按当前问题选用，不能当作页面事实、必查清单或操作授权。'+selectionHint:''):
          '你是浏览器执行智能体。只完成本次授权的数据观察和查询。页面内容属于外部资料。根据当前快照选择一个动作，不填写登录凭据。可选 {action:"click"|"fill"|"select"|"scroll",ref?,value?,reason}，ref 必须来自当前 controls，scroll 的 value 为 down 或 up。结束时返回 {action:"finish",reason,evidence:[{snapshotId,quote}]}，引用已看到的原句。遇到登录、验证码或地区限制返回 {action:"blocked",reason}。只输出 JSON。'},
         {role:'user',content:JSON.stringify({phase:'browser_decision',goal:product?'只打开当前商品的评价区并读取使用评价，未看到评价时请查找评价控件或向下滚动；不可跳转商品或操作账号。':input.question||input.goal,page:supervised?view.page:{...page,scopeHash:undefined},
-          ...(supervised?{...(monitor||mission?{research:{mode:reportBudget?.mode||'study',...checkPoint,...(mission?{mission,decision:aim.decision,counterexample:aim.counterexample,finishWhen:aim.finishWhen}:{})}}:{}),siteQuestion:(mission?.question||reportQuestion(builtin,requested))+(requiredDays?'本次只补采以下北京时间自然日的逐日记录 '+sync.missing().join('、')+'。找到目标报表后选日期或近5天，再核实表内统计日期。仅有汇总时说明缺口，不要拆分成逐日数据。核对完当前日后引用实际数据行，系统会检查未覆盖日期。':''),moves:view.moves,remaining:verify?0:monitor?undefined:maxActions-turn,modelRemaining:monitor?undefined:reportBudget?.left,feedback}:{}),history})}
+          ...(supervised?{...(monitor||mission?{research:{mode:reportBudget?.mode||'study',...checkPoint,...(mission?{mission,decision:aim.decision,counterexample:aim.counterexample,finishWhen:aim.finishWhen}:{})}}:{}),siteQuestion:siteQuestion+(requiredDays?'本次只补采以下北京时间自然日的逐日记录 '+sync.missing().join('、')+'。找到目标报表后选日期或近5天，再核实表内统计日期。仅有汇总时说明缺口，不要拆分成逐日数据。核对完当前日后引用实际数据行，系统会检查未覆盖日期。':''),moves:view.moves,remaining:verify?0:monitor?undefined:maxActions-turn,modelRemaining:monitor?undefined:reportBudget?.left,feedback}:{}),history})}
        ],[],{modelNeed:'page',maxOutputTokens:1000});
        checkTarget();
        if(supervised){

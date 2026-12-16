@@ -132,7 +132,10 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   // Keep source text intact while giving common Markdown headings a readable hierarchy.
   return String(text||'').split(/(?:\r?\n){2,}/).map(block=>block.split(/\r?\n(?=#{1,6}\s)/).map(part=>{
    const heading=part.match(/^#{1,6}\s+([^\n]+)(?:\r?\n([\s\S]*))?$/);
-   if(heading)return '<h3>'+esc(heading[1])+'</h3>'+(heading[2]?'<p>'+linkedText(heading[2])+'</p>':'');
+   if(heading){
+    const tag=part.startsWith('#### ')?'h5':part.startsWith('### ')?'h4':'h3';
+    return '<'+tag+'>'+esc(heading[1])+'</'+tag+'>'+(heading[2]?'<p>'+linkedText(heading[2])+'</p>':'');
+   }
    return '<p>'+linkedText(part)+'</p>';
   }).join('')).join('');
  }
@@ -152,7 +155,7 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const imageAction=`<button class="text-button" data-preview="${esc(file.id)}" ${target}>打开原图与下载 PNG</button>`;
   const download=type=>`<button class="text-button" data-download="${esc(file.id)}" data-download-format="${type}" ${target}>下载 ${type}</button>`;
   const media=file.imageJobId&&thumbnail?`<div class="delivery-image">${thumbnail(file.imageJobId)}${imageAction}</div>`:'';
-  const body=file.opportunity?.qualitative?String(file.body||'').replace(/^([1-5]\. [^\n]{1,24})$/gm,'## $1'):file.body;
+  const body=file.opportunity?.qualitative?String(file.body||'').replace(/^##(?=#? )/gm,'###').replace(/^([1-5]\. [^\n]{1,24})$/gm,'## $1'):file.body;
   const reportExport=qualitativeFile(goal)?.id===file.id?selectionExport?.(goal)||'':'';
   return `<div class="delivery-columns"><section class="delivery-sheet delivery-paper"><div class="delivery-paper-title"><h2 data-delivery-title tabindex="-1">${esc(file.title)}</h2>${statusTag(view,file)}</div>
    <p class="delivery-caption">${esc([owner,'v'+view.revision,format(file)].filter(Boolean).join(' · '))}</p>${media}

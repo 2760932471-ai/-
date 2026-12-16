@@ -20,7 +20,7 @@ import {employeeProposal} from './employee-proposal.js';
 import {agentDirectory,agentRuntime,agentMessages} from '../workforce/agent-runtime.js';
 import {commissionPrompt,commissionFor,repairResearch} from './commission.js';
 import {reviewWorkspace} from '../workforce/research-review.js';
-import {selectionContext,selectionProcess,muyajuIntent,automaticReports,roleQuestion} from '../workforce/muyaju-process.js';
+import {selectionContext,selectionProcess,muyajuIntent,automaticReports,roleQuestion,withMuyajuGuidance} from '../workforce/muyaju-process.js';
 import {reportRoles,namedReports,selectReports,eligibleReport,reportRole,matchCustomReport} from '../workforce/report-routing.js';
 
 const fitLevels=['high','partial','low'];
@@ -265,8 +265,11 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
     needOnlineFeedback&&!allowReviews&&!(local&&reviewRequested))disableFeedback();
  const localRequest=explicit.find(x=>x.type==='analysis_method');
  const revision=writing&&localRequest&&/修改|修订|改写|调整|改成|改为/.test(requested);
- const sourceCatalog=()=>researchInventory({available,requested,roles:local?[]:roles,bookmark:local?{}:bookmarks,hasWorkspaceData:hasWorkspaceData&&(!limit||/附件|工作空间|本地|知识库/.test(limit)),
-  allowReviews:allowReviews&&!disabled.has(insight)});
+ const sourceCatalog=()=>{
+  const catalog=researchInventory({available,requested,roles:local?[]:roles,bookmark:local?{}:bookmarks,
+   hasWorkspaceData:hasWorkspaceData&&(!limit||/附件|工作空间|本地|知识库/.test(limit)),allowReviews:allowReviews&&!disabled.has(insight)});
+  return boundOwner&&canAssign?withMuyajuGuidance(catalog):catalog;
+ };
  let inventory=sourceCatalog();
  const noGrowth=/(?:不|别|禁止|无需|不要|不允许|不用)(?:再|要|自动|自主|擅自|自己|进行|替我|帮我)*(?:新建|增加|创建|设立|保存|沉淀|上架|发布)(?:新|任何|新的)?(?:分析)?(?:岗位|专员|员工|数字员工|智能体|技能|skill|能力)?/i.test(brief)||/只(?:在本次|试跑)|仅(?:本次|试跑)/.test(brief);
  const autonomy=!sourcingOnly&&!commissioned&&!goal.initiative&&!noGrowth&&goal.flow.policy.autoPublish!==false;
@@ -289,7 +292,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  else if(model){
   try{
    const roleGuide=sourcingOnly?' 本轮只设计在 1688 找货前需要的零售查证。货源、报价和采购验证由后续专门的流程负责。优先使用已有依据。':canAssign?' employee.method 提供经验参考。员工自主选法并报告有依据的异议，总控按目标决定是否补查、换方法或停止。':'';
-   const system=commissionPrompt+' '+instruction+roleGuide+(planResearch?researchInstruction:'')+
+   const system=commissionPrompt+' '+instruction+roleGuide+(planResearch?researchInstruction+(inventory.selectionGuide||''):'')+
     ' 先判断 domain。text 和 other 只返回 domain。交给岗位主办时可以只给子目标与验收标准，留给员工选择技能和 research，省略调研方案。';
    choice=parseChoice(await modelCall(model,agentMessages(runtime,system,
     {phase:'selection_dispatch',goal:brief,businessMemory:initialMemory,autonomy,agents,
@@ -498,6 +501,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    name:s.name,id:s.id,site:s.site,required:true,purpose:'核对用户指定的原始资料'})),
   steps:['仅核对现有资料与指定来源，标明判断依据的缺口'],gaps:[issue],unverifiedPlan:true
  }:spec?.process;
+ if(process&&inventory.selectionGuide&&(opportunity||roleTask||delegate?.id===selectionOwnerId))process.channelGuide='muyaju';
  if(qualitative&&process?.research)process.qualitative=true;
  if(spec?.process&&planResearch&&!research){
   spec.process.unverifiedPlan=true;
@@ -674,6 +678,7 @@ export async function delegateSourcingStudy(goal,plan,scope,sites=[],context){
   if(!reports.length){study.skipDefaultReports=true;return;}
   picked=roles.length?selectReports(available,roles,requested):automaticReports(available,reports,{requested,process});
  }
+ process.channelGuide='muyaju';
  const reportSites=reportBindings(picked.sites||[]).map((ref,i)=>({...ref,roleId:reportRole(picked.sites[i]).id}));
  const gather={id:'muyaju_evidence',capability:'browser.investigate',title:'慕雅居选品取证',
   objective:process.research?researchObjective(process.research):process.sources.map(s=>s.name+' · '+s.purpose).join('\n').slice(0,1100),
