@@ -121,7 +121,10 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],compu
    if(c.phase==='selection_dispatch')return reply({fit:'high',reason:'核对数据',skills:[],siteId:c.sourcePlan?'agent-browser-dmp':null});
    if(c.phase==='analysis.opportunity'){
     const citationIds=c.analyses.flatMap(a=>a.citations.map(r=>r.id));
-    return reply({decision:'advance',path:'new',direction:'核查恒温花洒',scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
+    const qualitative=c.muyajuProcess?.qualitative;
+    return reply({decision:qualitative?'verify':'advance',path:'new',direction:'核查恒温花洒',
+     ...(qualitative?{directions:[{name:'核查恒温花洒',priority:'优先验证',scenario:'家庭淋浴',observation:'资料中出现恒温花洒。',
+      hypothesis:'温度稳定可能影响体验。',alternative:'也可能受外观影响。',test:'同外观对照出水温度。',goWhen:'体验改善后再试样。',stopWhen:'没有差别就暂缓。',citationIds}]}:{}),scenario:'家庭淋浴',ownFit:'需对照自有款',competitors:[],
      reasons:[{text:'有销量、搜索或价格记录，仍需确认具体款式。',citationIds}],requirements:['核实温控方式'],supplyChecks:['核实样品和到货成本'],
      limits:['仅限可见记录。'],crossChecks:citationIds.length>1?[{citationIds,sku:'unknown',period:'unknown',metric:'different',
       verdict:'insufficient',reason:'销量、搜索人数和标价的统计口径不同，无法确定同一款的实际成交价。',followUp:'补同款链接和同期成交明细。'}]:[]});
@@ -386,7 +389,7 @@ test('a plain selection brief delegates research across channels and gives the s
  assert(g.flow.nodes.slice(3).every(n=>n.assignment.employeeName==='目标总控'&&!n.assignment.employeeId));
  const inventory=calls.find(c=>c.phase==='selection_dispatch').sourcePlan.sources;
  assert.deepEqual(inventory.map(s=>s.site).filter(Boolean).sort(),['bi','dmp','sycm']);
- assert(inventory.some(s=>s.id==='tmall'));
+ assert(!inventory.some(s=>s.id==='tmall'),'选品默认不向总控提供天猫入口');
  assert(!inventory.some(s=>s.required));
  const check=calls.find(c=>c.phase==='analysis.opportunity');
  assert(!check.profile);
@@ -719,7 +722,10 @@ test('a second task can reuse prior experience, but previous quotations are not 
  const second=await run('给慕雅居做花洒选品，核查款式');
  const previous=calls.filter(c=>c.phase==='selection_dispatch').at(-1).businessMemory;
  assert.equal(previous.previous[0].goalId,first.id);
- assert(!JSON.stringify(previous).includes('129'));
+ // UUIDs and the timestamp's milliseconds can coincidentally contain the
+ // sample price. Check what the model actually receives as business history.
+ const history={...previous,previous:previous.previous.map(({goalId,at,...content})=>content)};
+ assert(!JSON.stringify(history).includes('129'));
  assert.equal(second.flow.supervision.verdict.evidenceCount,1);
  assert.equal(second.flow.supervision.verdict.state,'enough',JSON.stringify(second.flow.supervision.verdict));
  await run('仅用附件给慕雅居做花洒选品');
@@ -804,7 +810,8 @@ test('打样方向先看当前空间的岗位、技能和报表，负责人能�
  const [first,proposal]=calls;
  for(const directory of [first.sourcePlan,proposal.availableResearch]){
   assert.equal(directory.priceBand,'99–199 元');
-  assert.deepEqual(directory.sources.map(s=>s.id).sort(),['agent-browser-bi','agent-browser-dmp','agent-browser-sycm','tmall']);
+  assert.deepEqual(directory.sources.map(s=>s.id).sort(),['agent-browser-bi','agent-browser-dmp','agent-browser-sycm'],
+   '总控和主办负责人可见相同的授权报表，不含天猫');
  }
  assert(proposal.options.some(s=>s.id==='analysis.market_trend'));
  assert.equal(proposal.questions[0].id,'agent-browser-bi');
@@ -864,7 +871,8 @@ test('没有绑定负责人时，打样决策由总控评估已授权报表和�
  assert.equal(d?.employeeId,null,statusOf(g));
  assert(!first.employee);
  assert(first.methods.some(m=>m.id==='analysis.product_styles'));
- assert.deepEqual(first.availableResearch.sources.map(s=>s.id).sort(),['agent-browser-bi','agent-browser-dmp','agent-browser-sycm','tmall']);
+ assert.deepEqual(first.availableResearch.sources.map(s=>s.id).sort(),['agent-browser-bi','agent-browser-dmp','agent-browser-sycm'],
+  '未绑定负责人也不应默认加入天猫');
  assert(!calls.some(c=>c.phase==='employee_proposal'));
  assert.deepEqual(opened,['bi']);
  assert(!g.flow.nodes.some(n=>n.capability==='sourcing.1688'));

@@ -1,4 +1,5 @@
 import {reportRowDay} from './report-store.js';
+import {cleanCell,conflictingProduct} from './selection-measures.js';
 
 // A request to reconcile or ingest a report needs proof of coverage. A
 // selection brief needs a reason to inspect another page of the same table.
@@ -39,7 +40,23 @@ const unwindowed=name=>name.replace(/^(?:近?\d+[日天]|本周|上周|本期|�
 // request for a specific metric to orders, buyers, rank or revenue.
 const signalChoices=signal=>canonical(signal).split('|').filter(Boolean).flatMap(name=>
  name==='销量'||name==='销售量'?['销量','销售量','成交件数','销售件数']:[name]);
-function questionCheck({mission,category,goal,days=[],site}){
+// A lead needs a recognisable subject and a separate observation from the
+// same row. A title, identifier, shop or reporting date alone is not a signal.
+function directionalLead(subject,names,cells,fields,scope){
+ if(!/\p{L}/u.test(cleanCell(subject))||conflictingProduct(cells.filter((_,i)=>
+  product.test(names[i])||term.test(names[i])||/^(?:品名|品类|类目|类目名称|规格|型号|sku)$/.test(names[i])).join(' '),scope))return false;
+ return fields.some(i=>{
+  if(i===undefined||!cleanCell(cells[i])||cleanCell(cells[i])===cleanCell(subject))return false;
+  const name=names[i];
+  if(listing.test(name))return !!asDay(cells[i]);
+  if(product.test(name)||ident.test(name)||shop.test(name)||term.test(name)||windowHeader.test(name)||
+    /^(?:品类|渠道|来源|操作|原表|行号|采集日|按钮|链接|网址|序号)$/.test(name)||
+    identifierOrTime.test(name)&&!/^(?:规格|型号)$/.test(name))return false;
+  if(sales.test(name)||demand.test(name)||price.test(name)||/人数|人气|转化率|退款率|访客数/.test(name))return numeric(cells[i]);
+  return /[\p{L}\p{N}]/u.test(cells[i]);
+ });
+}
+function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
  const {question,signals,enoughWhen:criterion}=mission;
  const terms=signals.map(signalChoices);
  const trend=mission.comparison?mission.comparison==='periods':/趋势|增速|同比|环比|增长|多期|变化/.test(question+criterion);
@@ -62,7 +79,7 @@ function questionCheck({mission,category,goal,days=[],site}){
     if(cells.length!==header.length||!cells.some(informative))continue;
     const get=re=>cells[names.findIndex((h,i)=>re.test(h)&&informative(cells[i]))]||'';
     const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
-    const item=get(product),word=get(term),label=item||word;
+    const item=get(product)||(qualitative?get(/^品名$/):''),word=get(term),label=item||word;
     if(scope&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
     const window=get(windowHeader)||page.market?.period;
     const day=reportRowDay(header,cells,site)||(trend&&asDay(get(absoluteDate)));
@@ -85,7 +102,9 @@ function questionCheck({mission,category,goal,days=[],site}){
      facts.add('visible');
      if(!fields.length||valid.some(Boolean)){
       contributed=true;
-      if(mission.comparison&&id&&valid.some(Boolean)&&!page.blocked&&!page.monitor.filterGap&&page.snapshotId){
+      const lead=qualitative?directionalLead(mission.subject==='product'?item:mission.subject==='any'?label||owner||path:id,
+       names,cells,fields,scope):mission.comparison&&id&&valid.some(Boolean);
+      if(lead&&!page.blocked&&!page.monitor.filterGap&&page.snapshotId){
        if(!observed.has(page))observed.set(page,[]);
        observed.get(page).push({table:table+1,row:row+1,quote:cells.join('\t')});
       }

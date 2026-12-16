@@ -14,7 +14,16 @@ import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 const sycm='agent-browser-sycm',dmp='agent-browser-dmp';
 const workspace={id:'demo',name:'慕雅居',bindingRevision:1,employeeBindings:[selectionOwnerId]};
 const text='99–199 元手持花洒，近期哪些产品方向值得打样。';
-function setup({beforeDecision,searchRanking=false,noMatch=false,irrelevant=false}={}){
+const direction={name:'静音手持花洒',priority:'优先验证',scenario:'夜间淋浴',
+  observation:'报表中出现静音手持花洒。',hypothesis:'夜间使用的人可能在意水声。',
+  alternative:'静音也可能只是商品命名。',test:'在相同水压下盲测普通款与静音款。',
+  goWhen:'使用者能辨别且偏好静音款时再验证样品。',stopWhen:'盲测无差别时放弃静音改动。',citationIds:['q1']};
+function qualitativeResponse(){
+ return {decision:'verify',path:'new',directions:[direction],
+   ownFit:'本店现有款待核对。',competitors:[],supplyChecks:['核对样件可得性。'],
+   limits:['仅为一个商品样本，未证明需求规模。']};
+}
+function setup({beforeDecision,searchRanking=false,noMatch=false,irrelevant=false,modelCall}={}){
  let blocked=true,granted=true,manager,data;
  const opened=[],calls=[],beforeDmp=[];
  const reader=createAgentReports({enabled:()=>true,supervised:site=>granted||site!=='sycm',monitored:()=>true,openSession:async site=>{
@@ -37,6 +46,7 @@ function setup({beforeDecision,searchRanking=false,noMatch=false,irrelevant=fals
   flow:{version:1,supervisorVersion,plan:{dispatch,contract:{version:goalContractVersion,decision:{}}},calls:0,nodes:[node],
    status:'running',modelCalls:[],model:{id:'test'},policy:{...flowDefaults(),monitorReports:true}}};
  data={models:[],runs:[],goals:[goal]};
+ if(modelCall)data.models.push({id:'test',model:'test',revision:1,secretEnv:'MODEL_SECRET_REASSESS_TEST',lastTest:{status:'succeeded',revision:1}});
  // Keep writes isolated just like platform.transaction. Restart also
  // removes all in-memory object references and non-JSON properties.
  const transaction=async fn=>{
@@ -46,12 +56,14 @@ function setup({beforeDecision,searchRanking=false,noMatch=false,irrelevant=fals
   return structuredClone(result);
  };
  const boot=()=>{
-  manager=createTaskflowManager({workspace:()=>workspace,getData:()=>data,transaction,browserSites:reader.sites,
+  manager=createTaskflowManager({workspace:()=>workspace,getData:()=>data,transaction,browserSites:reader.sites,modelCall,
    inputs:()=>({}),sources:{resolve:()=>[]},event:(g,text)=>g.messages.push({text}),
    skillCall:async(id,input,options)=>{
     const answer=value=>async()=>({message:{content:JSON.stringify(value)}});
-    if(id==='analysis.market_trend')return runSelectionAnalysis(id,input,{model:{},modelCall:answer({
+    if(['analysis.market_trend','analysis.market_competition','analysis.product_styles','analysis.keyword_demand'].includes(id))return runSelectionAnalysis(id,input,{model:{},modelCall:answer({
      findings:[],nextQuestions:['核实成交的统计期间']})});
+    if(id==='analysis.opportunity'&&input.muyajuProcess?.qualitative)
+     return runOpportunity(input,modelCall?options:{model:{},modelCall:answer(qualitativeResponse())});
     if(id==='analysis.opportunity')return runOpportunity(input,{model:{},modelCall:answer({
      decision:'hold',path:'unknown',direction:'暂缓打样',reasons:[{text:'单次报表不能证明增长趋势。',citationIds:['q1']}],
      competitors:[],requirements:[],supplyChecks:[],limits:[]})});
@@ -263,13 +275,13 @@ test('irrelevant rows are explained on exhaustion without manufacturing an accep
  assert.deepEqual(task.opened,['sycm','dmp']);
 });
 
-function legacySelection(task){
+function legacySelection(task,additional=[]){
  const {flow:f}=task.g,{dispatch,contract}=f.plan;
  const consumer='analysis.customer_feedback',trend='analysis.market_trend';
  f.supervisorVersion='0.56.3';
  dispatch.requiresTmall=dispatch.consumer=true;
  dispatch.reviewQuery='手持花洒';
- dispatch.skills=[{id:trend},{id:consumer}];
+ dispatch.skills=[{id:trend},{id:consumer},...additional.map(id=>({id:'analysis.'+id}))];
  const tmall={id:'tmall',name:'天猫商品评价'};
  dispatch.muyajuProcess.research.sources.push(tmall);
  dispatch.muyajuProcess.sources=[tmall];
@@ -277,9 +289,10 @@ function legacySelection(task){
  task.n.tmallResumeRunId=task.n.runId;
  const step=(id,capability,dependsOn)=>({id,capability,dependsOn,status:'pending',artifactIds:[],attempts:0,title:id});
  f.nodes.push(step('trend',trend,['gather']),step('feedback',consumer,['gather']),
-  step('decision','analysis.opportunity',['trend','feedback']),step('summary','result.compile',['decision']));
+  ...additional.map(id=>step(id,'analysis.'+id,['gather'])),
+  step('decision','analysis.opportunity',['trend','feedback',...additional]),step('summary','result.compile',['decision']));
  f.plan.nodes=structuredClone(f.nodes);
- contract.decision.deliverables=[trend,consumer];
+ contract.decision.deliverables=dispatch.skills.map(s=>s.id);
  contract.requirements=f.nodes.map(s=>({...s,dependsOn:s.dependsOn.map(id=>f.nodes.find(x=>x.id===id).capability)}));
  f.plan.checks=f.nodes.slice(0,-1).map(({capability,title})=>({kind:'artifact',minimum:1,label:title,capability}));
  f.supervision={sources:[],methods:structuredClone(dispatch.skills),work:[],records:{},changes:[]};
@@ -395,4 +408,82 @@ test('旧任务直接重试时也不回到天猫，已完成的分站保持复�
  assert.equal(task.g.flow.plan.dispatch.requiresTmall,false);
  assert.deepEqual(task.opened,['sycm','dmp','dmp']);
  assert.equal(task.g.flow.nodes.some(n=>n.id==='feedback'),false);
+});
+
+test('0.56.3 七步均已完成的待补证选品任务只复用原引文，经主办和独立复核生成定性报告',async t=>{
+ const priorSecret=process.env.MODEL_SECRET_REASSESS_TEST;
+ process.env.MODEL_SECRET_REASSESS_TEST='local-fixture';
+ t.after(()=>{
+  if(priorSecret===undefined)delete process.env.MODEL_SECRET_REASSESS_TEST;
+  else process.env.MODEL_SECRET_REASSESS_TEST=priorSecret;
+ });
+ const calls=[];
+ const task=setup({modelCall:async(_,messages)=>{
+  const request=JSON.parse(messages[1].content);
+  calls.push(request);
+  const reply=value=>({message:{content:JSON.stringify(value)}});
+  if(request.phase==='employee_recommendation')return reply({direction:direction.name,refs:['e1'],
+   reason:direction.observation+direction.hypothesis+direction.alternative,check:direction.test+direction.stopWhen,objection:''});
+  if(request.phase==='goal_review')return reply({state:'enough',refs:['e1'],objections:[],
+   reason:'原表商品名可支持静音方向的对照验证，不能证明普遍需求。',
+   adviceReview:{decision:'support',reason:'只建议验证，盲测无差别就停止。',refs:['e1']}});
+  assert.equal(request.phase,'analysis.opportunity');
+  assert.equal(request.muyajuProcess.qualitative,true);
+  return reply(qualitativeResponse());
+ }});
+ const {dispatch}=task.g.flow.plan;
+ for(const source of dispatch.muyajuProcess.research.sources)source.required=false;
+ legacySelection(task,['market_competition','product_styles','keyword_demand']);
+ dispatch.commission={mode:'lead',employeeId:selectionOwnerId,employeeName:dispatch.employeeName,
+  revision:workspace.bindingRevision,goal:text,completionCriteria:'给出可验证的打样方向'};
+ task.restart();
+ for(let i=0;i<7;i++)await task.pump();
+ const {flow}=task.g;
+ assert.equal(task.g.stage,'review',JSON.stringify(flow.nodes.map(n=>[n.id,n.status,n.error])));
+ assert.deepEqual(flow.nodes.map(n=>n.status),Array(7).fill('succeeded'));
+ assert.equal(flow.supervision.verdict.state,'partial');
+ const prior=flow.nodes.at(-2),patch={nodeId:prior.id,runId:prior.runId};
+ const retained=flow.nodes.slice(0,-2).map(n=>[n.runId,n.artifactIds]);
+ const before=task.runs.length,opened=[...task.opened],browserCalls=[...task.calls];
+ calls.length=0;
+ task.restart();
+ const revoked=setup();
+ revoked.restart(task.snapshot());
+ revoked.g.flow.plan.dispatch.reportSites[0].revision++;
+ await assert.rejects(revoked.action('qualitativeReport',patch),/报表网站|授权/);
+ revoked.restart(task.snapshot());
+ revoked.revokeSycm();
+ await assert.rejects(revoked.action('qualitativeReport',patch),/报表网站|授权/);
+ await assert.rejects(task.action('qualitativeReport',{...patch,runId:'stale'}),/已变化/);
+ await task.action('qualitativeReport',patch);
+ await assert.rejects(task.action('qualitativeReport',patch),/已变化/);
+ task.restart();
+ await task.pump();
+ await task.pump();
+ const current=task.g.flow;
+ assert.equal(task.g.stage,'review',JSON.stringify(current.nodes.map(n=>[n.id,n.status,n.error])));
+ assert.deepEqual(current.nodes.map(n=>n.status),Array(7).fill('succeeded'));
+ assert.equal(task.runs.length,before+2);
+ assert.deepEqual(current.nodes.slice(0,-2).map(n=>[n.runId,n.artifactIds]),retained);
+ assert.notEqual(current.nodes.at(-2).runId,prior.runId);
+ assert.deepEqual(task.opened,opened);
+ assert.deepEqual(task.calls,browserCalls);
+ assert.deepEqual(calls.map(c=>c.phase),['employee_recommendation','goal_review','analysis.opportunity']);
+ assert.equal(calls[0].evidence.length,1);
+ assert.match(JSON.stringify(calls[0].evidence[0]),/静音手持花洒/);
+ assert.equal(calls[1].advice.direction,direction.name);
+ assert.equal(current.supervision.verdict.adviceReview?.decision,'support');
+ assert.equal(current.supervision.verdict.state,'enough',current.supervision.verdict.issues.join(' '));
+ assert.equal(current.supervision.verdict.qualitative,true);
+ const artifact=node=>task.g.artifacts.find(a=>node.artifactIds.includes(a.id));
+ const report=artifact(current.nodes.at(-2));
+ assert.equal(artifact(prior).status,'superseded');
+ assert.equal(artifact(flow.nodes.at(-1)).status,'superseded');
+ assert.equal(report.opportunity.qualitative,true);
+ assert.equal(report.opportunity.decision,'verify');
+ assert.equal(report.opportunity.directions[0].priority,'优先验证');
+ assert.match(report.body,/静音手持花洒/);
+ assert.match(report.body,/盲测无差别/);
+ assert.match(artifact(current.nodes.at(-1)).body,/静音手持花洒/);
+ await assert.rejects(task.action('qualitativeReport',{...patch,runId:current.nodes.at(-2).runId}),/已变化/);
 });

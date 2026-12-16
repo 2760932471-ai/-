@@ -129,6 +129,13 @@ export function fixtureModel(calls){
     objections:c.objections.map(o=>({id:o.id,decision:'upheld',resolution,refs:sales.map(r=>r.ref)}))});
   }
   if(c.phase==='goal_replan')return reply({reason:'本次仅允许用附件，需补充来源方的说明。',skillId:null,source:null});
+  if(c.phase==='analysis.opportunity'&&c.muyajuProcess?.qualitative){
+   const quote=c.analyses.flatMap(a=>a.citations).find(row=>row.quote.includes('洗里面'));
+   return reply({decision:'verify',path:'new',directions:[{name:'可拆面盖',priority:'优先验证',scenario:'清洗花洒内侧',
+    observation:quote.quote,hypothesis:'拆开面盖可能改善清洁体验。',alternative:'用清洁工具可能也能解决。',
+    test:'在相同水垢下对比拆洗和使用清洁工具。',goWhen:'拆洗更方便且密封完好',stopWhen:'复装后漏水',
+    citationIds:[quote.id]}],supplyChecks:['核对密封件的耐用性。']});
+  }
   if(c.phase==='analysis.opportunity')return reply(decision(c));
   if(c.phase?.startsWith('analysis.'))return reply(report(c));
   if(c.phase?.startsWith('planning.'))return reply(proposal(c));

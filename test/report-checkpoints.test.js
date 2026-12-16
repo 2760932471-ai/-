@@ -60,6 +60,42 @@ test('a blocked DMP tab does not restart the verified SYCM sample, even across m
  assert(ready.result.trace.some(e=>e.phase==='report_research'&&e.index===0&&e.progress.resumed&&e.progress.status==='sample'));
 });
 
+test('a qualifying saved sample may retire optional work without reopening a tab or certifying full coverage',async()=>{
+ const study=structuredClone(process);
+ study.qualitative=study.research.qualitative=true;
+ for(const mission of study.research.sources){
+  mission.required=false;
+  mission.signals.push('统计日期');
+ }
+ let raw;
+ const first=await read({study,partial:true,onSave:entry=>{if(entry.inProgress&&entry.siteId===ids[0])raw=entry;}});
+ const checkpoints={[ids[0]]:first.saved[ids[0]]};
+ const resumed=await read({study,checkpoints,review:c=>({state:'enough',refs:[c.evidence[0].ref],
+  reason:'已能识别待验证的产品形态，实际统计期仍未知。',next:null})});
+ assert.deepEqual(resumed.opened,[]);
+ assert.deepEqual(resumed.calls,['selection_research_review']);
+ assert.equal(resumed.result.status,'succeeded',resumed.result.summary);
+ assert.deepEqual(resumed.result.researchReviews[0].skipped,ids.slice(1));
+ const {sync,quotes}=resumed.result.artifacts[0].browserObservation;
+ assert.equal(sync.complete,false);
+ assert.equal(sync.resumed,true);
+ assert.deepEqual(quotes,['手持花洒\t113']);
+ assert.match(resumed.result.reportGaps.join(''),/统计日期/);
+ // All already-saved evidence, including another station, belongs in
+ // the review before optional visits are cancelled.
+ const all=await read({study,checkpoints:first.saved,review:c=>({state:'enough',refs:c.evidence.map(r=>r.ref),
+  reason:'两份样本都可用于方向初筛。',next:null})});
+ assert.deepEqual(all.opened,[]);
+ assert.deepEqual(all.result.artifacts.map(a=>a.browserObservation.siteId),[ids[0],ids[2]]);
+ assert.deepEqual(all.result.researchReviews[0].skipped,[ids[1]]);
+ // A separately projected, interrupted observation remains a clue.
+ const recovered=await read({study,checkpoints:{[ids[0]]:raw},options:{recoverStudyGaps:true},
+  review:c=>({state:'enough',refs:[c.evidence[0].ref],reason:'只保留样本线索。',next:null})});
+ assert.deepEqual(recovered.opened,[]);
+ assert.equal(recovered.result.artifacts[0].browserObservation.sync.clueOnly,true);
+ assert.equal(recovered.result.artifacts[0].browserObservation.sync.complete,false);
+});
+
 test('an adaptive detour to BI is retained when the earlier planned DMP tab blocks twice',async()=>{
  const first=await read({review:c=>({state:'missing',reason:'还需复核样品',next:ids[2],focus:'核对样品销量',refs:[c.evidence[0].ref]})});
  assert.deepEqual(first.opened,['sycm','bi','dmp']);

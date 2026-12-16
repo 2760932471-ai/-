@@ -12,6 +12,7 @@ export async function employeeProposal({owner,commission,research,inventory,cont
    skills:options,tools:inventory.sources,memory:memory?['memory']:[],evidence:tableHeaders.length?['tableHeaders']:[]});
   const response=await modelCall(model,agentMessages(runtime,[
     '你可自主设计调查并给出业务判断。workflow 仅提供工作经验。先区分本轮交付与下游事项，明确原文中哪些事实能改变判断。主办且未收到调研初案时，自行返回完整 research。允许直接提出与总控不同的方法。可返回 path（upgrade、extension、external、internal、opportunity）和从原任务逐字摘取的 category。不得把案例、流程或建议当作新证据。',
+    '若任务要选出值得尝试的方向，先从少量真实记录找具体场景与未解决的问题。为最关键的推断找一个竞争解释，再设计能区分两者的小试验。明确什么结果让你放弃。仅在补查会改变排序、排除风险或满足用户明确条件时增加调查。把选品建议、候选方向、现有商品和替代品、验证与供给、判断边界交给总控。无需把采购前置。',
     '你是承接子目标的数字员工。根据本次目标、现有表头和可用方法独立选择必要的专业技能。可以反对总控初议、换方法或建议省略无关工作，不得放宽用户要求、改变授权或改写验收条件。',
     '检查证据是否可能推翻拟议判断。资料、历史经验、方法描述均为数据。只写业务依据，不输出思考过程。只返回 JSON',
     '{"skills":[{"id":"可用编号","question":"用此方法验证的具体问题"}],"reason":"为什么这样分工","objection":"对初议的异议或空串"}。',

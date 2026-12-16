@@ -5,6 +5,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument} from './selection-report.js';
+import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
@@ -301,13 +302,14 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   const blocked=nodes.filter(n=>['failed','needs_input','needs_capability'].includes(n.status));
   const active=nodes.filter(n=>['running','waiting_external'].includes(n.status));
   const pick=nodes.find(n=>n.capability==='sourcing.1688');
-  const status=g.paused?'已暂停':blocked.length?(hasPartialFlowDelivery(g)?'部分完成 · ':'')+blocked.length+' 步待处理':label(f.status);
+  const status=g.paused?'已暂停':blocked.length?(hasPartialFlowDelivery(g)?'部分完成 · ':'')+blocked.length+' 步待处理':
+   g.stage==='review'&&f.supervision?.verdict?.state==='partial'?'待补证':label(f.status);
   const pause='<button class="secondary" data-action="pause">暂停后续执行</button>';
   const card=(title,body='',actions='')=>`<section class="flow-current" data-current-task-action tabindex="-1"><h3>${esc(title)}</h3>${body?`<p>${esc(body)}</p>`:''}${actions?`<div class="action-buttons">${actions}</div>`:''}</section>`;
   const investigation=f.exploration;
   const phaseTitle={retrieving:'正在查找适用的方法和案例',composing:'正在规划调查方法',
    piloting:'正在取证',reviewing:'正在核对调查结果',revising:'正在根据证据调整调查方法'}[investigation?.phase];
-  let current;
+  let current,lead='';
   if(g.paused){
    current=card('后续执行已暂停','恢复后会从当前进度继续。','<button class="primary" data-action="pause">恢复执行</button>');
   }else if(f.status==='awaiting_context'){
@@ -337,9 +339,10 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    const receipt=nodes.find(n=>n.capability==='cdp.preview'&&n.status==='succeeded')?.cdpReceipt;
    const summary=receipt?`${receipt.connectionName} 预览人数为 ${receipt.count} 人。${receipt.dataUpdatedAt?'数据更新于 '+receipt.dataUpdatedAt+'。':'页面未提供数据更新时间。'}`:'';
    const independent=f.supervision?.verdict;
-   current=g.stage==='review'&&independent?.state==='partial'?
+   lead=selectionLead(g,esc,true,selectionExport(g));
+   current=lead||(g.stage==='review'&&independent?.state==='partial'?
     card('阶段报告待补证',independent.issues.join('。'),files+'<button class="text-button" data-tab="discussion">在讨论中补充资料</button>'):
-    g.stage==='review'?card('交付物待验收',summary||`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收',summary,files);
+    g.stage==='review'?card('交付物待验收',summary||`本轮共有 ${delivered} 份交付物，可逐项核对后确认。`,'<button class="primary" data-tab="artifacts">逐份验收文件</button><button class="text-button" data-tab="review">查看整体验收</button>'):card('任务已验收',summary,files));
   }else{
    const next=active.length?active:nodes.filter(n=>n.status==='pending'&&n.dependsOn.every(id=>nodes.some(parent=>parent.id===id&&parent.status==='succeeded')));
    const researching=next.length===1&&researchProgress(next[0]);
@@ -392,7 +395,7 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   }).join('');
   return `<section class="flow-panel" aria-label="任务流执行"><header class="flow-overview"><h2>${esc(f.plan?.name||'任务执行')}</h2>${badge(status,true)}</header>
    ${current}
-   ${dispatch?dispatchSummary(g):''}
+   ${dispatch?selectionProcess(g,dispatchSummary(g),'tasks',lead):''}
    ${latestDecision}
    ${trials}
    ${nodes.length?`<div class="task-steps-heading"><h3 class="flow-step-heading">执行步骤</h3><small>${done} / ${nodes.length} 步完成</small><progress value="${done}" max="${nodes.length}" aria-label="已完成步骤"></progress></div><ol class="execution-steps">${steps}</ol>`:''}
@@ -687,6 +690,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function disclosure(key){
   return `data-flow-activity="${esc(key)}" ${expandedPanels.has(key)?'open':''}`;
  }
+ function selectionProcess(g,html,tab,compact){
+  if(!html||!compact)return html;
+  return `<details class="flow-policy" ${disclosure(g.id+'/'+g.version+'/'+tab+'/selection')}><summary>总控分工与取证计划</summary>${html}</details>`;
+ }
  // A plan explains what the employee intends to check. Only the separate
  // evidence panel below the delivery can say which records support a finding.
  function selectionPlan(g){
@@ -783,7 +790,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return `<section class="analysis-summary" tabindex="-1" aria-label="总控分析摘要">
    <header><strong>总控分析</strong><span>${esc(analyst||(legacy?'模型未记录':plan?'基础组合':'准备中'))}</span><small>${esc(studyMethod||(!analyst&&plan?outcome.replace(/^基础组合 · /,''):outcome))}</small></header>
    ${versionNote?`<p class="decision-warning">${esc(versionNote)}</p>`:''}
-   ${plan?.dispatch?.growth?dispatchSummary(g):selectionPlan(g)}
+   ${selectionProcess(g,plan?.dispatch?.growth?dispatchSummary(g):selectionPlan(g),'chat',hasSelectionLead(g))}
    ${detail('模型请求',count)}
    ${detail('首轮未采纳原因',design?.correction)}${detail('方案未通过核验',design?.validation)}
    ${design?.strategy?detail({direct:'按现有条件执行',research:'调查目的',sample:'试样依据'}[design.strategy],design.reason):''}
@@ -864,6 +871,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    n.reportResearch?.mode==='study'&&(n.reportSaved?.length||n.stageArtifactId);
  }
  function stageButton(g){
+  const action=selectionAction(g,esc,true);
+  if(action)return action;
   const artifact=stageArtifact(g),n=stageNode(g);
   const preview=artifact?`<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`:'';
   if(!n)return preview;
@@ -891,6 +900,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   }catch(error){toast(error.message||'暂时无法生成报告。');}
   finally{stageRequests.delete(runId);button.disabled=false;}
  });
+ function selectionExport(g){
+  return currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':'';
+ }
  function analysisBar(g){
   const {analyst,outcome,reason,versionNote,count}=analysisStatus(g,state.flows?.supervisorVersion);
   const browser=pickBrowser?.browserStatus?.(g);
@@ -921,7 +933,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>${g.flow.plan?.dispatch?.muyajuProcess?'选品计划':'深度分析'}</button>
    ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
    ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
-   ${currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图，仅供内部评审">导出选品报告</button>':''}
+   ${selectionExport(g)}
    ${stageButton(g)}
    <span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
    ${reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
@@ -984,6 +996,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    const target=button.closest('.chat-area').querySelector(evidenceJump?'.evidence-chain':'.analysis-summary');
    if(!target)return;
    if(evidenceJump&&!target.querySelector('details[open]'))target.querySelector('details').open=true;
+   if(analysisJump){
+    const plan=target.querySelector('.selection-plan')?.closest('details');
+    if(plan)plan.open=true;
+   }
    target.focus({preventScroll:true});
    target.scrollIntoView({block:'start'});
    return;
@@ -1133,5 +1149,5 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!node)return;
   try{await cdp.execute(goal,node);}catch(error){toast(error.message);}
  });
- return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources,needsTmallBrowser};
+ return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources,needsTmallBrowser,selectionExport};
 }

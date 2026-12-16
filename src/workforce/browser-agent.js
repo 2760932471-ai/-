@@ -329,9 +329,9 @@ async function readReports(input,options,reports){
  const adaptive=!!research&&optionalDays&&queue.every(missionAt);
  // The reviewer can change the site order. Carry forward the sites it
  // finished before re-opening a blocked tab, even if it blocks again.
- if(adaptive&&options.reportScope){
-  const prior=new Set([...Object.keys(options.reportCheckpoints||{}),
-   ...(options.resumeArtifacts||[]).map(a=>a?.browserObservation?.siteId)]);
+ const prior=new Set(adaptive&&options.reportScope?[...Object.keys(options.reportCheckpoints||{}),
+   ...(options.resumeArtifacts||[]).map(a=>a?.browserObservation?.siteId)]:[]);
+ if(prior.size){
   queue.sort((a,b)=>Number(prior.has(reports[b].id))-Number(prior.has(reports[a].id)));
  }
  const completedQuestions=[];
@@ -420,19 +420,24 @@ async function readReports(input,options,reports){
   if(gap)reportGaps.push(site.name+' '+gap);
   if(result.status==='succeeded')artifacts.push(...files);
   if(savedOnly||!adaptive||!queue.length)continue;
-  const observed=researchRows(files,site.id).map(row=>({...row,source:site.id,ref:'s'+(i+1)+'-'+row.ref}));
+  const qualitative=input.muyajuProcess?.qualitative===true&&research.qualitative===true;
+  const observed=researchRows(files,site.id,qualitative).map(row=>({...row,source:site.id,ref:'s'+(i+1)+'-'+row.ref}));
   evidence.push(...observed);
   const pending=queue.map(missionAt);
   // A reviewer must cite the evidence that actually answers this question.
   // This also checks single-snapshot sources, which have no scrolling monitor.
-  const supported=referenceCheck(observed,{mission:task,site:builtin?.site,goal:query,category:input.muyajuProcess?.category,days});
-  completedQuestions.push({supported,missing:!!(result.limitedEvidence||gap),required:mission.required||!mission.ifNeeded});
-  // Reused evidence still participates in the next source's cross-check.
-  // Do not pay for another decision or let it skip the interrupted source.
-  if(saved)continue;
+  const supported=referenceCheck(observed,{mission:task,site:builtin?.site,goal:query,category:input.muyajuProcess?.category,
+   priceBand:input.muyajuProcess?.priceBand,days,qualitative});
+  // Missing quantitative fields remain report limitations. Only a cited,
+  // in-scope observation can justify retiring optional qualitative work.
+  const missing=!qualitative&&!!(result.limitedEvidence||gap);
+  completedQuestions.push({supported,missing,required:mission.required||!qualitative&&!mission.ifNeeded});
   const supportsRefs=refs=>supported(refs)&&completedQuestions.every(q=>!q.required||!q.missing&&q.supported(refs));
-  const canFinish=!!observed.length&&!result.limitedEvidence&&!gap&&supportsRefs(evidence.map(r=>r.ref));
-  const review=await reviewResearch({plan:research,goal:query,pending,evidence,history:reviews,canFinish,supportsRefs,
+  const canFinish=!!observed.length&&!missing&&supportsRefs(evidence.map(r=>r.ref));
+  // A saved directional sample can also answer the brief on resume.
+  // Otherwise continue the interrupted investigation without another call.
+  if(saved&&(!qualitative||!canFinish||!pending.some(q=>!q.required)||pending.some(q=>prior.has(q.id))))continue;
+  const review=await reviewResearch({plan:research,goal:query,pending,evidence,history:reviews,canFinish,supportsRefs,qualitative,
     latest:{source:site.id,status,question:task.question,signals:task.signals,enoughWhen:task.enoughWhen,
      limitation:result.limitedEvidence||false,scope:summary}},options);
   // An invalid response never cancels a planned investigation or authorizes
@@ -446,7 +451,7 @@ async function readReports(input,options,reports){
   }else{
    // An inconclusive empty screen does not dispose of the independent
    // questions on the remaining approved sites.
-   if(!artifacts.some(f=>!f.browserObservation?.sync?.clueOnly))continue;
+   if(!qualitative&&!artifacts.some(f=>!f.browserObservation?.sync?.clueOnly))continue;
    for(const j of [...queue]){
     if(missionAt(j).required)continue;
     queue.splice(queue.indexOf(j),1);
@@ -540,19 +545,22 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const requiredDays=!!days.length&&!reportBudget?.optionalDays;
   const mission=reportBudget?.mission||input.muyajuProcess?.research?.sources.find(s=>s.id===site?.id);
   const aim=input.muyajuProcess?.research;
+  const qualitative=study&&input.muyajuProcess?.qualitative===true&&aim?.qualitative===true;
   const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null);
   const clause=monitor&&!mission&&requested.split(/[、，,；。]|(?:和|与|以及|及)(?=达摩盘|生意参谋|边界\s*BI)/i).find(s=>builtin.named.test(s)&&namedReports(s).length===1);
-  const research=monitor&&createResearchCheck({mode:reportBudget.mode,site:builtin.site,goal:requested,category,days,strictDays:requiredDays,mission,clause});
+  const research=monitor&&createResearchCheck({mode:reportBudget.mode,site:builtin.site,goal:requested,category,days,strictDays:requiredDays,mission,clause,qualitative});
   // A product metric outside the requested price band is not a reason
   // to force an early stop. Use the analyst's category and price rules,
   // and keep the original coordinates for any references.
-  const inProductScope=used=>{
-   if(mission?.subject!=='product'||!input.muyajuProcess?.priceBand)return true;
+  const inProductScope=(used,directional=false)=>{
+   if(!input.muyajuProcess?.priceBand||!directional&&mission?.subject!=='product')return true;
    const observations=[...used].map(([page,refs])=>({title:page.title,evidence:page.url,browserObservation:{
     supervised:true,tables:page.tables.map(([header,...rows],i)=>[header,...rows.filter((_,j)=>
      refs.some(r=>r.table===i+1&&r.row===j+1))]).filter(t=>t.length>1)}}));
    const {materials,limitations}=scopedSelectionEvidence({muyajuProcess:input.muyajuProcess,observations});
-   return !!materials.length&&!limitations.length;
+   // An unknown price remains a limitation for the report. A listed price
+   // outside the requested band has already been excluded from materials.
+   return !!materials.length&&(directional||!limitations.length);
   };
   let checkPoint,sampleReason,studyNote,limitedEvidence;
   let scanId=0,interruptedScan,filterChoice,marketStart;
@@ -725,8 +733,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       // A structured study states what counts as a comparison. Once the
       // observed rows cover that question, request citations, not more UI
       // exploration. The independent review still decides the overall brief.
-      const questionMet=study&&mission?.comparison&&mission.subject!=='any'&&!filterChoice&&!page.blocked&&
-       !page.monitor.filterGap&&research.supported()&&inProductScope(research.sample());
+      const questionMet=study&&mission&&!filterChoice&&!page.blocked&&!page.monitor.filterGap&&
+       (qualitative?research.sample().size>0:mission.comparison&&mission.subject!=='any'&&research.supported())&&
+       inProductScope(research.sample(),qualitative);
       const verifyOnly=hasRows&&(stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
       if(page.blocked&&!(emptyReport&&verifyOnly)){
        reason=page.blocked;
@@ -765,6 +774,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        if(!await reserveCall())throw Error('本轮浏览器调用预算已用完');
        if(reportBudget)reportBudget.left--;
        const verify=reviewOnly||hasRows&&!reportBudget.left;
+       if(qualitative)feedback={...feedback,message:(feedback?.message||'')+'本次仅做定性初筛。找到能说明场景、需求或反例的相关原始行就引用并结束本站，保留未核实的指标和范围。'};
        if(verify)feedback={...feedback,message:(feedback?.message||'')+'本站最后一次核对。仅检查当前和历史表格，引用匹配的真实数据行，证据不足时说明缺口。不要继续点击或滚动。'};
        if(supervised)view??=reportDecisionView(builtin.site,page,pages,decisionHistory(pages,true),monitor?moves.slice(-15):moves);
        const history=supervised?view.history:decisionHistory(pages,false).map(row=>({
@@ -778,7 +788,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        checkTarget();
        if(supervised){
         const choice=view.decode(response,verify);
-        if((checkpointStop||questionMet)&&mission?.comparison&&choice.issue==='verify'){
+        if((checkpointStop||questionMet)&&(mission?.comparison||qualitative&&mission)&&choice.issue==='verify'){
          // Only a valid, now-unneeded navigation request can be replaced
          // by storage of observed rows. Do not replace a rejected citation,
          // access challenge or negative relevance judgment.

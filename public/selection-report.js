@@ -52,7 +52,8 @@ export async function selectionDocument(goal,{api}={}){
  if(!picture.startsWith('data:image/png;base64,iVBORw0KGgo')||/[^a-zA-Z0-9+/=]/.test(picture.slice(22)))picture='';
  const missingPicture=!!hero&&!picture;
  const samples=/模拟数据|演示数据|仅供演示/.test(goal.text)||items.some(item=>item.sources.some(s=>/（模拟）|模拟采购回执/.test(s.title+s.location)));
- const title=esc(scope.category||'商品')+'选品报告';
+ const qualitative=o.qualitative===true;
+ const title=esc(scope.category||'商品')+(qualitative?'定性选品报告':'选品报告');
  const progress=researchProgress(goal);
  const decision=decisions[progress?.partial&&o.decision==='advance'?'verify':o.decision];
  const refs=[],identity=new Map();
@@ -68,14 +69,24 @@ export async function selectionDocument(goal,{api}={}){
  const unique=values=>[...new Set(list(values).map(esc).filter(Boolean))];
  const bullets=values=>'<ul>'+unique(values).map(text=>'<li>'+text+'</li>').join('')+'</ul>';
  const byId=new Map(items.map(item=>[item.id,item]));
- const tagged=(text,item)=>{
+ const tagged=(text,item,pending='待核实')=>{
   const links=item?.sources.map(linkTo)||[];
-  return '<p>'+esc(text)+(item?.pending||!links.length?' <mark>待核实</mark>':'')+' '+[...new Set(links)].join(' ')+'</p>';
+  return '<p>'+esc(text)+(item?.pending||!links.length?' <mark>'+(links.length?pending:'待核实')+'</mark>':'')+' '+[...new Set(links)].join(' ')+'</p>';
  };
- const checks=list(o.crossChecks);
+ const checks=qualitative?[]:list(o.crossChecks);
  const comparisons=checks.map((check,i)=>'<article>'+tagged(check.text,byId.get(card.id+'-'+(i+1)))+
   '<small>后续核查　'+esc(check.followUp)+'</small></article>').join('');
- const reasons=list(o.reasons).map((reason,i)=>'<li>'+tagged(reason.text,byId.get(card.id+'-'+(checks.length+i+1)))+'</li>').join('');
+ const reasons=qualitative?'':list(o.reasons).map((reason,i)=>'<li>'+tagged(reason.text,byId.get(card.id+'-'+(checks.length+i+1)))+'</li>').join('');
+ // Qualitative reports bind one published evidence item per direction.
+ const directions=qualitative?list(o.directions):[];
+ const candidates=directions.map((d,i)=>{
+  const evidence=byId.get(card.id+'-'+(i+1));
+  return `<article><h3>${esc(d.priority)}　${esc(d.name)}</h3><p>${esc(d.scenario)}</p>
+   ${tagged('样本观察　'+d.observation,evidence,'假设待验证')}<p><b>可能的需求</b>　${esc(d.hypothesis)}</p>
+   <p><b>其他解释</b>　${esc(d.alternative)}</p></article>`;
+ }).join('');
+ const trials=directions.map(d=>`<article><h3>${esc(d.name)}</h3><p>${esc(d.test)}</p>
+  <p><b>继续条件</b>　${esc(d.goWhen)}</p><p><b>停止条件</b>　${esc(d.stopWhen)}</p></article>`).join('');
  const sections=new Map();
  for(const item of items){
   if(item.id?.startsWith(card.id+'-'))continue;
@@ -91,10 +102,19 @@ export async function selectionDocument(goal,{api}={}){
   [location,time].filter(Boolean).map(esc).join('　')+
   (url?'　<a target="_blank" rel="noreferrer noopener" href="'+url.replaceAll('&','&amp;').replaceAll('"','&quot;')+'">查看来源网页 ↗</a>':'')+
   '</small><blockquote>'+esc(quote)+'</blockquote></article>').join('');
- const head=`<div><small>选品评审　·　第 ${esc(goal.version)} 版　·　${esc(scope.priceBand||'目标价带待确认')}</small>
-  <h1>${title}</h1><strong class="choice">${decision}</strong>
+ const summary=qualitative?
+  `<strong class="choice">${progress?.partial?'依据待补充':'定性判断'}</strong>
+  <h2>1. 选品建议</h2><p class="briefing">${esc(o.briefing)}</p><small>本次仅对所引样本作判断，不能据此外推市场规模或批准采购。</small>`:
+  `<strong class="choice">${decision}</strong>
   <h2>${esc(o.direction)}</h2><p>${esc(o.scenario)}</p>
-  <h3>选品依据</h3><ol>${reasons}</ol></div>`;
+  <h3>选品依据</h3><ol>${reasons}</ol>`;
+ const head=`<div><small>选品评审　·　第 ${esc(goal.version)} 版　·　${esc(scope.priceBand||'目标价带待确认')}</small>
+  <h1>${title}</h1>${summary}</div>`;
+ const limits=`<h3>适用范围与限制</h3>${bullets(o.limits)}
+ ${progress?'<h3>调研与复核记录</h3><p>'+esc(progress.status)+'</p>'+progress.rows.filter(([label])=>label!=='业务记忆').map(([label,value])=>'<p><b>'+esc(label)+'</b>　'+esc(value)+'</p>').join(''):''}`;
+ const products=`<h3>我方现有商品</h3><p>${esc(o.ownFit)}</p>
+ ${o.competitors?.length?'<h3>参考竞品</h3>'+bullets(o.competitors):qualitative?'<p>同场景替代品尚待核对，不能认定存在供给空白。</p>':''}`;
+ const questions=qualitative?list(o.crossChecks).map(c=>'<p>'+esc(c.text)+'　'+esc(c.followUp)+'</p>').join(''):'';
  const html=`<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none'">
@@ -105,18 +125,19 @@ export async function selectionDocument(goal,{api}={}){
 ${picture?'<figure><img alt="商品主图，发布前核对实物和图位" src="'+picture+'"><figcaption>'+esc(hero.sku)+' 主图　·　发布前请对照实物</figcaption></figure>':''}
 </section>
 ${hero?'<aside>'+(picture?esc(hero.imageReport||'使用前核实款号、文字、配件和渠道规格。'):'本文件未附主图，请在工作台核对这张图片的读取权限和状态。')+'</aside>':''}
-<nav><a href="#compare">交叉核对</a><a href="#supply">采购交接</a><a href="#analysis">员工汇报与策划</a><a href="#sources">依据原文（${refs.length}）</a></nav>
-<section id="compare"><h2>总控交叉核对</h2>
+<nav>${qualitative?'<a href="#directions">候选方向</a><a href="#compare">替代方案</a><a href="#supply">打样验证</a><a href="#limits">判断边界</a>':'<a href="#compare">交叉核对</a><a href="#supply">采购交接</a>'}<a href="#analysis">员工汇报与策划</a><a href="#sources">依据原文（${refs.length}）</a></nav>
+${qualitative?`<section id="directions"><h2>2. 候选方向</h2>${candidates||'<p>当前证据不足以提出具体方向。</p>'}</section>
+<section id="compare"><h2>3. 与现有商品和替代品的比较</h2>${products}</section>
+<section id="supply"><h2>4. 打样验证与供给核对</h2>${trials}`:`<section id="compare"><h2>总控交叉核对</h2>
 ${comparisons||'<p>尚缺同款、同期、同口径的对照。不能把单一来源视为交叉验证。</p>'}
 <p>同一底层数据可能出现在多张报表中。即使数值一致，仍需核对活动、退款与流量变化。</p>
-<h3>适用范围与限制</h3>${bullets(o.limits)}
-${progress?'<h3>调研与复核记录</h3><p>'+esc(progress.status)+'</p>'+progress.rows.filter(([label])=>label!=='业务记忆').map(([label,value])=>'<p><b>'+esc(label)+'</b>　'+esc(value)+'</p>').join(''):''}</section>
+${limits}</section>
 <section id="supply"><h2>产品方向与采购交接</h2>
 ${o.decision!=='advance'?'<p><mark>暂不推进采购</mark> 以下内容用于补查。</p>':''}
-<h3>我方现有商品</h3><p>${esc(o.ownFit)}</p>
-${o.competitors?.length?'<h3>参考竞品</h3>'+bullets(o.competitors):''}
-<h3>拟验证的产品要求</h3>${bullets(o.requirements)}<h3>采购需核实</h3>${bullets(o.supplyChecks)}
+${products}`}
+${qualitative?'':'<h3>拟验证的产品要求</h3>'+bullets(o.requirements)}<h3>采购需核实</h3>${bullets(o.supplyChecks)}
 <p>这份报告仅记录建议与依据。下单、发布和实物验收须另行确认。</p></section>
+${qualitative?`<section id="limits"><h2>5. 依据与判断边界</h2>${questions}${limits}</section>`:''}
 <section id="analysis"><h2>员工汇报与策划</h2><p>仅列出本轮已形成的结论。点击方括号内的编号查看原文。</p>${findings}</section>
 <section id="sources"><h2>原始依据</h2><p>共 ${items.length} 条结论，按来源、位置、时间和引文去重后保留 ${refs.length} 条依据。原网页可能需要登录。</p>
 ${sources||'<p>尚无可公开的引文。</p>'}</section>
@@ -134,6 +155,7 @@ header span,mark{background:#fff1e6;color:#954500;font-weight:500;padding:2px 8p
 h1,h2,h3,p,ul,ol,figure{margin:0}
 h1{font-size:28px;line-height:36px;margin:8px 0 16px}h2{font-size:20px;line-height:28px;margin-bottom:12px}h3{font-size:16px;line-height:24px;margin-top:16px}
 .choice{display:inline-block;color:#0052d9;background:#edf4ff;border-radius:4px;padding:4px 12px;margin-bottom:12px}
+.briefing{white-space:pre-line}
 section{padding:24px 0;border-top:1px solid #dcdde1}
 .decision{border-top:none;display:flex;gap:32px;align-items:flex-start}
 .decision>div{flex:1}figure{width:32%;text-align:center}img{width:100%;max-height:460px;object-fit:contain;border-radius:6px}

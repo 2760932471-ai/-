@@ -279,6 +279,29 @@ test('production workbench reopens the selection, shows source-filtered evidence
  await demo.close();
 });
 
+test('qualitative workbench opens the current report, retains evidence and exports a standalone review',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
+ const {page}=await openSample(t,{decisionOnly:true});
+ await page.locator('.analysis-bar a[data-stage-report-action]').waitFor();
+ assert.match(await page.locator('.chat-outcome').innerText(),/可拆面盖/);
+ await page.locator('[data-analysis-jump]').click();
+ await page.locator('.analysis-summary .selection-plan').waitFor();
+ await page.locator('.analysis-bar a[data-stage-report-action]').click();
+ await page.locator('.delivery-body').waitFor();
+ assert.equal(await page.locator('.delivery-body h3').count(),5);
+ await page.locator('.delivery-backrow [data-tab=artifacts]').click();
+ const report=page.locator('.delivery-content .selection-lead');
+ assert.match(await report.innerText(),/可拆面盖[\s\S]*复装后漏水/);
+ assert.match(await page.locator('.artifact-review-summary').innerText(),/待逐份验收/);
+ await page.setViewportSize(phone);
+ await fits(page);
+ const html=await download(page,'.selection-lead [data-selection-export]');
+ assert.match(html.toString('utf8'),/定性选品报告[\s\S]*5\. 依据与判断边界[\s\S]*面盖打不开/);
+ await report.locator('.selection-open').click();
+ await page.locator('.delivery-body').waitFor();
+ await fits(page);
+});
+
 test('a conflicting sample shows an actionable gap, not final acceptance, in the workbench',async t=>{
  if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
  const {page}=await openSample(t,{secondUnits:54,decisionOnly:true});

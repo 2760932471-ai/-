@@ -1,13 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createResearchCheck,researchMode} from '../src/workforce/report-research.js';
-import {referenceCheck} from '../src/workforce/research-review.js';
+import {referenceCheck,researchRows,reviewWorkspace} from '../src/workforce/research-review.js';
 import {measure,transactionMetric} from '../src/workforce/selection-measures.js';
 
 const days=['2026-12-14','2026-12-13','2026-12-12','2026-12-11','2026-12-10'];
 const page=(header,...rows)=>({tables:[[header,...rows]],monitor:{rows:rows.length}});
 const control=(goal,site='dmp')=>createResearchCheck({goal,category:'花洒',mode:researchMode(goal),site,days});
 const id=['商品名称','统计日期','销量'];
+
+test('a qualitative lead needs a matching subject, traceable detail and an in-scope row',()=>{
+ const question={mission:{subject:'product',signals:['商品名称','商品ID','材质','销量','统计日期'],comparison:'peers'},
+  goal:'初筛手持花洒方向',category:'手持花洒',priceBand:'99-199',qualitative:true};
+ const supports=(fields,extra={})=>referenceCheck([{ref:'a',fields}],{...question,...extra})(['a']);
+ const name=['商品名称','可调手持花洒'],feature=['材质','铜'];
+ assert(supports([name,feature]));
+ assert(!supports([name,feature],{qualitative:false}));
+ assert(!supports([name,feature],{goal:'逐日读取手持花洒'}));
+ assert(!supports([name,feature],{days}));
+ assert(!supports([name,feature,['售价','298']]));
+ const listing={site:'bi',days,mission:{...question.mission,signals:['上新日期']}};
+ assert(supports([name,['上新日期',days[0]]],listing));
+ assert(!supports([name,['上新日期','2024-01-01']],listing));
+ assert(!supports([name,['商品ID','1234'],['统计日期',days[0]],['材质','暂无'],['销量','待核实']]));
+ assert(!supports([['类目','手持花洒'],['商品ID','1234'],feature]));
+ assert(!supports([['商品名称','手持花洒软管'],feature]));
+ assert(!supports([['商品名称','厨房水槽'],feature]));
+ assert(!referenceCheck([{ref:'a',fields:[name,feature]}],question)(['unknown']));
+ const file={browserObservation:{siteId:'s',supervised:true,tables:[[['商品名称','材质'],['手持花洒','铜']]],
+  citations:[{table:1,row:1}],quotes:['手持花洒\t不锈钢']}};
+ assert.deepEqual(researchRows([file],'s',true),[]);
+});
+
+test('workspace samples can answer an exploratory question before Chrome opens, while named obligations remain',async()=>{
+ const mission={id:'workspace',subject:'product',signals:['商品名称','功能','统计日期'],comparison:'peers'};
+ const plan={qualitative:true,sources:[mission,{id:'named',required:true},{id:'extra'}]};
+ const materials=[{kind:'table',text:'商品名称,功能\n手持花洒,单手切换'}];
+ const options={qualitative:true,model:{},modelCall:async(_,messages)=>{
+  const {evidence}=JSON.parse(messages[1].content);
+  return {message:{content:JSON.stringify({state:'enough',refs:[evidence[0].ref],next:null,reason:'可先验证单手操作便利性。'})}};
+ }};
+ const check=o=>reviewWorkspace(plan,'初筛手持花洒方向','手持花洒',materials,o);
+ assert.deepEqual((await check(options)).workspaceReview.skipped,['extra']);
+ assert.equal(await check({...options,qualitative:false}),plan);
+});
 
 test('sales volume accepts a dated piece count while review preserves the literal metric and comparison basis',()=>{
  const row=(metric,i=0)=>({ref:'r'+i,fields:[['宝贝名称','可调花洒'],['统计日期',days[i]],[metric,'54']]});

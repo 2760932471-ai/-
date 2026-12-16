@@ -1,3 +1,4 @@
+import {qualitativeGoal} from '../../public/selection-mode.js';
 import {selectionOwnerId} from '../../public/employee-categories.js';
 import {attachmentInventory} from '../../public/task-attachment-context.js';
 import {businessBrief} from '../../public/sourcing.js';
@@ -380,7 +381,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   if(!research||!material.length||!research.sources.some(s=>s.id==='workspace')||research.sources.length<=1)return research;
   const scope=selectionContext(requested,choice);
   const {materials}=scopedSelectionEvidence({...workspaceInput,muyajuProcess:scope});
-  return reviewWorkspace(research,requested,scope.category,materials,{model,modelCall});
+  return reviewWorkspace(research,requested,scope.category,materials,{model,modelCall,qualitative:research.qualitative===true,priceBand:scope.priceBand});
  };
  const known=items=>items.filter(id=>methods.some(x=>x.id===id)&&!disabled.has(id));
  const memory=recallFor(selectionContext(requested,choice).category);
@@ -433,6 +434,10 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   }
  }
  if(commission?.issue)issue=[issue,commission.issue].filter(Boolean).join(' ');
+ const decisionRequested=/值得|要不要|推荐|选哪|能否|可否|是否.{0,10}(跟进|打样|改款|上新|采购)|采购核实/.test(requested);
+ const wantsDecision=()=>selected&&(research?.outcome!=='answer'||decisionRequested||planning||choice?.domain==='selection')&&!writing&&!/不做选品|只做分析|仅做分析|不(?:用|要|需|做|出)(?:要)?(?:机会单|采购交接)/.test(brief);
+ const qualitative=!!(wantsDecision()&&research&&boundOwner&&!planning&&!sourcingOnly&&!goal.initiative&&qualitativeGoal(requested,research));
+ if(qualitative)research.qualitative=true;
  research=await checkWorkspace(research);
  const considered={methods:options.map(m=>m.name),sources:inventory.sources.map(s=>s.name),
   ...(consult?{consulted:delegate.name,consultedId:delegate.id,responded:!!proposal}:{})};
@@ -484,8 +489,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
     signals:[],subject:'any',required:true,enoughWhen:finishWhen}]};
  }
  if(goal.initiative&&!research)throw Error('主动调研缺少可独立复核的目标和证据条件，已停止立项后的执行。');
- const decisionRequested=/值得|要不要|推荐|选哪|能否|可否|是否.{0,10}(跟进|打样|改款|上新|采购)|采购核实/.test(requested);
- const opportunity=selected&&(research?.outcome!=='answer'||decisionRequested||planning||choice?.domain==='selection')&&!writing&&!/不做选品|只做分析|仅做分析|不(?:用|要|需|做|出)(?:要)?(?:机会单|采购交接)/.test(brief);
+ const opportunity=wantsDecision();
  const explicitScope=only&&direct.length>0||/(?:只|仅)(?:看|用|读|查|根据|做|分析)(?:天猫|本店|自有|商品)?(?:买家|用户|消费者)?(?:评论|评价|反馈|问大家)/.test(requested);
  const byRole=roleTask&&!trial&&choice?.fit!=='low'&&!localRequest;
  const spec=byRole&&!research&&!unverifiedPlan?selectionProcess({requested,excluded,choice,material,local,roles,limit,planning,ids,onlySkill:explicitScope,hasReviews:localFeedback.reviews>0}):null;
@@ -494,6 +498,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    name:s.name,id:s.id,site:s.site,required:true,purpose:'核对用户指定的原始资料'})),
   steps:['仅核对现有资料与指定来源，标明判断依据的缺口'],gaps:[issue],unverifiedPlan:true
  }:spec?.process;
+ if(qualitative&&process?.research)process.qualitative=true;
  if(spec?.process&&planResearch&&!research){
   spec.process.unverifiedPlan=true;
   spec.process.gaps.push('未形成可独立复核的调研方案，先查阅阶段依据，不能据此确认采购方向。');
@@ -581,7 +586,8 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   const question=clean(choice?.skills.find(row=>row?.id===item.id)?.question);
   add('study_'+(i+1),item.id,(item===trial?'试跑 · ':'')+item.name,(research?question||research.decision:process?[roleQuestion(item.id),question].filter(Boolean).join(' '):question)||item.purpose||item.name,needBrowser?['browser.investigate']:[]);
  }
- if(opportunity)add('opportunity','analysis.opportunity',process?'总控交叉分析与采购判断':'形成选品机会与采购交接单',
+ if(qualitative)add('opportunity','analysis.opportunity','定性选品与打样建议',research.decision+' 根据样本比较可验证的方向，说明关键反例和最低成本验证。',ids,'逐项关联原始记录，区分观察和推断，给出验证与放弃条件。不外推市场规模或采购结果。');
+ else if(opportunity)add('opportunity','analysis.opportunity',process?'总控交叉分析与采购判断':'形成选品机会与采购交接单',
   research?research.decision+' 核对反例和剩余缺口。'+research.finishWhen:process?'逐项核对员工提供的原始记录，比较同款、同期和指标口径。说明支持、矛盾、证据缺口、可做价格和下一步。':'回答具体选品问题，明确我方承接方式与必要的采购核实项。',ids);
  const after=opportunity?['analysis.opportunity']:ids;
  if(planning){
@@ -593,7 +599,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const contract={version:goalContractVersion,brief,decision,requirements,requiredReadUrls:[],synthesizeReadings:false,excludedRequests:excluded.split('，').filter(Boolean),excludedCapabilities:[...disabled],criteria:null,pending:[],unresolvedRequests:[],question:null};
  const settings={...goal.flow.policy};
  if(trial)settings.capabilityDefinitions=[...settings.capabilityDefinitions.filter(x=>x.id!==trial.id),...analysisMethodDefinitions({analysisMethods:[trial]})];
- const name=opportunity?'选品与采购交接'+(planning?' · 产品策划':''):writing?'分析技能试跑':chosen.map(item=>item.name).join(' · ').slice(0,120);
+ const name=qualitative?'定性选品与打样建议':opportunity?'选品与采购交接'+(planning?' · 产品策划':''):writing?'分析技能试跑':chosen.map(item=>item.name).join(' · ').slice(0,120);
  const plan=reconcileFlow(contract,{name,rationale:(reason||'按本次问题选用现有技能。').slice(0,2000),nodes:[]},settings);
  // Freeze only the permitted, unambiguous bindings, never endpoints,
  // credentials or an expansion to an excluded channel.

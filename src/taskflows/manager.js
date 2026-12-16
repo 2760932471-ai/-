@@ -1,3 +1,4 @@
+import {canReassessSelection} from '../../public/selection-mode.js';
 import {buildEvidenceChain,recordFindings,attachCalculationEvidence} from './evidence-chain.js';
 import {imageRoles} from '../../public/image-routing.js';
 import {modelRoles,taskNeed,stepNeed} from '../../public/model-routing.js';
@@ -550,6 +551,30 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
   const kind=input.kind;
   if(g.paused&&!['message','pause','pauseReplies'].includes(kind))fail('请先恢复目标推进');
   if(!['message','pauseReplies'].includes(kind)&&input.expectedVersion!==g.version)fail('目标版本已更新，请刷新后重试');
+  if(kind==='qualitativeReport'){
+   const f=g.flow,n=f.nodes.find(step=>step.capability==='analysis.opportunity');
+   if(!canReassessSelection(g)||n.id!==input.nodeId||n.runId!==input.runId)fail('任务已变化或本次要求完整核实，不能改用定性报告。');
+   assertGrant(g);
+   validateEvidence(g,d);
+   const dispatch=f.plan.dispatch;
+   const sites=browserSites(g.id);
+   if((dispatch.reportSites||[]).some(b=>(b.supervised||f.policy?.guidedReports)&&
+      !sites.some(s=>s.id===b.id&&(s.supervised||s.custom&&s.scope==='website.read'&&!s.loginRequired))))
+    fail('报表网站授权已变化，请重新核实授权。');
+   dispatch.savedStudyOnly=true;
+   dispatch.muyajuProcess.qualitative=true;
+   dispatch.muyajuProcess.research.qualitative=true;
+   // A verdict is valid for the original decision standard only. Retain
+   // every raw receipt, skill analysis and previous file revision.
+   f.supervision.sources=[];
+   delete f.supervision.verdict;
+   n.title='定性选品与打样建议';
+   n.objective='只用现有引文比较验证方向，说明反例和试样条件。';
+   n.acceptance='原文可追溯，分清观察、假设和验证条件，保留未决异议。';
+   queueRefresh(g,[n.id]);
+   event(g,'沿用已保存的原始引文和专项分析，重新复核选品方向。只更新报告和汇总，不重新访问网站。');
+   return g;
+  }
   if(kind==='stageReport'||kind==='finishResearch'){
    const n=g.flow.nodes.find(row=>row.id===input.nodeId);
    if(!n||!n.runId||n.runId!==input.runId||!['running','needs_input','failed'].includes(n.status)||
@@ -1168,7 +1193,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     constraints:[...(g.flow.plan.contract?.excludedRequests||[]),workspaceOnly?'只使用本地资料':'',
      skipSelectionTmall(dispatch)?'本轮暂不访问天猫。缺少评价时注明局限，继续核对已有证据。':''],
     memory:input.workerMemory?['sharedContext']:[],evidence:[n.capability==='analysis.opportunity'?'analyses':'evidence'],
-    completionCriteria:dispatch?.commission?.completionCriteria||n.acceptance});
+    completionCriteria:dispatch?.muyajuProcess?.qualitative?n.acceptance:dispatch?.commission?.completionCriteria||n.acceptance});
   }
   if(dispatch?.muyajuProcess&&(n.capability==='browser.investigate'||n.capability.startsWith('analysis.'))){
    input.muyajuProcess=dispatch.muyajuProcess;
@@ -1875,7 +1900,7 @@ export function createTaskflowManager({workspace=()=>null,getData,transaction,re
     const planning=delivered.filter(row=>row.planning);
     const primary=card||reports[0]||planning[0]||delivered.find(row=>row.browserObservation);
     const main=card?.opportunity?.briefing||(reports.length>1?reports.map(a=>a.title+'\n'+a.body).join('\n\n'):primary?.body);
-    const text=[verdict?.state==='partial'?reviewSummary(verdict):'',main,verdict?.state==='enough'?reviewSummary(verdict):'',planning.length?'已按我方确认资料交付　'+planning.map(row=>row.title).join('、')+'。未执行出图或发布。':'',
+    const text=card?.opportunity?.qualitative?[main,verdict?.state==='enough'?'独立复核通过，范围限于选品方向和验证方案。':verdict?.reason||'仍需复核关键依据。'].join('\n\n'):[verdict?.state==='partial'?reviewSummary(verdict):'',main,verdict?.state==='enough'?reviewSummary(verdict):'',planning.length?'已按我方确认资料交付　'+planning.map(row=>row.title).join('、')+'。未执行出图或发布。':'',
      reports.length>1?'分析依据　'+reports.map(row=>row.title).join('、'):'',notes].filter(Boolean).join('\n\n');
     const ordered=[...new Set([primary,...delivered])].filter(Boolean);
     return {...output('目标交付汇总',text,ordered.map(a=>a.evidence).filter(Boolean).join('\n')),report:{text,artifactIds:ordered.map(a=>a.id),imageIds:[]}};

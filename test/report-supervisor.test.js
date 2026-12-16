@@ -897,6 +897,29 @@ const returnQuery=mission('bi','检查同款退货率',['退货率'],{ifNeeded:'
 const demandQuery=mission('sycm','查询购买意向',['加购人数']);
 const frame=(header,values,extra={})=>({tables:[[header,...values]],report:true,down:false,...extra});
 
+test('a cited qualitative signal can retire optional work without claiming a whole table or a measured comparison',async()=>{
+ for(const [taskFlag,planFlag,required] of [[true,true,false],[true,true,true],[true,false,false],[false,true,false]]){
+  const screens={sycm:[frame(['商品名称','支付买家数'],[['恒温花洒','10~50']],{down:true,more:true})],
+   bi:[frame(['商品名称','退货率'],[['恒温花洒','8%']])]};
+  const {run,closed,actions,decisions}=watchedDashboards(screens,c=>c.phase==='selection_research_review'?
+   {state:'enough',reason:'可先验证恒温使用场景，趋势和具体价格仍待查。',refs:[c.evidence[0].ref],next:null}:cite(c.page));
+  const options=studyWith(mission('sycm','查找值得验证的功能',['支付买家数','统计日期','价格'],{comparison:'periods'}),
+   {...returnQuery,required});
+  options.muyajuProcess.qualitative=taskFlag;
+  options.muyajuProcess.research.qualitative=planFlag;
+  const result=await run('在生意参谋和边界 BI 调研花洒',options);
+  assert.equal(result.status,'succeeded',result.summary);
+  const directional=taskFlag&&planFlag;
+  assert.deepEqual(actions,[]);
+  assert.deepEqual(closed,directional&&!required?['sycm']:['sycm','bi']);
+  assert.equal(decisions.find(c=>c.phase==='selection_research_review').canFinish,directional);
+  if(directional)assert.equal(decisions[0].remaining,0);
+  assert.equal(result.artifacts[0].browserObservation.sync.complete,false);
+  assert.match(result.artifacts[0].scope,/统计日期/);
+  assert.match(result.artifacts[0].scope,/未核实整表|未确认/);
+ }
+});
+
 test('a goal-specific supervisor can stop on an exact lookup without a universal comparator or site-specific fields',async()=>{
  const request=mission('dmp','核查这款的退货率',['退货率']);
  const screens={dmp:[frame(['商品名称','退货率'],[['恒温花洒','4%']],{down:true,more:true})]};

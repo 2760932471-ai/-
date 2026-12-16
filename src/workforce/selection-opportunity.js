@@ -215,6 +215,96 @@ function briefReport(opportunity,heading,process){
   '原始记录见选品交接单和证据链。尚未对外发送或下单。'].filter(Boolean).join('\n');
 }
 
+const qualitativeGuide=[
+ '你是目标总控，交付慕雅居定性选品报告。任务是决定先验证什么、为什么以及何时放弃。只用 analyses 中的原话和表格记录作为事实。independentReview 与主办建议用于核对意见，不能代替原文。遵守用户给定类目、价带和必查来源。复核未通过或存在异议时只给条件性建议，禁止宣称已验证。',
+ '从具体场景、使用阻力和已有解法寻找机会。每个方向都要回答样本实际显示什么、背后哪种需求可能成立、还有什么同样说得通的解释、最便宜的区分方法是什么、什么结果值得试样或需要放弃。优先选择影响决策且可以低成本排除的假设。只有一个方向有依据就只写一个。允许全部暂缓。不要凑数或打分。',
+ '区分提问、体验、商品命名和交易事实。不要推断普遍性、市场规模、增长、功效、安全、供给、成本或利润。没有证据的价位与规格写成待测条件。比较竞品和本店升级、衍生、新品路径，缺本店资料则给核对动作。优先写能改变判断的缺口。不要采购、下单或打开网站。',
+ '只返回 JSON。每项简短、具体、面向业务。name 是产品方向，observation 只写引文直接支持的事实，hypothesis 和 alternative 要有区别。只用真实 q 编号。按优先级排列。不要输出思维过程。',
+ '{decision:"verify|hold",path:"upgrade|extend|new|unknown",ownFit:"本店对照",competitors:["替代品与差别"],supplyChecks:["采购要核实的具体事项"],limits:["哪些结论不能外推"],directions:[{name:"名称",priority:"优先验证|备选|暂缓",scenario:"场景",observation:"观察",hypothesis:"需求假设",alternative:"其他解释",test:"最小可逆试验",goWhen:"继续条件",stopWhen:"放弃条件",citationIds:["q1"]}]'+crossFields+'}'
+].join(' ');
+
+function referenceKey(ref){
+ return JSON.stringify([ref.source,ref.location,ref.quote]);
+}
+function uniqueReferences(refs){
+ return [...new Map(refs.map(ref=>[referenceKey(ref),ref])).values()];
+}
+
+function qualitativeReport(result,references,reports,process){
+ const invalid=()=>analysisBlocked('定性选品缺少可追溯的方向、替代解释或验证条件。请按现有引文重新生成报告。');
+ if(!Array.isArray(result?.directions)||!result.directions.length||!['verify','hold'].includes(result.decision))return invalid();
+ const directions=[];
+ const fields=['name','scenario','observation','hypothesis','alternative','test','goWhen','stopWhen'];
+ for(const row of result.directions){
+  if(!row||!['优先验证','备选','暂缓'].includes(row.priority)||!Array.isArray(row.citationIds)||!row.citationIds.length||
+     row.citationIds.some(id=>!references.has(id)))return invalid();
+  const citations=uniqueReferences(row.citationIds.map(id=>references.get(id)));
+  if(citations.some(ref=>!line(ref.quote)||!line(ref.source)))return invalid();
+  const item={priority:row.priority,citations};
+  for(const field of fields){
+   item[field]=claimText(row[field]).replace(/\s+/g,' ');
+   if(!item[field])return invalid();
+   const error=misquotedMetric(item[field],citations);
+   if(error)return analysisBlocked('总控判断的'+error);
+  }
+  if(item.hypothesis===item.alternative||item.goWhen===item.stopWhen)return invalid();
+  directions.push(item);
+ }
+ const order=['优先验证','备选','暂缓'];
+ directions.sort((a,b)=>order.indexOf(a.priority)-order.indexOf(b.priority));
+ const reasons=directions.map(d=>({text:d.observation+' '+d.hypothesis,citations:d.citations}));
+ const crossChecks=crossReview(result.crossChecks,references);
+ const audited=new Map(references);
+ const seen=new Set(references.values());
+ for(const row of reports)for(const ref of row.citations)if(!seen.has(ref))audited.set('audit'+audited.size,ref);
+ crossChecks.push(...omittedConflicts(crossChecks,reasons,audited));
+ const conflict=crossChecks.some(c=>c.verdict==='conflict');
+ const partial=process.independentReview?.state!=='enough'||conflict;
+ const first=directions[0];
+ const hold=conflict||result.decision==='hold'||first.priority==='暂缓';
+ if(hold)for(const d of directions)d.priority='暂缓';
+ const refs=uniqueReferences(directions.flatMap(d=>d.citations));
+ const sources=channels(refs);
+ const ownSkus=[...new Set(refs.map(r=>line(r.ownSku)).filter(Boolean))];
+ const path=Object.hasOwn(paths,result.path)&&(ownSkus.length||result.path==='new')?result.path:'unknown';
+ const ownFit=ownSkus.length?claimText(result.ownFit)||'对照原表所列在售款核实差异。':'本店在售款未核实。先对照现有规格和使用场景，已有同类解法时优先试改现款。';
+ const competitors=list(result.competitors).map(claimText);
+ const supplyChecks=list(result.supplyChecks).map(claimText);
+ if(!supplyChecks.length)return invalid();
+ const limits=[...new Set([
+  ...(conflict?['同一指标存在矛盾，核清差异前暂缓试样。']:[]),
+  ...(partial?[claimText(process.independentReview?.reason)||'独立复核未通过，方向仅供讨论。']:[]),
+  ...(process.sampleSources?.length?[process.sampleSources.join('、')+' 仅核对了已读样本，未确认整表覆盖。']:[]),
+  ...(sources.length===1?['仅有一个来源，多项分析引用同一记录只计一次。']:[]),
+  ...(refs.some(r=>r.clueOnly)?['部分记录仅提供线索，无法确认具体商品或目标价带的成交。']:[]),
+  ...list(result.limits).map(claimText),'样本只用于安排验证顺序，不能外推市场规模、销量增长或盈利。'
+ ])];
+ const heading=(partial?'阶段建议 · ':'')+first.priority+' · '+first.name;
+ const briefing=[heading,'观察　'+first.observation,'判断　'+first.hypothesis,'也可能　'+first.alternative,
+  '下一步　'+first.test,'停止条件　'+first.stopWhen].join('\n');
+ const scope=[process.category,process.priceBand].filter(Boolean).join(' · ');
+ const refIds=new Map(refs.map((ref,i)=>[referenceKey(ref),'['+(i+1)+']']));
+ const bullets=items=>items.map(x=>'• '+x).join('\n');
+ const body=['1. 选品建议',[heading,scope&&'目标范围　'+scope,first.hypothesis,first.test,
+  '本次只评估验证方向，未作采购决定。'].filter(Boolean).join('\n'),
+  '2. 候选方向',...directions.map(d=>[d.priority+' · '+d.name+'　'+d.scenario,
+   '样本观察　'+d.observation+' '+d.citations.map(ref=>refIds.get(referenceKey(ref))).join(' '),
+   '可能解释　'+d.hypothesis,'替代解释　'+d.alternative].join('\n')),
+  '3. 与现有商品和替代品的比较',ownFit,bullets(competitors.length?competitors:['同场景替代品尚待核对，不能认定存在供给空白。']),
+  '4. 打样验证与供给核对',...directions.map(d=>[d.name+'　'+d.test,'继续条件　'+d.goWhen,'放弃条件　'+d.stopWhen].join('\n')),
+  '供给待核\n'+bullets(supplyChecks),
+  '5. 依据与判断边界','引用 '+refs.length+' 条去重记录 · '+sources.join('、'),bullets(limits),
+  ...crossChecks.map(c=>[c.text,c.followUp,...c.citations.filter(ref=>!refIds.has(referenceKey(ref))).map(cite)].filter(Boolean).join('\n')),
+  ...refs.map(ref=>refIds.get(referenceKey(ref))+' '+cite(ref))].join('\n\n');
+ const opportunity={qualitative:true,briefing,directions,decision:hold?'hold':'verify',path,direction:first.name,scenario:first.scenario,
+  reasons,ownFit,ownSkus,competitors,requirements:directions.map(d=>d.test),supplyChecks,limits,crossChecks};
+ return {status:'succeeded',summary:heading,artifacts:[{title:'定性选品报告',body,opportunity,
+  evidenceItems:directions.map(d=>({conclusion:d.priority+' · '+d.name+'　'+d.observation+'　假设　'+d.hypothesis,
+   limitations:[d.alternative,d.stopWhen,...limits],sources:d.citations,status:'unverified'})),
+  evidence:[...new Set(refs.map(ref=>ref.source))].join('\n')}],
+  metrics:{decision:opportunity.decision,path},missing:[]};
+}
+
 export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
  const reports=(input.observations||[]).filter(row=>!row.partial&&row.skillId&&row.citations?.length);
  if(!reports.length)return analysisBlocked('还没有经核对的分析依据，请先补充资料完成相关分析。');
@@ -225,16 +315,23 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   '当前只有可核对的原表线索，先给阶段报告。列举具体原词或商品和原指标，说明它能回答什么、不能回答什么。未知的规格、场景和供应条件明确写待核实，提出最小补证动作。':'')+(list(process.reportGaps).length||cluesOnly?
   '本次报表取数有缺口。请指出未核实的渠道及影响，只能给出 verify 或 hold，不能宣称已完成全部渠道核对。':''):'';
  const references=new Map();
+ // The reviewer indexes original quotes within each versioned file. Limit
+ // a passed brief to that set, while retaining other rows for conflict checks.
+ const reviewed=process?.qualitative&&process.independentReview?.state==='enough'?
+  process.independentReview.citations?.filter(c=>c.artifactId&&Number.isInteger(c.citationIndex)):null;
+ const quotes=row=>reviewed?.length?row.citations.filter((ref,i)=>reviewed.some(c=>
+  c.artifactId===row.id&&c.citationIndex===i&&c.location===ref.location&&c.record===ref.id)):row.citations.slice(0,15);
  const analyses=reports.map(row=>({name:row.title,summary:row.body.slice(0,3600),
   ...(process?{sourceReports:row.sourceReports?.slice(0,20),gap:row.analysisGap}:{}),
-  citations:row.citations.slice(0,15).map(ref=>{
+  citations:quotes(row).map(ref=>{
    const id='q'+(references.size+1);references.set(id,ref);
    return {id,quote:ref.quote,source:ref.source,feedbackKind:ref.feedbackKind,...(process?{channel:channel(ref),title:ref.title,location:ref.location,
     observedAt:ref.observedAt,period:ref.period,variant:ref.variant,ownSku:ref.ownSku,productUrl:productLink(ref),clueOnly:ref.clueOnly}:{})};
   })}));
+ if(!references.size)return analysisBlocked('复核引文与当前专项文件不一致，请核对依据后重新复核。');
  check();
  const reply=await modelCall(model,agentMessages(input.agentRuntime,
-  instructions+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。feedbackKind 中的购前提问只能说明购买顾虑，不能算使用故障。缺少本店同款实际反馈时说明尚未核实本店升级需求。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?crossFields:'')+'}。每项理由须给原句编号。',
+  process?.qualitative?qualitativeGuide:instructions+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。feedbackKind 中的购前提问只能说明购买顾虑，不能算使用故障。缺少本店同款实际反馈时说明尚未核实本店升级需求。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?crossFields:'')+'}。每项理由须给原句编号。',
   {phase:'analysis.opportunity',goal:input.goal,question:input.question,analyses,sharedContext:input.workerMemory,
     ...(process?{muyajuProcess:process}:{}),
     supplyFeedback:input.supplyFeedback||null,profile:input.employeeProfile,feedback:input.revisionFeedback}),
@@ -245,6 +342,7 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   if(reply.message.tool_calls?.length)throw Error();
   result=JSON.parse(reply.message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''));
  }catch{return analysisBlocked('选品交接内容不完整，请重试该步骤。');}
+ if(process?.qualitative)return qualitativeReport(result,references,reports,process);
  // A provisional handoff may have no defensible product specification.
  // Keep citations and reason validation identical, and explicitly defer
  // non-evidence sections rather than asking for an invented product brief.
