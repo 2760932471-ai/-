@@ -3,6 +3,7 @@ const object=(properties,required)=>({type:'object',properties,required,addition
 const snapshotSchema=object({sessionId:string,snapshotId:string,url:{type:'string',maxLength:2048},
  title:{type:'string',maxLength:160},text:{type:'string',maxLength:7000},observedAt:string,blocked:{type:'string',maxLength:200},
  market:object({category:{type:'string',maxLength:28},subject:{type:'string',enum:['店铺','宝贝','商品']},period:{type:'string',maxLength:8}},[]),
+ section:{type:'array',maxItems:12,items:{type:'string',maxLength:48}},
  scopeHash:{type:'string',minLength:64,maxLength:64},
  scroll:object({filter:{type:'string',enum:['category','period']},contentHash:{type:'string',minLength:64,maxLength:64},contentRows:{type:'integer',minimum:1},more:{type:'boolean'},report:{type:'boolean'},truncated:{type:'boolean'},up:{type:'boolean'},down:{type:'boolean'},position:{type:'integer',minimum:0,maximum:10000000}},['up','down','position']),
  controls:{type:'array',maxItems:60,items:object({ref:string,label:{type:'string',maxLength:120},actions:{type:'array',items:{type:'string',enum:['click','fill','select']}}},['ref','label','actions'])},

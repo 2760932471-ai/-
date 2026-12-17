@@ -9,8 +9,8 @@ export function reportTables(raw,view,allowListings,custom,scan){
  if(!Array.isArray(raw))return [];
  const businessDimension=/^(?:指标(?:名称)?|项目(?:名称)?|渠道名称|部门|区域|地区|月份|季度|周期|统计时间|仓库(?:名称)?|货品(?:名称)?|物料(?:名称)?|产品线|广告计划|Date|Month|Period|Category|Product(?:Name)?|Brand|Channel|Region|Metric|Warehouse|Campaign)$/i;
  const businessMetric=/^(?:数量|数值|指标值|总数|合计|金额|库存(?:量|数量)?|可用库存|在途库存|出库量|入库量|销售收入|营收|成本|支出|预算|花费|消耗|利润|净利润|毛利|广告费|展现量|访问量|订单量|成交笔数|退款金额|投产比|ROI|ROAS|CTR|CPC|CPM|Revenue|Sales|Stock|Inventory|Units|Orders|Quantity|Amount|Price|Cost|Profit|Clicks|Impressions|Views|Value|Count|Total|ConversionRate)$/i;
- const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式|信息)?|类目(?:名称)?|品类|品牌(?:名称)?|店铺(?:名称|名)?|款式|规格|型号|SKU(?:名称|规格)?|渠道|关键词|搜索词|搜索关键[词字]|搜索热词|热搜词|宝贝标题|价格带|价格区间|上架时间|上架日期|上新时间|上新日期|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
- const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量(?:环比)?|曝光量|点击量|点击人气|点击转化率|搜索量|搜索人数|搜索指数|搜索热度|搜索人气|搜索次数|搜索涨幅|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|到手价|标价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
+ const dimension=/^(?:(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|名|款式|信息)?|类目(?:名称)?|品类|品牌(?:名称)?|(?:所属)?店铺(?:名称|名)?|商品关键词|数据口径|款式|规格|型号|SKU(?:名称|规格)?|渠道|关键词|搜索词|搜索关键[词字]|搜索热词|热搜词|宝贝标题|价格带|价格区间|上架时间|上架日期|上新时间|上新日期|统计窗口|统计周期|时间窗口|榜单(?:名称|类型)?|来源榜单|(?:快照|统计|榜单|采集|数据)?日期|上架天数)$/i;
+ const metric=/^(?:近?\d{1,3}[天日]|本月|上月|本周|上周|当前|本期|上期|昨日|今日|累计|日均)?(?:成交量|销量|已售(?:数量)?|(?:直播|视频|商品卡)销量|关联达人|关联视频|付费点击量(?:环比)?|交易总量|交易量|交易金额|交易额|交易指数|交易增长率|交易增速|成交增速|销量增速|增速|销售量|销售额|销售金额|成交件数|成交金额|成交额|支付金额|支付件数|支付订单数|支付买家数|支付人数|支付转化率|转化率|点击率|访客数|浏览量(?:环比)?|曝光量|点击量|点击人气|点击转化率|搜索量|搜索人数|搜索指数|搜索热度|搜索人气|搜索次数|搜索涨幅|加购人数|加购件数|收藏人数|客单价|单价|价格|售价|到手价|标价|成交价|零售价|订单数|退款率|退货率|毛利率|增长率|环比|同比|(?:市场|类目|行业|榜单|营销榜?|搜索榜?|销量榜?|热销新品榜?)?排名|名次|UV|PV|GMV)$/i;
  const selectedBoards=view?.board&&view.explicit?new Set(view.tabs.map(name=>name.replace(/热门|明星|榜/g,''))):null;
  const output=[];
  let size=0,index=0;
@@ -49,9 +49,12 @@ export function reportTables(raw,view,allowListings,custom,scan){
     if(scan&&value.length>120)scan.truncated=true;
     if(!value||value.length>120||/(?:^|\D)1[3-9](?:[ -]?\d){9}(?:\D|$)/.test(value))return '';
     if(custom&&/(?:[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|[a-z0-9_-]{24,}|密钥|口令|姓名|客户编号|身份证|收货|卡号|手机号|api[_ -]?key|session|credential|passwd|access[_ -]?key|^sk-)/i.test(value))return '';
+    if(header==='数据口径')return value==='蝉妈妈预估'?value:'';
     if(item)return /^\d{1,22}$/.test(value)?value:'';
     if(/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s*(?:至|~|-|—)\s*\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)?$/.test(value)&&/日期|窗口|周期|上架时间|上新时间/.test(header))return value;
     if(numeric){
+     // Keep a lower bound as such. "已售 100+" must never become exactly 100.
+     if(/^已售/.test(header))value=value.replace(/^已售\s*[:：]?\s*/,'');
      if(/^(?:行业|市场|榜单)?排名$/.test(header))
       value=value.replace(/^([1-9]\d{0,5})\s*(?:持平|(?:上升|下降)\s*\d{1,6}\s*名)$/,'$1');
      // Keep only the primary measure if a separately labelled comparison
@@ -69,7 +72,7 @@ export function reportTables(raw,view,allowListings,custom,scan){
    // products. A numbered skeleton is not evidence of a business result.
    const hasMeasure=cells.some((v,i)=>v&&columns[i].numeric&&!/排名|名次/.test(columns[i].header));
    const rankedItem=cells.some((v,i)=>v&&columns[i].numeric)&&cells.some((v,i)=>
-    v&&!columns[i].numeric&&!/日期|时间|窗口|周期|榜单|上架天数/.test(columns[i].header));
+    v&&!columns[i].numeric&&!/日期|时间|窗口|周期|榜单|上架天数|数据口径/.test(columns[i].header));
    if(!newListing&&!hasMeasure&&!rankedItem){
     if(scan)scan.tableShell=true;
     continue;
@@ -131,6 +134,20 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
        u.searchParams.getAll('id').length===1&&/^\d{1,22}$/.test(id))ids.add(id);
    }catch{}
   }
+ }
+ // Some rankings render secondary metrics beneath the primary count.
+ // Only take a separately rendered primary value, never concatenate digits.
+ const external=!custom&&location.hostname==='www.chanmama.com';
+ const dmp=!custom&&['dmp.taobao.com','dmp.alimama.com'].includes(location.hostname);
+ const estimate=external&&/蝉妈妈(?:的)?预估(?:数据|值)/.test(document.body.innerText.replace(/\s+/g,''));
+ function externalCount(cell){
+  const count=/^\d[\d,.]*[wW万]?(?:[~～至—-]\d[\d,.]*[wW万]?)?\+?$/;
+  if(cell.querySelector('[data-username],[data-nickname],button'))return '';
+  const parts=[...cell.children].filter(visible).map(el=>el.innerText?.replace(/\s+/g,'')).filter(Boolean);
+  const separate=parts.length===2&&parts.every(part=>count.test(part))&&cell.innerText.replace(/\s+/g,'')===parts.join('');
+  const first=separate?parts[0]:cell.innerText.trim().split(/\n/)[0].replace(/\s+/g,'');
+  if(!count.test(first))return '';
+  return first.replace(/[wW]/g,'万');
  }
  const tableSelector='table,[role=table],[role=grid]';
  const safeCell=cell=>visible(cell)&&!cell.querySelector('input,select,textarea,form,[contenteditable],table,[role=table],[role=grid]');
@@ -204,7 +221,9 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
     if(!custom&&safe&&/^(?:天猫)?(?:产品|商品|宝贝|竞品)(?:名称|标题|信息|名|链接|详情)?$/.test(header)){
      collectItems(cell,ids);
     }
-    values.push(safe?text(cell,!rows.length):'');
+    if(safe&&external&&/^(?:(?:昨日|今日|商品卡|直播|视频)?销量|关联达人|关联视频)$/.test(header))
+     values.push(externalCount(cell));
+    else values.push(safe?text(cell,!rows.length):'');
    }
    if(values.length){
     const given=rows[0]?.findIndex(h=>/^(?:天猫)?(?:商品|宝贝)(?:编号|ID)$/i.test(h.trim()));
@@ -216,6 +235,28 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   const header=rows[0]?.map(name=>name.replace(/\s+/g,''));
   if(!header)return [];
+  // DMP places the ID and listing age in the title cell. Split only
+  // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
+  if(dmp){
+   const index=header.findIndex(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h));
+   if(index>=0){
+    const ids=[],ages=[];
+    for(const [i,row] of rows.entries()){
+     if(!i||row.length!==header.length)continue;
+     const age=row[index].match(/\s*上架(?:已|时间[:：]?)?\s*(\d{1,5})\s*天\s*$/);
+     const beforeAge=age?row[index].slice(0,age.index):row[index];
+     const id=beforeAge.match(/\s*(?:商品|宝贝)?ID\s*[:：]\s*(\d{1,22})\s*$/i);
+     if(!age&&!id)continue;
+     row[index]=(id?beforeAge.slice(0,id.index):beforeAge).trim();
+     ids[i]=id?.[1];
+     ages[i]=age?.[1];
+    }
+    if(ages.some(Boolean)&&!header.includes('上架天数'))rows.forEach((row,i)=>row.push(i?ages[i]||'':'上架天数'));
+    if(ids.some(Boolean)&&!header.some(h=>/(?:商品|宝贝)(?:编号|ID)$/i.test(h)))rows.forEach((row,i)=>row.push(i?ids[i]||'':'商品ID'));
+   }
+  }
+  if(estimate&&!header.includes('数据口径')&&header.some(h=>/销量$/.test(h)))
+   rows.forEach((row,i)=>row.push(i?'蝉妈妈预估':'数据口径'));
   if(products.some(Boolean)&&!header.some(h=>/^天猫(?:商品|宝贝)(?:编号|ID)$/i.test(h)))
    rows.forEach((row,i)=>row.push(i?products[i]:'天猫商品ID'));
   return rows;

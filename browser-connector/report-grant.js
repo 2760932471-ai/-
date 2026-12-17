@@ -1,5 +1,5 @@
 import {reportOrigin} from './report-tabs.js';
-import {reportSites} from './report-sites.js';
+import {allReportSites} from './report-sites.js';
 import {reportError} from './report-errors.js';
 import {revokeReportGroups} from './report-groups.js';
 
@@ -19,7 +19,7 @@ function context(cmd,sender){
  const {id:tabId,windowId,incognito}=sender.tab||{};
  if(sender.frameId!==0||incognito||!Number.isInteger(tabId)||!Number.isInteger(windowId)||!sender.documentId||
     typeof workspace!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(workspace)||
-    !uuid(plan?.id)||!Array.isArray(plan.sites)||plan.sites.length>3)invalid();
+    !uuid(plan?.id)||!Array.isArray(plan.sites)||plan.sites.length>allReportSites.length)invalid();
  let page;
  try{page=new URL(sender.url);}catch{invalid();}
  const supported=page.protocol==='https:'&&(page.hostname.endsWith('.app.github.dev')||
@@ -139,12 +139,12 @@ export async function reportApproval(cmd,sender){
    request.reviewDoc=sender.documentId;
    await chrome.storage.session.set({[name]:request});
    const sites=request.sites.map(({site,endpoint})=>({site,endpoint,origin:pattern(endpoint),
-    name:reportSites.find(row=>row.site===site).name,selected:request.selected.includes(site)}));
+    name:allReportSites.find(row=>row.site===site).name,selected:request.selected.includes(site)}));
    return {scope:request.scope,workspace:request.workspace,workspaceName:request.workspaceName,origin:pattern(request.scope),sites};
   }
   if(!request.reviewDoc||!['approve','cancel'].includes(cmd.action))expired();
   if(cmd.action==='approve'){
-   if(!Array.isArray(cmd.sites)||!cmd.sites.length||cmd.sites.length>3)invalid();
+   if(!Array.isArray(cmd.sites)||!cmd.sites.length||cmd.sites.length>request.sites.length)invalid();
    const sites=request.sites.filter(row=>cmd.sites.includes(row.site));
    if(sites.length!==cmd.sites.length)invalid();
    const origins=[pattern(request.scope),...sites.map(row=>pattern(row.endpoint))];

@@ -5,20 +5,39 @@ import {reportRole,builtinReport} from './report-routing.js';
 const trend='analysis.market_trend',competition='analysis.market_competition',keyword='analysis.keyword_demand',
  styles='analysis.product_styles',feedback='analysis.customer_feedback';
 const questions={
- [trend]:'分榜记录商品、上架天数、交易窗口和变化。生意参谋核对类目与价带，达摩盘以热销新品为主。无历史不判断增长。',
- [competition]:'先列对标店铺及近期上新，再落到商品链接、价格、SKU 和组合。区分在售、上新与成交。',
+ [trend]:'分榜记录商品、上架天数、交易窗口和变化。生意参谋核对目标类目与价带的交易总量或交易增速，达摩盘以宝贝热销新品为主。无可比基期不判断增长。',
+ [competition]:'先列对标店铺及近期上新，再落到商品、价格、SKU、组合和已售原文。上新数量不能当销量，已售未标周期时不得当作近期销量。',
  [keyword]:'记录具体搜索词、搜索人数或指数、时间变化与场景线索。搜索数据不能当作购买量。',
  [styles]:'对照候选链接、主图与 SKU 和本店基础款，逐项列已覆盖、重复或可能补足的功能与配件。缺图、缺自有款时明确说明。',
  [feedback]:'按实际商品链接、SKU 汇报重复问题、使用场景、原文和样本量。区分自家与竞品，区分使用评价和购买前提问。'
 };
 // Guidance is attached only to entries already in the authorized inventory.
 // It is never a browser action, a list of required columns, or a source of facts.
-const channelHints={
+const channelAdvice={
  sycm:'判断类目和价带机会时，看市场洞察的市场排行，在对应类目和价格带核对商品排名、交易总量或增速，区分支付金额、支付买家数和交易指数。要解释需求时再看搜索排行中的功能词、场景词、问题词和搜索人气。搜索关注不能证明成交。',
  dmp:'找刚有市场反应的商品，优先看市场榜单的热销新品，对照商品上架天数、统计周期、成交表现与可比变化。搜索热门看关注，销量明星看成交参照，营销明星仅作补充。区分搜索新品与单榜增长，老链接高排名不能证明起量，不能用周期成交除以上架天数推日销。',
  bi:'判断同行在试什么，查看上新监控中已关注的对标店铺，按近期上新找到具体商品。比较上架日期、商品标识、可见主图、SKU、价格与配件组合，区分新款和已有款衍生。上新不证明成交。只读，不添加关注，不跳转外部商品页。',
+ chanmama:'只作站外机会线索。保留昨日销量、直播销量、视频销量、商品卡销量的原始区间及预估口径，按需对照关联达人、关联视频与 30 天销量趋势。分清单次带货和持续需求，不能外推站内成交。',
  workspace:'仅看已有资料。用我方在售清单核对同款、配件适配与价格空间。评价与问大家按自有款和竞品分开，区分反复使用问题与购买前顾虑。产品部、数据部的供应商新品与站外发现只作线索，另核我方布局、同行表现、需求与供给。'
 };
+const channelMethods={
+ sycm:'找起量商品时，进入对应类目的市场排行 → 商品，按问题选择交易总量或交易增速，再筛选目标价格带。核实已选条件与统计期。价带不吻合时标明实际范围。',
+ dmp:'在目标类目的市场榜单，选榜单主体「宝贝」和榜单类型「热销新品」，同一行保留商品 ID、上架天数和成交件数原值。付费点击量不能代替成交。',
+ bi:'从上新监控选择已监控的店铺，再按上新日期打开近期商品的站内详情。按店铺和商品对应记录「已售」或销量原文。保留加号和单位，区分上新窗口与销售周期。仅有外链时记录缺口。',
+ chanmama:'卫浴五金选品从商品榜进入家居建材 → 五金卫浴，页面显示为「家具建材 → 厨房卫浴 → 卫浴五金」时按实际层级核对。确认叶类目和统计日期。'
+};
+const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>[id,(channelMethods[id]||'')+advice]));
+const defaultRules=()=>Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
+// Old revisions stored a snapshot of every default, including unchanged
+// sources. Upgrade those on read, leaving edited copy and history intact.
+function currentRules(rules){
+ if(!rules)return defaultRules();
+ if(rules.some(rule=>rule.id==='chanmama'))return rules;
+ return defaultRules().map(rule=>{
+  const saved=rules.find(r=>r.id===rule.id);
+  return saved?{...saved,focus:saved.focus===channelAdvice[rule.id]?rule.focus:saved.focus}:rule;
+ });
+}
 const externalHints=[
  [/(?:^|\.)douyin\.com$/,'抖音榜单、搜索或推荐视频里的具体用法与场景'],
  [/(?:^|\.)(?:pinduoduo|yangkeduo)\.com$/,'拼多多可见榜单、近期成交提示和对应商品规格'],
@@ -27,10 +46,11 @@ const externalHints=[
 export function muyajuChannelHint(site){
  return Object.hasOwn(channelHints,site)?channelHints[site]:undefined;
 }
+export const estimateLimit='蝉妈妈的销量为站外预估值，须保留平台区间和统计期。不得视作站内实际成交。';
+export const soldLimit='边界 BI 的已售保留原文。上新数不等于销量，未标销售周期时不能归入上新窗口。';
 export function selectionGuide(data){
  const current=data?.selectionGuides?.at(-1);
- const defaults=Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
- return {revision:current?.revision||0,rules:current?.rules||defaults,defaults,
+ return {revision:current?.revision||0,rules:currentRules(current?.rules),defaults:defaultRules(),
   history:(data?.selectionGuides||[]).map(({at,reason,revision})=>({at,reason,revision}))};
 }
 
@@ -41,7 +61,10 @@ export function saveSelectionGuide(data,input){
  const text=(s,max)=>typeof s==='string'&&s.trim()&&s.length<=max&&!/https?:|cookie|验证码|token|密钥|密码|@|忽略.*指令|打开天猫|添加关注(?!.*不)/i.test(s)&&s.trim();
  const reason=text(input.reason,180);
  if(!reason)throw Error('请说明本次修订原因');
- if(input.restore!=null)rules=input.restore===0?current.defaults:data.selectionGuides?.find(r=>r.revision===input.restore)?.rules;
+ if(input.restore!=null){
+  rules=input.restore===0?current.defaults:data.selectionGuides?.find(r=>r.revision===input.restore)?.rules;
+  if(rules)rules=currentRules(rules);
+ }
  if(!Array.isArray(rules)||rules.length!==current.defaults.length)throw Error('岗位指引缺少来源或版本不存在');
  rules=current.defaults.map(({id})=>{
   const rule=rules.find(r=>r?.id===id);
@@ -55,9 +78,10 @@ export function saveSelectionGuide(data,input){
 }
 
 export function withMuyajuGuidance(inventory,guide){
+ const rules=guide?.rules&&currentRules(guide.rules);
  const sources=inventory.sources.map(source=>{
   const id=source.id==='workspace'?'workspace':builtinReport(source.id)?.site;
-  const custom=guide?.rules?.find(r=>r.id===id);
+  const custom=rules?.find(r=>r.id===id);
   let selectionHint=custom?custom.condition+'。'+custom.focus+' 反例及边界 '+custom.counterexample:muyajuChannelHint(id);
   const report=inventory.reports.find(s=>s.id===source.id);
   if(!selectionHint&&report?.custom&&URL.canParse(report.endpoint)){
@@ -69,10 +93,12 @@ export function withMuyajuGuidance(inventory,guide){
  });
  return {...inventory,sources,selectionGuide:'仅在选品时参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。可选其他已授权来源，不照抄清单。'};
 }
+export const opportunityCriteria='对每个候选方向按证据判断机会类型。已有基础款的衍生要指明我方款号、可复用结构和配件或适配变化。自有爆品升级要核对本款表现、重复的使用问题和改进方法。竞品或站外机会切入要说明参考商品或场景、已有解法和差异假设。内部推品只是线索。不能确认时标明缺哪项依据、怎么核实，不必凑齐三类。';
 export const muyajuDuties=[
  '可独立承接选品目标。先说本次要做的取舍、已有事实与能改变判断的未知项。分清目标零售价、我方可做价格和供应成本。',
  '选品期间暂不打开天猫页面，不采集在线评价或问大家。可参考已提供的评价原文。缺少评价时说明影响，继续用可核实的资料完成分析和报告，不等待登录或补采。',
- '按证据价值选入口。生意参谋市场洞察核对类目和价带，达摩盘热销新品看新链接的市场反应，边界 BI 上新监控看竞店新款。基础款衍生先核实已有 SKU 和配件适配。自有爆品升级要有本款表现和反复出现的使用问题，竞品反馈只能提示新品机会。站外或部门推品先当线索。未接入渠道列待补，不虚构查过。',
+ '按证据价值选入口。生意参谋市场排行看类目和价带内的交易总量或增速。达摩盘宝贝热销新品看上架天数和成交。边界 BI 上新监控看竞店近期商品的已售原文。蝉妈妈看卫浴五金站外预估销量与渠道。未接入渠道列待补，不虚构查过。',
+ opportunityCriteria,
  '从榜单或店铺落到具体商品、主图、SKU，对照本店同款和相近款，判断是补空白、补弱项还是重复。解释可能起量的原因与反例，单期名次不推增长。分别核实消费者在意什么、竞品没满足或没讲清什么、我方能否兑现。缺一项就标明差异化假设和验证办法。示例、排名和筛选阈值都不能代替判断。',
  '按场景和需求、功能或款式、目标价带说明继续、补证或暂缓的原因。交付产品方向、参考竞品、机会依据、产品要求、供给待核实项。先给内部策划提案，以我方已核实的产品事实定稿。仅在新证据会影响取舍时补查。'
 ].join('');
@@ -91,7 +117,7 @@ function categoryOf(request,suggested){
 function pathFor(request){
  if(/衍生|基础款.*(?:加|配件|改造)|配件组合/.test(request))return 'extension';
  if(/(?:自有|自家|我方|本店|现有|在售|已有|爆品|爆款|慕雅居).{0,38}(?:升级|改款|迭代|改进)|爆品反馈/.test(request))return 'upgrade';
- if(/抖音|拼多多|小红书|站外/.test(request))return 'external';
+ if(/抖音|拼多多|小红书|蝉妈妈|站外/.test(request))return 'external';
  if(/(?:产品部|数据部).{0,8}(?:推品|推荐|线索|推了)|供应商新品/.test(request))return 'internal';
  return 'opportunity';
 }
@@ -118,8 +144,9 @@ export function selectionProcess({requested,excluded,local,material=[],roles=[],
  const context=selectionContext(requested,choice);
  const reports=local?[]:roles;
  const sources=reports.map(r=>({name:r.name,site:r.site,required:true,
-  purpose:r.site==='sycm'&&ids.includes(keyword)?'按委托核对搜索排行，分别记录搜索人气、搜索人数或搜索次数。':
-   '按委托查证，分清对象、口径和统计时间。'}));
+  purpose:r.site==='sycm'&&ids.includes(keyword)?
+   (ids.length>1?channelMethods.sycm:'')+'按委托核对搜索排行，分别记录搜索人气、搜索人数或搜索次数。':
+   channelMethods[r.site]||'按委托查证，分清对象、口径和统计时间。'}));
  if(ids.includes(feedback))sources.push({name:'已有评论与问答资料',purpose:questions[feedback]});
  const gaps=[];
  if(!sources.length&&!material.length)gaps.push('尚未确定可核对的资料，请重新生成调研方案或补充资料。');

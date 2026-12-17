@@ -152,6 +152,7 @@ const planningModules={
  'src/taskflows/report-handoff.js':'({monitoredNode:()=>false,retireReviews(){},finishReportStudy(){throw Error("请在工作台服务中使用已保存的报表。")},stageReport(){throw Error("请在工作台服务中查看已保存的分站记录。")}})',
  'src/workforce/report-checkpoints.js':'({reportCheckpoint(){throw Error("请在工作台服务中核实报表断点。")}})',
  'src/workforce/report-research.js':'({createResearchCheck(){throw Error("请在工作台服务中核对报表。")},researchMode(){throw Error("请在工作台服务中核对报表。")}})',
+ 'src/workforce/selection-guide.js':'({createSelectionGuide(){throw Error("请在工作台服务中核对选品报表。")},selectionScopeNote(){return ""}})',
  'src/workforce/report-sync.js':'({createReportSync(){throw Error("请在工作台服务中同步报表。")},recentReportDays(){throw Error("请在工作台服务中同步报表。")}})',
  'src/taskflows/offer-search.js':'({searchPublicOffers:async()=>[],fetchOfferDetail:async()=>null})',
  'node:crypto':'({randomUUID:previewUUID,createHash:previewCreateHash})',

@@ -99,9 +99,10 @@ export async function selectionDocument(goal,{api}={}){
  const reasons=qualitative?'':list(o.reasons).map((reason,i)=>'<li>'+tagged(reason.text,byId.get(card.id+'-'+(checks.length+i+1)))+'</li>').join('');
  // Qualitative reports bind one published evidence item per direction.
  const directions=qualitative?list(o.directions):[];
+ const route=d=>d.pathLabel?'<p><b>'+esc(d.pathLabel)+'</b>　'+esc(d.pathBasis)+'</p>':'';
  const candidates=directions.map((d,i)=>{
   const evidence=byId.get(card.id+'-'+(i+1));
-  return `<article><h3>${esc(d.priority)}　${esc(d.name)}</h3><p>${esc(d.scenario)}</p>
+  return `<article><h3>${esc(d.priority)}　${esc(d.name)}</h3>${route(d)}<p>${esc(d.scenario)}</p>
    ${tagged('样本观察　'+d.observation,evidence,'假设待验证')}<p><b>可能的需求</b>　${esc(d.hypothesis)}</p>
    <p><b>其他解释</b>　${esc(d.alternative)}</p></article>`;
  }).join('');
@@ -138,7 +139,7 @@ export async function selectionDocument(goal,{api}={}){
   `<strong class="choice">${progress?.partial?'依据待补充':'定性判断'}</strong>
   <h2>1. 选品建议</h2><p class="briefing">${esc(o.briefing)}</p><small>本次仅对所引样本作判断，不能据此外推市场规模或批准采购。</small>`:
   `<strong class="choice">${decision}</strong>
-  <h2>${esc(o.direction)}</h2><p>${esc(o.scenario)}</p>
+  <h2>${esc(o.direction)}</h2>${route(o)}<p>${esc(o.scenario)}</p>
   <h3>选品依据</h3><ol>${reasons}</ol>`;
  const head=`<div><small>选品评审　·　第 ${esc(goal.version)} 版　·　${esc(scope.priceBand||'目标价带待确认')}</small>
   <h1>${title}</h1>${summary}</div>`;

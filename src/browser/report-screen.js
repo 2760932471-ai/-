@@ -40,7 +40,7 @@ const screenVisible=node=>node?.getClientRects().length&&
 // Strip decoration, but preserve every word for the action safety check.
 const screenLabel=node=>node.innerText?.replace(/[\s\u200b-\u200d\ufeff\ue000-\uf8ff]+/g,'').replace(/[▾▴▼▲⌄⌃∨∧›»>]+$/,'')||'';
 const marked=node=>node.matches('[aria-selected=true],[aria-pressed=true],[aria-current=page],[data-active=true]')||
- /(?:^|[\s_-])(?:selected|active|current|on|cur)(?:$|[\s_-])/i.test(node.className);
+ /(?:^|[\s_-])(?:selected|active|current|on|cur|checked)(?:$|[\s_-])/i.test(node.className);
 const menuTrigger='[aria-haspopup=menu],[aria-haspopup=true],[mx-mouseover],[mx-mouseenter]';
 const surfaceTargets='button,a,[role=button],[role=tab],[role=link],[role=menuitem],[role=treeitem],[role=option],[aria-haspopup=listbox],[mx-click],[data-action],[onclick],'+menuTrigger;
 const menuRegion='nav,[role=menu],[role=menubar],[role=navigation],[role=menuitem],'+menuTrigger;
@@ -178,8 +178,165 @@ function biWorkCards(entry,groups){
  return cards;
 }
 
+const unsafeCard='[download],[form],[formaction],[type=reset],[type=submit],[data-href],[data-url],[data-username],[data-account-id],[data-nickname],table,[role=table],[role=grid],form,fieldset,[disabled],[aria-disabled=true],[contenteditable]';
+const incompatibleCard=node=>node.closest(unsafeCard)||node.querySelector(unsafeCard+',textarea,select,iframe,object,embed')||
+ getComputedStyle(node).pointerEvents==='none';
+
+// The selector on the product ranking has a category strip and cascading
+// checkboxes. Hovering a branch opens it without checking all descendants.
+// Read a leaf back from its checkbox. An expanded branch alone proves nothing.
+const channelCategory=/^(?:家具建材|家居建材|厨房卫浴|卫浴五金|五金卫浴)$/;
+function channelControls(){
+ const targets=new Map(),section=[];
+ const option='[role=option],[role=treeitem],[role=menuitem],[role=checkbox],li,label,[class*="cascader-menu-item" i]';
+ const menu='[role=listbox],[role=tree],[role=menu],ul,ol,[class*="cascader" i],[class*="category" i],[class*="cate-" i]';
+ for(const el of document.querySelectorAll(option+',button,span,div,[role=button],[role=tab]')){
+  if(el.textContent.length>20||!screenVisible(el))continue;
+  const label=screenLabel(el);
+  if(!channelCategory.test(label))continue;
+  const owner=el.closest('li,[role=treeitem],[role=option],[role=menuitem],[class*="cascader-menu-item" i]')||
+   el.closest(option+',button,[role=button],[role=tab]')||el;
+  if(targets.has(owner)||!screenVisible(owner)||screenLabel(owner)!==label||incompatibleCard(owner)||
+     owner.closest('a')||owner.querySelector('a,button,[role=link]')||
+     !owner.matches(option+',button,[role=button],[role=tab]')&&!owner.closest(menu)&&getComputedStyle(owner).cursor!=='pointer')continue;
+  const inputs=owner.querySelectorAll('input');
+  const input=inputs[0];
+  if(input&&(!input.matches('[type=checkbox]')||inputs.length!==1||input.form||input.disabled)||
+     owner.matches('label')&&owner.control!==input||
+     [...owner.querySelectorAll('label')].some(item=>item.control&&item.control!==input)||
+     owner.closest('label')?.control&&owner.closest('label').control!==input)continue;
+  const leaf=/^(卫浴五金|五金卫浴)$/.test(label);
+  const role=owner.matches('[role=checkbox]')?owner:owner.querySelector('[role=checkbox]');
+  const checked=input?input.checked&&!input.indeterminate:role?role.getAttribute('aria-checked')==='true':
+   owner.getAttribute('aria-checked')==='true'||marked(owner);
+  // A colored parent often means a remembered category with a closed
+  // submenu. It still needs a hover before the actual leaf can be verified.
+  const selected=leaf?checked:owner.matches('[aria-expanded=true]');
+  if(leaf&&checked){
+   const siblings=owner.parentElement;
+   if([...siblings.querySelectorAll('input[type=checkbox]:checked,[role=checkbox][aria-checked=true],[aria-selected=true],li.active,li.selected')]
+       .some(other=>!owner.contains(other)&&screenVisible(other.closest('label,li,[role=option]')||other)))section.push('多类目');
+   section.push(label);
+  }
+  const checkboxLabel=input?.labels?.length===1?input.labels[0]:null;
+  if(checkboxLabel&&!owner.contains(checkboxLabel))continue;
+  const click=leaf&&(checkboxLabel||role||input)||owner;
+  if(leaf&&click!==owner&&!screenVisible(click))continue;
+  targets.set(owner,{label,selected,cardText:label,click,branch:!leaf,hoverOnly:!leaf&&!!(input||role)});
+ }
+ return {targets,section};
+}
+
+// Boundary BI's shop selector is distinct from login/account choices.
+// Keep shop names and card text off the control channel. Only a validated
+// report row can carry the visible commercial name as a business dimension.
+function biMonitor(entry){
+ const targets=new Map(),section=[],rows=[],shops=[],links=[];
+ const visibleText=document.body.innerText.replace(/\s+/g,'');
+ const monitoring=(/监控中的店铺/.test(visibleText)||/上新监控|竞店上新/.test(visibleText)&&
+  /添加时间[:：]|上新数|(?:newGoods|newItem|newProduct|monitor)/i.test(visibleText+location.pathname+location.hash))&&
+  !/切换账号|切换店铺|选择登录/.test(visibleText);
+ const reject=/开通|购买|授权|登录|添加监控|关注|取消|移除|删除|导出|修改|编辑|支付|设置|订阅|账户|账号|上传|提交|保存|下载|申请|领取|充值|复制|二维码|分享/;
+ const safe=node=>screenVisible(node)&&!incompatibleCard(node)&&!node.closest('label,summary')&&!node.querySelector('input,label,button,[role=button],a[href]')&&
+  !reject.test([screenLabel(node),node.title,node.getAttribute('aria-label')].join(' '));
+ const validLink=node=>{
+  const link=node.closest('a[href]');
+  if(!link||!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)||
+     link.hasAttribute('onclick')||link.hasAttribute('ping'))return;
+  return link;
+ };
+ if(monitoring){
+  for(const node of document.querySelectorAll('button,a[href],li,[role=option],[role=button],[data-shop-id],div')){
+   if(node.textContent.length>160||!screenVisible(node)||shops.some(s=>s.node.contains(node)))continue;
+   const text=screenLabel(node);
+   const name=text.match(/^([\u4e00-\u9fffA-Za-z0-9·_-]{2,32}店)[（(]\d{1,5}[)）](?:添加时间[:：].{0,64})?$/)?.[1];
+   if(!name||!safe(node)||node.closest('a[href]')&&!validLink(node))continue;
+   if(!node.matches('button,a,li,[role=option],[role=button],[data-shop-id],[class*="shop" i],[class*="item" i]')&&
+      getComputedStyle(node).cursor!=='pointer')continue;
+   const selected=marked(node)||node.matches('[aria-checked=true]');
+   const title='监控店铺（'+(shops.length+1)+'）';
+   const link=validLink(node);
+   shops.push({name,selected,node});
+   targets.set(node,{label:title,cardText:text,selected,link,href:link?.href});
+   if(selected)section.push(title);
+   if(shops.length>=40)break;
+  }
+ }
+ const active=shops.filter(s=>s.selected);
+ const shop=active.length===1?active[0].name:'';
+ const sold=node=>{
+  const pattern=/(?:^|[\s，,。])已售\s*[:：]?\s*(\d[\d,.]{0,8}\s*[万千]?\s*\+?)(?:件|笔)?(?=$|[\s，,。])/;
+  if(node.innerText.split('已售').length!==2)return;
+  const group=[...node.querySelectorAll('div,span,p,b,strong')].find(el=>screenVisible(el)&&viewport(el)&&
+   /^已售/.test(el.innerText.trim())&&pattern.test(el.innerText));
+  return (group?.innerText||node.innerText).match(pattern)?.[1]?.trim();
+ };
+ const titleOf=node=>{
+  const heading=node.querySelector('h1,h2,h3,h4,[class*="title" i],[class*="goods-name" i],[class*="product-name" i],[data-product-name]');
+  const image=node.querySelector('img[alt]');
+  const title=(screenVisible(heading)?heading.innerText:screenVisible(image)?image.alt:node.title)?.trim();
+  if(title&&title.length<=100&&!reject.test(title)&&!/^(?:新品|商品图|查看详情|商品详情|图片)$/.test(title))return title;
+ };
+ const addRow=(node,title,day,count,name)=>{
+  if(!title||!count&&!(name&&day)||rows.length>=29)return;
+  rows.push({node,cells:[name,title,day,count||'']});
+ };
+ // Detail numbers belong only to their own product panel. Avoid unrelated
+ // "已售" figures in sidebars, recommendations, footers or account panels.
+ if(visibleText.includes('已售')){
+  const panels='[class*="product-detail" i],[class*="goods-detail" i],[class*="item-detail" i],[class*="productDetail" i],[class*="goodsDetail" i],[class*="itemDetail" i],article';
+  for(const panel of document.querySelectorAll(panels+',main')){
+   if(!screenVisible(panel)||!viewport(panel)||panel.closest('form,[aria-busy=true],table')||
+      panel.querySelector(panels)||panel.querySelectorAll('h1,h2,h3,h4').length>1||
+      panel.innerText.length>2500||panel.innerText.split('已售').length!==2)continue;
+   const count=sold(panel);
+   if(count)addRow(panel,titleOf(panel),'',count,'');
+  }
+ }
+ if(monitoring){
+  // Every run of images must be associated with a visible listing date,
+  // never the shop's 添加时间, and never an inferred date from a URL.
+  const dates=[];
+  for(const el of document.querySelectorAll('h2,h3,h4,div,span,p,strong,time,[role=heading]')){
+   if(el.textContent.length>45||!screenVisible(el)||dates.some(d=>d.el.contains(el)))continue;
+   const match=screenLabel(el).match(/^(\d{4}年\d{1,2}月\d{1,2}日|\d{4}-\d\d-\d\d)[(（]上新数[:：]?\d{1,4}[）)]$/);
+   if(match&&navigationLabel(match[1]))dates.push({el,day:match[1]});
+  }
+  let external=false,unknown=false;
+  const productImage='img:not([alt*="二维码"],[class*="qrcode" i],[class*="icon" i])';
+  for(const image of document.querySelectorAll(productImage)){
+   if(!screenVisible(image)||!viewport(image)||image.closest('nav,aside,header,footer,form,table,[aria-busy=true]'))continue;
+   const date=dates.findLast(d=>d.el.compareDocumentPosition(image)&Node.DOCUMENT_POSITION_FOLLOWING);
+   if(!date||!date.el.parentElement.contains(image)&&!date.el.parentElement.nextElementSibling?.contains(image))continue;
+   const node=image.closest('a[href],[class*="goods-item" i],[class*="product-card" i],[class*="goods-card" i],li,article,[role=button]')||image.parentElement;
+   if(node.contains(date.el)||node.querySelectorAll(productImage).length!==1||!safe(node))continue;
+   const title=titleOf(node);
+   addRow(node,title,date.day,sold(node),shop);
+   const link=validLink(node);
+   if(!link){
+    const anchor=node.closest('a[href]');
+    if(anchor&&anchor.origin!==location.origin)external=true;
+    else unknown=true;
+    continue;
+   }
+   const route=new URL(link.href);
+   if(!/(?:goods|product|item)(?:detail)?\/?$/i.test(route.pathname+route.hash.split('?')[0])||
+      links.some(item=>item.link.href===link.href))continue;
+   const key=Date.parse(date.day.replace(/[年月]/g,'/').replace(/日$/,'').replace(/-/g,'/'));
+   links.push({node,link,key,cardText:[shop,date.day,title,screenLabel(node),image.currentSrc].join('|')});
+  }
+  links.sort((a,b)=>b.key-a.key).slice(0,12).forEach(({node,link,cardText},i)=>{
+   targets.set(node,{label:'近期上新商品（'+(i+1)+'）',cardText,link,href:link.href});
+  });
+  if(external)section.push('上新商品需跨站');
+  if(unknown)section.push('商品详情链接未明');
+ }
+ return {targets,section,rows};
+}
+
 function screenActions(entry,site){
- const filters=site==='dmp'?dmpMarketControls(screenVisible,screenLabel,marked):{};
+ const filters=site==='dmp'||site==='sycm'?dmpMarketControls(screenVisible,screenLabel,marked,site==='sycm'):
+  site==='chanmama'?channelControls():site==='bi'?biMonitor(entry):{};
  const groups=new Map();
  const cards=site==='bi'?biWorkCards(entry,groups):[];
  const shopCards=new Set();
@@ -190,6 +347,12 @@ function screenActions(entry,site){
  }
  for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
   if(el.childElementCount>8||el.textContent.length>75||cards.some(card=>card.contains(el))||!screenVisible(el))continue;
+  if(site==='chanmama'&&channelCategory.test(screenLabel(el)))continue;
+  if(site==='sycm'&&filters.rank&&/^(?:交易总量|交易增速|价格带)$/.test(screenLabel(el))&&
+     [...filters.targets.values()].some(t=>t.label===screenLabel(el)||t.label.startsWith(screenLabel(el)+' · ')))continue;
+  if(site==='bi'&&/^(?:查看)?(?:商品|产品|宝贝)(?:详情|明细)$/.test(screenLabel(el)))continue;
+  if(site==='bi'&&(el.closest('[class*="goods-item" i],[class*="product-card" i],[class*="goods-card" i]')||
+     [...filters.targets.keys()].some(owner=>owner.contains(el))))continue;
   let node=el.closest(surfaceTargets)||el;
   // Some headers own an entire dropdown, including hidden links. Use the
   // visible title within that menu, never a substring of a link or button.
@@ -198,8 +361,9 @@ function screenActions(entry,site){
   if(!node.matches(surfaceTargets+',li')&&getComputedStyle(node).cursor!=='pointer'&&!node.closest(menuRegion+',[role=tablist]'))continue;
   if(!screenVisible(node)||node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset]')||
      node.querySelector('input,select,textarea,form,[contenteditable],button,a')||getComputedStyle(node).pointerEvents==='none')continue;
-  const text=screenLabel(node);
-  if(text!==screenLabel(el)||filters.targets?.has(node)||filters.targets?.has(el))continue;
+  const raw=screenLabel(node);
+  const text=(site==='sycm'||site==='dmp')?raw.replace(/^(市场排行|市场排名|市场榜单)NEW$/i,'$1'):raw;
+  if(raw!==screenLabel(el)||filters.targets?.has(node)||filters.targets?.has(el))continue;
   const category=node.matches('[role=option],[role=treeitem],li')&&node.closest('[role=listbox],[role=tree]');
   const label=category&&/^(?:商品|行业)?(?:类目|品类)(?:筛选|选择)?$/.test(category.getAttribute('aria-label'))&&
     /^[\u4e00-\u9fff]{2,10}$/.test(text)?'类目 · '+text:text;
@@ -215,12 +379,18 @@ function screenActions(entry,site){
   }
   const list=groups.get(label)||[];
   if(list.some(item=>item.node===node||item.node.contains(node)))continue;
-  list.push({node,label,href:link?.href,link,selected:marked(node)});
+  list.push({node,label,href:link?.href,link,selected:marked(node),cardText:raw});
   groups.set(label,list);
   if(groups.size>=100)break;
  }
  const items=[];
  for(const [name,choices] of groups){
+  // SYCM also has a global 商品 navigation item. The ranking's tab
+  // wins only when we can identify a unique in-report tab.
+  if(site==='sycm'&&name==='商品'&&choices.length>1){
+   const tabs=choices.filter(({node})=>node.matches('[role=tab]')||node.closest('[role=tablist]'));
+   if(tabs.length===1)choices.splice(0,choices.length,tabs[0]);
+  }
   if(choices.length>1&&storeEntry.test(name))return {condition:'ambiguous'};
   for(const [i,item] of choices.entries()){
    if(choices.length>1&&!item.selected){
@@ -232,7 +402,8 @@ function screenActions(entry,site){
    if(item.selected||viewport(item.node))items.push(item);
   }
  }
- return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane};
+ return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane,
+  extra:filters.section,rank:filters.rank,rows:filters.rows};
 }
 
 // A tour must have an explicit exit, a step counter and only tour navigation.
@@ -438,13 +609,14 @@ export async function observeScreen(site,entry,session,selector){
  const problem=screenGate(site,entry,selector&&session);
  if(problem)return {condition:problem};
  const url=navigationUrl(entry,location.href),href=location.href;
- const {items,condition,market,marketDay,filterPane}=screenActions(entry,site);
+ const {items,condition,market,marketDay,filterPane,extra,rank,rows:cards}=screenActions(entry,site);
  if(condition)return {condition};
  const portal=dashboardState(site)==='dmpPortal'||site==='dmp'&&location.pathname==='/'&&!location.hash;
  const headings=[...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(screenVisible).map(screenLabel).filter(navigationLabel).slice(0,4);
  const active=items.filter(i=>i.selected).map(i=>i.label);
  const board=active.filter(label=>/^(热销新品榜?|搜索热门榜?|搜索榜|销量明星榜?|销量榜|营销明星榜?|营销榜)$/.test(label));
- const section=active.concat(headings).slice(0,5);
+ const context=rank?.category?['分析类目 · '+rank.category]:[];
+ const section=[...new Set(context.concat(extra||[],active,headings))].filter(navigationLabel).slice(0,12);
  const previous=globalThis.muyajuScreen;
  const resume=previous?.session===session&&previous.href===href&&previous.scroller?.scrollTop===previous.top&&
   previous.scan?.offset&&[...previous.scan.targets].every(table=>table.isConnected);
@@ -453,11 +625,17 @@ export async function observeScreen(site,entry,session,selector){
  if(!portal&&!filterPane){
   const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
   tables=page.tables||[];
+  if(!tables.length&&cards?.length){
+   const raw=[['店铺名称','商品名称','上新日期','已售'],...cards.map(row=>row.cells)];
+   tables=reportTables([raw],null,true,false);
+   if(tables.length)for(const card of cards)scan.targets.add(card.node);
+  }
  }
  if(location.href!==href)return {condition:'changed'};
  const afterRead=screenGate(site,entry,selector&&session);
  if(afterRead)return {condition:afterRead};
- const signature=JSON.stringify(tables);
+ const signature=JSON.stringify(cards?.length&&tables[0]?.[0]?.join('|')==='店铺名称|商品名称|上新日期|已售'?
+  tables[0].map(row=>row.slice(1)):tables);
  // A tab may be highlighted before its previous rows are replaced.
  const target=scan.targets.size===1?[...scan.targets][0]:null;
  // A highlighted DMP period end is still part of an aggregate. A date
@@ -468,6 +646,23 @@ export async function observeScreen(site,entry,session,selector){
  const pending=same&&(previous.pending||(dayChanged?previous.signature:null));
  const stale=pending===signature&&tables.length;
  if(stale)tables=[];
+ // Only append unambiguous selected filters to a single product ranking.
+ // Do this after stale-grid detection so a filter change can't turn the
+ // previous rows into new data. An advertised band is never a SKU price.
+ if(rank&&active.includes('商品')&&tables.length===1&&scan.targets.size===1){
+  const rows=tables[0],header=rows[0];
+  if(header.some(h=>/^(?:商品|宝贝)(?:标题|名称|信息)?$/.test(h))){
+   const append=(name,value,existing)=>{
+    if(!value||header.length>=12||header.some(h=>existing.test(h)))return;
+    // Preserve the same row count under the server's projection budget.
+    if(JSON.stringify(rows).length+rows.length*(value.length+3)>4800)return;
+    rows.forEach((r,i)=>r.push(i?value:name));
+   };
+   append('价格带',rank.price!=='不限'&&rank.price,/价格带|价格区间/);
+   append('类目',rank.category,/类目|品类/);
+   append('榜单类型',rank.board,/榜单/);
+  }
+ }
  if(site==='dmp'&&board.length===1&&tables.length===1){
   const rows=tables[0];
   if(rows[0].length<12&&!rows[0].some(name=>/榜单/.test(name)))rows.forEach((row,i)=>row.push(i?board[0]:'榜单'));
@@ -499,7 +694,7 @@ export async function observeScreen(site,entry,session,selector){
  await staticReportDigest({entry,site,board,requested,scroller,scroll,tables,day}).catch(()=>{});
  const anchored=scroll.report&&(!scroll.up||same&&previous.anchored&&previous.scroller===scroller&&
   previous.selectedDay===selectedDay&&JSON.stringify(previous.market)===JSON.stringify(market));
- globalThis.muyajuScreen={session,refs,href,selectedDay,market,marketDay,anchored,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
+ globalThis.muyajuScreen={session,refs,href,selectedDay,market,marketDay,rank,anchored,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
  // Scope stored rows by the actual filters without disclosing their values.
  const scope=new URL(href);
  const [route,fragmentQuery]=scope.hash.split('?');
@@ -515,9 +710,10 @@ export async function observeScreen(site,entry,session,selector){
  if(location.href!==href||day&&day!==selectedReportDate(target,href,marketDay))return {condition:'changed'};
  const afterDigest=screenGate(site,entry,selector&&session);
  if(afterDigest)return {condition:afterDigest};
- if(market){
-  const latest=dmpMarketControls(screenVisible,screenLabel,marked);
-  if(JSON.stringify(latest.market)!==JSON.stringify(market)||latest.day!==marketDay||latest.pane?.node!==filterPane?.node)return {condition:'changed'};
+ if(market||rank){
+  const latest=dmpMarketControls(screenVisible,screenLabel,marked,site==='sycm');
+  if(JSON.stringify(latest.market)!==JSON.stringify(market)||JSON.stringify(latest.rank)!==JSON.stringify(rank)||
+    latest.day!==marketDay||latest.pane?.node!==filterPane?.node)return {condition:'changed'};
  }
  const scopeHash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
  // Local settling hints for the extension. A stable empty shell is
@@ -536,9 +732,10 @@ export async function interactScreen(site,entry,session,ref,scroll){
  const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
-  if(state.market){
-   const live=dmpMarketControls(screenVisible,screenLabel,marked);
-   if(JSON.stringify(live.market)!==JSON.stringify(state.market)||live.day!==state.marketDay||live.pane?.node!==state.scan.filterPane?.node)return 'changed';
+  if(state.market||state.rank){
+   const live=dmpMarketControls(screenVisible,screenLabel,marked,site==='sycm');
+   if(JSON.stringify(live.market)!==JSON.stringify(state.market)||JSON.stringify(live.rank)!==JSON.stringify(state.rank)||
+      live.day!==state.marketDay||live.pane?.node!==state.scan.filterPane?.node)return 'changed';
   }
   // Scrolling a previous day's rows must not masquerade as a data refresh.
   if(state.selectedDay&&state.pending===state.signature&&state.signature!=='[]')return 'changed';
@@ -561,10 +758,11 @@ export async function interactScreen(site,entry,session,ref,scroll){
   return 'acted';
  }
  if(!item||scroll)return 'changed';
- const {items,condition,market,marketDay}=screenActions(entry,site);
+ const {items,condition,market,marketDay,rank}=screenActions(entry,site);
  if(condition)return condition;
- if(JSON.stringify(state.market)!==JSON.stringify(market)||marketDay!==state.marketDay)return 'changed';
- const sameControl=i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href&&i.cardText===item.cardText;
+ if(JSON.stringify(state.market)!==JSON.stringify(market)||JSON.stringify(state.rank)!==JSON.stringify(rank)||marketDay!==state.marketDay)return 'changed';
+ const sameControl=i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href&&i.cardText===item.cardText&&
+  i.click===item.click&&i.hoverOnly===item.hoverOnly;
  const current=items.find(sameControl);
  if(!current)return 'changed';
  if(coveredControl(current.node))return 'popup';
@@ -572,7 +770,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
  state.pending=state.pending||state.signature;
  state.scan.offset=0;
  const {node,link}=current;
- if((node.closest(menuRegion)||current.label.startsWith('类目 · ')||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
+ if((current.branch||node.closest(menuRegion)||current.label.startsWith('类目 · ')||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
   // Hover menus often use delegated mouseover or framework mouseenter.
   // If a submenu appears, give the new choices back before any further click.
   const beforeHover=screenScroll().node;
@@ -589,7 +787,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
   // A framework may recreate unrelated controls on hover. Compare
   // their semantics and the same menu scroller before/after hover.
   // The actual click still requires the original live element below.
-  if(next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
+  if(current.hoverOnly||next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
      i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
      screenScroll().node!==beforeHover)return 'acted';
   if(!next.items.some(sameControl))return 'changed';
@@ -598,7 +796,7 @@ export async function interactScreen(site,entry,session,ref,scroll){
  const target=link?.getAttribute('target');
  // Keep ordinary links in the task tab even when the page uses noopener.
  if(target?.toLowerCase()==='_blank')link.setAttribute('target','_self');
- try{node.click();}
+ try{(current.click||node).click();}
  finally{if(target?.toLowerCase()==='_blank')link.setAttribute('target',target);}
  return 'acted';
 }

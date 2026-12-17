@@ -125,8 +125,8 @@ test('report sessions bind to a single saved login revision, including pending p
   openSession:async()=>({async open(){},async blocked(){return false;},
    async evaluate(){if(replaceDuringRead)version++;return {tables:sample};},async close(){closeCount++;}})});
  const call=(kind,args,revision)=>api.invoke(tool('bi',kind),args,{revision});
- assert.deepEqual(api.sites().map(s=>[s.revision,s.executorRevision]),[[3,3],[5,5],[5,5]]);
- assert.deepEqual(api.definitions().map(t=>t.revision),[3,3,3,5,5,5,5,5,5]);
+ assert.deepEqual(api.sites().map(s=>[s.revision,s.executorRevision]),[[3,3],[5,5],[5,5],[5,5]]);
+ assert.deepEqual(api.definitions().map(t=>t.revision),[3,3,3,5,5,5,5,5,5,5,5,5]);
  await assert.rejects(call('snapshot',start,1));
  const first=await call('snapshot',start,3);
  version++;
@@ -137,7 +137,7 @@ test('report sessions bind to a single saved login revision, including pending p
  assert.equal(closeCount,2);
  assert.equal(api.definitions()[0].revision,5);
  version=0;
- assert.deepEqual(api.sites().map(s=>s.id),['agent-browser-dmp','agent-browser-sycm']);
+ assert.deepEqual(api.sites().map(s=>s.id),['agent-browser-dmp','agent-browser-sycm','agent-browser-chanmama']);
 });
 
 test('real CLI resumes the same DMP page after expiry, persists across restart and can revoke the report',async t=>{

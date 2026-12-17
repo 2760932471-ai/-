@@ -6,7 +6,9 @@ export const reportRoles=[
  {id:'traffic',site:'sycm',name:'生意参谋',named:/生意参谋/i,alias:/生意参谋/,domain:'sycm.taobao.com',
   question:'核对搜索词、访客、支付和转化口径',terms:'搜索词 搜索人数 支付 转化率'},
  {id:'competition',site:'bi',name:'边界 BI',named:/边界\s*BI|BI\s*竞店/i,alias:/边界\s*BI|BI\s*竞店|竞店|竞品|竞争店铺/i,domain:'ecbis.cn',
-  question:'查竞店在售款、成交量和实际售价，核对相近规格的价格带',terms:'竞品 主销款 零售价 成交'}
+  question:'查已监控竞店的近期上新商品和站内可见已售量，核对规格和售价',terms:'竞店 近期上新 商品 已售 规格 售价'},
+ {id:'external',site:'chanmama',name:'蝉妈妈',named:/蝉妈妈|chanmama/i,alias:/蝉妈妈|chanmama/i,domain:'www.chanmama.com',
+  question:'查看对应类目的商品榜，区分昨日销量及直播、视频、商品卡渠道。预估销量仅作为站外机会线索。',terms:'商品榜 昨日销量 直播销量 视频销量 商品卡销量'}
 ];
 export const builtinReport=id=>reportRoles.find(role=>id==='agent-browser-'+role.site);
 export const fixedReport=site=>!!site&&(site.custom===true||!!builtinReport(site.id));
@@ -17,7 +19,8 @@ export function reportRole(site){
  if(site.custom)return;
  let host;
  try{host=new URL(site.endpoint).hostname;}catch{return;}
- return reportRoles.find(r=>host===r.domain||host.endsWith('.'+r.domain))||reportRoles.find(r=>r.named.test(site.name));
+ return reportRoles.find(r=>host===r.domain||r.site!=='chanmama'&&host.endsWith('.'+r.domain))||
+  reportRoles.find(r=>r.site!=='chanmama'&&r.named.test(site.name));
 }
 
 // Resolve against the current workspace. The URL can identify a bookmark but
@@ -56,6 +59,8 @@ export function selectReports(sites,roles,requested){
   const exact=matches.filter(s=>s.name&&s.name!==role.name&&requested.includes(s.name));
   if(exact.length)matches=exact;
   if(matches.length>1)return {issue:role.name+' 对应多个账号，请指定具体网站名称。'};
+  if(!matches.length&&role.site==='chanmama')
+   return {issue:'当前没有可用的蝉妈妈入口。请在「常用网站」添加或恢复蝉妈妈，更新 Chrome 插件后勾选该站点并允许总控浏览。'};
   if(!matches.length)return {issue:'当前没有可用的'+role.name+'入口。请在「浏览器执行智能体」启动工作台浏览器并登录。'};
   selected.push(matches[0]);
  }

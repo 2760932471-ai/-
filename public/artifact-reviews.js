@@ -46,7 +46,7 @@ export function selectionLead(goal,esc,steps=false,exportButton=''){
  const verdict=goal.flow?.supervision?.verdict,partial=verdict?.state==='partial';
  // The brief already contains the first suggestion and its test.
  const directions=(report?.directions||[]).slice(1).map(item=>
-  `<li><span>${esc(item.priority)}</span><strong>${esc(item.name)}</strong><span>${esc(item.test)}</span></li>`).join('');
+  `<li><span>${esc(item.priority)}</span><strong>${esc(item.name)}</strong><span>${item.pathLabel?esc(item.pathLabel)+' · ':''}${esc(item.test)}</span></li>`).join('');
  const issues=steps&&partial?blockerList(verdict.issues,esc,true):'';
  return `<section class="selection-lead${steps?' flow-current':''}"${steps?' data-current-task-action tabindex="-1"':''}>
   <div class="selection-heading"><h3>${report?'定性选品报告':'重新评估已有样本'}</h3>${report&&partial?'<small>依据待补充</small>':''}</div>

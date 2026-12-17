@@ -153,7 +153,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   if(!options.saveReportCheckpoint||!page.tables.length||page.blocked||page.monitor?.filterGap||
      options.stageOnly||navigationUrl(site.endpoint,page.url)!==page.url)return;
   const target=input.muyajuProcess?.category;
-  const sample=mode==='study'&&site.id==='agent-browser-dmp'&&target&&page.marketSample?.target===target?page.marketSample:null;
+  const sample=mode==='study'&&['agent-browser-dmp','agent-browser-sycm'].includes(site.id)&&target&&page.marketSample?.target===target?page.marketSample:null;
   const tables=[],citations=[],quotes=[],positions=new Map();
   // The authorized reader has already projected these tables through
   // reportTables on the server. Keep the observed values independent of

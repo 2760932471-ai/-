@@ -124,3 +124,23 @@ test('open category rejects generic search placeholders, missing purchase data a
  assert.equal(quoted.decision.marketStudy,undefined);
  assert.equal(basicFlow({text:'在1688选适合这个季节卖的杯子'}).contract.criteria.query,'杯子');
 });
+
+test('蝉妈妈预估销量作为站外线索，不会据区间端点排出成交冠军或替换成竞店报表',async()=>{
+ const text=request+'，只参考蝉妈妈';
+ const source={id:'agent-browser-chanmama',name:'蝉妈妈',endpoint:'https://www.chanmama.com/',scope:'website.read',revision:1,ready:true};
+ const criteria=basicFlow({text}).contract.decision.marketStudy;
+ assert.deepEqual(criteria.required,['external']);
+ const calls=[];
+ const result=await run({study:criteria,request:text,sites:[source],readSite:async site=>{
+  calls.push(site.id);
+  return {status:'succeeded',artifacts:[{body:'原始可见记录',browserObservation:{
+   siteId:site.id,supervised:true,snapshotId:'visible',tables:[[['商品名称','昨日销量'],['恒温水龙头','100~250']]]
+  }}]};
+ }});
+ assert.deepEqual(calls,[source.id]);
+ assert.deepEqual(result.rows.map(r=>r.kinds),[['external']]);
+ assert.match(result.rows[0].text,/100~250/);
+ assert.match(result.summary,/站外预估/);
+ assert(!result.comparison);
+ assert(!result.query);
+});

@@ -113,7 +113,7 @@ export async function collectStudySources({study,local,sites,request,muyajuProce
  // Preserve the run budget for re-reading that source after login.
  const requiredMissing=study.required?.some(id=>!rows.some(r=>r.siteId&&r.role===id));
  if(!requiredMissing&&web&&publicAllowed&&study.publicSearch&&!workspaceOnly){
-  const privateHosts=new Set(['dmp.taobao.com','sycm.taobao.com','ecbis.cn','1688.com']);
+  const privateHosts=new Set(['dmp.taobao.com','sycm.taobao.com','ecbis.cn','chanmama.com','1688.com']);
   for(const site of sites){
    try{privateHosts.add(new URL(site.endpoint).hostname);}catch{}
   }
@@ -210,7 +210,7 @@ export function sourceLimit(request,sites=[]){
  for(const m of request.matchAll(/(?:只|仅)(?:允许|能|限)?(使用|从|查看|查询|查|看|用|读取|读|访问|核对|参考|根据|依据)([^，]{2,60})/g)){
   const [,verb,value]=m;
   if(/^(?:报价|进价|供货价|1688|阿里巴巴|工作空间|附件|知识库|本地|已有|现有)/.test(value))continue;
-  if(verb==='从'||/达摩盘|生意参谋|边界\s*BI|网站|报表|资料库|数据库|数据源|平台|系统|看板|仪表盘|排行榜|门户|后台|榜单|官网|[「『“]/i.test(value)||
+  if(verb==='从'||/达摩盘|生意参谋|蝉妈妈|chanmama|边界\s*BI|网站|报表|资料库|数据库|数据源|平台|系统|看板|仪表盘|排行榜|门户|后台|榜单|官网|[「『“]/i.test(value)||
    sites.some(s=>s.scope==='website.read'&&s.name&&value.includes(s.name)))return value;
  }
 }

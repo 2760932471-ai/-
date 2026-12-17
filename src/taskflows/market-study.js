@@ -20,7 +20,7 @@ export function marketStudyRequest(criteria,request,excluded,decision){
  if(!subject||criteria.literalQuery||subject.includes('/')||restricted.test(subject)||privateWebSubject(subject))return;
  const noResearch=procurementOnly(request,excluded);
  if(!openCategory&&noResearch)return;
- const delegated=openCategory||criteria.demandGoal||/1688\s*(?:平台)?上?(?:选|挑)|合适|适合|好卖|选品|热卖|挑选|推荐|优选|选一款|挑一款|值得|潜力|行情|达摩盘|生意参谋|边界\s*BI|竞店|竞品/i.test(request);
+ const delegated=openCategory||criteria.demandGoal||/1688\s*(?:平台)?上?(?:选|挑)|合适|适合|好卖|选品|热卖|挑选|推荐|优选|选一款|挑一款|值得|潜力|行情|达摩盘|生意参谋|蝉妈妈|chanmama|边界\s*BI|竞店|竞品/i.test(request);
  if(!delegated)return;
  const avoidCompetition=comparisonTopic.test(excluded.replace(/边界\s*BI/ig,''));
  const demands=definiteRequests(request);
@@ -93,11 +93,14 @@ function collect(rows,study,source,raw){
   // An unconstrained ranking can be for apps, creators or other unrelated
   // topics. A public page needs a product anchor or a measured sale.
   if(study.openCategory&&source.url&&!source.siteId&&!anchored&&(!sales.test(text)||!observedCategory(text)))continue;
-  const kinds=signals(text,source.role,study.requireSales);
+  // The external board shows estimated ranges, never a measured sale.
+  // Keep the original row and do not feed a range endpoint into purchase().
+  const external=source.siteId==='agent-browser-chanmama';
+  const kinds=external?['external']:signals(text,source.role,study.requireSales);
   // A matched, attributable qualitative observation may guide a trial. It
   // cannot be promoted to a sale count or a market ranking.
   for(const c of study.checks||[]){
-   if(source.role&&source.role!==c.id||kinds.includes(c.id)||['competition','demand'].includes(c.id))continue;
+   if(external||source.role&&source.role!==c.id||kinds.includes(c.id)||['competition','demand'].includes(c.id))continue;
    if(anchored&&c.terms?.split(/[ 、]+/).some(word=>word.length>=2&&text.includes(word)))kinds.push(c.id);
   }
   if(!kinds.length||rows.some(r=>r.text===text&&r.source===source.source))continue;
@@ -225,6 +228,7 @@ const plainClaim=(value,limit=180)=>{
 };
 const demandCheck={id:'demand',name:'购买线索',question:'哪些商品有同渠道、近期的购买线索？',test:'核对商品名称、日期和成交口径，区分零售成交与批发价。',terms:'电商 零售销量 热销榜'};
 const trafficCheck={id:'traffic',name:'搜索与转化',question:'搜索需求与成交表现是否一致？',test:'区分搜索指数、访客数、支付人数与转化率，不把热度当销量。',terms:'搜索词 搜索人数 支付 转化率',publicSearch:false};
+const externalCheck={id:'external',name:'站外商品线索',question:'商品榜中哪些款式有值得验证的渠道表现？',test:'保留昨日销量和各渠道销量的预估区间，不以此判断站内成交。',terms:'昨日销量 直播销量 视频销量 商品卡销量',publicSearch:false};
 const rivalCheck={id:'competition',name:'竞品对照',question:'可比商品的实际售价和规格如何？',test:'只在渠道、日期和规格相近时对照价格。',terms:'竞品 主销款 零售价 成交'};
 
 // A test is a proposal, never a measured sale. Keep numeric trial conditions
@@ -336,7 +340,7 @@ export async function designMarket(ctx,correction){
   !/可选|酌情|如有需要|必要时|按需|不强制/.test(ctx.request)&&!study.excluded?.match(/浏览器|网站|业务报表/);
  const defaults=proactive?ctx.sites.filter(s=>{
   const role=builtinReport(s.id);
-  return role&&s.ready&&!s.loginRequired&&eligibleReport(s,study.excluded||'')&&
+  return role&&role.id!=='external'&&s.ready&&!s.loginRequired&&eligibleReport(s,study.excluded||'')&&
    (role.id!=='competition'||!study.avoidCompetition&&(study.competition||study.openCategory));
  }):[];
  const mustLook=study.research||study.only||named.length||defaults.length;
@@ -354,7 +358,7 @@ export async function designMarket(ctx,correction){
   for(const id of requestedIds){
    const site={...namedSources.find(r=>r.id===id),explicit:study.sites.includes(id)};
    const existing=checks.find(c=>c.id===id||c.siteId&&ctx.sites.some(s=>s.id===c.siteId&&matchesSite(s,site)));
-   const spec=id==='demand'?demandCheck:id==='traffic'?trafficCheck:rivalCheck;
+   const spec=id==='demand'?demandCheck:id==='traffic'?trafficCheck:id==='external'?externalCheck:rivalCheck;
    if(!existing)checks.push({...spec});
    else if(study.sites.includes(id)||defaults.some(s=>builtinReport(s.id).id===id)){
     existing.id=id;
@@ -396,6 +400,7 @@ function studyRoutes(ctx,design){
 
 function summarize(study,design,rows,choice,attempts,required,review){
  const notes=[design.reason];
+ if(rows.some(row=>row.siteId==='agent-browser-chanmama'))notes.push('蝉妈妈销量为站外预估，仅作选品线索，未计入真实成交比较。');
  if(design.validation)notes.push('模型方案未通过核验 · '+design.validation);
  for(const row of rows.filter(r=>choice?.ids?.includes(r.id)).slice(0,3)){
   notes.push('['+row.id+'] '+row.source+'「'+row.text+'」');

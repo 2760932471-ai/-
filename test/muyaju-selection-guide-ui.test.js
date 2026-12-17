@@ -19,7 +19,7 @@ test('专属选品岗位展示两组可展开的工作方法，保留自定义�
  assert.match(html,/仅使用指定的内部资料/);
  assert.equal(profile.strategy,'仅使用指定的内部资料');
  const channels=html.match(/<details><summary>按问题选渠道<\/summary>([\s\S]*?)<\/details>/)?.[1]||'';
- for(const text of ['暂不打开天猫','生意参谋','交易总量或增速','达摩盘','热销新品','统计期成交','边界 BI','上新监控','已提供的评价与问大家','小红书','推品']){
+ for(const text of ['暂不打开天猫','生意参谋','交易总量或增速','达摩盘','热销新品','统计期成交','边界 BI','上新监控','已售','蝉妈妈','厨房卫浴','卫浴五金','预估值','已提供的评价与问大家','小红书','推品']){
   assert.ok(channels.includes(text),text);
  }
  const handoff=html.match(/<details><summary>选品交接与产品策划<\/summary>([\s\S]*?)<\/details>/)?.[1]||'';

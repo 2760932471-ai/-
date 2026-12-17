@@ -350,7 +350,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   return flow.nodes.filter(row=>row.id!==id&&['pending','needs_input'].includes(row.status)).length;
  }
  function supervisedReports(bindings,sites){
-  return bindings.every(ref=>/^agent-browser-(dmp|sycm|bi)$/.test(ref.id)&&ref.executorId===ref.id&&
+  return bindings.every(ref=>/^agent-browser-(dmp|sycm|bi|chanmama)$/.test(ref.id)&&ref.executorId===ref.id&&
    sites.some(s=>s.id===ref.id&&s.executorId===ref.id&&s.ready&&s.supervised&&!s.loginRequired));
  }
  // Only a verified, live Chrome grant can opt into progress-based browsing.
@@ -377,7 +377,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.13.11。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.0。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -397,7 +397,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.13.11，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.0，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){

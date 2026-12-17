@@ -3,7 +3,7 @@ import {sqliteRows} from '../sqlite-rows.js';
 import {closeSync,constants,existsSync,fchmodSync,fstatSync,openSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {navigationLabel,navigationUrl} from '../browser/report-navigation.js';
-import {reportSites} from '../browser/report-sites.js';
+import {allReportSites as reportSites} from '../browser/report-sites.js';
 import {reportTables} from '../browser/report-page.js';
 
 // Only projected business cells are stored. Unchanged rows are referenced by
@@ -132,7 +132,7 @@ export function createReportStore(filename){
    let site=db.prepare('SELECT site FROM report_paths WHERE source=?').get(key)?.site;
    let observed='';
    for(const {evidence,scopeHash:scope,browserObservation:o} of artifacts){
-    valid(hash(scope)&&o?.supervised===true&&/^agent-browser-(dmp|bi|sycm)$/.test(o.siteId)&&
+    valid(hash(scope)&&o?.supervised===true&&/^agent-browser-(dmp|bi|sycm|chanmama)$/.test(o.siteId)&&
      Number.isSafeInteger(o.siteRevision)&&o.siteRevision>0&&o.tables?.length);
     const url=navigationUrl(evidence,evidence);
     valid(url);

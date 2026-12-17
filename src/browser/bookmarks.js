@@ -5,7 +5,7 @@ import {isIP} from 'node:net';
 import {isAbsolute,join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {publicAddress,webpageURL} from '../public-web-transport.js';
-import {reportSites} from './report-sites.js';
+import {reportSites,allReportSites,optionalReportSites} from './report-sites.js';
 import {presetFor,sitePresets,validatePreset} from './site-presets.js';
 
 const invalid=(message,status=400)=>{throw Object.assign(Error(message),{status,code:'INVALID_BROWSER_SITE'});};
@@ -58,7 +58,7 @@ function fields({name,description='',endpoint,loginUrl,domains=[]},preset){
 // the same provider and path restrictions as an edit in the site catalog.
 export function reportPreset(site,endpoint,loginUrl){
  const preset=presetFor(site);
- if(!preset||!reportSites.some(r=>r.site===site))invalid('仅可连接报表网站。');
+ if(!preset||!allReportSites.some(r=>r.site===site))invalid('仅可连接报表网站。');
  return {...fields({name:preset.name,endpoint,loginUrl},preset),configRevision:1};
 }
 
@@ -123,7 +123,11 @@ export function createBookmarks(base,{lookup=dnsLookup}={}){
  }
  const list=()=>read().filter(r=>r.custom);
  function profiles(rows=read()){
-  return sitePresets.map(preset=>rows.find(r=>r.site===preset.site)||{...preset}).concat(rows.filter(r=>r.custom));
+  // Reuse restoreSite's revision and duplicate-name checks for the first
+  // activation. Existing bookmarks, even one named 蝉妈妈, remain untouched.
+  return sitePresets.map(preset=>rows.find(r=>r.site===preset.site)||
+   (optionalReportSites.some(r=>r.site===preset.site)?
+    {site:preset.site,removed:true,optional:true,configRevision:1}:{...preset})).concat(rows.filter(r=>r.custom));
  }
  function save(rows,beforePublish){
   const tmp=join(base,randomUUID()+'.tmp');

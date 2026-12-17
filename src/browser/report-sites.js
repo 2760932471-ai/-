@@ -1,14 +1,21 @@
 // Factory defaults for analysis roles. Only an operator may override them in a workspace.
 export const reportSites=[
  {site:'bi',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
-  description:'核对竞店上新、商品与价格。仅从已授权的可见报表取数。'},
+  description:'从上新监控选已监控店铺，核对近期上新商品、规格、价格与站内可见的已售量。上新数不等于销量。'},
  {site:'dmp',name:'达摩盘',endpoint:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',
-  description:'优先核对热销新品，也可按指定榜单读取搜索热门、销量明星等可见表格。时间窗口和类目以当前页面为准。'},
+  description:'市场榜单选择宝贝，优先看热销新品。对照上架天数和统计期内成交表现，按需参考搜索热门、销量明星。'},
  {site:'sycm',name:'生意参谋',endpoint:'https://sycm.taobao.com/',
-  description:'通过可用的市场洞察或搜索分析入口核对市场排名、价格带、交易与搜索需求。'}
+  description:'核对目标类目的商品市场排行，按交易总量或交易增速筛选价格带，寻找起量商品。按需另查搜索需求。'}
 ].map(row=>({...row,id:'agent-browser-'+row.site}));
 
-export const reportEntries=Object.fromEntries(reportSites.map(({site,endpoint})=>[site,endpoint]));
+// Adding an optional provider must not alter the three-site sync, existing
+// workspace profiles, paired devices or their pending Chrome approvals.
+export const optionalReportSites=[
+ {site:'chanmama',id:'agent-browser-chanmama',name:'蝉妈妈',endpoint:'https://www.chanmama.com/',
+  description:'商品榜按家居建材、厨房卫浴、卫浴五金筛选，比较昨日销量、直播、视频与商品卡销量。平台预估仅作站外线索。'}
+];
+export const allReportSites=[...reportSites,...optionalReportSites];
+export const reportEntries=Object.fromEntries(allReportSites.map(({site,endpoint})=>[site,endpoint]));
 
 // Used by the reader in Chromium and checked again by the server. Accept
 // fixed routes and the two SYCM home redirects, never store tracking codes.

@@ -1,8 +1,8 @@
-import {pluginConsent,pluginInfo,pluginCommand,pluginCall,siteLabels,reportIssues} from './report-extension.js';
+import {pluginConsent,pluginInfo,pluginCommand,pluginCall,siteLabels,reportIssues,reportTitles} from './report-extension.js';
 // The page joins two separate connections. Only the one-time code and the
 // local key go to loopback. Only the platform's own link goes to its API.
 const base='http://127.0.0.1:17361/v1/';
-const reports=['sycm','dmp','bi'];
+const reports=Object.keys(reportTitles);
 export const biExportTask='只用附件中的边界 BI 竞店上新报表做市场竞争分析。列出统计期间、店铺、商品、上新时间、价格和销量，引用文件名和来源行，说明缺失数据及判断依据。';
 const offline='本机助手连接已断开，请重新连接。';
 const expiredLease=()=>Object.assign(Error(reportIssues.lease),{browserHandoffIssue:'lease'});
@@ -52,12 +52,12 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    local?plugin?'Chrome 插件待连接':'本机待连接':serverReady()?'服务器':'未连接';
   const version=plugin&&connected&&/^\d+\.\d+\.\d+$/.test(peer?.pluginVersion)?' v'+peer.pluginVersion:'';
   const hint=plugin?connected&&peer?
-    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?peer.sites.some(row=>row.supervised&&!row.monitored)?'请更新并重新加载 Chrome 插件 v1.13.11，以支持生意参谋搜索排行和滚动监控。':'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
+    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?peer.sites.some(row=>row.supervised&&!row.monitored)?'请更新并重新加载 Chrome 插件 v1.14.0，以支持生意参谋搜索排行和滚动监控。':'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
     connected?'请在已连接的标签页操作。':'请在日常登录报表的 Chrome 中重新连接插件。':
-   connected?peer?'生意参谋、达摩盘和边界 BI 使用这台电脑登录和取数。请保持助手和本标签页打开。':
-   '请在连接助手的工作台标签页中登录这三个报表网站。':local?
+   connected?peer?'所选报表使用这台电脑登录和取数。请保持助手和本标签页打开。':
+   '请在连接助手的工作台标签页中登录已启用的报表网站。':local?
    '报表取数已暂停。可连接 Chrome 插件，用日常浏览器访问报表。':
-   '使用 Chrome 插件可直接读取日常浏览器中的达摩盘、生意参谋和边界 BI，无需本机助手。';
+   '使用 Chrome 插件可直接读取日常浏览器中的达摩盘、生意参谋、边界 BI 和已添加的蝉妈妈。';
   return `<div class="report-location">
    <div><strong>报表浏览器</strong><span ${plugin&&peer&&connected?'data-report-extension-connected':''} class="badge ${connected?'green':local?'pending':''}">${label}${version}</span>
     <p>${hint}</p></div>
@@ -281,7 +281,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
      <input type="file" accept=".csv,.xlsx" hidden data-bi-file aria-label="选择边界 BI 导出表">
     </section><h3>让工作台自动取数</h3>`:''}
    <button class="secondary" type="button" data-pair-plugin>改用 Chrome 插件</button>
-   <p>配对后，边界 BI、生意参谋和达摩盘使用本机网络。每个空间需分别配对。</p>
+   <p>配对后，已启用的报表网站使用本机网络。每个空间需分别配对。</p>
    ${bi?`<details class="bi-network"><summary>在大陆使用代理，页面仍显示新加坡</summary>
     <p>本机助手访问边界 BI 时会跳过系统代理。若使用 Clash，请切到规则模式，在自定义规则最上方添加下方规则并重载，再重开边界 BI。</p>
     <div><code>DOMAIN-SUFFIX,ecbis.cn,DIRECT</code><button type="button" class="text-button" data-copy-bi-rule>复制规则</button></div>
@@ -362,7 +362,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
  }
  async function stop(server,revoke=false){
   if(busy||!active()||!state)return;
-  if(server&&!confirm('切回服务器后，这三个网站将使用服务器的网络和独立会话。确定切换？'))return;
+  if(server&&!confirm('切回服务器后，报表网站将使用服务器的网络和独立会话。确定切换？'))return;
   if(!server&&!peer)return;
   if(revoke&&(!peer?.extension||!confirm('撤销此空间全部报表插件授权并断开连接？Chrome 中的网站登录状态保留。')))return;
   busy=stopping=true;

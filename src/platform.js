@@ -758,7 +758,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,resources=creat
     // An explicit handback can renew this run's report authorization.
     // Previously collected evidence in other tasks stays bound to its version.
     const dispatch=g.flow.plan?.dispatch;
-    if(dispatch&&(['bi','dmp','sycm'].includes(site)||site.startsWith('custom-'))){
+    if(dispatch&&(['bi','dmp','sycm','chanmama'].includes(site)||site.startsWith('custom-'))){
      const sites=reviewSites(null);
      const current=sites.find(s=>s.id==='agent-browser-'+site);
      if(!current)throw Error('报表授权已变更。');

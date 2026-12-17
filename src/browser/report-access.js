@@ -24,7 +24,7 @@ export function dashboardState(site) {
  }
  if(/(?:无权访问|暂无权限|未开通(?:权限|服务)|账号无权限|尚未开通服务)/.test(text))return 'permission';
  const busy=/(?:加载中|正在加载|请稍候|loading|please wait)/i;
- const blank=text.replace(/(?:加载中|正在加载|请稍候|loading|please wait|达摩盘|生意参谋|边界\s*BI|[.·…\s])/gi,'')==='';
+ const blank=text.replace(/(?:加载中|正在加载|请稍候|loading|please wait|达摩盘|生意参谋|边界\s*BI|蝉妈妈|[.·…\s])/gi,'')==='';
  const waiting=Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar],.ant-spin-spinning,.next-loading-tip,.loading,.spinner,.mx-loading,#loading')).some(visible);
  const report=Array.from(document.querySelectorAll('table tr td,[role=row] [role=cell],[role=gridcell]')).some(visible);
  if(!report&&(blank||waiting&&text.length<100||busy.test(text)&&text.length<28))return 'loading';
@@ -136,4 +136,4 @@ export const dashboardProblems={
  account:'边界 BI 尚未识别账号。请确认页面显示了账号和有权访问的报表，再保存。',
  permission:'当前页面提示没有权限，请核对账号和报表访问权限。'
 };
-export const reportIds=['sycm','dmp','bi'];
+export const reportIds=['sycm','dmp','bi','chanmama'];

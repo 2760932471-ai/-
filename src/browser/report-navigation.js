@@ -20,6 +20,14 @@ function marketFilter(key,value){
  return key==='indexCode'&&/^[a-z][a-z0-9_]{0,30}(?:[,|][a-z][a-z0-9_]{0,30}){0,11}$/i.test(value);
 }
 
+// Restrict the optional provider to its landing page and product listings.
+// The exact route still comes from a visible link or an operator's preset.
+function chanmamaListing(path){
+ const route=path.replace(/^\/(?:index\.html)?#!?\//,'/');
+ if(/^\/(?:index\.html|home\/?)?$/.test(route))return true;
+ return /^\/(?:douyin\/)?(?:promotion|product|goods|item)(?:[-_]?(?:rank(?:ing)?|list|top|board|analysis|search|library))?(?:\/(?:rank(?:ing)?|list|top|board|analysis|search|library|daily|hot|sales|new)){0,2}\/?$/i.test(route);
+}
+
 // Shared by the isolated reader and the workbench. A guided grant covers
 // read-only navigation on the approved origin, not arbitrary outbound links.
 // Only a stable route can become a citation. Never return query values.
@@ -34,12 +42,23 @@ export function navigationUrl(entry,href){
      /\d{6}|[a-z0-9]{32}|\/\.{1,2}(?:\/|$)/i.test(path)||unsafeRoute.test(path))return '';
   const market=u.origin==='https://sycm.taobao.com'&&(
    u.pathname.startsWith('/mc/')||/^\/(?:index\.html?|portal\/home\.htm)?$/.test(u.pathname)&&/^#!?\/mc\//.test(route));
-  if(filters!==undefined&&!market)return '';
+  const chanmama=u.origin==='https://www.chanmama.com';
+  if(chanmama&&!chanmamaListing(path))return '';
+  const bi=/(?:^|\.)ecbis\.cn$/.test(u.hostname)&&
+   /\/(?:goods|product|item|shop|newProduct|newGoods|newItem|monitor|newMonitor|shopMonitor|newProductMonitor|newGoodsMonitor)(?:Detail|List|Monitor)?\/?$/i.test(path);
+  if(filters!==undefined&&!market&&!chanmama&&!bi)return '';
+  const restricted=new Set();
   for(const params of [u.searchParams,new URLSearchParams(filters)]){
    const seen=new Set();
    for(const [key,value] of params){
     if(key==='spm'||key==='scm'){
      if(!/^[a-z0-9_.~-]{0,192}$/i.test(value))return '';
+    }else if(bi||chanmama){
+     if(restricted.has(key))return '';
+     restricted.add(key);
+     if(bi){
+      if(!/^(?:shopId|itemId|productId|goodsId)$/.test(key)||!/^[1-9]\d{0,19}$/.test(value))return '';
+     }else if(!/^(?:cateId|catId|categoryId|parentCateId|rootCateId|leafCateId|page|pageNo|pageSize|date|startDate|endDate|dateType)$/.test(key)||!marketFilter(key,value))return '';
     }else if(!market||seen.has(key)||!marketFilter(key,value))return '';
     seen.add(key);
    }
@@ -67,8 +86,15 @@ export function biReportCardLabel(text){
 // A safety boundary on what the planner may see and operate. It does
 // not prescribe a route or the order of the decisions.
 export function navigationLabel(label){
+ if(typeof label==='string'&&/^(?:分析)?类目 · (?:家装主材[ ·/]{1,3})?甲醛清除剂$/.test(label))return true;
+ if(typeof label==='string'&&label.startsWith('价格带 · ')){
+  const parts=/^价格带 · (0|[1-9]\d{0,3})(\.\d?[1-9])?(?:-(0|[1-9]\d{0,3})(\.\d?[1-9])?|以上)$/.exec(label);
+  if(!parts)return label==='价格带 · 不限';
+  return !parts[3]||Number(parts[1]+(parts[2]||''))<Number(parts[3]+(parts[4]||''));
+ }
  if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||
    unsafeNavigationText.test(label))return false;
+ if(/^(?:家具建材|家居建材|厨房卫浴|卫浴五金|五金卫浴)$/.test(label))return true;
  if(/^(?:近[1-9]\d{0,2}[天日]|昨天|昨日|前天|日期|统计日期|选择日期|日期筛选|时间范围|本月|上月|下一屏|下页)$/.test(label))return true;
  if(/\d{4}[-年]\d/.test(label)){
   const parts=label.match(/^([1-9]\d{3})(?:-(\d{2})-(\d{2})|年(\d{1,2})月(\d{1,2})日)$/);

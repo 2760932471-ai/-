@@ -18,7 +18,7 @@ async function folder(path){
  return path;
 }
 export function computerPlan(plan){
- if(!uuid(plan?.id)||!Array.isArray(plan.sites)||plan.sites.length>3||
+ if(!uuid(plan?.id)||!Array.isArray(plan.sites)||plan.sites.length>reportIds.length||
     new Set(plan.sites.map(s=>s.site)).size!==plan.sites.length)invalid();
  const sites=plan.sites.map(({site,endpoint,loginUrl,epoch})=>{
   if(!reportIds.includes(site)||!uuid(epoch)&&epoch!=='first'||!loginUrl)invalid();

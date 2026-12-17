@@ -2,7 +2,7 @@ import {selectionOwnerId} from './employee-categories.js';
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.0';
+export const supervisorVersion='0.57.1';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A generic plan from an older planner can ask for a browser even though it
@@ -80,7 +80,7 @@ export function recoverableReportStep(g,n){
     f.plan?.contract?.decision?.sources==='workspace'||f.nodes.some(other=>other!==n&&other.status!=='pending'||other.artifactIds?.length)||
     g.artifacts?.some(file=>file.version===g.version&&file.status!=='superseded'&&
      !(file.reportStage&&file.partial&&file.id===n.stageArtifactId&&n.reportRetryable))||
-    !bindings?.length||!bindings.every(s=>/^agent-browser-(dmp|sycm|bi)$/.test(s.id)&&s.executorId===s.id))return;
+    !bindings?.length||!bindings.every(s=>/^agent-browser-(dmp|sycm|bi|chanmama)$/.test(s.id)&&s.executorId===s.id))return;
  if(f.supervisorVersion==='0.53.3'&&n.browserHandoff==='sycm'&&n.browserHandoffIssue==='unapproved'&&
     bindings.some(s=>s.id==='agent-browser-sycm')&&n.error?.includes('入口不在已授权的报表路径内'))return 'route';
  if(n.browserHandoff||n.browserHandoffIssue)return;
@@ -121,7 +121,7 @@ export function interruptedReport(g,n){
  const dispatch=flow.plan?.dispatch;
  const bindings=dispatch?.reportSites||(dispatch?.reportSite?[dispatch.reportSite]:[]);
  const transient=['timeout','busy','unavailable','loading','changed','disconnected'];
- for(const [site,name] of Object.entries({dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI'})){
+ for(const [site,name] of Object.entries({dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI',chanmama:'蝉妈妈'})){
   const id='agent-browser-'+site;
   const binding=bindings.find(row=>row.id===id&&row.executorId===id);
   if(dispatch&&!binding&&dispatch.siteId!==id)continue;

@@ -77,7 +77,7 @@ test('多站调研方案的完整描述超过单步目标长度时仍能分工�
   counterexample:'热度仅来自短期促销',finishWhen:'能区分持续需求和短期波动，列明暂缺的依据',outcome:'recommend',
   sources:sites.map((s,i)=>({id:s.id,question:s.description+'。核实目标价格带的近期变化。'.repeat(5),
    why:'仅凭单次活动不能确认存在稳定的消费需求。'.repeat(8),signals:['交易金额'],subject:'product',
-   enoughWhen:'比较两个相同统计口径的时段并找出反例。'.repeat(8),...(i===2?{ifNeeded:'仅在前两站的结论有冲突时补查'}:{})})),
+   enoughWhen:'比较两个相同统计口径的时段并找出反例。'.repeat(8),...(i>=2?{ifNeeded:'仅在前两站的结论有冲突时补查'}:{})})),
   gaps:['尚未核对打样成本']};
  const plan=await selectionPlan(sites,research);
  const saved=plan.dispatch.muyajuProcess.research;

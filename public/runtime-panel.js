@@ -21,7 +21,7 @@ const waitLabel=h=>[
  h.kind==='manual'?'等待接管':'自动恢复',
  ({verification:'登录或验证',permission:'授权',automation:'浏览器故障或恢复',unclassified:'待分类'})[h.cause],
  '× '+h.count,Number.isFinite(h.waitMs)?'等待 '+Math.round(h.waitMs/1000)+' 秒':null,h.reason].filter(Boolean).join(' · ');
-const siteLabels={dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI',workspace:'空间内资料'};
+const siteLabels={dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI',chanmama:'蝉妈妈',workspace:'空间内资料'};
 const displayTime=at=>at?new Date(at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
 const price=group=>Object.entries(group||{}).map(([k,v])=>Number(v.toFixed(8))+' '+k).join('、')||'暂无';
 const id=()=>globalThis.crypto?.randomUUID?.()||'request-'+Date.now()+'-'+Math.random().toString(36).slice(2);
@@ -157,7 +157,7 @@ export function createRuntimePanel({api,esc,state,act,refresh,toast}){
   if(!g)return note('当前空间未绑定慕雅居选品负责人。');
   return `<h3>慕雅居选品负责人 · 指引 v${g.revision}</h3>
    ${note('按目标选择相关入口，可用其他已授权资料。以下是岗位建议，不增加操作权限。选品期间继续禁止打开天猫。')}
-   ${form('guide',formatList(g.rules,(r,i)=>`<details ${!i?'open':''}><summary>${esc(siteLabels[r.id]||r.id)}</summary>
+   ${!settings.canManage?formatList(g.rules,r=>`<article><h4>${esc(siteLabels[r.id]||r.id)}</h4>${note(r.condition)}${note(r.focus)}${note(r.counterexample)}</article>`):form('guide',formatList(g.rules,(r,i)=>`<details ${!i?'open':''}><summary>${esc(siteLabels[r.id]||r.id)}</summary>
     ${field('when'+i,'适用条件',r.condition,'required maxlength="180"')+feedback('focus'+i,'具体看什么',r.focus,600)+feedback('counter'+i,'反例和判断边界',r.counterexample,260)}</details>`)+reason(),'保存新版指引')}
    ${g.history.length?`<h3>历史指引</h3>${form('restore',`<label>恢复版本<select name="restore">${option(0,'内置版本')+formatList(g.history.slice(0,-1),x=>option(x.revision,'v'+x.revision+' · '+x.reason))}</select></label>${reason()}`,'按历史版本新建')}`:''}`;
  }
@@ -273,7 +273,7 @@ export function createRuntimePanel({api,esc,state,act,refresh,toast}){
  dialog.addEventListener('cancel',e=>{if(working||!discard())e.preventDefault();});
  document.addEventListener('click',e=>{
   const trigger=e.target.closest?.('[data-runtime-goal],[data-runtime-settings]');
-  if(trigger&&!working){e.preventDefault();open(trigger.dataset.runtimeGoal);}
+  if(trigger&&!working){e.preventDefault();open(trigger.dataset.runtimeGoal,trigger.dataset.runtimeSettings==='guide'?'guide':undefined);}
  });
  dialog.addEventListener('click',async e=>{
   const b=e.target.closest('button');

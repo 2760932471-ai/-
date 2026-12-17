@@ -39,14 +39,17 @@ export function agentRuntime({actor,role=actor?'employee':'supervisor',goal,cons
  const active=actor?ids.filter(id=>actor.skillIds?.includes(id)):ids;
  const choose=role==='supervisor'&&stage==='plan';
  return {
-  identity:{id:base.id||null,name:base.name,role,stage,revision:base.revision},
-  responsibilities:text(profile.responsibilities||base.duties||base.instructions||base.name,600),
+  identity:{id:base.id||null,name:base.name,role,stage,revision:base.revision,
+   ...(profile.position?{position:text(profile.position,120)}:{}),...(profile.audience?{audience:text(profile.audience,300)}:{})},
+  // Directory entries are summaries. For a delegated turn retain the full
+  // validated job profile, including restrictions near the end of a field.
+  responsibilities:text(profile.responsibilities,1600)||text(base.duties||base.instructions||base.name,600),
   goal:text(goal,8000),
-  constraints:unique([profile.boundaries,...constraints].map(c=>text(c,600))),
+  constraints:unique([text(profile.boundaries,800),...constraints.map(c=>text(c,600))]),
   skills:review?[]:active,
   tools:review?[]:unique(tools.map(t=>typeof t==='string'?t:t?.id)),
   memory:unique(memory),evidence:unique(evidence),
-  completionCriteria:text(completionCriteria||profile.deliverable,520)||'逐项回答委托，提供可核对的依据，标明未确认的部分。',
+  completionCriteria:text(completionCriteria,520)||text(profile.deliverable,600)||'逐项回答委托，提供可核对的依据，标明未确认的部分。',
   authority:{delegateTo:choose?delegates.map(d=>d.id):[],selectMethods:!review&&stage==='plan',
    issueRecommendation:role==='employee'&&stage==='recommend',review,externalWrites:false}
  };

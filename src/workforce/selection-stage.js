@@ -1,6 +1,6 @@
 import {researchRows} from './research-review.js';
 import {researchText} from './research-plan.js';
-import {scopedSelectionEvidence} from './selection-analysis.js';
+import {scopedSelectionEvidence,selectionChannel,channelLimits} from './selection-analysis.js';
 import {selectionContext} from './muyaju-process.js';
 import {conflictingProduct,keywordMatch,searchMetric} from './selection-measures.js';
 
@@ -42,7 +42,7 @@ function observation(file,site,row,scope,signals,citation){
  const [priceName,retail]=fields.find(([name,v])=>price.test(fieldName(name))&&numeric.test(v))||[];
  const metrics=fields.filter(([name,value])=>numeric.test(value)&&!price.test(name)&&!period.test(name)&&
   !/日期|时间|ID|编号|电话|联系方式/i.test(name)&&
-  (/交易|销量|销售|成交|支付|搜索|流量|访客|浏览|点击|转化|排名|名次|环比|同比|上架天数|买家数|GMV/i.test(name)||signals.has(fieldName(name))));
+  (/交易|销量|已售|销售|成交|支付|搜索|流量|访客|浏览|点击|转化|排名|名次|环比|同比|上架天数|买家数|GMV/i.test(name)||signals.has(fieldName(name))));
  if(!metrics.length&&!retail&&!/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}/.test(listed))return {excluded:'metric'};
  const match=word&&!item?keywordMatch(word,path,scope,metrics):'direct';
  if(!match)return {excluded:'category'};
@@ -57,8 +57,11 @@ function observation(file,site,row,scope,signals,citation){
  const table=[...scoped.tables.values()][0];
  if(!scoped.materials.length)return {excluded:table?.outside?'price':'category'};
  const inScope=table&&!table.unknownCategory&&!table.unknownPrice&&!table.rows[0]?.own;
+ const reference={siteId:page.siteId,source:site.name,location:metrics.map(([k])=>k).join(' ')};
+ const estimated=selectionChannel(reference)==='蝉妈妈';
+ scoped.limitations.push(...channelLimits([reference]));
  const sold=metrics.find(([k,v])=>sales.test(fieldName(k))&&positive(v));
- const candidate=!!(!page.sync?.inProgress&&!page.sync?.clueOnly&&item&&inScope&&sold&&date&&/\d|昨日|今天|昨天|今日|本月|本周/.test(date)&&
+ const candidate=!!(!estimated&&!page.sync?.inProgress&&!page.sync?.clueOnly&&item&&inScope&&sold&&date&&/\d|昨日|今天|昨天|今日|本月|本周/.test(date)&&
   retail&&/^[￥¥]?\s*\d+(?:\.\d+)?\s*元?$/.test(retail)&&positive(retail)&&!/价带|价格区间|价格带/.test(priceName));
  const [,t,r]=row.ref.split('-').map(Number);
  const sourceTable=Number.isSafeInteger(citation?.sourceTable)&&citation.sourceTable>0?citation.sourceTable:t;
@@ -72,6 +75,7 @@ function observation(file,site,row,scope,signals,citation){
  if(search)selected.push(search);
  for(const field of metrics.slice(0,3))if(!selected.includes(field))selected.push(field);
  const facts=selected.map(([k,v])=>k+' '+v);
+ if(estimated)facts.push('站外预估');
  if(!date)facts.push('未标明统计期');
  // Compare only exact values from a single table, period and metric. An
  // interval, rank or missing date remains quotable without inferring a range.

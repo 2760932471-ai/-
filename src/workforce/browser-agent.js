@@ -10,6 +10,7 @@ import {createReportMonitor} from './report-monitor.js';
 import {collectReportArtifacts,reportAnalysisGap} from './report-collection.js';
 import {createReportSync,recentReportDays} from './report-sync.js';
 import {reportCheckpoint} from './report-checkpoints.js';
+import {createSelectionGuide,selectionScopeNote} from './selection-guide.js';
 import {muyajuChannelHint} from './muyaju-process.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
@@ -73,7 +74,7 @@ function navigationGap(reason){
 // result. Never use that disclaimer to decide their grants. This is only
 // evaluated AFTER stopping the current session, never to unlock an action.
 function otherSiteDisclaimer(reason,current){
- const sites={dmp:/达摩盘/,sycm:/生意参谋/,bi:/边界\s*BI/i};
+ const sites={dmp:/达摩盘/,sycm:/生意参谋/,bi:/边界\s*BI/i,chanmama:/蝉妈妈|chanmama/i};
  if(!sites[current])return false;
  // Ignore only clauses that refer exclusively to another site's scope.
  // The current site's challenge, or a challenge with no named site, wins.
@@ -559,8 +560,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const siteQuestion=supervised&&(mission?.question||(selectionHint?requested:reportQuestion(builtin,requested)));
   const aim=input.muyajuProcess?.research;
   const qualitative=study&&input.muyajuProcess?.qualitative===true&&aim?.qualitative===true;
-  const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null);
-  const clause=monitor&&!mission&&requested.split(/[、，,；。]|(?:和|与|以及|及)(?=达摩盘|生意参谋|边界\s*BI)/i).find(s=>builtin.named.test(s)&&namedReports(s).length===1);
+  const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null,!!selectionHint);
+  const guide=study&&selectionHint?createSelectionGuide(builtin.site,input.muyajuProcess,mission,requested):null;
+  const clause=monitor&&!mission&&requested.split(/[、，,；。]|(?:和|与|以及|及)(?=达摩盘|生意参谋|边界\s*BI|蝉妈妈)/i).find(s=>builtin.named.test(s)&&namedReports(s).length===1);
   const research=monitor&&createResearchCheck({mode:reportBudget.mode,site:builtin.site,goal:requested,category,days,strictDays:requiredDays,mission,clause,qualitative});
   // A product metric outside the requested price band is not a reason
   // to force an early stop. Use the analyst's category and price rules,
@@ -623,7 +625,8 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     // Suppress incompatible rows before the monitor, model and evidence
     // history see them. Only use handles from this observation.
     if(monitor){
-     filterChoice=sync.market?.inspect(page);
+     filterChoice=sync.market?.inspect(page)??guide?.inspect(page);
+     if(guide?.note())page.selectionNote=guide.note();
      if(sync.market&&page.market&&page.tables.length&&page.scroll?.report&&marketStart!==scanId&&!page.blocked){
       marketStart=scanId;
       if(page.scroll.up&&!filterChoice&&!reread){
@@ -652,14 +655,15 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
      }
      page.monitor=monitor.observe(page,moves.at(-1));
      if(prior)page.monitor.coverage='已核对静态表内容摘要，与上次读至表尾的 '+prior.rows.length+' 行一致。';
-     if(sync.market?.gap())page.monitor.filterGap=sync.market.gap();
+     const filterGap=sync.market?.gap()||guide?.gap();
+     if(filterGap)page.monitor.filterGap=filterGap;
      entry.monitor=page.monitor;
      checkPoint=research.inspect(page,moves.at(-1));
      reportBudget.progress=research.progress();
      entry.research={index:reportBudget.index,progress:reportBudget.progress};
      // Persist projected, traceable rows before announcing progress or asking
      // the model for another action. A crash here cannot lose an earlier site.
-     if(reportBudget.checkpoint&&!filterChoice&&!page.blocked&&!page.monitor.filterGap){
+     if(reportBudget.checkpoint&&(!filterChoice||guide&&page.tables.length)&&!page.blocked&&!page.monitor.filterGap){
       await reportBudget.checkpoint.observe(page,reportBudget.progress);
      }
     }
@@ -749,7 +753,12 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       const questionMet=study&&mission&&!filterChoice&&!page.blocked&&!page.monitor.filterGap&&
        (qualitative?research.sample().size>0:mission.comparison&&mission.subject!=='any'&&research.supported())&&
        inProductScope(research.sample(),qualitative);
-      const verifyOnly=hasRows&&(stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
+      if(guide?.gap()&&!page.blocked&&!hasRows&&!filterChoice){
+       reportGap=guide.gap();
+       reportBudget.unmatched=true;
+       break;
+      }
+      const verifyOnly=hasRows&&(guide?.gap()||stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
       if(page.blocked&&!(emptyReport&&verifyOnly)){
        reason=page.blocked;
        if(emptyReport){
@@ -855,6 +864,18 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
           else if(checkPoint.ready||mission)sampleReason='总控已结束本站抽样。';
           if(sampleReason)sampleReason+='只分析已读样本，未核实整表。';
          }
+         const scopeNote=study&&selectionHint&&selectionScopeNote(builtin.site,used,mission);
+         if(scopeNote){
+          studyNote=(studyNote||'')+scopeNote;
+          // The mission's field check decides whether the requested evidence
+          // is missing. An estimate disclaimer or an unrequested sale count
+          // must not turn a verified price lookup into an unfinished task.
+          if(builtin.site==='sycm'||builtin.site==='dmp'){
+           limits.add(scopeNote);
+           limitedEvidence=true;
+          }
+         }
+         if(guide?.gap())limits.add(guide.gap());
          const {artifacts,readGap}=collectReportArtifacts({pages,used,sessionId,site,stop:stop||sampleReason});
          if(studyNote)for(const artifact of artifacts)artifact.scope+=studyNote;
          sync.expand(artifacts,verified);

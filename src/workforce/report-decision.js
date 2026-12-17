@@ -49,7 +49,7 @@ function citations(evidence,observations){
 // the same labels in a different order. Never use a naked index, a guessed
 // selector or an old alias as the identity of a current element.
 export function reportDecisionView(site,page,pages,prior,moves){
- const prefix={dmp:'D',sycm:'S',bi:'B'}[site];
+ const prefix={dmp:'D',sycm:'S',bi:'B',chanmama:'C'}[site];
  const ids=new Map(pages.map((p,i)=>[p.snapshotId,prefix+(i+1)]));
  const id=ids.get(page.snapshotId);
  const observations=new Map([...prior,page].map(p=>[ids.get(p.snapshotId),p]));
@@ -62,7 +62,7 @@ export function reportDecisionView(site,page,pages,prior,moves){
  const history=prior.map(p=>({snapshotId:ids.get(p.snapshotId),url:p.url,text:p.text.slice(0,1600),
   title:p.title,position:p.scroll?.position,headers:p.tables.map(t=>t[0]),rowCounts:p.tables.map(t=>t.length-1)}));
  const view={snapshotId:id,url:page.url,title:page.title,observedAt:page.observedAt,text:page.text,
-  tables:page.tables,controls,monitor:page.monitor,scroll:page.scroll&&{...page.scroll,contentHash:undefined}};
+  tables:page.tables,controls,section:page.section,monitor:page.monitor,scroll:page.scroll&&{...page.scroll,contentHash:undefined}};
  const steps=moves.map(m=>({...m,snapshotId:ids.get(m.snapshotId)}));
  function decode(response,verify){
   const message=response?.message;

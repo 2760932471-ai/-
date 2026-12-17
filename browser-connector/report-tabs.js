@@ -5,6 +5,7 @@ import {explore,releaseScreen} from './report-explore.js';
 import {reportError} from './report-errors.js';
 import {markReportTab,reportGroupResult} from './report-groups.js';
 import {reportEntries,reportUrl,reportView,reportSelectors,dmpLocation,reportLoginUrl} from './report-sites.js';
+import {navigationUrl} from './report-navigation.js';
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -21,6 +22,7 @@ export function reportOrigin(site,endpoint){
   const host=u.hostname;
   if(site==='dmp'&&['dmp.taobao.com','dmp.alimama.com'].includes(host)||
      site==='sycm'&&host==='sycm.taobao.com'||
+     site==='chanmama'&&navigationUrl(reportEntries.chanmama,endpoint)===endpoint||
      site==='bi'&&host!=='login.ecbis.cn'&&host.length<=253&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*ecbis\.cn$/.test(host))return u.origin;
  }catch{}
  return '';

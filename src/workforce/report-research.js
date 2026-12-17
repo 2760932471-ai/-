@@ -13,10 +13,10 @@ const product=/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|款式|�
 const ident=/^(?:天猫)?(?:商品|宝贝|产品)(?:ID|编号)$/i;
 const term=/^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/;
 const scopedItem=(page,scope,item)=>page.marketSample?.target===scope&&item?.normalize('NFKC').replace(/\s/g,'').includes(scope);
-const shop=/^(?:店铺|竞店)(?:名称|名)?$/;
+const shop=/^(?:所属店铺|店铺|竞店)(?:名称|名)?$/;
 const price=/^(?:单价|价格|售价|到手价|标价|成交价|零售价)$/;
 const demand=/搜索(?:人数|量|次数|人气|热度|指数|涨幅|榜?排名)$/;
-const sales=/销量|销售额|销售量|成交量|成交件数|成交金额|交易|支付|排名|名次|GMV/i;
+const sales=/已售|销量|销售额|销售量|成交量|成交件数|成交金额|交易|支付|排名|名次|GMV/i;
 const windowHeader=/^(?:统计窗口|统计周期|时间窗口)$/;
 const listing=/^上(?:架|新)(?:日期|时间)$/;
 const numeric=value=>/^[¥￥<>≤≥约+-]?\s*\d/.test(value);
@@ -39,7 +39,7 @@ const unwindowed=name=>name.replace(/^(?:近?\d+[日天]|本周|上周|本期|�
 // count. Keep the original field for comparisons, and never broaden a
 // request for a specific metric to orders, buyers, rank or revenue.
 const signalChoices=signal=>canonical(signal).split('|').filter(Boolean).flatMap(name=>
- name==='销量'||name==='销售量'?['销量','销售量','成交件数','销售件数']:[name]);
+ name==='销量'||name==='销售量'?['销量','销售量','成交件数','销售件数','已售','已售件数']:[name]);
 // A lead needs a recognisable subject and a separate observation from the
 // same row. A title, identifier, shop or reporting date alone is not a signal.
 function directionalLead(subject,names,cells,fields,scope){

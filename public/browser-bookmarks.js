@@ -63,8 +63,11 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
 
  function list(){
   if(!records.size&&failed)return '<p role="status">暂时无法获取网站列表，正在重试。</p>';
-  const gone=[...removed.values()].map(r=>'<div class="bookmark-removed"><span>'+esc(r.name)+'</span><button class="text-button" type="button" data-bookmark-restore="'+esc(r.site)+'">恢复网站</button></div>').join('');
-  return (gone?'<details class="bookmark-trash"><summary>已删除的预设网站（'+removed.size+'）</summary>'+gone+'</details>':'')+
+  const entries=[...removed.values()];
+  const optional=entries.filter(r=>r.optional).map(r=>'<div class="bookmark-removed" data-browser-catalog-item="'+esc(r.site)+'"><span>可选报表 · '+esc(r.name)+'（需单独授权）</span><button class="text-button" type="button" data-bookmark-restore="'+esc(r.site)+'">添加'+esc(r.name)+'</button></div>').join('');
+  const deleted=entries.filter(r=>!r.optional);
+  const gone=deleted.map(r=>'<div class="bookmark-removed"><span>'+esc(r.name)+'</span><button class="text-button" type="button" data-bookmark-restore="'+esc(r.site)+'">恢复网站</button></div>').join('');
+  return optional+(gone?'<details class="bookmark-trash"><summary>已删除的预设网站（'+deleted.length+'）</summary>'+gone+'</details>':'')+
    [...records.values()].filter(site=>site.custom).map(row).join('');
  }
  function panel(){
@@ -115,7 +118,7 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
  async function remove(id,restore=false){
   const site=get(id)||removed.get(id);
   if(!site||removing)return;
-  const prompt=restore?'恢复「'+site.name+'」的默认入口？需要重新登录。':
+  const prompt=site.optional?'为本空间添加「'+site.name+'」？添加后需在插件中勾选该网站并授权总控浏览。':restore?'恢复「'+site.name+'」的默认入口？需要重新登录。':
    '删除「'+site.name+'」并清除本空间保存的登录会话？后续任务将无法使用此入口。'+(site.preset?'可稍后恢复默认入口。':'');
   if(!confirm(prompt))return;
   removing=id;render();
@@ -123,7 +126,7 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
    await request(restore?'restoreSite':'removeSite',version(site));
    if(!active())return;
    if(!restore)records.delete(id);
-   toast((restore?'已恢复':'已删除')+'「'+site.name+'」。');
+   toast((site.optional?'已添加':restore?'已恢复':'已删除')+'「'+site.name+'」。');
   }catch(error){
    if(active())toast(error.message);
   }finally{

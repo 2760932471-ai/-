@@ -13,7 +13,7 @@ export function selectionBriefSections(opportunity,reviewed){
  if(handoff)sections.push({
   id:'handoff',title:'选品与采购交接单',
   note:opportunity.decision==='hold'?'暂缓推进。以下只记录待验证方向与重启条件。':'供产品部与采购核对可行性，未下单或对外发送。',
-  rows:[row('产品方向',handoff.direction),row('参考竞品',handoff.references),row('机会依据',handoff.evidence),
+  rows:[row('产品方向',handoff.direction,handoff.route),row('参考竞品',handoff.references),row('机会依据',handoff.evidence),
    row('产品要求',handoff.requirements),row('供给待核实项',handoff.supplyChecks)]
  });
  const strategy=reviewed?.strategy||concept;

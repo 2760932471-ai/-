@@ -23,14 +23,37 @@ const categoryText=text=>text.replace(/[＞›>／]/g,'/');
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
-const groupNames=new Set(['分析类目','分析周期','榜单主体','榜单类型']);
+// A radio is allowed only through its own bounded label in a named filter.
+// Never read a value, type into a field, or follow a label to another input.
+function filterChoice(node,visible,label,marked){
+ const radio=node.matches('label')&&node.querySelector('input[type=radio]');
+ if(radio){
+  if(node.control!==radio||radio.disabled||radio.form||node.querySelectorAll('input').length!==1||
+     node.querySelector('button,a,select,textarea,[contenteditable],[form],[data-url],[data-href]'))return;
+ }else if(node.closest('label')||node.querySelector(excluded+',button,a'))return;
+ if(node.closest(excluded+',[data-url],[data-href],[type=submit]')||getComputedStyle(node).pointerEvents==='none')return;
+ const name=label(node);
+ if(['aria-label','title'].some(attr=>node.hasAttribute(attr)&&node.getAttribute(attr).replace(/\s+/g,'')!==name))return;
+ const owner=node.closest('a,button,[role=button],[role=link],[onclick],[mx-click],[data-action]');
+ if(owner&&owner!==node&&label(owner)!==name)return;
+ return !!(radio?.checked||marked(node)||node.matches('[aria-checked=true]')||
+  [...node.children].some(child=>visible(child)&&label(child)===name&&marked(child)));
+}
+function priceBand(text){
+ if(text==='不限')return text;
+ const parts=text.replace(/[￥¥元]/g,'').match(/^(\d{1,4}(?:\.\d\d?)?)(?:([-~～–—至])(\d{1,4}(?:\.\d\d?)?)|(以上|以下))$/);
+ if(!parts||parts[2]&&Number(parts[3])<=Number(parts[1]))return;
+ return Number(parts[1])+(parts[4]||'-'+Number(parts[3]));
+}
 
 // A date beside "近7天" is an end date, not a statistical day. A
 // same-day reporting caption may establish a date on a single-day view.
 // Never use the text of an editable field, a comparison period or a bare
 // day-of-month as evidence of the data period.
-export function dmpMarketControls(visible,label,marked){
+export function dmpMarketControls(visible,label,marked,sycm=false){
  const targets=new Map(),fields={},conflicts=new Set(),captions=new Set(),dates=new Set();
+ const groupNames=new Set(sycm?['切换类目','商品类目','分析类目','类目','榜单类型','价格带']:['分析类目','分析周期','榜单主体','榜单类型']);
+ const canonical=name=>sycm&&/类目$/.test(name)?'分析类目':name;
  const categoryPopups=new Set();
  const set=(key,value)=>{
   if(fields[key]&&fields[key]!==value)conflicts.add(key);
@@ -49,13 +72,15 @@ export function dmpMarketControls(visible,label,marked){
  const selected=node=>marked(node)||node.matches('[aria-checked=true],[aria-current=date]');
  const groups=new Map();
  const group=(name,root)=>{
+  name=canonical(name);
   if(!groups.has(name))groups.set(name,new Set());
   groups.get(name).add(root);
  };
- for(const node of document.querySelectorAll('div,span,p,em,b,dt,strong,label,[aria-label]')){
+ for(const node of document.querySelectorAll('div,span,p,em,b,dt,strong,label,button,[aria-label]')){
   const aria=node.getAttribute('aria-label');
-  if(!groupNames.has(aria)&&(node.textContent.length>160||!/(分析类目|分析周期|榜单主体|榜单类型)/.test(node.textContent)))continue;
-  if(!visible(node)||node.closest('nav,aside,footer,form,[role=menu],table,[role=grid],[role=table]'))continue;
+  if(!groupNames.has(aria)&&(node.textContent.length>200||!/(类目|分析周期|榜单主体|榜单类型|价格带)/.test(node.textContent)))continue;
+  if(!visible(node)||node.closest('nav,aside,footer,form,[role=menu],table,[role=grid],[role=table]')||
+     sycm&&node.matches(categoryMenu))continue;
   if(groupNames.has(aria))group(aria,node);
   // Some dashboard templates render the caption as a direct text node.
   const prefix=node.firstChild;
@@ -64,6 +89,14 @@ export function dmpMarketControls(visible,label,marked){
    if(groupNames.has(key))for(const child of node.children)group(key,child);
   }
   const text=label(node),caption=text.match(rangePattern);
+  if(sycm&&text.startsWith('切换类目')&&node.matches(option+',[role=combobox],[aria-haspopup]')&&eligible(node)){
+   const path=categoryText(text.slice(4).replace(/^[:：]/,'').replace(/^.*(?:…|\.{3})/,''));
+   if(!path||marketFilters({category:path})){
+    if(path)set('category',path);
+    add(node,'分析类目');
+    group('分析类目',node);
+   }
+  }
   if(caption){
    captions.add(caption[1]+'|'+(caption[2]||caption[1]));
    continue;
@@ -72,12 +105,13 @@ export function dmpMarketControls(visible,label,marked){
   if(!groupNames.has(name))continue;
   let peer=node;
   while(peer.parentElement&&peer.parentElement!==document.body&&label(peer.parentElement)===text)peer=peer.parentElement;
+  if(sycm&&name==='切换类目'&&getComputedStyle(peer).cursor==='pointer'&&eligible(peer))add(peer,'分析类目');
   // Stop before a neighbouring filter. The subject and period can
   // consist of two inline controls, or a single shared wrapper.
   let sibling=peer.nextElementSibling;
-  const size={'分析类目':1,'分析周期':2,'榜单主体':2,'榜单类型':4}[name];
+  const size={'分析类目':1,'分析周期':2,'榜单主体':2,'榜单类型':sycm?8:4,'价格带':16}[canonical(name)];
   for(let i=0;i<size&&sibling;i++,sibling=sibling.nextElementSibling){
-   if(/^(?:分析类目|分析周期|榜单主体|榜单类型|价格带|人群|属性)/.test(label(sibling)))break;
+   if(/^(?:分析类目|分析周期|榜单主体|榜单类型|价格带|人群|属性|店铺类型)/.test(label(sibling)))break;
    group(name,sibling);
   }
  }
@@ -95,20 +129,38 @@ export function dmpMarketControls(visible,label,marked){
      }
     }
    }
-   const choices=[root,...root.querySelectorAll(option+',span,div,[role=radio],[role=tab],[aria-haspopup],[role=combobox]')];
+   const choices=[root,...root.querySelectorAll(option+',label,span,div,[role=radio],[role=tab],[aria-haspopup],[role=combobox]')];
    for(const node of choices){
     if(node.textContent.length>80||!visible(node)||node.closest(categoryMenu+',table,[role=grid]'))continue;
     const text=label(node);
     if(!text||groupNames.has(text))continue;
     if(node.parentElement&&root!==node&&targets.has(node.parentElement)&&label(node.parentElement)===text)continue;
+    if(name==='榜单类型'||name==='榜单主体'||name==='价格带'){
+     const active=filterChoice(node,visible,label,marked);
+     if(active===undefined)continue;
+     let title;
+     if(name==='榜单主体'&&/^(店铺|宝贝|商品)$/.test(text)){
+      if(active)set('subject',text);
+      title='榜单主体 · '+text;
+     }else if(name==='价格带'){
+      const band=priceBand(text);
+      if(!band)continue;
+      title='价格带 · '+band;
+      if(active)set('price',band);
+     }else if(name==='榜单类型'&&(sycm?/^交易(?:总量|增速)$/:/^(销量明星|搜索热门|营销明星|热销新品)榜?$/).test(text)){
+      title=text;
+      if(active)set('board',text);
+     }
+     if(title&&navigationLabel(title))targets.set(node,{label:title,selected:active,cardText:text});
+     continue;
+    }
     if(node.matches('a,button,[role=button],[role=link],[onclick],[mx-click],[data-action]')&&!eligible(node))continue;
-    const active=selected(node)||[...node.children].some(child=>visible(child)&&label(child)===text&&selected(child));
     if(name==='分析类目'){
-     const path=categoryText(text);
-     if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择)$/.test(path))continue;
+     const path=categoryText(sycm?text.replace(/^.*(?:…|\.{3})/,''):text);
+     if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择|切换类目)/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
      set('category',path);
-     add(node,'分析类目');
+     if(!sycm||![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
     }else if(name==='分析周期'){
      if(periodName.test(text)){
       set('period',text);
@@ -117,16 +169,14 @@ export function dmpMarketControls(visible,label,marked){
       dates.add(text);
       add(node,'选择日期');
      }
-    }else if(name==='榜单主体'&&/^(店铺|宝贝|商品)$/.test(text)){
-     if(active)set('subject',text);
-     add(node,'榜单主体 · '+text,active);
-    }else if(name==='榜单类型'&&/^(销量明星|搜索热门|营销明星|热销新品)榜?$/.test(text))add(node,text,active);
+    }
    }
   }
  }
  for(const key of conflicts)delete fields[key];
- const market=marketFilters(fields);
- if(!market||!groups.has('分析类目')&&!groups.has('榜单主体'))return {targets:new Map()};
+ const market=sycm?undefined:marketFilters(fields);
+ if(!sycm&&(!market||!groups.has('分析类目')&&!groups.has('榜单主体')))return {targets:new Map()};
+ if(sycm&&!groups.size)return {targets:new Map()};
  // A generic "全部" is only a whole category when its own expanded
  // parent is identifiable. Never use a sibling department's "全部".
  const rowName=parent=>{
@@ -173,7 +223,7 @@ export function dmpMarketControls(visible,label,marked){
   }
  }
  let day;
- if(captions.size===1&&/^(?:单日|按日|按天|日|天|昨日|昨天|近1[天日])$/.test(market.period)){
+ if(market&&captions.size===1&&/^(?:单日|按日|按天|日|天|昨日|昨天|近1[天日])$/.test(market.period)){
   const [start,end]=[...captions][0].split('|');
   if(start===end&&navigationLabel(start)&&(!dates.size||dates.size===1&&dates.has(start)))day=start;
  }
@@ -193,7 +243,8 @@ export function dmpMarketControls(visible,label,marked){
    }
   }
  }
- if(!panes.size)return {market,targets,day};
+ const result={market,targets,day,rank:sycm?fields:undefined};
+ if(!panes.size)return result;
  const previous=globalThis.muyajuScreen;
  const prior=previous?.href===location.href?previous.scan?.filterPane?.anchoredMenus:null;
  const columns=[...panes.keys()];
@@ -202,5 +253,5 @@ export function dmpMarketControls(visible,label,marked){
  const anchoredMenus=new Set(columns.filter(el=>el.scrollTop<=0||prior?.has(el)));
  const node=columns.find(el=>!anchoredMenus.has(el))||
   columns.find(el=>el.scrollHeight>el.scrollTop+el.clientHeight+1)||columns.at(-1);
- return {market,targets,day,pane:{kind:panes.get(node),node,anchoredMenus,seekStart:!anchoredMenus.has(node)}};
+ return {...result,pane:{kind:panes.get(node),node,anchoredMenus,seekStart:!anchoredMenus.has(node)}};
 }

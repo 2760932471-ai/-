@@ -30,8 +30,31 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
  let roleDesign=null,briefFromCode=null;
  const roleFields=[
   ['position','岗位定位',120],['audience','服务对象',300],['responsibilities','工作安排',1600],
-  ['deliverable','交付要求',600],['boundaries','职责边界',800]
+  ['deliverable','交付要求与默认验收条件',600,'交付什么、如何核对、缺少依据时怎么处理。'],
+  ['boundaries','职责边界与限制',800,'例如，仅核对本空间授权资料。涉及改价或下单时交给负责人。']
  ];
+ function runtimePreview(e){
+  const p=e.profile||{},skills=employeeSkills(e);
+  const groups=[
+   ['岗位设置',[
+    ['身份',[e.name,p.position!==e.name&&p.position,p.audience&&'面向'+p.audience].filter(Boolean).join(' · ')||'待填写岗位名称'],
+    ['岗位职责',p.responsibilities||e.instructions||'待填写'],
+    ['职责边界',p.boundaries||'遵守任务限制和空间授权范围'],
+    ['验收条件',p.deliverable||'逐项回答委托，提供可核对的依据，标明未确认的部分。'],
+    ['已选技能',skills.map(s=>s.name).join('、')||'尚未装配技能，保存后仍需配置']
+   ]],
+   ['接到任务时补充',[
+    ['本次目标','由交办内容或总控分配的步骤确定。任务有具体验收条件时，优先按本次要求执行。'],
+    ['业务记忆','按任务范围参考相关经验和历史记录。'],
+    ['本轮证据','以本次提供的资料和实际读取的原始记录为准。']
+   ]],
+   ['由系统校验',[
+    ['可用工具',e.mode==='flow'?'按任务选用已授权的只读工具，访问范围由当前空间和委托共同限定。':e.mode==='model'?'模型只能从本轮允许的已装配技能中选择。':'按装配顺序执行技能。运行前检查可用性和授权。'],
+    ['操作权限','填写岗位说明不会授予网站访问、下单或发布权限。']
+   ]]
+  ];
+  return groups.map(([heading,rows])=>`<section><b>${heading}</b><dl>${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></section>`).join('');
+ }
 
  function employeeMode(e){
   if(e.mode==='code')return '代码实现 · 源码草稿';
@@ -98,9 +121,10 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    </div>`;
   }
   const channels=fields([
-   ['哪个价位有需求？','生意参谋按类目和价格带看市场排名、交易总量或增速。用搜索词找场景和功能需求，搜索热度不能证明成交。'],
-   ['新品卖得怎样？','达摩盘重点看热销新品，分开记录上架天数与统计期成交。用搜索热门、销量明星作对照，判断新款与成熟款的差别。'],
-   ['同行上了什么？','边界 BI 从上新监控看已关注店铺的近期新品，比较主图、价格、SKU 与配件组合。上新只能说明供给变化。'],
+   ['哪个价位有需求？','生意参谋选对应类目，进入「市场排行」的商品榜，选择交易总量或增速，再筛选目标价格带，找成交突出或正在起量的商品。'],
+   ['新品卖得怎样？','达摩盘进入「市场榜单 → 宝贝 → 热销新品」，结合上架天数与统计期成交表现找已有市场反应的新链接。按需对照搜索热门、销量明星。'],
+   ['同行上了什么？','边界 BI 从「上新监控」选店铺，按日期查看最近上新的商品。在授权范围内核对商品已售、价格、SKU 与配件组合。上新数量不能代替销量。'],
+   ['站外哪些款受关注？','蝉妈妈商品榜按「家居建材 → 五金卫浴」筛选。若页面分三级，选「家具建材 → 厨房卫浴 → 卫浴五金」。比较昨日销量、渠道构成和趋势。平台预估值只作站外线索。'],
    ['哪些地方值得改？','只看已提供的评价与问大家。分开记录自有款和竞品的实际使用问题、购买顾虑，核对哪些问题反复出现。'],
    ['还有哪些线索？','可用已授权的抖音、拼多多、小红书资料或产品部、数据部推品发现新场景。再核对本店布局、同行商品和供给条件。']
   ]);
@@ -112,10 +136,16 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    ['将特点转成价值','说明产品特点在具体场景中带来什么改善，附上证据和适用边界。'],
    ['形成内容方案','围绕核心卖点安排详情页逐屏内容、主图、SKU 展示、视频分镜和答疑，另列待核实清单。']
   ]);
-  return `<section class="staff-overview-section staff-runtime">${title}<p>${intro}</p>${receipt}
+  return `<section class="staff-overview-section staff-runtime"><div class="staff-overview-heading">${title}
+    ${state.connectors?.previewOnly?'':'<button type="button" class="text-button" data-runtime-settings="guide">查看岗位指引 →</button>'}</div>
+   <p>${intro}</p>
+   <details class="staff-runtime-preview"><summary>查看岗位设置、任务输入和授权范围</summary>
+    <p>这是本空间的专属岗位。管理员可在岗位指引中调整各渠道的适用条件、核对内容和判断边界。</p>
+    ${runtimePreview(e)}
+   </details>${receipt}
    <div class="staff-runtime-receipt">
     <details><summary>按问题选渠道</summary>
-     <p>先明确类目与可做价格带，按任务范围和授权选用资料，暂不打开天猫。少量样本也可支持初步判断，需说明依据和缺口。</p>${channels}
+     <p>围绕已有基础款衍生、自有爆品升级、从竞品或站外机会切入三类方向，按问题和授权选择资料。暂不打开天猫。少量样本也可支持初步判断，需说明依据和缺口。</p>${channels}
     </details>
     <details><summary>选品交接与产品策划</summary>${handoff}</details>
    </div>
@@ -197,7 +227,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    const methods=skills.filter(s=>s.id.startsWith('analysis.')&&s.id!=='analysis.opportunity');
    const resources=e.exclusive?[
     ['专属空间',esc(e.workspaceName)],['资料采集','<a class="staff-link" href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>'+
-     (e.id===selectionOwnerId?'<br>按需核对达摩盘榜单、生意参谋市场数据、边界 BI 竞店上新。暂不访问天猫，已有评价可作为补充资料。':'')],
+     (e.id===selectionOwnerId?'<br>按需核对生意参谋市场排行、达摩盘热销新品、边界 BI 竞店上新和蝉妈妈站外线索。暂不访问天猫，已有评价可作为补充资料。':'')],
     [e.id===selectionOwnerId?'可选分析技能':'按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
     ['任务流',linked.map(t=>'<button type="button" class="text-button" data-flow-template="'+esc(t.id)+'">'+esc(t.name)+' →</button>').join('、')],
     ['执行模型',state.flows?.modelReady?'跟随总控选模':'<a class="staff-link" href="#ai-config/models">连接分析模型 →</a>']
@@ -213,6 +243,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
     ${block('工作安排',[e.instructions!==duties&&e.instructions!==strategy?e.instructions:'',profile.deliverable&&'交付要求：'+profile.deliverable,profile.audience&&'服务对象：'+profile.audience].filter(Boolean).join(' · ')||e.readiness?.blockers?.join(' · ')||'尚未单独设置工作安排')}
     <section class="staff-overview-section"><div class="staff-overview-heading"><h3>当前执行策略</h3>${link('experiences','查看策略 →')}</div><p>${esc(strategy||'尚未设置岗位策略')}</p></section>
     ${block('职责边界',profile.boundaries)}
+    ${e.mode==='flow'?'':`<details class="staff-runtime-preview"><summary>查看岗位运行设置 · Agent Runtime</summary>${runtimePreview(e)}</details>`}
     <footer class="staff-overview-footer">${e.revision?`<small>配置版本 v${esc(e.revision)}</small>`:''}${e.mode==='flow'?'':`<button class="secondary" data-employee-edit="${esc(e.id)}">编辑岗位</button>${state.recordsUI?.remove('employees',e)||''}`}</footer>
    </section><aside class="staff-overview-card"><h3>关联资源</h3><dl class="staff-resources">${resources.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
    <div class="staff-overview-footer">${link('settings','岗位设置 →')}${link('deliveries','交付记录 →')}</div></aside></div>`;
@@ -559,26 +590,30 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   <div class="dialog-head"><h2 id="role-brief-title">创建数字员工</h2><button type="button" class="icon-btn" data-close-workforce="role-brief-dialog" aria-label="关闭创建员工">×</button></div>
   <fieldset class="staff-create-method"><legend>创建方式</legend><label><input name="staff-create-method" type="radio" value="brief" checked>描述岗位</label><label><input name="staff-create-method" type="radio" value="code">代码构建</label></fieldset>
   <div id="role-inputs"><label>岗位名称<input id="role-name" maxlength="80" placeholder="例如，售后分诊客服"></label>
-  <label>这个岗位负责什么<textarea id="role-brief" required maxlength="1600" rows="4" placeholder="例如，处理店铺售后咨询，核实订单并准备退换货或补发建议。"></textarea><small>可以说明服务对象、工作内容，以及希望它交付什么。</small></label></div>
+  <label>这个岗位负责什么<textarea id="role-brief" required maxlength="1600" rows="4" placeholder="例如，处理店铺售后咨询，核实订单并准备退换货或补发建议。"></textarea><small>系统会根据描述拟定职责、交付要求和边界，并推荐技能。下一步可以修改。</small></label>
+  <section class="staff-runtime-entry"><div><strong>岗位运行设置 · Agent Runtime</strong><p>也可以跳过自动识别，直接填写职责、验收条件和限制，选择可用技能。</p></div>
+   <button type="button" class="secondary" id="role-manual">手动填写</button></section></div>
   <label id="role-followup" hidden><span id="role-question"></span><textarea id="role-answer" rows="2" maxlength="800"></textarea></label>
   <p id="role-brief-error" class="form-error" role="alert"></p>
   <div class="emp-create-path"><button type="button" class="text-button" data-employee-resource="roles">岗位模板</button><button type="button" class="text-button" data-employee-resource="recipes">业务工作包</button></div>
-  <div class="dialog-footer" id="role-brief-footer"><span>下一步可以继续调整职责和策略</span><button id="role-current-draft" type="button" class="text-button" hidden>查看当前草案</button><button id="role-design-submit" class="primary" type="submit">继续设置 →</button></div>
+  <div class="dialog-footer" id="role-brief-footer"><span>本次目标、记忆和证据在接到任务后按需补充。</span><button id="role-current-draft" type="button" class="text-button" hidden>查看当前草案</button><button id="role-design-submit" class="primary" type="submit">继续设置 →</button></div>
  </form></dialog>
  <dialog id="employee-dialog" aria-labelledby="employee-title"><form id="employee-form">
   <div class="dialog-head"><h2 id="employee-title">创建数字员工</h2><button type="button" class="icon-btn" data-close-workforce="employee-dialog" aria-label="关闭员工配置">×</button></div>
+  <section class="staff-runtime-entry"><div><strong>岗位运行设置 · Agent Runtime</strong><p>这里保存岗位默认值。接到任务后补充本次目标、记忆和证据。工具和操作权限由系统校验。</p></div></section>
+  <details class="staff-runtime-preview" id="employee-runtime-preview"><summary>预览本岗位如何执行任务</summary><div id="employee-runtime-fields"></div></details>
   <label>岗位名称<input id="employee-name" required maxlength="80"></label>
   <label>岗位职责<textarea id="employee-responsibilities" rows="3" maxlength="1600"></textarea></label>
   <label>执行策略<textarea id="employee-strategy" maxlength="800" rows="3" placeholder="例如，优先核对客户已提供的凭据，再补收缺少的资料。"></textarea></label>
   <div class="data-fields"><label>所属岗位<select id="employee-department">${employeeCategories.map(category=>`<option value="${category.id}">${esc(category.label)}</option>`).join('')}</select></label><label>岗位方向<select id="employee-role">${data().roles.map(r=>`<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></label></div>
-  <details id="employee-scope-details"><summary>岗位定位与交付要求</summary><div class="employee-scope-fields">${roleFields.filter(([key])=>key!=='responsibilities').map(([key,label,limit])=>`<label>${esc(label)}<textarea id="employee-${key}" rows="2" maxlength="${limit}"></textarea></label>`).join('')}</div></details>
+  <div class="employee-scope-fields">${roleFields.filter(([key])=>key!=='responsibilities').map(([key,label,limit,hint])=>`<label>${esc(label)}<textarea id="employee-${key}" rows="2" maxlength="${limit}" placeholder="${esc(hint||'')}"></textarea></label>`).join('')}</div>
   <p class="employee-skill-summary"><b>已选技能</b> <span id="employee-skill-summary"></span> <button type="button" class="text-button" id="employee-adjust-skills">调整</button></p>
   <p id="employee-design-gaps" class="field-hint" hidden></p>
-  <details id="employee-profile-details"><summary>沟通风格与工作策略</summary>
+  <details id="employee-profile-details"><summary>沟通风格与人设</summary>
   <div class="employee-profile-form">
    <div class="data-fields"><label>沟通风格<select id="employee-tone"></select></label><label>运营平台<select id="employee-channel"></select></label></div>
    <p class="field-hint">客服分诊按沟通风格起草回复，运营漏斗按平台给出建议。</p>
-   <details id="employee-custom-profile"><summary>人设与策略说明</summary>
+   <details id="employee-custom-profile"><summary>人设说明</summary>
     <p class="field-hint">模型员工执行任务时会参考这些说明。</p>
     <label>人设说明<textarea id="employee-persona" maxlength="300" rows="2" placeholder="例如，接到售后咨询时，先向客户确认诉求。"></textarea></label>
    </details>
@@ -668,7 +703,16 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   if(roleDesign.reviewed===proposal){render(true);return;}
   roleDesign.reviewed=proposal;
   const name=$('#role-name').value.trim();
-  openEmployee(name?{...proposal,name,profile:{...proposal.profile,position:name}}:proposal,null,false,true);
+  openEmployee(name?{...proposal,name,profile:{...proposal.profile,position:proposal.profile.position||name}}:proposal,null,false,true);
+ }
+ function manualRole(){
+  if($('#role-design-submit').disabled)return;
+  const description=$('#role-brief').value.trim(),roleId=roleDesign.roleId||'custom';
+  if(!roleDesign.result?.manual){
+   roleDesign.description=description;
+   roleDesign.result={manual:true,employee:{name:'',roleId,profile:{responsibilities:description}}};
+  }
+  reviewRole();
  }
  async function requestRoleDesign(e){
   e.preventDefault();
@@ -682,18 +726,30 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    if(!answer.value.trim()){answer.focus();return;}
    session.answers[question.key]=answer.value.trim();
   }
-  session.description=description;button.disabled=true;brief.readOnly=true;answer.readOnly=true;
+  session.description=description;button.disabled=true;$('#role-manual').disabled=true;brief.readOnly=true;answer.readOnly=true;
   try{
    const result=await post('workforce/role-design',{description,roleId:session.roleId,answers:session.answers});
    if(session!==roleDesign||state.employeeSection!=='new'||state.view!=='employees')return;
    session.result=result;
    if(result.question)showRoleBrief();else reviewRole();
   }catch(err){$('#role-brief-error').textContent=err.message;}
-  finally{button.disabled=false;brief.readOnly=false;answer.readOnly=false;}
+  finally{button.disabled=false;$('#role-manual').disabled=false;brief.readOnly=false;answer.readOnly=false;}
+ }
+ const selectedSkills=()=>[...document.querySelectorAll('[name=employee-skills]:checked')].map(c=>c.value);
+ function employeeSettings(){
+  const value=field=>$('#employee-'+field).value.trim();
+  const profile=Object.fromEntries([...roleFields.map(([key])=>key),'tone','channel','persona','strategy'].map(key=>[key,value(key)]));
+  return {revision:editing?.revision,name:value('name'),roleId:value('role'),department:value('department'),
+   instructions:value('instructions')||profile.responsibilities,profile,mode:value('mode'),modelId:value('model')||null,
+   skillIds:selectedSkills(),enabled:$('#employee-enabled').checked,maxSteps:Number(value('steps'))};
+ }
+ function updateRuntimePreview(){
+  if($('#employee-runtime-preview').open)$('#employee-runtime-fields').innerHTML=runtimePreview(employeeSettings());
  }
  function updateSkillSummary(){
-  const ids=[...document.querySelectorAll('[name=employee-skills]:checked')].map(c=>c.value);
+  const ids=selectedSkills();
   $('#employee-skill-summary').textContent=ids.length?ids.map(id=>data().skills.find(s=>s.id===id)?.name||id).join('、'):'尚未装配技能';
+  updateRuntimePreview();
  }
  function openEmployee(item,roleId,clone=false,proposed=false){
  const role=data().roles.find(r=>r.id===(roleId||item?.roleId))||data().roles[2];editing=clone||proposed?null:item;
@@ -702,13 +758,16 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
  $('#employee-save').textContent=editing?'保存修改':'创建数字员工';$('#employee-save').className='primary';
  const gaps=proposed?roleDesign.result.gaps||[]:[];
  $('#employee-design-gaps').textContent=gaps.join(' ');$('#employee-design-gaps').hidden=!gaps.length;
- $('#employee-name').value=item?item.name+(clone?' · 副本':''):role.name;$('#employee-role').value=role.id;$('#employee-instructions').value=item?.instructions||role.responsibility;$('#employee-mode').value=item?.mode||'skills';$('#employee-steps').value=item?.maxSteps||5;$('#employee-enabled').checked=item?.enabled??true;
+ $('#employee-name').value=item?item.name+(clone?' · 副本':''):role.name;$('#employee-role').value=role.id;$('#employee-mode').value=item?.mode||'skills';$('#employee-steps').value=item?.maxSteps||5;$('#employee-enabled').checked=item?.enabled??true;
  const profile=item?.profile||{};
  const department=proposed?roleDesign.department:state.employeeDepartment;
  const fromTab=(proposed||!item)&&employeeCategories.some(category=>category.id===department);
  $('#employee-department').value=fromTab?department:employeeCategory(item||{roleId:role.id});
- for(const [key] of roleFields)$('#employee-'+key).value=profile[key]||(key==='responsibilities'?item?.instructions||'':'');
- $('#employee-scope-details').open=false;$('#employee-profile-details').open=false;
+ for(const [key] of roleFields)$('#employee-'+key).value=profile[key]||(key==='responsibilities'&&item?.instructions?.length<=1600?item.instructions:'');
+ // A generated draft mirrors responsibilities into instructions. Keep only
+ // distinct supplemental instructions so edits cannot reintroduce old duties.
+ $('#employee-instructions').value=item?.instructions!==$('#employee-responsibilities').value?item?.instructions||'':'';
+ $('#employee-runtime-preview').open=false;$('#employee-profile-details').open=false;
  for(const [field,group,fallback] of [['tone','tones','standard'],['channel','channels','general']]){
   const select=$('#employee-'+field);
   select.innerHTML=(data().profileOptions?.[group]||[]).map(option=>'<option value="'+esc(option.id)+'">'+esc(option.name)+'</option>').join('');
@@ -841,6 +900,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
  $('#role-brief-form').onsubmit=requestRoleDesign;
  $('#role-brief-form').onchange=e=>{if(e.target.name==='staff-create-method')showCreateMethod();};
  $('#role-current-draft').onclick=reviewRole;
+ $('#role-manual').onclick=manualRole;
  $('#role-name').oninput=()=>{roleDesign.reviewed=null;};
  $('#role-brief').oninput=()=>{
   if(roleDesign.result){
@@ -855,6 +915,8 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   document.querySelectorAll('[name=employee-skills]').forEach(c=>c.checked=role.defaultSkillIds.includes(c.value));
   updateSkillSummary();
  };
+ $('#employee-runtime-preview').ontoggle=updateRuntimePreview;
+ $('#employee-form').oninput=updateRuntimePreview;
  $('#employee-form').onchange=event=>{if(event.target.name==='employee-skills')updateSkillSummary();};
  $('#employee-adjust-skills').onclick=()=>{
   const panel=$('#employee-execution');panel.open=true;
@@ -866,11 +928,8 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   if(save.disabled)return;
   save.disabled=true;delegate.disabled=true;
   try{
-   const profile=Object.fromEntries([...roleFields.map(([key])=>key),'tone','channel','persona','strategy'].map(key=>[key,$('#employee-'+key).value]));
    const employee=await api('employees'+(editing?'/'+editing.id:''),{method:editing?'PUT':'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({revision:editing?.revision,name:$('#employee-name').value,roleId:$('#employee-role').value,department:$('#employee-department').value,instructions:$('#employee-instructions').value,
-     profile,mode:$('#employee-mode').value,modelId:$('#employee-model').value||null,skillIds:[...document.querySelectorAll('[name=employee-skills]:checked')].map(c=>c.value),
-     enabled:$('#employee-enabled').checked,maxSteps:Number($('#employee-steps').value)})});
+    body:JSON.stringify(employeeSettings())});
    $('#employee-dialog').close();await refresh();
    if(!editing)navigate('employees/'+encodeURIComponent(employee.id));
    const saved=data().employees.find(item=>item.id===employee.id);

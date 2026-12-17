@@ -8,7 +8,8 @@ import {createTaskBrowserPanel} from './task-browser.js';
 const reports={
  dmp:{name:'达摩盘',use:'热销新品与市场排行',scope:'优先看热销新品，核对上架天数、成交和榜单口径。',task:'从达摩盘读取花洒市场排行，做市场趋势分析'},
  sycm:{name:'生意参谋',use:'市场洞察与搜索需求',scope:'核对可见的市场排名、交易、价格带和搜索指标。',task:'从生意参谋读取花洒搜索词，做关键词需求分析'},
- bi:{name:'边界 BI',use:'竞店上新监控',scope:'对照竞店近期上新的款式、售价和商品链接。',task:'从边界 BI 读取花洒竞店报表，做市场竞争分析'}
+ bi:{name:'边界 BI',use:'竞店上新监控',scope:'按已监控店铺核对近期上新的款式、售价和可见已售量。',task:'从边界 BI 读取花洒竞店报表，做市场竞争分析'},
+ chanmama:{name:'蝉妈妈',use:'卫浴五金商品榜与销量渠道',scope:'仅把昨日销量与直播、视频、商品卡销量用作站外预估线索。',task:'从蝉妈妈商品榜查看家居建材下卫浴五金的昨日销量与渠道分布，做市场趋势分析'}
 };
 const sites={
  '1688':{name:'1688',use:'搜索货源、读取报价与商品图'},
@@ -37,7 +38,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  const canReport=()=>!!(state.agentBrowser||state.agentBrowserStatus?.reportExtension)&&!state.connectors?.previewOnly;
  const computer=createReportComputer({workspace,workspaceName,request,active,update,toast,canUse:canReport,serverReady:()=>!!state.agentBrowser});
  const canOpen=site=>state.agentBrowser||reports[site]&&canReport();
- const enabled=id=>!removed.has(id);
+ const enabled=id=>!removed.has(id)&&(id!=='chanmama'||records.has(id));
  const siteInfo=id=>!enabled(id)?null:builtin(id)?records.get(id)?.preset?records.get(id):sites[id]:custom(id)?bookmarks.get(id):null;
  const validId=id=>builtin(id)||custom(id);
  function startup(){
@@ -53,7 +54,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    (pending?'正在启动…':status==='failed'?'重试启动':'启动浏览器')+'</button>':'';
   if(!preview&&state.agentBrowserStatus?.reportExtension)return {
    title:title.replace('工作台浏览器','服务器浏览器'),action,
-   hint:'三站报表可直接连接 Chrome 插件，无需启动服务器浏览器。'+(status==='idle'?'':hint)};
+   hint:'预设报表可直接连接 Chrome 插件，无需启动服务器浏览器。'+(status==='idle'?'':hint)};
   return {title,hint,action};
  }
  function bootPanel(){
@@ -99,7 +100,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    return '<div class="browser-report-row" data-browser-catalog-item="'+site+'"><div><strong>'+esc(row.name)+'</strong><small>'+esc(row.description)+'</small><span class="site-url" dir="ltr">'+esc(row.endpoint)+'</span></div>'+
     '<div class="bookmark-actions">'+bookmarks.management(site)+'</div></div>';
   }).join('');
-  return (rows?'<section data-site-group><h3>预设报表</h3><div class="browser-report-tools">'+rows+(model&&Object.keys(reports).every(enabled)?
+  return (rows?'<section data-site-group><h3>预设报表</h3><div class="browser-report-tools">'+rows+(model&&['dmp','sycm','bi'].every(enabled)?
    '<button type="button" class="text-button" data-site-joint data-seed="结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争">三站联合分析 →</button>'+
    '<button type="button" class="text-button" data-site-initial data-seed="'+esc(initialReportGoal)+'">同步近 5 天数据 →</button>':'')+'</div></section>':'')+
    (shops?'<section data-site-group><h3>商品与评价入口</h3>'+shops+'</section>':'');
@@ -203,6 +204,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    if(!active())return;
    computer.status(result.reportExecution);
    records.clear();removed.clear();
+   for(const row of result.optionalSites||[])if(builtin(row.site))removed.set(row.site,{...row,optional:true});
    for(const row of result.removedSites||[])if(builtin(row.site))removed.set(row.site,row);
    for(const row of result.sites)if(builtin(row.site)||row.custom&&custom(row.site))records.set(row.site,row);
    failed=false;

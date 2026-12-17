@@ -46,7 +46,8 @@ test('慕雅居的可用渠道建议经过总控、修补、主办和裁决，�
   assert.match(request.system,/selectionHint/);
   const {sources}=request.sourcePlan||request.availableResearch;
   const hints=Object.fromEntries(sources.map(s=>[s.site,s.selectionHint]));
-  assert.deepEqual(Object.keys(hints).sort(),['bi','dmp','sycm']);
+  assert.deepEqual(Object.keys(hints).sort(),['bi','chanmama','dmp','sycm']);
+  assert.match(hints.chanmama,/家居建材.*五金卫浴.*厨房卫浴.*卫浴五金.*预估/);
   assert.match(hints.sycm,/市场洞察.*价格带.*交易总量或增速.*搜索排行/);
   assert.match(hints.dmp,/热销新品.*上架天数.*统计周期.*搜索热门.*销量明星.*单榜增长/);
   assert.match(hints.bi,/上新监控.*店铺.*配件组合.*不添加关注/);
@@ -96,7 +97,8 @@ test('没有原始行时只给仍授权且未查过的备用渠道提示，复�
     source:study('bi','上架日期').sources[0]});
   }});
  assert.equal(request.phase,'goal_replan');
- assert.deepEqual(request.remaining.map(s=>s.id),['agent-browser-bi']);
+ assert.deepEqual(request.remaining.map(s=>s.id),['agent-browser-bi','agent-browser-chanmama']);
+ assert.match(request.remaining[1].selectionHint,/站外机会.*预估/);
  assert.match(request.remaining[0].selectionHint,/上新监控/);
  assert(!JSON.stringify(request.remaining).includes('https://'));
  const process=bindAdditionalSource(g,change,active);

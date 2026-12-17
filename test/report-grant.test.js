@@ -237,3 +237,25 @@ test('extension report checks require one live grant and issue a single-use rece
  change=true;
  await assert.rejects(cmd(check),/切换/);
 });
+
+test('添加蝉妈妈不会扩大已有插件授权，只有逐项勾选和精确主机许可后才生效',async t=>{
+ const {plan,permissions,request,call}=fixture(t);
+ const host='https://www.chanmama.com/*';
+ assert(manifest.optional_host_permissions.includes(host));
+ assert(!manifest.host_permissions.some(h=>h.includes('chanmama')));
+ const first=await request('sycm');
+ allow(permissions,await first.send('review'));
+ await first.send('approve',['sycm']);
+ plan.sites.push({site:'chanmama',endpoint:'https://www.chanmama.com/',epoch:crypto.randomUUID()});
+ assert.deepEqual(permitted(await call()),['sycm']);
+ const next=await request(),review=await next.send('review');
+ assert.deepEqual(chosen(review),['sycm']);
+ assert.deepEqual(review.sites.find(r=>r.site==='chanmama'),{site:'chanmama',name:'蝉妈妈',
+  endpoint:'https://www.chanmama.com/',origin:host,selected:false});
+ await assert.rejects(next.send('approve',['sycm','chanmama']),/允许/);
+ permissions.add(host);
+ await next.send('approve',['sycm','chanmama']);
+ assert.deepEqual(permitted(await call()),['sycm','chanmama']);
+ plan.sites.at(-1).epoch=crypto.randomUUID();
+ assert.deepEqual(permitted(await call()),['sycm']);
+});

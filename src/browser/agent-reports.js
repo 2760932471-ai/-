@@ -3,7 +3,7 @@ import {navigationUrl,navigationLabel} from './report-navigation.js';
 import {randomUUID} from 'node:crypto';
 import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
 import {browserTools} from './protocol.js';
-import {reportSites as reports,reportUrl,reportView} from './report-sites.js';
+import {allReportSites as reports,reportUrl,reportView} from './report-sites.js';
 import {readReport,reportTables} from './report-page.js';
 import {pluginIssues} from './report-link.js';
 
@@ -86,7 +86,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable,market;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable,market,section;
    if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
@@ -133,7 +133,8 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
       session.refs.add(ref);
       controls.push({ref,label,actions:['click']});
      }
-     session.section=page.portal?'网站首页':(Array.isArray(page.section)?page.section.filter(navigationLabel).slice(0,4).join(' · '):'')||'浏览中';
+     section=!page.portal&&Array.isArray(page.section)?page.section.filter(navigationLabel).slice(0,12):[];
+     session.section=page.portal?'网站首页':section.join(' · ')||'浏览中';
      if(report.site==='dmp'&&!page.portal){
       market=marketFilters(page.market);
       if(market)session.section=[session.section,market.category,market.subject,market.period].filter(Boolean).join(' · ');
@@ -197,7 +198,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(market?{market}:{}),...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
+    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(section?.length?{section}:{}),...(market?{market}:{}),...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
    if(blocked)await close();
    // Local metadata only, never taken from an untrusted plugin payload.
    return reportRecovery?{...result,reportRecovery,reportUnavailable}:result;

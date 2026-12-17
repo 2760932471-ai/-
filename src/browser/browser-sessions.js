@@ -12,13 +12,13 @@ import {safeSearchEntry,sourcingSearch} from '../../public/sourcing.js';
 import {createTaskBrowser} from './task-browser.js';
 import {createAgentReports} from './agent-reports.js';
 import {createBookmarks} from './bookmarks.js';
-import {reportSites,reportEntries,reportSelector} from './report-sites.js';
+import {allReportSites,reportEntries,reportSelector} from './report-sites.js';
 import {presetFor} from './site-presets.js';
 import {reportIds} from './report-access.js';
 import {computerActions,pluginFailure,pluginIssues,reportLink} from './report-link.js';
 
 const shopping=site=>site==='1688'||site==='tmall';
-const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(reportSites.map(r=>[r.site,r.name]))};
+const labels={'1688':'1688',tmall:'天猫',...Object.fromEntries(allReportSites.map(r=>[r.site,r.name]))};
 const directoryActions=new Set(['status','addSite','editSite','removeSite','restoreSite','clear']);
 const bad=(message,status=400,code='INVALID_HANDOFF')=>{throw Object.assign(Error(message),{status,code});};
 const busy=()=>bad('此网站正在使用中，请先完成当前接管或稍后重试。',409,'BROWSER_BUSY');
@@ -417,7 +417,8 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      return {...s.profile,...(modified&&{modified}),state,savedAt,
       ...(target?{goalId:target.goalId,nodeId:target.nodeId,version:target.version,reason}:{}),
       ...(browserHandoffIssue?{browserHandoffIssue}:{})};
-    }),removedSites:[...removed.values()].map(row=>({...row,name:presetFor(row.site).name}))};
+    }),removedSites:[...removed.values()].filter(row=>!row.optional).map(row=>({...row,name:presetFor(row.site).name})),
+     optionalSites:[...removed.values()].filter(row=>row.optional).map(({site,configRevision})=>({site,name:labels[site],configRevision}))};
    }
    if(action==='addSite'){
     privateFolder(base);

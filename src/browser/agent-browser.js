@@ -21,6 +21,7 @@ const authHosts=suffix=>['login','passport','sec','aq','captcha','nocaptcha','pu
 const taobao=[...authHosts('taobao.com'),'havanalogin.taobao.com','login.m.taobao.com','qrlogin.taobao.com','www.taobao.com','security.taobao.com'];
 // Distinguish permitted top-level documents from network resources (scripts, images, etc.).
 const pages={
+ chanmama:['www.chanmama.com'],
  '1688':['s.1688.com','detail.1688.com','www.1688.com',...authHosts('1688.com'),'login.alibaba.com','passport.alibaba.com',...taobao],
  tmall:['list.tmall.com','detail.tmall.com','www.tmall.com',...authHosts('tmall.com'),...taobao],
  sycm:['sycm.taobao.com',...taobao],dmp:['dmp.taobao.com','dmp.alimama.com','login.alimama.com',...taobao],bi:['muyajuweiyu.ecbis.cn']
@@ -29,6 +30,7 @@ const assets=['*.alicdn.com','*.tbcdn.cn','h5api.m.tmall.com','h5api.m.taobao.co
  'fourier.taobao.com','ynuf.alipay.com','nocaptcha.aliyun.com','nocaptcha.alibaba.com',
  'cf.aliyun.com','captcha.aliyun.com','captcha.cn-shanghai.aliyuncs.com','acs.m.taobao.com','g.alicdn.com','*.alipayobjects.com'];
 const domains={
+ chanmama:pages.chanmama,
  '1688':[...pages['1688'],...assets,'air.1688.com','h5api.m.1688.com','gw.open.1688.com','cbu01.1688.com'],tmall:[...pages.tmall,...assets],
  sycm:[...pages.sycm,...assets,'*.sycm.taobao.com'],bi:['*.ecbis.cn','*.alicdn.com'],
  // DMP bootstraps from Alimama services. This resource list does not

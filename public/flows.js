@@ -179,11 +179,11 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(n.status==='needs_input'&&n.capability==='product.compare'&&/业务输入/.test(n.error||''))return '比较至少需要两个有来源的候选商品。请核对商品编号和报价。';
   return n.error||'';
  }
- const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋'};
+ const handoffNames={'1688':'1688',tmall:'天猫',bi:'边界 BI',dmp:'达摩盘',sycm:'生意参谋',chanmama:'蝉妈妈'};
  function handoffSite(g,n){
   if(missingResearchRoute(g,n))return '';
   const f=g.flow;
-  const reportPlugin=state.agentBrowserStatus?.reportExtension&&['dmp','bi','sycm'].includes(n.browserHandoff);
+  const reportPlugin=state.agentBrowserStatus?.reportExtension&&['dmp','bi','sycm','chanmama'].includes(n.browserHandoff);
   const tmall=needsTmallBrowser(f.plan?.dispatch);
   if(n.browserHandoff==='tmall'&&skipSelectionTmall(f.plan?.dispatch))return '';
   const native=g.tmallBrowser==='chrome'&&tmall&&n.capability==='browser.investigate';
@@ -948,7 +948,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     n.capability==='browser.investigate'&&needsTmallBrowser(g.flow.plan?.dispatch)));
   const waiting=!canReplan&&g.flow.nodes.find(n=>handoffSite(g,n));
   const handoff=waiting&&handoffSite(g,waiting);
-  const reportWarning=['dmp','sycm','bi'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
+  const reportWarning=['dmp','sycm','bi','chanmama'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
    '上次在多个入口处暂停。继续后，总控会根据任务选择榜单。':waiting.error);
   const reroute=missingResearchRoute(g);
   const warning=reroute?'原计划没有确定可用来源，请重新核对分工。':
