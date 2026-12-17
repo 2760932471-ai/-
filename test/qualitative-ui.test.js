@@ -57,6 +57,23 @@ test('selection lead takes priority over stage reports while keeping citations a
  g.artifacts[1].status='superseded';
  assert.doesNotMatch(reviews.listing(g),/阅读完整报告/);
 });
+test('a final decision can link its own saved observation, never an unrelated run or superseded draft',t=>{
+ const g=reviewGoal(),{reviews,flow}=setup(t,g);
+ const source={id:'observed',version:1,reportStage:true,partial:true,runId:'collect1',
+  status:'draft',title:'阶段选品报告',requiredForAcceptance:false};
+ g.artifacts.push(source);
+ const node={id:'collect',capability:'browser.investigate',status:'succeeded',runId:'collect1',
+  stageArtifactId:source.id,dependsOn:[],artifactIds:[]};
+ g.flow.nodes.unshift(node);
+ const chat=()=>flow.discussion(g,(m,g)=>reviews.selectionOutcome(g,m));
+ assert.match(chat(),/查看选品报告[\s\S]*data-preview="observed"[^>]*>查看阶段报告/);
+ node.runId='collect2';
+ assert.doesNotMatch(chat(),/查看阶段报告/);
+ node.runId=source.runId;
+ source.status='superseded';
+ assert.doesNotMatch(chat(),/查看阶段报告/);
+});
+
 test('reassessing an older study uses its active run and never sends an obsolete or duplicate request',async t=>{
  const g=reviewGoal(),calls=[];
  g.flow.supervision.verdict.state='partial';

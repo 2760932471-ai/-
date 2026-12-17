@@ -3116,7 +3116,7 @@ function knowledgeMediaFiles(root){
  return {put:(id,v)=>access(id,'put',v),get:id=>access(id,'get'),remove:id=>access(id,'delete'),removeMany:ids=>access(ids,'deleteMany')};
 }
 const previewBar=document.querySelector('#preview-status');
-previewBar.textContent=previewPersistent?'V0.57.2 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.57.2 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
+previewBar.textContent=previewPersistent?'V0.57.3 · 本地预览 · 数据仅存于此浏览器，未连接店铺和外部 Agent':'V0.57.3 · 免安装交互预览 · 浏览器禁止存储，本次数据刷新即清空 · 未连接真实店铺';
 document.querySelector('#preview-reset').onclick=async event=>{
  if(!confirm('清空当前工作空间的目标、附件、消息和配置？其他工作空间和完整后端不受影响。'))return;
  const button=event.currentTarget;
@@ -13522,7 +13522,7 @@ async function connectMcp(config,{request=requestIntegration}={}) {
   if(result.value?.jsonrpc!=='2.0'||result.value?.id!==id||result.value.error||!result.value.result)throw new Error('MCP '+method+' 未返回匹配的有效结果');
   return result;
  };
- const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.57.2'}});
+ const initialized=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'ai-digital-workbench',version:'0.57.3'}});
  const version=initialized.value.result.protocolVersion;
  if(!protocols.has(version))throw new Error('MCP 服务返回不支持的协议版本');
  if(!initialized.value.result.capabilities?.tools)throw new Error('MCP 服务未声明工具能力');
@@ -20774,7 +20774,7 @@ const {selectionOwnerId}=previewEmployeeCategories;
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-const supervisorVersion='0.57.2';
+const supervisorVersion='0.57.3';
 const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A generic plan from an older planner can ask for a browser even though it
@@ -36212,7 +36212,15 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const action=selectionAction(g,esc,true);
   const artifact=stageArtifact(g),n=stageNode(g);
   const preview=artifact?`<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`:'';
-  if(action||!n)return action+preview;
+  if(action){
+   // Only the active collection run can provide a secondary source preview
+   // alongside the final decision. A legacy draft may share its version.
+   const current=artifact?.partial&&artifact.runId&&artifact.requiredForAcceptance===false&&
+    g.flow.nodes.some(row=>row.capability==='browser.investigate'&&row.status==='succeeded'&&
+     row.runId===artifact.runId&&row.stageArtifactId===artifact.id);
+   return current?action+preview:action;
+  }
+  if(!n)return preview;
   const attrs=`data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}"`;
   const stage=preview||`<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" ${attrs} title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
   if(!canFinishResearch(g,n))return stage;

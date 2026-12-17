@@ -878,7 +878,15 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const action=selectionAction(g,esc,true);
   const artifact=stageArtifact(g),n=stageNode(g);
   const preview=artifact?`<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`:'';
-  if(action||!n)return action+preview;
+  if(action){
+   // Only the active collection run can provide a secondary source preview
+   // alongside the final decision. A legacy draft may share its version.
+   const current=artifact?.partial&&artifact.runId&&artifact.requiredForAcceptance===false&&
+    g.flow.nodes.some(row=>row.capability==='browser.investigate'&&row.status==='succeeded'&&
+     row.runId===artifact.runId&&row.stageArtifactId===artifact.id);
+   return current?action+preview:action;
+  }
+  if(!n)return preview;
   const attrs=`data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}"`;
   const stage=preview||`<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" ${attrs} title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
   if(!canFinishResearch(g,n))return stage;
