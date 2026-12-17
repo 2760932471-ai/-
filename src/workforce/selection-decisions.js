@@ -1,3 +1,4 @@
+import {bathroomScope,departmentRow,departmentProduct,titleLead} from './selection-subject.js';
 import {createHash} from 'node:crypto';
 import {researchText} from './research-plan.js';
 import {tableRow,cleanCell,misquotedMetric} from './selection-measures.js';
@@ -72,6 +73,46 @@ function facts(ref){
  return {channel,product,sku,owned,label,listing,shop,checks:comparisons(row,ref,channel)};
 }
 
+// Keep a tangible product separate from a modification, a user action or
+// a prop. The candidate's own evidence is the only source for a default
+// search. For an explicit brief the operator also supplies the subject.
+export function candidateSubject(process,idea,citations){
+ const target=cleanCell(process?.category);
+ const name=cleanCell(idea?.name);
+ const department=bathroomScope(target);
+ for(const ref of citations){
+  if(!ref)continue;
+  const row=tableRow(ref);
+  const path=row?.field(/^(?:类目|品类|类目名称|商品类目)$/);
+  const title=row?.field(/^(?:天猫)?(?:商品|宝贝|产品|竞品)(?:名称|标题|名|信息|款式)?$|^品名$/);
+  const word=row?.field(/^(?:搜索词|搜索关键词|关键词|热搜词)$/);
+  // No shop, title of the report, metric or adjacent row can name the item.
+  const item=title||word||(!row?cleanCell(ref.quote):'');
+  if(!item)continue;
+  if(department){
+   if(!departmentRow(path,item))continue;
+   const product=departmentProduct(item,path);
+   const named=departmentProduct(name,path);
+   if(product&&named&&(product.includes(named)||named.includes(product)&&item.includes(named)))return product;
+  }else if(target){
+   // A linked SKU review may describe the action without repeating the
+   // name of the item specified by the operator. Do not infer it for an
+   // open brief or from anonymous comments.
+   const skuReview=process.scopeSource==='request'&&ref.feedbackKind&&ref.ownSku&&!ref.clueOnly&&!title;
+   if(skuReview||item.includes(target)||titleLead(item,target,path)){
+    const noun=cleanCell(idea?.subject);
+    if(/^[\p{L}]{2,16}$/u.test(noun)&&name.includes(noun)&&title?.includes(noun)&&
+       (noun.includes(target)||path?.includes(target)))return noun;
+    if(process.scopeSource!=='employee'||name.includes(target))return target;
+   }
+  }else{
+   const product=departmentProduct(item,path);
+   if(product)return product;
+  }
+ }
+ return '';
+}
+
 // Even a row with no price or store affiliation can identify a test.
 // Only quoted values can establish a variant, period or store attribution.
 export function operatingContext(refs,process){
@@ -88,15 +129,17 @@ export const operatingBrief=[
  '用一件具体商品、一个可定位的原词或一次使用动作切入。把场景写到人、动作、使用条件、现有解法和不便。区分直接反馈、购前顾虑与根据商品特征推断的问题。榜单快照只说明出现过。比较同周期同规格时保留销量区间和单位，不把单期排名当成增长，不把达人覆盖当成商品力。',
  '逐款提出能竞争的解释。比如功能实际解决了什么、换成低价组合或直播演示是否同样解释观察。指出两种解释各自预期的不同现象。test 写一个能把它们分开的低成本对照办法，保持哪些条件相同、改变什么、观察什么。goWhen 和 stopWhen 必须导致不同动作。若瓶颈在实物或报价，交验证任务，不再刷榜。',
  '先比较维持现状、只改说明、单加配件、改结构、另找供方中最强的便宜替代方案。说明为何这一款更值得先占用一次验证机会、别的办法何时反超。没有可靠对照不编第二款，允许只试一个方向或全部暂缓。优先验证是试验顺序，不能说已打样、下单或批准采购。',
+ '先核实每个候选的商品主体属于 brief.category 并由该方向引用的商品标题或用户原话支持。subject 填原文中的具体通用品名。name 先写具体实物再写改进点，避免只写尺寸、适配、组合或场景。不能把道具、柜内物品、使用者服装或配套商品当作候选。默认经营范围只限定调查对象，不能证明本店已经销售。没有匹配商品时不推荐其他行业商品。',
  '没有本店资料，直接从市场机会出发。用可见竞品、用户原做法或最简单的替代样作对照，提出具体试法，不要求先提供本店档案。不虚构本店已有、空白、畅销、缺陷、成本、毛利或供应。若用户明确要核实本店事实，标明该事实未决。目标价带是委托条件，不能当作已观察价格。',
  opportunityCriteria,estimateLimit,soldLimit,
  'path 用 new 表示竞品或站外切入，extend 需要引用本店基础款，upgrade 需要同一自有款使用评价、重复问题和畅销依据，否则用 unknown。只有购前提问可先试选购说明。没有证据的性能只写测试目标。仅采用已关联到同一商品的天猫详情已售，不发起额外搜索或评价采集，其他渠道的流量不能等同于站内需求。',
  '仅走 upgrade 时，在该款中另附 usageProof:[{ref:"e编号",quote:"指向同一使用障碍的原话片段"}]，至少两条不同使用原话，并引同一自有款销售或本店明确标注的畅销依据。只有一条也能设计小样对照，此时用 unknown，不声称反复问题或已是爆款。没有实物时可以先试选购说明或对照样，不建议直接改模。',
  '只给业务结论，不输出思考过程、网址、联系方式或操作指令。每项一句短话。按先后顺序，最多五个有据可查的不同改法，仅一项可优先验证。若首选有分歧，备选要能单独判断。每款 refs 绑定本款所依据的所有原文，按主要观察在前排序。objection 仅写影响整份委托的实质异议，逐款反例放入 alternative。',
- '只输出 JSON {"candidates":[{"name":"具体产品与改法","path":"new|extend|upgrade|unknown","priority":"优先验证|备选|暂缓","refs":["e1"],"scenario":"谁在什么条件下完成何种动作","observation":"本款原始观察，保留原口径","hypothesis":"可能的需求和预期现象","alternative":"有力的竞争解释和另一种预期","simpler":"更省投入的替代做法","tradeoff":"为何先试或不试，比备选多解决什么、要付何种代价","test":"保持条件一致的最小验证","goWhen":"什么结果支持什么下一步","stopWhen":"什么结果下停止或改选哪种做法","owner":"负责验证的岗位","requirement":"想保留、改进或补齐的产品要求","supplyQuestion":"采购或产品部可以按具体规格回复的问题"}],"objection":""}。'
+ '只输出 JSON {"candidates":[{"subject":"原文中的通用品名","name":"具体产品与改法","path":"new|extend|upgrade|unknown","priority":"优先验证|备选|暂缓","refs":["e1"],"scenario":"谁在什么条件下完成何种动作","observation":"本款原始观察，保留原口径","hypothesis":"可能的需求和预期现象","alternative":"有力的竞争解释和另一种预期","simpler":"更省投入的替代做法","tradeoff":"为何先试或不试，比备选多解决什么、要付何种代价","test":"保持条件一致的最小验证","goWhen":"什么结果支持什么下一步","stopWhen":"什么结果下停止或改选哪种做法","owner":"负责验证的岗位","requirement":"想保留、改进或补齐的产品要求","supplyQuestion":"采购或产品部可以按具体规格回复的问题"}],"objection":""}。'
 ].join(' ');
 
 export const operatingReview=[
+ '先逐款对照委托品类、商品名称与主要引文。商品不在范围内、用场景道具替换商品或原文只支持另一个品类时必须 reject，不能因有真实数据就通过。名称要能区分具体实物和拟验证的改法。',
  'advice.candidates 是主办人按验证价值排列的独立决定。逐款核对动作、观察、解释、简便替代方案和改判条件。先找能推翻建议的事实。不得编造本店情况或把竞品能力当成我方能力。没有本店资料可以支持市场机会试验，不能以此认定本店缺款。若明确委托核实自有款而没有证据，则保留缺口。',
  '对照同款、同规格和同一统计期间。质疑市场因果、错误计量、把价格带当成交价、把流量或活动当产品力、缺乏区分度的测试。可执行的验证动作只需相关原始观察和合乎边界的假设。逐款判断无需新增网站。支持所有决定或明确采用其中证据成立的子集时，整体可给 enough。全局异议、必查缺口或共同前提不成立仍需给 missing 或 conflict。',
  '核对 usageProof 原话有无描述同一使用障碍。不同问题、同一条评价的转述或不同款号不能合并。仅见零星成交不可断言本店爆款。已售下限和成交统计周期要分开。',
@@ -134,7 +177,7 @@ function upgradeProof(raw,refs,ids,own){
  });
  if(sold)return proof;
 }
-function readCandidate(raw,refs){
+function readCandidate(raw,refs,process){
  if(!Array.isArray(raw?.refs)||!raw.refs.length||raw.refs.length>16||raw.refs.some(id=>!refs.has(id))||
     !priorities.includes(raw.priority)||!paths.has(raw.path))return;
  const ids=unique(raw.refs),citations=ids.map(id=>refs.get(id));
@@ -154,14 +197,17 @@ function readCandidate(raw,refs){
   else row.path='unknown';
  }
  // Keep the same key when a supplementary quote changes the order of e ids.
+ const subject=candidateSubject(process,{name:row.name,subject:raw.subject},citations);
+ if(process?.scopeSource==='employee'&&!subject)return;
+ if(subject)row.subject=subject;
  const primary=facts(citations[0]);
  row.id='c'+hash([row.name,primary.owned||primary.listing||primary.product||'',primary.sku]).slice(0,10);
  return row;
 }
 
-export function readOwnerDecisions(raw,refs){
+export function readOwnerDecisions(raw,refs,process){
  if(!Array.isArray(raw?.candidates)||!raw.candidates.length||raw.candidates.length>maxIdeas)return;
- const candidates=raw.candidates.map(c=>readCandidate(c,refs));
+ const candidates=raw.candidates.map(c=>readCandidate(c,refs,process));
  if(candidates.some(c=>!c)||new Set(candidates.map(c=>c.id)).size!==candidates.length||
     candidates.filter(c=>c.priority==='优先验证').length>1)return;
  candidates.sort((a,b)=>priorities.indexOf(a.priority)-priorities.indexOf(b.priority));

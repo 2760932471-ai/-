@@ -1,4 +1,4 @@
-import {titleLead} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
 import {researchRows} from './research-review.js';
 import {researchText} from './research-plan.js';
 import {scopedSelectionEvidence,selectionChannel,channelLimits} from './selection-analysis.js';
@@ -49,7 +49,9 @@ function observation(file,site,row,scope,signals,citation){
  if(!match)return {excluded:'category'};
  const related=match!=='direct';
  const namedLead=scope.qualitative===true&&titleLead(item,scope.category,path);
- if(!namedLead&&(item||!word)&&scope.category&&![item,path].some(v=>normalize(v).includes(normalize(scope.category))))return {excluded:'category'};
+ if(bathroomScope(scope.category)){
+  if(!departmentRow(path,item||word))return {excluded:'category'};
+ }else if(!namedLead&&(item||!word)&&scope.category&&![item,path].some(v=>normalize(v).includes(normalize(scope.category))))return {excluded:'category'};
  if(item&&conflictingProduct([item,path,get(/^(?:SKU|规格|型号|款式)$/i)].map(normalize).join(' '),scope.category))return {excluded:'category'};
  // Apply the same category and retail-band filters as the final analysis,
  // but to each of the cited rows alone, before selecting any examples.

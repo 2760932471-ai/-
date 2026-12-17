@@ -5,7 +5,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument} from './selection-report.js';
-import {selectionExampleState} from './selection-example.js';
+import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
 
@@ -721,6 +721,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return '<section class="selection-plan" aria-label="本轮选品计划">'+
    (progress?'<p class="research-progress" data-state="'+(progress.partial?'partial':'active')+'"><strong>总控进展</strong><span>'+esc(progress.status)+'</span></p>':'')+
    line('选品计划',scope||'按本次委托核对资料')+
+   line('品类依据',plan.scopeSource==='employee'?'沿用岗位默认经营品类。各渠道只引用与该范围相符的记录。':plan.scopeSource==='request'?'按本次交办指定的商品或类目筛选。':'')+
    (progress?progress.rows.map(([label,text])=>line(label,text)).join(''):'')+
    line('岗位分工',division)+
    line('交付目标',job?.goal)+line('验收条件',job?.completionCriteria)+
@@ -958,7 +959,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const reportWarning=['dmp','sycm','bi','chanmama'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
    '上次在多个入口处暂停。继续后，总控会根据任务选择榜单。':waiting.error);
   const reroute=missingResearchRoute(g);
-  const warning=reroute?'原计划没有确定可用来源，请重新核对分工。':
+  const unscoped=g.stage==='review'&&!g.paused&&legacyOpenSelection(g);
+  const warning=unscoped?'旧计划未限定经营品类，建议按岗位范围重新核实。':reroute?'原计划没有确定可用来源，请重新核对分工。':
    handoff==='1688'&&g.supplyBrowser==='chrome'?browser?.message||'请在本机 Chrome 的 1688 标签页核对报价。':
    canReplan?'当前空间已有分析模型，可在本任务重新规划。':
    handoff==='tmall'&&g.tmallBrowser==='chrome'?waiting.error||'请在本机 Chrome 的天猫标签页完成验证。':
@@ -976,7 +978,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    ${selectionExport(g)}
    ${stageButton(g)}
    <span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
-   ${reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
+   ${unscoped?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">按岗位品类重新规划</button>':reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
   </div>${browserSessions?.panel?.(g,waiting,handoff)||''}`;

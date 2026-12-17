@@ -140,7 +140,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
     ${state.connectors?.previewOnly?'':'<button type="button" class="text-button" data-runtime-settings="guide">查看岗位指引 →</button>'}</div>
    <p>${intro}</p>
    <details class="staff-runtime-preview"><summary>查看岗位设置、任务输入和授权范围</summary>
-    <p>这是本空间的专属岗位。管理员可在岗位指引中调整各渠道的适用条件、核对内容和判断边界。</p>
+    <p>这是本空间的专属岗位。未指定商品时，按岗位默认经营品类选品。管理员可在岗位指引中调整品类、各渠道的核对内容和判断边界。</p>
     ${runtimePreview(e)}
    </details>${receipt}
    <div class="staff-runtime-receipt">

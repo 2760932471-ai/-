@@ -1,9 +1,9 @@
-import {selectionExampleState} from './selection-example.js';
+import {selectionExampleState,legacyOpenSelection,draftSelectionExample} from './selection-example.js';
 import {selectionBriefSections,reviewedSelectionPlan} from './selection-brief.js';
 import {researchProgress} from './research-progress.js';
 import {currentMainPlan,referencesPlan} from './selection-design.js';
 import {evidenceFindings} from './evidence-chain.js';
-import {safeEvidenceText} from './deliberation.js';
+import {exampleReviewLabel,safeEvidenceText} from './deliberation.js';
 
 // Export only current, attributed findings. Do not serialize goal messages,
 // raw prompts, arbitrary attachment content, browser data or model replies.
@@ -55,7 +55,7 @@ export async function selectionDocument(goal,{api}={}){
  const planned=new Set(goal.artifacts.filter(f=>f.planning).map(f=>f.id));
  const items=o.handoff?published.filter(item=>!planned.has(item.id?.replace(/-\d+$/,''))||reviewed?.ids.has(item.id)):published;
  const hero=o.handoff&&!reviewed?null:heroFor(goal);
- const example=selectionExampleState(goal);
+ const example=selectionExampleState(goal),legacy=legacyOpenSelection(goal);
  const readPicture=async file=>{
   try{
    const data=await authorizedPicture(file,api);
@@ -63,13 +63,17 @@ export async function selectionDocument(goal,{api}={}){
   }catch{/* A missing or revoked picture must stay omitted. */}
   return '';
  };
+ const draft=draftSelectionExample(goal,example);
  const [picture,illustration]=await Promise.all([readPicture(hero),
-  example?.status==='succeeded'?readPicture({imageJobId:example.jobId}):'']);
+  !legacy&&!draft&&example?.status==='succeeded'?readPicture({imageJobId:example.jobId}):'']);
  const pending=['queued','running'].includes(example?.status);
  const missingExample=pending||!!example?.jobId&&!illustration;
- const scene=illustration?'<figure class="scenario"><img alt="内容方案示例图" src="'+illustration+'">'+
-  '<figcaption>AI 生成的构图示例 · 非商品实拍。外观与使用条件待实物核对。</figcaption></figure>':
+ const scene=legacy?'':draft?'<aside>构图示例尚未完成主体复核，暂不附图。</aside>':illustration?'<figure class="scenario"><img alt="内容方案示例图" src="'+illustration+'">'+
+  '<figcaption>'+(example.subject?'所选商品 · '+esc(example.subject)+'。':'')+
+  (example.visualReview?esc(exampleReviewLabel[example.visualReview]||'待核对画面主体')+'。':'')+
+  'AI 生成的构图示例 · 非商品实拍。外观与使用条件待实物核对。</figcaption></figure>':
   pending?'<aside>导出时示例图还在生成。生成后可重新导出带图版本。</aside>':
+  missingExample&&example.visualReview?'<aside>'+esc(exampleReviewLabel[example.visualReview]||'待核对画面主体')+'。本次保留文字方案。</aside>':
   missingExample?'<aside>本次未附示例图，请在工作台核对图片状态。</aside>':'';
  const missingPicture=!!hero&&!picture;
  const samples=/模拟数据|演示数据|仅供演示/.test(goal.text)||items.some(item=>item.sources.some(s=>/（模拟）|模拟采购回执/.test(s.title+s.location)));
@@ -159,6 +163,7 @@ export async function selectionDocument(goal,{api}={}){
 <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none'">
 <title>${samples?'模拟数据 · ':''}${title}</title><style>${style}</style></head>
 <body><main>
+${legacy?'<aside>原计划未限定经营品类，所列方向与主营范围尚待核实。原示例图仅保留在工作台。</aside>':''}
 <header id="start"><strong>慕雅居　/　内部评审</strong><span>${samples?'模拟数据 · 仅供演示':'仅限本轮资料 · 分享前复核'}</span></header>
 <section class="decision">${head}
 ${picture?'<figure><img alt="商品主图，发布前核对实物和图位" src="'+picture+'"><figcaption>'+esc(hero.sku)+' 主图　·　发布前请对照实物</figcaption></figure>':''}

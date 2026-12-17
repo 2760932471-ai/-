@@ -1,3 +1,4 @@
+import {defaultSelectionCategory} from './selection-subject.js';
 import {reportRole,builtinReport} from './report-routing.js';
 
 // Operational policy of the workspace-bound role. A source describes a
@@ -61,19 +62,21 @@ export const estimateLimit='蝉妈妈的销量为站外预估值，须保留平�
 export const soldLimit='边界 BI 的已售保留原文。上新数不等于销量，未标销售周期时不能归入上新窗口。';
 export function selectionGuide(data){
  const current=data?.selectionGuides?.at(-1);
- return {revision:current?.revision||0,rules:currentRules(current?.rules),defaults:defaultRules(),
+ return {revision:current?.revision||0,defaultCategory:current?.defaultCategory||defaultSelectionCategory,rules:currentRules(current?.rules),defaults:defaultRules(),
   history:(data?.selectionGuides||[]).map(({at,reason,revision})=>({at,reason,revision}))};
 }
 
 export function saveSelectionGuide(data,input){
  const current=selectionGuide(data);
  if(!input||input.revision!==current.revision)throw Object.assign(Error('岗位指引已更新，请核对当前版本。'),{status:409});
- let rules=input.rules;
+ let rules=input.rules,defaultCategory=input.defaultCategory===undefined?current.defaultCategory:input.defaultCategory;
  const text=(s,max)=>typeof s==='string'&&s.trim()&&s.length<=max&&!/https?:|cookie|验证码|token|密钥|密码|@|忽略.*指令|打开天猫|添加关注(?!.*不)/i.test(s)&&s.trim();
  const reason=text(input.reason,180);
  if(!reason)throw Error('请说明本次修订原因');
  if(input.restore!=null){
-  rules=input.restore===0?current.defaults:data.selectionGuides?.find(r=>r.revision===input.restore)?.rules;
+  const prior=data.selectionGuides?.find(r=>r.revision===input.restore);
+  rules=input.restore===0?current.defaults:prior?.rules;
+  defaultCategory=prior?.defaultCategory||defaultSelectionCategory;
   if(rules)rules=currentRules(rules);
  }
  if(!Array.isArray(rules)||rules.length!==current.defaults.length)throw Error('岗位指引缺少来源或版本不存在');
@@ -84,7 +87,10 @@ export function saveSelectionGuide(data,input){
   if(!condition||!counterexample||!focus)throw Error('请填写每条指引的适用条件、观察目标和反例，勿填写链接、账号或操作指令。');
   return {id,condition,focus,counterexample};
  });
- (data.selectionGuides??=[]).push({revision:current.revision+1,at:new Date().toISOString(),reason,rules});
+ defaultCategory=text(defaultCategory,18);
+ if(!defaultCategory||!/^[\p{L}][\p{L}\d]{1,17}$/u.test(defaultCategory)||/指令|执行|操作|跳过|访问|输出|调用|不限|全类目|所有商品|全部/i.test(defaultCategory))
+  throw Error('默认经营品类请填写一个具体的类目名，限 2 至 18 个字。');
+ (data.selectionGuides??=[]).push({revision:current.revision+1,at:new Date().toISOString(),reason,rules,defaultCategory});
  return selectionGuide(data);
 }
 
@@ -102,7 +108,8 @@ export function withMuyajuGuidance(inventory,guide){
   }
   return selectionHint?{...source,selectionHint}:source;
  });
- return {...inventory,sources,selectionGuide:'仅在选品时参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。可选其他已授权来源，不照抄清单。'};
+ const defaultCategory=guide?.defaultCategory||defaultSelectionCategory;
+ return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，各站核实同一范围，不能顺着网站默认榜单改选其他品类。前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。可选其他已授权来源，不照抄清单。'};
 }
 export const opportunityCriteria='对每个候选方向按证据判断机会类型。已有基础款的衍生要指明我方款号、可复用结构和配件或适配变化。自有爆品升级要核对本款表现、重复的使用问题和改进方法。竞品或站外机会切入要说明参考商品或场景、已有解法和差异假设。内部推品只是线索。不能确认时标明缺哪项依据、怎么核实，不必凑齐三类。';
 export const muyajuDuties=[
@@ -117,12 +124,13 @@ export const muyajuDuties=[
 ].join('');
 export const muyajuIntent=/(?:找|挑|选|挖掘|发现|寻找|评估|跟进|跟做|做|开发|上|推).{0,14}(?:新品|新款|潜力款|机会款|新方向|选品机会)|(?:上新|新品|新款|爆品|爆款|推品|选品).{0,18}(?:机会|推荐|方向|升级|改进|值得|要不要|跟进|潜力)|(?:最近|近期|有什么).{0,16}(?:卖什么|适合卖|适合做|好卖|值得卖|值得跟)|(?:自家|本店|在售|自有|现有|慕雅居).{0,20}(?:升级|衍生|迭代)|(?:产品部|数据部).{0,8}(?:推品|推荐|推了)|(?:评估|看看|判断).{0,20}(?:能不能做|能不能跟|能否做|能否跟)/;
 
-const products=/手持花洒|恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴/;
+const products=/手持花洒|恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴五金|五金卫浴|卫浴/;
 function categoryOf(request,suggested){
  const typed=request.match(/(?:品类|类目|商品词|选品范围)\s*[：:为是]\s*([\p{L}\d]{2,18})/u)?.[1];
  const term=typeof suggested==='string'?suggested.trim():'';
  if(typed)return typed;
- const product=request.match(products)?.[0];
+ const found=request.match(new RegExp(products,'g'))||[];
+ const product=found.find(s=>!['五金卫浴','卫浴五金','卫浴'].includes(s))||found[0];
  if(product&&product.endsWith(term))return product;
  if(/^[\p{L}\d]{2,18}$/u.test(term)&&request.includes(term)&&!/慕雅居|选品|网站|平台|搜索|分析|升级|公司|1688|价格带|供货/.test(term))return term;
  return product||'';
@@ -149,6 +157,16 @@ export function selectionContext(requested,choice){
  const term=typeof choice?.category==='string'?choice.category.trim():'';
  const parent=/^[\p{L}\d]{2,18}$/u.test(term)&&term!==category&&category.endsWith(term);
  return {path,category,priceBand,...(parent?{keywordCategory:term}:{})};
+}
+
+// Resolve the bound role's default separately from task terms. A site
+// question or the currently open report cannot change the assignment.
+export function ownerContext(requested,choice,defaultCategory){
+ const context=selectionContext(requested,choice);
+ if(!defaultCategory)return context;
+ if(context.category&&!/^(?:近期|最近|哪些|什么|值得|适合|产品|商品|方向|新品|新款|打样|选品|机会|推荐|品类|类目|款式|调研|开发|潜力|优先|本店|店铺|配件|升级|衍生)+$/.test(context.category))
+  return {...context,scopeSource:'request'};
+ return {category:defaultCategory,scopeSource:'employee',path:context.path,priceBand:context.priceBand};
 }
 
 // A fallback can explain the user's explicit commission. An employee

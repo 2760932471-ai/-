@@ -20,7 +20,7 @@ import {employeeProposal} from './employee-proposal.js';
 import {agentDirectory,agentRuntime,agentMessages} from '../workforce/agent-runtime.js';
 import {commissionPrompt,commissionFor,repairResearch} from './commission.js';
 import {reviewWorkspace} from '../workforce/research-review.js';
-import {selectionContext,selectionProcess,muyajuIntent,automaticReports,roleQuestion,withMuyajuGuidance} from '../workforce/muyaju-process.js';
+import {ownerContext,selectionGuide,selectionProcess,muyajuIntent,automaticReports,roleQuestion,withMuyajuGuidance} from '../workforce/muyaju-process.js';
 import {reportRoles,namedReports,selectReports,eligibleReport,reportRole,matchCustomReport} from '../workforce/report-routing.js';
 
 const fitLevels=['high','partial','low'];
@@ -280,7 +280,9 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   if(stored)onRecall?.(stored);
   return stored;
  };
- const initialMemory=recallFor(selectionContext(requested).category);
+ const taskScope=(decision,applyGuide=selected||roleTask||sourcingOnly)=>
+  ownerContext(requested,decision,inventory.selectionGuide&&applyGuide?inventory.defaultCategory:undefined);
+ const initialMemory=recallFor(taskScope().category);
  const permitted=methods.filter(m=>!disabled.has(m.id));
  const agents=agentDirectory(restricted||writing&&!wantsRole?[]:
    commissioned?[commissioned]:[...(owner?[owner]:[]),...roster],permitted);
@@ -305,7 +307,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
      ...(goal.initiative?{initiative:{hypothesis:goal.initiative.hypothesis,acceptance:goal.initiative.acceptance,access:'仅限本次立项依据，不得添加连接或创建能力。'}}:{}),
      specialists:restricted?[]:roster.map(({id,name,profile,skillIds})=>({id,name,duties:profile?.responsibilities,skillIds:skillIds.filter(id=>!disabled.has(id)&&methods.some(m=>m.id===id))})),
      employee:canAssign?{id:owner.id,name:owner.name,duties:owner.profile.responsibilities,scope:owner.profile.boundaries,method:owner.profile.strategy,skillIds:owner.skillIds.filter(id=>!disabled.has(id))}:null,
-     ...(planResearch?{[canAssign?'sourcePlan':'availableResearch']:{...selectionContext(requested),sources:inventory.sources,only:limit,excluded}}:{}),
+     ...(planResearch?{[canAssign?'sourcePlan':'availableResearch']:{...taskScope(),sources:inventory.sources,only:limit,excluded}}:{}),
      files,tableHeaders,local,hasWorkspaceData,workspaceTables:tableEvidenceSummary(material).map(s=>({
       ...s,columns:s.columns?.slice(0,32),missing:s.missing?.filter(c=>c.count).slice(0,32)})),knowledgeMatches:recall?.hits.map(r=>r.title),localFeedback:{reviews:localFeedback.reviews,questions:localFeedback.questions},hasReferences:!!goal.references?.length,planning,createOrAdapt:writing,
      methods:methods.filter(x=>!disabled.has(x.id)).map(({id,name,method,purpose,questions})=>({id,name,method,purpose,questions})),
@@ -386,12 +388,12 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  if(!research&&!choice&&discover&&selected)unverifiedPlan=true;
  const checkWorkspace=async research=>{
   if(!research||!material.length||!research.sources.some(s=>s.id==='workspace')||research.sources.length<=1)return research;
-  const scope=selectionContext(requested,choice);
+  const scope=taskScope(choice);
   const {materials}=scopedSelectionEvidence({...workspaceInput,muyajuProcess:scope});
   return reviewWorkspace(research,requested,scope.category,materials,{model,modelCall,qualitative:research.qualitative===true,priceBand:scope.priceBand});
  };
  const known=items=>items.filter(id=>methods.some(x=>x.id===id)&&!disabled.has(id));
- const memory=recallFor(selectionContext(requested,choice).category);
+ const memory=recallFor(taskScope(choice).category);
  const direct=known(explicit.map(item=>item.id));
  const only=/(?:仅|只)(?:做|需|要|运行|调用|分析|使用|看)(?!附件|文件|上传|本地|导出|工作空间)/.test(requested);
  const options=methods.filter(m=>!disabled.has(m.id)&&(!only||!direct.length||direct.includes(m.id))&&
@@ -413,7 +415,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  if(consult){
   const assigned=(choice?.skills||[]).map(item=>typeof item==='string'?{id:item}:item).filter(s=>options.some(m=>m.id===s?.id));
   proposal=await employeeProposal({owner:delegate,commission,research,inventory,goal:brief,methods:options,assigned,mandatory:direct,
-   context:{...selectionContext(requested,choice),only:limit,excluded},tableHeaders,memory,model,modelCall});
+   context:{...taskScope(choice),only:limit,excluded},tableHeaders,memory,model,modelCall});
   if(proposal){
    if(proposal.alternative){
     research=proposal.alternative;
@@ -452,7 +454,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   if(!research&&!unverifiedPlan)return null;
   const selectedSources=research?.sources||inventory.sources.filter(s=>s.required);
   const selectedSites=selectedSources.map(s=>inventory.reports.find(r=>r.id===s.id)).filter(Boolean);
-  return {research,sites:selectedSites,issue:inventory.issue,context:selectionContext(requested,choice),commission,proposal,considered};
+  return {research,sites:selectedSites,issue:inventory.issue,context:taskScope(choice),commission,proposal,considered};
  }
  const useReviews=research?.sources?.some(s=>s.id==='tmall');
  const recommended=known((choice?.skills||[]).map(x=>typeof x==='string'?x:x?.id))
@@ -500,12 +502,17 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const explicitScope=only&&direct.length>0||/(?:只|仅)(?:看|用|读|查|根据|做|分析)(?:天猫|本店|自有|商品)?(?:买家|用户|消费者)?(?:评论|评价|反馈|问大家)/.test(requested);
  const byRole=roleTask&&!trial&&choice?.fit!=='low'&&!localRequest;
  const spec=byRole&&!research&&!unverifiedPlan?selectionProcess({requested,excluded,choice,material,local,roles,limit,planning,ids,onlySkill:explicitScope,hasReviews:localFeedback.reviews>0}):null;
- const process=research?processForResearch(selectionContext(requested,choice),research):unverifiedPlan?{
-  ...selectionContext(requested,choice),sources:inventory.sources.filter(s=>s.required).map(s=>({
+ // Creating or trying an independent analysis method isn't a product
+ // commission. The employee's settings must not narrow another role's trial.
+ const useGuide=!trial&&!!inventory.selectionGuide&&(opportunity||byRole||delegate?.id===selectionOwnerId);
+ const finalScope=taskScope(choice,useGuide);
+ const process=research?processForResearch(finalScope,research):unverifiedPlan?{
+  ...finalScope,sources:inventory.sources.filter(s=>s.required).map(s=>({
    name:s.name,id:s.id,site:s.site,required:true,purpose:'核对用户指定的原始资料'})),
   steps:['仅核对现有资料与指定来源，标明判断依据的缺口'],gaps:[issue],unverifiedPlan:true
  }:spec?.process;
- if(process&&inventory.selectionGuide&&(opportunity||roleTask||delegate?.id===selectionOwnerId)){
+ if(process&&useGuide){
+  Object.assign(process,finalScope);
   process.channelGuide='muyaju';
   if(data.selectionGuides?.length)process.roleGuide=structuredClone(data.selectionGuides.at(-1));
  }
@@ -692,6 +699,7 @@ export async function delegateSourcingStudy(goal,plan,scope,sites=[],context){
  }
  {
   process.channelGuide='muyaju';
+  if(!process.category)Object.assign(process,ownerContext(requested,null,selectionGuide(context?.data).defaultCategory));
   if(context?.data?.selectionGuides?.length)process.roleGuide=structuredClone(context.data.selectionGuides.at(-1));
  }
  const reportSites=reportBindings(picked.sites||[]).map((ref,i)=>({...ref,roleId:reportRole(picked.sites[i]).id}));

@@ -9,7 +9,7 @@ const base={goalId:'goal',runId:'current',taskId:'card',version:2,status:'draft'
 const target={cardId:'report',briefId:null,reviewId:null};
 const png=await readFile(new URL('../scripts/fixtures/muyaju/white.png',import.meta.url),'base64');
 const model={id:'render',revision:1,enabled:true,provider:'openai',model:imageRoles.delivery.model};
-function harness({models=[model],outcome}={}){
+function harness({models=[model],outcome,reviewExample}={}){
  const opportunity={decision:'verify',direction:'旅行收纳夹',scenario:'小包收纳',
   handoff:{evidence:['原始记录 TEST_QUOTE'],supplyChecks:['采购 TEST_COST']},
   concept:{content:{imageBrief:'手指拉开夹子，浅色木桌。https://example.com/TEST_URL。私密 api_key=TEST_VALUE。'}}};
@@ -19,7 +19,7 @@ function harness({models=[model],outcome}={}){
   flow:{plan:{dispatch},nodes:[{id:'card',runId:base.runId,capability:'analysis.opportunity',status:'succeeded',artifactIds:[card.id]}],
   evidenceChain:{version:2,items:[{id:'report-1',sources:[{title:'原始资料',quote:'TEST_QUOTE'}]}]}}};
  const d={goals:[g],imageModels:models,imageJobs:[]},calls=[];
- const images=createImages({getData:()=>d,transaction:async fn=>fn(d),imageReady:()=>true,files:{save:async()=>{},read:async()=>png},
+ const images=createImages({reviewExample,getData:()=>d,transaction:async fn=>fn(d),imageReady:()=>true,files:{save:async()=>{},read:async()=>png},
   selectImageSkill:async()=>assert.fail('unexpected skill discovery'),imageCall:async(c,r)=>{
    calls.push({model:c.model,prompt:r.prompt});
    if(outcome)throw Object.assign(Error('error'),{outcome});
@@ -85,4 +85,71 @@ test('an uncertain response is not automatically charged again and a missing mod
  await manual({previousJobId:jobId});
  await assert.rejects(manual({previousJobId:jobId}),/更新/);
  assert.equal(d.imageJobs.length,2);
+});
+
+function specificExample(options){
+ const h=harness(options);
+ const subject='手持花洒';
+ const citations=[{location:'第 3 行 · 字段 商品,支付买家数',quote:'手持花洒多档,10~50'}];
+ const process=h.g.flow.plan.dispatch.muyajuProcess;
+ Object.assign(process,{category:'卫浴五金',scopeSource:'employee',qualitative:true});
+ Object.assign(h.card.opportunity,{subject,qualitative:true,directions:[{subject,name:subject+'单手切换',citations}],
+  scenario:'抽屉里放着毛衣',concept:{content:{imageBrief:'主角改成毛衣',main:'展示毛衣'}}});
+ h.g.flow.evidenceChain.items[0].sources=[{...citations[0],title:'市场排行'}];
+ return h;
+}
+
+test('画面突出手中道具或看图结果不确定时拦截图片，只保留文字，不再自动计费',async()=>{
+ for(const verdict of ['mismatch','uncertain','failure']){
+  let checks=0;
+  const {g,d,images,calls,queue}=specificExample({reviewExample:async(goal,subject,base64,guard)=>{
+   checks++;
+   assert.equal(goal.id,'goal');
+   assert.equal(subject,'手持花洒');
+   assert.equal(base64,png);
+   guard();
+   if(verdict==='failure')throw Error('vision model unavailable');
+   return verdict;
+  }});
+  queue();
+  const state=selectionExampleState(g);
+  assert.match(state.prompt,/手持花洒.*唯一视觉主体/);
+  assert.doesNotMatch(state.prompt,/毛衣|抽屉|TEST_|10~50/);
+  await images.pump();queue();await images.pump();
+  assert.equal(checks,1);
+  assert.equal(calls.length,1);
+  assert.equal(d.imageJobs.length,1);
+  assert.equal(d.imageJobs[0].failureKind,'invalid_result');
+  assert.equal(state.status,'failed');
+  assert.equal(state.visualReview,verdict==='mismatch'?'mismatch':'uncertain');
+  assert.match(state.message,/文字报告保留/);
+  assert.equal(g.stage,'review');
+  assert.equal(g.artifacts.length,1);
+  await assert.rejects(images.image(state.jobId));
+ }
+});
+
+test('可核对的实物才可生成，未配置看图模型不会谎称已复核',async()=>{
+ for(const result of ['passed','unavailable']){
+  const {g,images,queue}=specificExample({reviewExample:result==='passed'?async()=>result:undefined});
+  queue();
+  await images.pump();
+  const state=selectionExampleState(g);
+  assert.equal(state.status,'succeeded',state.message);
+  assert.equal(state.visualReview,result);
+  assert.equal(state.subject,'手持花洒');
+  assert.match(g.artifacts.at(-1).body,result==='passed'?/主体已核对/:/未启用看图复核/);
+ }
+});
+
+test('暂缓、跨品类、引用与主体不一致、未完成复核时均不排队出图',()=>{
+ for(const change of [
+  (g,o)=>o.decision='hold',(g,o)=>o.subject='毛衣',(g,o)=>delete o.subject,
+  (g,o)=>o.directions[0].citations[0].quote='柜内分解片,10~50',
+  g=>g.flow.supervision={verdict:{state:'partial'}}
+ ]){
+  const {g,card,queue,d}=specificExample();
+  change(g,card.opportunity);queue();
+  assert.equal(d.imageJobs.length,0,String(change));
+ }
 });

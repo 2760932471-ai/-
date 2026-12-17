@@ -1,5 +1,5 @@
 import {selectionBriefText} from '../../public/selection-brief.js';
-import {observationDigest} from './selection-decisions.js';
+import {observationDigest,candidateSubject} from './selection-decisions.js';
 import {agentMessages} from './agent-runtime.js';
 import {analysisBlocked,selectionChannel as channel,channelLimits} from './selection-analysis.js';
 import {tmallProductUrl} from './consumer-evidence.js';
@@ -239,7 +239,7 @@ function briefReport(opportunity,heading,process){
 
 const briefGuide=[
  '按慕雅居流程交一份能让产品、采购、设计接手的方案。选品交接围绕优先级最高的方向，若全部暂缓，仅列供重评的条件。机会依据要指向原始观察，说明需求、竞品未满足处和我方待核的能力。benchmarks 只选该方向引文中可核对的竞品或替代品，feature 逐字摘录对应特点，找不到留空。requirements 单列要保留、改进、补齐的功能、规格与体验，不能拿测试步骤代替。supplyChecks 写谁按何种规格回传售价、成本空间、供给和交期。',
- 'concept 是供内部讨论的首选方向策划提案。整理输入时区分已有商品资料、竞品与未知条件。分析购买任务、使用条件、痛点、顾虑和竞品表达优缺点。用一句话提出一个核心定位假设。将特点转成价值，写清场景收益、需要的证据和不适用情形。围绕同一定位写出详情页逐屏、主图、SKU、视频分镜和答疑的具体安排。imageBrief 只描述最有助于理解核心定位的单帧画面，包含主体、使用情境、操作、构图与光线。使用通用品名，省略品牌、价格、内部数据、效果承诺和任何引文。材料未确认就写拟拍什么、怎样验证、谁来补资料。不要写最终广告语，不得把竞品特点、未知规格、功效或价格写成我方承诺。每字段用一两句短句。'
+ 'concept 是供内部讨论的首选方向策划提案。整理输入时区分已有商品资料、竞品与未知条件。分析购买任务、使用条件、痛点、顾虑和竞品表达优缺点。用一句话提出一个核心定位假设。将特点转成价值，写清场景收益、需要的证据和不适用情形。围绕同一定位写出详情页逐屏、主图、SKU、视频分镜和答疑的具体安排。画面主角须为首选商品实物，主体占画面大部分，直接呈现正在验证的部位。手只接触该产品，其他物品弱化为背景。main 和 imageBrief 都须写明主体品名。imageBrief 只描述最有助于理解核心定位的单帧画面，包含主体、使用情境、操作、构图与光线。使用通用品名，省略品牌、价格、内部数据、效果承诺和任何引文。材料未确认就写拟拍什么、怎样验证、谁来补资料。不要写最终广告语，不得把竞品特点、未知规格、功效或价格写成我方承诺。每字段用一两句短句。'
 ].join(' ');
 const briefFields=',benchmarks:[{citationId:"q1",feature:"引文内连续原文"}],concept:{consumer:"消费者任务与顾虑",competition:"替代解法和对比问题",position:"一个定位假设",value:"拟议特点 → 场景收益 → 证明方法与边界",content:{detail:["每屏主题、画面和所需证据"],main:"主图构图与信息层级",imageBrief:"无字场景示例图的视觉描述",sku:"如何帮助选款",video:["分镜、动作与证据"],faq:"购买问题与回答条件"},pending:["需何人补什么材料"]}';
 
@@ -263,6 +263,21 @@ function comparisonProducts(result,references,refs){
    channel(ref)].filter(Boolean).join(' · '));
  }
  return [...new Set(products)];
+}
+
+// A brief for an unbuilt item is a shot suggestion. Only the verified
+// object and a supported type of action are transmitted for illustration.
+export function productFrame(subject,idea){
+ const evidence=[idea.name,idea.scenario,idea.test,idea.requirement].join(' ');
+ const shots=[
+  [/拆洗|可拆|面盖|拆卸|复装|清洁|除垢/,'以近景展示主体的可维护部位与操作位置，完整轮廓仍然可见'],
+  [/单手|切换|拨动|按键|开关|调节/,'从操作侧展示握持位置与手指接触的控制部位，手指不能挡住产品'],
+  [/适配|接头|接口|安装|固定|连接|装配/,'近距离呈现主体与安装面的连接位置，突出接合处和空间间隙'],
+  [/置物|悬挂|收纳|挂放|挂取/,'从侧前方展示主体的承托部位和取放空间，保持主体基本空置'],
+  [/尺寸|大小|薄片|片幅|占位|厚度/,'斜侧近拍，突出主体轮廓、厚度与放置空间，周围留白']
+ ];
+ const shot=shots.find(([condition])=>condition.test(evidence))?.[1]||'以近景展示完整外形及使用部位，清楚呈现操作方向';
+ return '以「'+subject+'」实物为唯一视觉主体。'+shot+'。仅表现设计构想，不示意尚未核实的效果。';
 }
 
 function attachBrief(o,result,references,process){
@@ -294,6 +309,12 @@ function attachBrief(o,result,references,process){
   requirements:o.requirements,supplyChecks:checks
  };
  const c=result.concept||{},plan=c.content||{};
+ const subject=focus?.subject;
+ const main=text(plan.main);
+ // Never let the optional writing pass introduce a new product, even
+ // when the candidate id has been echoed correctly.
+ const frame=subject?productFrame(subject,focus):'';
+ if(subject)o.subject=subject;
  const inputs=['拟议方向 '+target,scope&&'目标范围 '+scope,o.ownSkus?.length?'对照本店 SKU '+o.ownSkus.join('、'):'本店在售款待核',
   '我方品牌、材质、规格、卖点与适用人群以产品部回传资料为准。'].filter(Boolean);
  o.concept={
@@ -304,8 +325,8 @@ function attachBrief(o,result,references,process){
   value:text(c.value)||[o.requirements[0],focus?.test||'需用同条件对照证明实际改善。',focus?.stopWhen&&'不成立条件　'+focus.stopWhen].filter(Boolean).join(' '),
   content:{
    detail:many(plan.detail,['展示「'+o.scenario+'」的使用情境。','对照原有方案，实拍拟改进处，标出测试条件。','展示选款方式与不适用情形。']),
-   imageBrief:text(plan.imageBrief),
-   main:text(plan.main)||'以「'+o.scenario+'」为主画面，用实物呈现「'+target+'」的关键差异。',
+   imageBrief:frame||text(plan.imageBrief),
+   main:(subject&&!main.includes(subject)?frame:main)||'以「'+o.scenario+'」为主画面，用实物呈现「'+target+'」的关键差异。',
    sku:text(plan.sku)||'按实物区分规格、标配与选配，标注适配条件。未核价前不标价。',
    video:many(plan.video,['还原「'+o.scenario+'」的实际操作。',focus?.test||'同条件拍摄新旧方案的操作差异。','在结尾说明使用限制。']),
    faq:text(plan.faq)||'适合哪些使用条件？待样品验证后，按实测范围答复。'
@@ -343,6 +364,10 @@ function qualitativeReport(result,references,reports,process,reviewed){
   // Older saved replies carried a single path. Never copy it to every idea.
   const proposed=row.path??(result.directions.length===1?result.path:undefined);
   const item={priority:row.priority,citations,...candidateRoute(proposed,citations)};
+  const subject=candidateSubject(process,row,citations);
+  if(process.scopeSource==='employee'&&!subject)
+   return heldDecision([{name:'未匹配经营品类',reason:'当前引用无法对应「'+process.category+'」内的具体商品，不推荐其他类目，也不制作示例图。'}]);
+  if(subject)item.subject=subject;
   for(const field of fields){
    item[field]=claimText(row[field]).replace(/\s+/g,' ');
    if(!item[field])return invalid();
@@ -390,7 +415,7 @@ function qualitativeReport(result,references,reports,process,reviewed){
   ...channelLimits(refs),
   ...list(result.limits).map(claimText),'样本只用于安排验证顺序，不能外推市场规模、销量增长或盈利。'
  ])];
- const heading=(partial?'阶段建议 · ':'')+first.priority+' · '+first.name;
+ const heading=(partial?'阶段建议 · ':'')+first.priority+' · '+(first.subject&&!first.name.includes(first.subject)?first.subject+' · ':'')+first.name;
  const scope=[process.category,process.priceBand].filter(Boolean).join(' · ');
  // All channels (discussion, Markdown and HTML) reuse the same first
  // decision. The editor cannot rewrite the chosen experiment or its owner.
@@ -484,6 +509,8 @@ async function deliverReviewed(input,reports,process,{model,modelCall,check}){
  if(!reviewed)return analysisBlocked('岗位决定所引的商品、原文或复核记录发生变化，请从独立复核继续。');
  const {directions,refs}=reviewed,focus=directions[0];
  if(!focus)return heldDecision(reviewed.withheld);
+ const subject=candidateSubject(process,focus,focus.refs.map(id=>refs.get(id)));
+ if(process.scopeSource==='employee'&&!subject)return heldDecision([{name:'未匹配经营品类',reason:'已保留原始记录，未找到与「'+process.category+'」相符的实物依据。'}]);
  const result={directions,decision:focus.priority==='暂缓'?'hold':'verify',
   requirements:[focus.requirement],supplyChecks:[focus.supplyQuestion],limits:[]};
  check();
@@ -493,14 +520,16 @@ async function deliverReviewed(input,reports,process,{model,modelCall,check}){
   try{
    const response=await modelCall(model,agentMessages(input.agentRuntime,[
     briefGuide,'本次只为已通过逐款复核的一个方向补充拟议内容。候选、试验与采购要求已经确定，不得再作选品决定。商品事实仅限提供的原文。不能把假设写成已有效或本店已有。必须原样返回 candidateId，并且只输出 JSON {candidateId:"本款编号"'+briefFields.replace('"q1"','"本款实际引用编号"')+'}。'
-   ].join(' '),{phase:'analysis.opportunity',goal:input.goal,candidateId:focus.id,focus,
+   ].join(' '),{phase:'analysis.opportunity',goal:input.goal,candidateId:focus.id,subject,focus,
     evidence:focus.refs.map(id=>({id,source:channel(refs.get(id)),quote:refs.get(id).quote,location:refs.get(id).location})),
     targetPrice:process.priceBand}),[],{modelNeed:'reasoning',maxOutputTokens:1900});
    if(!response.message?.tool_calls?.length){
     const draft=JSON.parse(response.message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''));
     const other=[...directions.slice(1),...reviewed.withheld];
     const text=JSON.stringify(draft?.concept||{});
-    if(draft?.candidateId===focus.id&&!other.some(c=>c.name&&text.includes(c.name))){
+    const visual=draft?.concept?.content;
+    const aligned=!subject||[visual?.main,visual?.imageBrief].filter(Boolean).every(s=>typeof s==='string'&&s.includes(subject));
+    if(aligned&&draft?.candidateId===focus.id&&!other.some(c=>c.name&&text.includes(c.name))){
      result.concept=draft.concept;
      if(Array.isArray(draft.benchmarks))result.benchmarks=draft.benchmarks.filter(b=>focus.refs.includes(b?.citationId));
     }

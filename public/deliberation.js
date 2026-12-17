@@ -1,8 +1,15 @@
 import {selectionOwnerId} from './employee-categories.js';
 
+export const exampleReviewLabel={
+ passed:'画面主体已核对',
+ unavailable:'未启用看图复核，请核对画面主体',
+ mismatch:'画面主角与所选商品不符，已拦截',
+ uncertain:'未能确认画面主体，已暂缓配图'
+};
+
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.3';
+export const supervisorVersion='0.57.4';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A generic plan from an older planner can ask for a browser even though it
@@ -305,6 +312,15 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
   const refs=(g.artifacts||[]).filter(a=>a.skillId&&a.verifiedQuotes&&a.version===g.version&&!a.partial&&a.status!=='superseded')
    .flatMap(a=>a.citations||[]);
   const count=new Set(refs.map(r=>JSON.stringify([r.source,r.location,r.quote]))).size;
+  const process=plan.dispatch.muyajuProcess;
+  row('选品范围',process.category||'原计划未限定品类',process.scopeSource==='employee'?'岗位默认经营品类':process.scopeSource==='request'?'本次交办':'',process.priceBand);
+  const step=f.nodes.find(n=>n.capability==='analysis.opportunity'&&n.status==='succeeded');
+  const card=step&&(g.artifacts||[]).find(a=>a.version===g.version&&a.runId===step.runId&&step.artifactIds?.includes(a.id)&&a.opportunity&&!a.partial&&a.status!=='superseded');
+  const opportunity=card?.opportunity,first=opportunity?.directions?.[0];
+  if(opportunity)row('选品结果',opportunity.decision,first?.priority,first?.name||opportunity.direction,first?.candidateId,opportunity.subject&&'实物主体 '+opportunity.subject);
+  const example=f.selectionExample;
+  if(card&&example?.cardId===card.id)row('内容方案示例图',example.status,example.model,example.subject&&'画面主体 '+example.subject,
+   example.visualReview&&exampleReviewLabel[example.visualReview],example.jobId,example.message);
   row('选品依据',plan.dispatch.muyajuProcess.qualitative?'定性判断，限于方向与验证方案':'按委托要求核实',
    '专项去重引文 '+count+' 条','不同专项引用同一行不增加样本量');
   if(verdict)row('独立复核',verdict.state==='enough'?'通过':'待核',verdict.reason,verdict.issues?.[0]);

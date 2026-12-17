@@ -32,6 +32,8 @@ test('选品员工和总控都不能把旧方案里的天猫评价加回调研�
   }});
   validateFlow(plan,goal.flow.policy);
   assert.equal(plan.dispatch.employeeId,selectionOwnerId);
+  assert.equal(plan.dispatch.muyajuProcess.category,'卫浴五金');
+  assert.equal(plan.dispatch.muyajuProcess.scopeSource,'employee');
   assert.equal(plan.dispatch.requiresTmall,false);
   assert.equal(plan.dispatch.consumer,false);
   assert.deepEqual(plan.dispatch.muyajuProcess.research.sources.map(s=>s.id),[sites[0].id]);

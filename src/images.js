@@ -1,4 +1,7 @@
-import {automaticSelectionExample,sameSelectionExample,selectionExampleTarget} from '../public/selection-example.js';
+import {exampleReviewLabel} from '../public/deliberation.js';
+import {productFrame} from './workforce/selection-opportunity.js';
+import {candidateSubject} from './workforce/selection-decisions.js';
+import {draftSelectionExample,legacyOpenSelection,automaticSelectionExample,sameSelectionExample,selectionExampleTarget} from '../public/selection-example.js';
 import {availableSelectionFile,currentMainPlan,imagePlanReference,planningProduct,referencesPlan} from '../public/selection-design.js';
 import {imageRoles,imageRole,imageIntent} from '../public/image-routing.js';
 import {editedCampaignText,publicImageBrief} from './taskflows/review.js';
@@ -16,7 +19,7 @@ const fail=(m,status=400)=>{throw Object.assign(new Error(m),{status});};
 const now=()=>new Date().toISOString();
 const imageDigest=base64=>createHash('sha256').update(Buffer.from(base64,'base64')).digest('hex');
 const exampleNotice='AI 生成的构图示例，非商品实拍。外观、规格与适用条件以核验后的实物为准。';
-function selectionExamplePrompt(g,target){
+export function selectionExamplePrompt(g,target){
  const card=g.artifacts.find(a=>a.id===target.cardId).opportunity;
  // Forward only the visual direction. Do not attach research notes, pricing,
  // purchase terms, knowledge search hits, source URLs or the conversation.
@@ -28,12 +31,17 @@ function selectionExamplePrompt(g,target){
  }
  const formal=!!target.reviewId;
  const plan=formal&&['main','detail','video','sku'].map(k=>availableSelectionFile(g,'planning.'+k)?.planning).find(Boolean);
- const name=visual(formal?g.skillData.copyBrief.productName:card.directions?.[0]?.name||card.proposedDirection||card.direction);
- const scene=formal?visual(plan?.imageBrief)||visual(plan?.sections?.[0]?.text):visual(card.concept.content.imageBrief)||visual(card.concept.content.main);
- if(!name&&!scene)return '';
- const situation=formal?'':visual(card.scenario);
+ const focus=card.directions?.[0],process=g.flow.plan.dispatch.muyajuProcess;
+ const subject=formal?g.skillData.copyBrief.productName:card.subject;
+ const bound=!formal&&subject&&focus;
+ if(bound&&(focus.subject!==subject||candidateSubject(process,focus,focus.citations||[])!==subject))return '';
+ const name=visual(subject||focus?.name||card.proposedDirection||card.direction);
+ const scene=bound?visual(productFrame(subject,focus)):formal?visual(plan?.imageBrief)||visual(plan?.sections?.[0]?.text):visual(card.concept.content.imageBrief)||visual(card.concept.content.main);
+ if(!name||subject&&name!==subject)return '';
+ const situation=formal||bound?'':visual(card.scenario);
  return ['为产品策划绘制一张横版、无字的使用场景概念图。仅作内部创意参考。',
   name&&'主体为'+name,situation&&'使用情境为'+situation,scene&&'画面构思为'+scene,
+  '唯一主角是「'+name+'」。让该商品完整居中、占据大部分画幅、细节最清晰。只保留必要的环境参照，背景虚化。手如入镜只能直接操作该商品，不得遮挡主体，不展示无关物品。',
   '聚焦一种关键操作，清楚展示产品与周围物品的空间关系。自然侧光，真实材质，简洁背景，主体清晰可辨。',
   '只画一个完整画面。不得出现文字、商标、价格、数据、认证、包装宣称、功效对比或水印。'].filter(Boolean).join('\n');
 }
@@ -107,7 +115,7 @@ export function validateImageProfile(input){
  if(provider==='gemini'&&(endpoint!=='https://generativelanguage.googleapis.com/v1beta'||!/^gemini-[a-zA-Z0-9._-]+$/.test(model)))fail('Gemini 请选择官方 API 地址与有效图片模型名称');
  return {provider,name,endpoint,model,secretEnv:input.secretEnv,enabled};
 }
-export function createImages({getData,submitImage=(_job,work)=>work(),transaction,knowledge,files,selectionEvidence=g=>g.flow.evidenceChain,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
+export function createImages({getData,submitImage=(_job,work)=>work(),transaction,knowledge,files,selectionEvidence=g=>g.flow.evidenceChain,reviewExample,readGoalAttachment,photoDownload=downloadOfferPhoto,imageCall=generateImage,imageReady=imageCredentialState,imageTest=testImageConnection,selectImageSkill=routeImageSkill,skillWeb={}}){
  let running=false;
  // Treat the legacy single profile and any jobs pinned to it as the same model.
  const legacyId='image-default';
@@ -284,11 +292,14 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
   const g=d.goals.find(x=>x.id===j.goalId),state=g?.flow?.selectionExample;
   if(state?.jobId!==j.id||g.version!==j.goalVersion)return;
   state.status=j.status;
+  if(j.exampleReview)state.visualReview=j.exampleReview;
   state.message=j.status==='unknown'?'图片服务结果未确认，请核对用量后再决定是否重试。':
+   j.status==='failed'&&j.exampleReview?exampleReviewLabel[j.exampleReview]+'。图片服务已调用，文字报告保留，不会自动重试。':
    j.status==='failed'?'示例图未生成，可核对图片模型后单独重试。':'';
   g.updatedAt=now();
  }
  function enqueueExample(d,g,target,manual){
+  if(legacyOpenSelection(g))fail('原任务未限定经营品类，请按岗位品类重新规划后再生成示例图。',409);
   const state=g.flow.selectionExample;
   if(sameSelectionExample(state,target)){
    if(!manual)return state;
@@ -296,6 +307,7 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
     fail('示例图已更新，请查看当前状态。',409);
   }else if(manual?.previousJobId)fail('请从当前选品方案补图。',409);
   const prompt=selectionExamplePrompt(g,target);
+  const subject=target.reviewId?g.skillData.copyBrief.productName:g.artifacts.find(a=>a.id===target.cardId)?.opportunity?.subject;
   const jobs=d.imageJobs??=[];
   const config=['creative','delivery'].map(role=>routeFor(d,role))
    .find(c=>c?.enabled&&imageReady(resolvedConfig(c,d)));
@@ -306,13 +318,13 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
    return g.flow.selectionExample={...target,status:'unavailable',message,prompt};
   }
   const id=randomUUID();
-  const job={id,requestId:'selection-example-'+id,goalId:g.id,goalVersion:g.version,selectionExample:target,
+  const job={id,requestId:'selection-example-'+id,exampleSubject:subject,goalId:g.id,goalVersion:g.version,selectionExample:target,
    mode:'concept',outputKind:'main',size:'1536x1024',status:'queued',createdAt:now(),error:'',config:structuredClone(config),
    prompt,description:'内容策划示例图',imageReport:exampleNotice,
    imageRoute:{role:imageRole(config.model)||'delivery',reason:'选品方案的场景构图示例'}};
   jobs.unshift(job);
   g.updatedAt=now();
-  return g.flow.selectionExample={...target,jobId:id,model:config.model,status:'queued',prompt};
+  return g.flow.selectionExample={...target,jobId:id,model:config.model,status:'queued',prompt,subject};
  }
  function queueSelectionExample(d,g){
   if(g.flow?.exampleOnHold||!automaticSelectionExample(g))return;
@@ -500,6 +512,7 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
    current(j);
    checkExample(getData(),j);
    const goal=getData().goals.find(g=>g.id===j.goalId);
+   if(j.selectionExample&&legacyOpenSelection(goal))fail('旧计划没有限定经营品类，已停止生成示例图。',409);
    assertCurrentImageStep(j,goal);
    const upload=await jobUpload(j);
    const input=j.skillInput||{productName:j.contentEvidence?.productName||'',brief:j.description,edits:[]};
@@ -540,23 +553,39 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
    const base64=framed||out.base64;
    const dimensions=framed?validPNG(base64):native;
    const sha256=framed?imageDigest(base64):originalDigest;
-   const imageReport=j.selectionExample?exampleNotice:j.composition?mainImageReport(j.composition,dimensions,j.mode,!!framed):'';
+   let visualReview;
+   if(j.selectionExample&&j.exampleSubject){
+    const guard=()=>{current(j);checkExample(getData(),j);};
+    guard();
+    try{visualReview=reviewExample?await reviewExample(goal,j.exampleSubject,base64,guard):'unavailable';}
+    catch{visualReview='uncertain';}
+    guard();
+    if(!['passed','unavailable'].includes(visualReview)){
+     const state=visualReview==='mismatch'?'mismatch':'uncertain';
+     throw Object.assign(Error(exampleReviewLabel[state]+'。已调用图片服务，不会自动重试。'),
+      {exampleReview:state,failureKind:'invalid_result',imageSafe:true});
+    }
+   }
+   const subjectNotice=j.exampleSubject?'示例主体为「'+j.exampleSubject+'」。'+exampleReviewLabel[visualReview]+'。':'';
+   const imageReport=j.selectionExample?subjectNotice+exampleNotice:j.composition?mainImageReport(j.composition,dimensions,j.mode,!!framed):'';
    await files.save(j.id,base64);
    await transaction(d=>{
     current(j);
     checkExample(d,j);
     if(j.selectionPlan)requireMainPlan(d.goals.find(g=>g.id===j.goalId),j.selectionPlan);
     const row=d.imageJobs.find(x=>x.id===j.id);
+    if(visualReview)row.exampleReview=visualReview;
     Object.assign(row,{status:'succeeded',...dimensions,sha256,finishedAt:now(),...(imageReport?{imageReport}:{}),...(framed?{croppedFrom:native}:{})});
     const g=d.goals.find(g=>g.id===j.goalId);
     if(!g)return;
     if(j.selectionExample){
      updateExample(d,row);
      const art={id:randomUUID(),goalId:g.id,version:g.version,imageJobId:j.id,selectionExample:j.selectionExample,
-      title:'内容方案示例图',body:exampleNotice,imageReport:exampleNotice,evidence:'图片模型 '+j.config.model,
+      title:'内容方案示例图',body:imageReport,imageReport,evidence:'图片模型 '+j.config.model,
       origin:'reference',requiredForAcceptance:false,status:'draft'};
      g.artifacts.push(art);
-     g.messages.push({id:randomUUID(),role:'agent',author:'图片制作',at:now(),text:'示例图已加入「形成内容方案」。'+exampleNotice,artifactIds:[art.id]});
+     const notice=draftSelectionExample(g,g.flow.selectionExample)?'示例图仅供内部预览，暂不随报告导出。':'示例图已加入「形成内容方案」。';
+     g.messages.push({id:randomUUID(),role:'agent',author:'图片制作',at:now(),text:notice+imageReport,artifactIds:[art.id]});
      return;
     }
     const product=j.productSku&&j.contentEvidence?.candidate;
@@ -578,6 +607,7 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
     if(!row||!['queued','running'].includes(row.status))return;
     row.status=e.outcome==='unknown'?'unknown':'failed';
     if(e.failureKind==='invalid_result')row.failureKind=e.failureKind;
+    if(j.selectionExample&&['uncertain','mismatch'].includes(e.exampleReview))row.exampleReview=e.exampleReview;
     row.error=e.imageSafe||e.status?e.message:'图片生成未完成；不会自动重复扣费重试，请检查服务配置';row.finishedAt=now();
     updateExample(d,row);
     if(j.upload){const g=d.goals.find(g=>g.id===j.goalId);g?.messages.push({id:randomUUID(),at:now(),role:'coordinator',author:'图片制作',text:(j.outputKind==='main'?'主图':'详情图')+'生成未完成：'+row.error});}

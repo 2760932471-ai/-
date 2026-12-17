@@ -1,5 +1,6 @@
+import {exampleReviewLabel} from './deliberation.js';
 import {canReassessSelection} from './selection-mode.js';
-import {selectionExampleState} from './selection-example.js';
+import {selectionExampleState,legacyOpenSelection,draftSelectionExample} from './selection-example.js';
 import {availableSelectionFile} from './selection-design.js';
 
 // A file review records one deliverable decision. Overall task completion remains a server-side check.
@@ -45,14 +46,18 @@ export function selectionLead(goal,esc,steps=false,exportButton=''){
  const file=qualitativeFile(goal),report=file?.opportunity;
  const verdict=goal.flow?.supervision?.verdict,partial=verdict?.state==='partial';
  // The brief already contains the first suggestion and its test.
+ const legacy=report&&legacyOpenSelection(goal);
+ const correct=legacy&&goal.stage==='review'&&!goal.paused?
+  '<button type="button" class="secondary" data-flow-replan="'+esc(goal.id)+'">按岗位品类重新规划</button>':'';
  const directions=(report?.directions||[]).slice(1).map(item=>
   `<li><span>${esc(item.priority)}</span><strong>${esc(item.name)}</strong><span>${item.pathLabel?esc(item.pathLabel)+' · ':''}${esc(item.test)}</span></li>`).join('');
  const issues=steps&&partial?blockerList(verdict.issues,esc,true):'';
  return `<section class="selection-lead${steps?' flow-current':''}"${steps?' data-current-task-action tabindex="-1"':''}>
   <div class="selection-heading"><h3>${report?'定性选品报告':'重新评估已有样本'}</h3>${report&&partial?'<small>依据待补充</small>':''}</div>
+  ${legacy?'<p role="status">原计划未限定经营品类，产品和示例图可能偏离主营范围。重新规划会保留原报告，并按当前授权重新取证。</p>':''}
   <p>${report?esc(report.briefing):'保留已有取证记录，从样本中提炼产品方向、其他可能的解释和验证办法。无需重新采集。'}</p>
   ${directions?'<ul class="selection-directions" aria-label="候选方向与验证办法">'+directions+'</ul>':''}
-  <div class="action-buttons">${action}${report?exampleShortcut(goal,esc)+exportButton:''}${steps?'<button class="secondary" data-tab="artifacts">查看交付物</button>':''}
+  <div class="action-buttons">${action}${correct}${report?exampleShortcut(goal,esc)+exportButton:''}${steps?'<button class="secondary" data-tab="artifacts">查看交付物</button>':''}
    ${steps&&partial?'<button class="text-button" data-tab="discussion">在讨论中补充资料</button>':''}</div>${issues}</section>`;
 }
 export function currentDeliveryFiles(goal){
@@ -146,7 +151,7 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   if(file.id!==summary?.id&&(file.id!==example.cardId||example.briefId))return '';
   const {status,model,prompt,jobId,cardId,briefId,reviewId}=example;
   const preview=state.images?.previewOnly;
-  const retry=!preview&&!goal.paused&&['review','completed'].includes(goal.stage)&&['idle','unavailable','failed','unknown'].includes(status);
+  const retry=!preview&&!legacyOpenSelection(goal)&&!goal.paused&&['review','completed'].includes(goal.stage)&&['idle','unavailable','failed','unknown'].includes(status);
   const messages={
    idle:'可按本轮内容方案补一张构图示例。',queued:'示例图已排队，可先阅读或导出文字方案。',
    running:'正在生成示例图，可先阅读或导出文字方案。',failed:'本次未生成示例图，文字方案已保留。',
@@ -159,6 +164,9 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
    ${retry?`<button type="button" class="secondary" data-selection-example="${esc(goal.id)}" data-version="${esc(goal.version)}" data-card="${esc(cardId)}" data-brief="${esc(briefId||'')}" data-review="${esc(reviewId||'')}" data-job="${esc(jobId||'')}" data-status="${esc(status)}">${jobId?'重新生成示例图':'生成示例图'}</button>`:''}
    ${!preview&&status==='unavailable'?'<button type="button" data-view="ai-config/models" class="text-button">检查图片模型</button>':''}`;
   return `<figure class="selection-example"><figcaption><strong>内容方案示例图</strong><small>AI 概念示意 · 非商品实拍</small></figcaption>
+   ${legacyOpenSelection(goal)||draftSelectionExample(goal,example)?'<small>仅供内部核对，导出的选品报告不附此图。</small>':''}
+   ${example.subject?'<small>所选商品 · '+esc(example.subject)+'</small>':''}
+   ${example.visualReview&&status==='succeeded'?'<small>'+esc(exampleReviewLabel[example.visualReview]||'待核对画面主体')+'</small>':''}
    ${media}${model?'<small>'+esc(model)+'</small>':''}
    ${prompt?'<details><summary>查看生图提示词</summary><p>'+esc(prompt)+'</p></details>':''}</figure>`;
  }

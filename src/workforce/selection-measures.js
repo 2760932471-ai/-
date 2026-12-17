@@ -1,3 +1,4 @@
+import {bathroomScope,departmentRow} from './selection-subject.js';
 import {readBusinessTable} from '../../public/business-csv.js';
 import {selectionContext} from './muyaju-process.js';
 
@@ -22,6 +23,7 @@ export function keywordMatch(word,path,scope,metrics){
  const term=cleanCell(word).toLowerCase(),target=cleanCell(scope.category).toLowerCase();
  if(!term)return;
  if(!target)return 'direct';
+ if(bathroomScope(target))return departmentRow(path,term)?'direct':undefined;
  // An older saved plan may not name a parent. Consider only a known
  // product suffix, not arbitrary fragments of a product name.
  const suffix=cleanCell(scope.keywordCategory||selectionContext(target.slice(1)).category).toLowerCase();

@@ -106,7 +106,7 @@ export function readResearchPlan(raw,inventory){
 export function processForResearch(base,research){
  const sources=research.sources.map(s=>({id:s.id,name:s.name,purpose:s.question,required:s.required,
   ...(builtinReport(s.id)?{site:builtinReport(s.id).site}:{}),...(s.ifNeeded?{ifNeeded:s.ifNeeded}:{})}));
- return {path:base.path,category:base.category,priceBand:base.priceBand,...(base.keywordCategory?{keywordCategory:base.keywordCategory}:{}),
+ return {path:base.path,category:base.category,priceBand:base.priceBand,...(base.scopeSource?{scopeSource:base.scopeSource}:{}),...(base.keywordCategory?{keywordCategory:base.keywordCategory}:{}),
   research,sources,gaps:research.gaps.slice(),steps:[research.decision,...sources.map(s=>s.purpose),research.finishWhen]};
 }
 

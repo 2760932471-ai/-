@@ -1,5 +1,5 @@
 import {requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
-import {titleLead} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentCategory,departmentBranch,departmentPriority,departmentRow} from './selection-subject.js';
 import {parentOf,productSample,projectMarketRows} from './report-market.js';
 
 // These are preferences for an assigned product question, never a list of
@@ -62,6 +62,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
  if(site==='sycm'&&(/搜索排行|搜索词排行|关键词排行/.test(goal)&&!/交易(?:增速|总量)|市场排[名行]/.test(goal)||
     /搜索词|搜索需求|关键词/.test(question)&&!/商品|成交|交易/.test(question)))return;
  const category=normalize(process.category),target=interval(process.priceBand);
+ const department=bathroomScope(category);
  const order=/交易增速/.test(goal)?'交易增速':/交易总量/.test(goal)?'交易总量':
   /交易增速|起量|增长较快|增速排行/.test(question)?'交易增速':'交易总量';
  const attempted=new Set(),seenBands=new Set();
@@ -117,7 +118,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
      const title=normalize(row[fields.findIndex(h=>/^(?:商品|宝贝|产品)(?:名称|标题|名|信息)?$/.test(normalize(h)))]);
      if(n)numbered=true;
      if(title)named=true;
-     if(title&&wanted&&!title.includes(wanted)&&!titleLead(title,wanted))continue;
+     if(title&&wanted&&(department?!departmentRow(row[col('类目')],title):!title.includes(wanted)&&!titleLead(title,wanted)))continue;
      if(title)comparable=true;
      const sold=row[fields.findIndex(h=>/^(?:已售|销量|已售件数|销售件数)$/.test(normalize(h)))];
      if(/\d/.test(sold)){hasSales=true;continue;}
@@ -176,13 +177,14 @@ export function createSelectionGuide(site,process,mission,goal=''){
    const action=pick('市场排行','市场排名')||(!hasProduct(page)&&!current.has('市场')&&pick('市场'));
    if(action)return action;
   }
-  if(category&&active!==category&&(hasPicker||active)){
-   const parent=s=>s===category||parentOf(s,category);
+  if(category&&active!==category&&!(department&&departmentCategory(active))&&(hasPicker||active)){
+   const parent=s=>s===category||parentOf(s,category)||department&&departmentBranch(s);
    // Select a visible ancestor only to reach a matching branch. A broad
    // report may contribute named items, never a whole-category result.
    const labels=[...options].filter(s=>s.startsWith('类目·'));
    const name=s=>s.slice('类目·'.length).split('/').at(-1);
-   const priority=s=>s===category?4:category.endsWith(s)?3:parent(s)?2:
+   const priority=s=>department?departmentPriority(s):
+    s===category?4:category.endsWith(s)?3:parent(s)?2:
     /卫浴|花洒|龙头|地漏|浴室|马桶/.test(category)&&/^(?:家装主材|家居建材|家具建材|厨房卫浴)$/.test(s)?1:0;
    const matching=labels.filter(s=>priority(name(s))).sort((a,b)=>priority(name(b))-priority(name(a))||name(b).length-name(a).length);
    const candidate=matching.find(s=>name(s)!==active&&!attempted.has(s)&&(!parent(active)||priority(name(s))>priority(active)));
@@ -198,7 +200,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
     }
    }
    if(!parent(active)){
-    reject('尚未切换到目标类目，未采用当前类目的市场排行。');
+    reject('尚未切换到目标类目「'+category+'」，未采用'+(active?'「'+active+'」':'当前类目')+'的市场排行。');
     return;
    }
    // Do not quote the old grid behind a category picker. Once the

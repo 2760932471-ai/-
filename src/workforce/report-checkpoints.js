@@ -1,4 +1,4 @@
-import {titleLead} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
 import {createHash} from 'node:crypto';
 import {navigationUrl} from '../browser/report-navigation.js';
 import {keywordMatch} from './selection-measures.js';
@@ -164,7 +164,10 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
    const path=header.findIndex(h=>/^(?:类目|品类|类目名称)$/.test(h));
    for(const [j,row] of rows.entries()){
     const category=row[path]||page.market?.category;
-    if(!sample&&category&&target&&!category.includes(target)){
+    if(mode==='study'&&bathroomScope(target)){
+     const item=header.findIndex(h=>/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$|^(?:搜索词|关键词|搜索关键词|热搜词)$/.test(h));
+     if(!departmentRow(category,row[item]))continue;
+    }else if(!sample&&category&&target&&!category.includes(target)){
      // A broader category can contain an exact search term. Save it as
      // an observation only. Final scope is checked again per citation.
      const term=header.findIndex(h=>/^(?:搜索词|搜索关键词|搜索关键字|搜索热词|热搜词|关键词)$/.test(h));

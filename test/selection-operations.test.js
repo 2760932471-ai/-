@@ -222,3 +222,24 @@ test('升级依据逐款核实，购前顾虑、重复评价和其他款销量�
  usageProof[1].quote='关水后漏水';
  assert.equal(read().path,'unknown');
 });
+
+test('未限定具体品名时，岗位按同一条商品记录核对候选和画面，写作阶段不能偷换主体',async()=>{
+ const g=study();
+ const p=g.flow.plan.dispatch.muyajuProcess;
+ Object.assign(p,{scopeSource:'employee',category:'卫浴五金',priceBand:''});
+ const item={...example,name:'手持花洒单手切换'};
+ const {verdict}=await decide(g,[item]);
+ assert.equal(verdict.state,'enough',JSON.stringify(verdict.issues));
+ const result=await deliver(g,verdict,async(_,messages)=>{
+  const data=JSON.parse(messages[1].content);
+  return answer({candidateId:data.candidateId,concept:{content:{main:'打开抽屉拿起毛衣',imageBrief:'画面主角为毛衣'}}});
+ });
+ assert.equal(result.status,'succeeded',result.summary);
+ const o=result.artifacts[0].opportunity;
+ assert.equal(o.subject,'手持花洒');
+ assert.equal(o.subject,o.directions[0].subject);
+ assert.match(o.concept.content.imageBrief,/手持花洒.*操作侧/);
+ assert.doesNotMatch(JSON.stringify(o.concept),/毛衣|抽屉/);
+ const bad=await decide(g,[{...example,name:'毛衣'}]);
+ assert.equal((await deliver(g,bad.verdict)).artifacts[0].opportunity.decision,'hold');
+});

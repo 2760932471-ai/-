@@ -1,4 +1,4 @@
-import {titleLead} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
 import {agentMessages} from './agent-runtime.js';
 import {createHash} from 'node:crypto';
 import {selectionSignals} from './selection-signals.js';
@@ -187,7 +187,10 @@ export function scopedSelectionEvidence(input){
    const cited=receipts.get(entry.id)?.get(i+1);
    if(entry.clueOnly&&!cited)continue;
    const identifiers=subject.map(j=>normalizeLabel(cells[j])).filter(s=>s.length>=2&&!/^[\d._-]+$|^未知$/.test(s));
-   const titleMatch=process.qualitative===true&&title>=0&&titleLead(cells[title],category,cells[path]);
+   const department=bathroomScope(category);
+   const titleMatch=department?departmentRow(cells[path],cells[title]||cells[keyword]||cells[subject.find(j=>j!==path)]):
+    process.qualitative===true&&title>=0&&titleLead(cells[title],category,cells[path]);
+   if(department&&!titleMatch){table.other++;continue;}
    if(keyword>=0){
     const metrics=names.map((name,j)=>[name,cells[j]]).filter(([,v])=>/^[<>＜＞≤≥约+-]?\s*\d/.test(v));
     const match=keywordMatch(cells[keyword],cells[path],process,metrics);
@@ -198,7 +201,7 @@ export function scopedSelectionEvidence(input){
     broaderKeywords++;
    }
    const product=productRecord(names,cells);
-   if(category&&!identifiers.some(s=>s.includes(category)))table.unknownCategory++;
+   if(category&&!identifiers.some(s=>s.includes(category))&&!(department&&titleMatch))table.unknownCategory++;
    // Owned goods and feedback remain valid comparisons outside a target
    // retail band. Unit costs, GMV and order averages are never retail prices.
    if(band&&!product.own&&!feedback){

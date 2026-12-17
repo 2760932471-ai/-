@@ -233,7 +233,7 @@ export async function createPlatform(dataDir,{workspace=()=>null,resources=creat
    return result.status==='succeeded'&&page?{body:page.body,url:page.evidence}:null;
   }
  };
- const images=createImages({getData:()=>data,submitImage:providers.submitImage,selectionEvidence:(g,d)=>flows.selectionEvidence(g,d),transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
+ const images=createImages({getData:()=>data,submitImage:providers.submitImage,selectionEvidence:(g,d)=>flows.selectionEvidence(g,d),reviewExample:(...args)=>flows.reviewExample(...args),transaction,knowledge,files:imageFiles(dataDir),readGoalAttachment,photoDownload,imageCall,imageReady,imageTest,skillWeb,selectImageSkill});
  const employeeTools=()=>[...connectors.definitions({includeUnavailable:true}),...activeMethods(data)];
  const planning=createPlanningManager({getData:()=>data,transaction,inputs,modelCall,event,connectorDefinitions:employeeTools});
  const connectors=createConnectorManager({getData:()=>data,transaction,integrations,externalCall,request:connectorRequest});

@@ -289,14 +289,14 @@ async function recommend(g,{goal,evidence,reports,refs,shared,advise,reserveCall
  // Legacy one-line advice remains readable. An invalid structured answer may
  // never downgrade itself to a blanket approval with a different set of ids.
  const structured=qualitative&&raw?.candidates!==undefined;
- let answer=structured?readOwnerDecisions(raw,refs):raw;
+ let answer=structured?readOwnerDecisions(raw,refs,process):raw;
  if(structured&&!answer){
   // A single repair under the original task budget, with the same rows.
   // Never let malformed advice trigger re-collection or a free-form rewrite.
   const repaired=await ask(model,advise,instruction,{...request,repair:
-   '逐款记录未能核实。请只保留有本轮编号支持的候选，按给定结构补齐字段，核准数字，明确简便替代、反例和不同的继续与停止动作。没有本款证据时不能断言我方持有。'},
+   '逐款记录未能核实。name 必须包含所引原始商品的具体品名和改法，商品须属于 brief.category。请只保留有本轮编号支持的候选，按给定结构补齐字段，核准数字，明确简便替代、反例和不同的继续与停止动作。没有本款证据时不能断言我方持有。'},
    reserveCall,check,4000);
-  answer=readOwnerDecisions(repaired,refs);
+  answer=readOwnerDecisions(repaired,refs,process);
   if(!answer)return {unverifiedDecision:true};
  }
  const direction=researchText(answer?.direction),reason=researchText(answer?.reason,360),pending=researchText(answer?.check,280);
@@ -326,7 +326,7 @@ export async function assessGoal(g,{goal,sites,review,replan,advise,challenge,re
  if(dispatch.commission?.mode==='lead'&&g.flow.nodes.some(n=>n.capability==='analysis.opportunity')&&!advice)
   issues.push('未收到可追溯到本轮原始引文的主办建议。');
  const inspection=evidence.length?await ask(model,review,reviewPrompt(qualitative,perProduct),
-  {phase:'goal_review',goal,research,reports,evidence,objections,shared,conflicts:issues,
+  {phase:'goal_review',goal,category:dispatch.muyajuProcess.category,research,reports,evidence,objections,shared,conflicts:issues,
    ...(perProduct?{market:operatingContext(refs,dispatch.muyajuProcess),disputes:conflicts.map(c=>({
     indicator:c.indicator,refs:[...refs].filter(([,r])=>c.citations.includes(r)).map(([id])=>id)
    }))}:{}),

@@ -1,6 +1,7 @@
 import {createRuntimePanel} from './runtime-panel.js';
 import {createRecordUI} from './record-management.js';
 import {supervisorVersion} from './deliberation.js';
+import {legacyOpenSelection} from './selection-example.js';
 import {requestAPI} from './api-response.js';
 import {createTaskAttachmentUI} from './task-attachment-ui.js';
 import {createOfficeExport} from './office-export.js';
@@ -302,13 +303,20 @@ function openTaskDestination(id,tab,destination,nodeId){
  // Reapply after the router processes the same navigation in its hashchange listener.
  window.addEventListener('hashchange',focus,{once:true});
 }
+function messageAttachment(g,id){
+ const a=g.artifacts.find(a=>a.id===id);
+ if(!a)return '';
+ const archived=a.selectionExample&&(a.version!==g.version||legacyOpenSelection(g));
+ const media=archived?'<small>历史构图，仅供核对原记录。</small>':a.imageJobId?imagesUI.thumbnail(a.imageJobId):'';
+ return media+`<button class="event-link" data-preview="${esc(id)}" data-parent="${esc(g.id)}">${icon('file')} ${esc(a.title)} →</button>`;
+}
 function messageView(m,g){const source=g.messages.find(x=>x.id===m.replyTo);
  const report=m.reportVersion===g.version&&g.mode==='flow'?sourcingReport(g):null;
  const currentReport=report&&m.text===report.text;
  const filesLink=g.attachments?.length&&m.role==='human'&&m.id===g.messages[0]?.id
   ?`<button class="message-attachments" type="button" data-tab="facts" aria-label="查看 ${g.attachments.length} 个任务附件">${icon('paperclip')}<span>${g.attachments.length} 个附件</span>${icon('chevron-right')}</button>`:'';
  const outcome=currentReport?`<div class="chat-outcome"><small>${esc(report.verdict)}</small><h3>${esc(report.selection.title)}</h3><p>${report.candidateCount} 款候选中选出 · ${report.selection.margin==null?'单件收益待核算':'预计单件收益 ¥'+report.selection.margin.toFixed(2)}</p>${report.mainReports.map(text=>`<p class="image-use-note">${esc(text)}</p>`).join('')}<button class="primary" data-tab="artifacts">查看选品报告 ${icon('arrow')}</button></div>`:'';
- return `<article class="chat-message ${m.role}${m.reportVersion?' decision-message':''}"><span class="avatar">${m.role==='human'?'你':m.role==='coordinator'?'AI':esc(m.author.slice(0,1))}</span><div class="message-body"><div class="message-meta"><strong>${esc(m.author)}${m.chatModelName&&m.role!=='human'?' · '+esc(m.chatModelName):''}</strong><span>${m.role==='human'?'人类':m.workflow==='check'?'本地能力检查':m.workflow==='handoff'?'任务接收':m.workflow==='delivery'?'实际交付':m.role==='agent'?'专业 Agent':'目标统筹'}</span><time>${date(m.at)}</time></div><div class="message-bubble">${source?`<div class="message-quote">回复：${esc(source.text.slice(0,75))}</div>`:''}${currentReport?outcome:artifactReviews.selectionOutcome(g,m)||esc(m.text)}</div>${filesLink}${(m.links||[]).map(l=>/^https?:\/\//.test(l.url)?`<article class="message-source"><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a><p>${esc(l.snippet)}</p></article>`:'').join('')}${m.mentionAll?`<p class="broadcast-receipt">已通知本群 ${m.targets.length} 位员工${m.skippedTargets?.length?` · ${m.skippedTargets.length} 位暂不可用，已跳过`:""}</p>`:""}${(m.artifactIds||m.upstreamArtifactIds||[]).map(id=>{const a=g.artifacts.find(a=>a.id===id);return a?`${a.imageJobId?imagesUI.thumbnail(a.imageJobId):''}<button class="event-link" data-preview="${esc(id)}" data-parent="${g.id}">${icon('file')} ${esc(a.title)} →</button>`:'';}).join('')}${imagesUI.chatCard(m,g)}${m.derived?'':discussionUI.controls(m,g)}${m.card==='facts'?`<button type="button" class="text-button message-resource" data-tab="facts" data-task-destination="section">查看相关资料 ${icon('chevron-right')}</button>`:''}</div></article>`;}
+ return `<article class="chat-message ${m.role}${m.reportVersion?' decision-message':''}"><span class="avatar">${m.role==='human'?'你':m.role==='coordinator'?'AI':esc(m.author.slice(0,1))}</span><div class="message-body"><div class="message-meta"><strong>${esc(m.author)}${m.chatModelName&&m.role!=='human'?' · '+esc(m.chatModelName):''}</strong><span>${m.role==='human'?'人类':m.workflow==='check'?'本地能力检查':m.workflow==='handoff'?'任务接收':m.workflow==='delivery'?'实际交付':m.role==='agent'?'专业 Agent':'目标统筹'}</span><time>${date(m.at)}</time></div><div class="message-bubble">${source?`<div class="message-quote">回复：${esc(source.text.slice(0,75))}</div>`:''}${currentReport?outcome:artifactReviews.selectionOutcome(g,m)||esc(m.text)}</div>${filesLink}${(m.links||[]).map(l=>/^https?:\/\//.test(l.url)?`<article class="message-source"><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)} ↗</a><p>${esc(l.snippet)}</p></article>`:'').join('')}${m.mentionAll?`<p class="broadcast-receipt">已通知本群 ${m.targets.length} 位员工${m.skippedTargets?.length?` · ${m.skippedTargets.length} 位暂不可用，已跳过`:""}</p>`:""}${(m.artifactIds||m.upstreamArtifactIds||[]).map(id=>messageAttachment(g,id)).join('')}${imagesUI.chatCard(m,g)}${m.derived?'':discussionUI.controls(m,g)}${m.card==='facts'?`<button type="button" class="text-button message-resource" data-tab="facts" data-task-destination="section">查看相关资料 ${icon('chevron-right')}</button>`:''}</div></article>`;}
 const expandedPanels=new Set();
 function collaborationPanel(g){
  if(g.production)return imagesUI.productionCard(g);

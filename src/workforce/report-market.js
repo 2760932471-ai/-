@@ -1,4 +1,4 @@
-import {bathroomParent,parentOf,titleLead} from './selection-subject.js';
+import {bathroomParent,parentOf,titleLead,bathroomScope,departmentBranch,departmentPriority,departmentCategory,departmentRow} from './selection-subject.js';
 export {parentOf};
 import {reportRowDay} from './report-store.js';
 import {reportView} from '../browser/report-sites.js';
@@ -37,6 +37,13 @@ export function productSample(page,target,category,qualitative=false){
   const qualifiers=columns.flatMap((label,i)=>/^(?:品类|类目|类目名称|商品类目|SKU(?:名称|规格)?|规格|型号|款式)$/i.test(label)?[i]:[]);
   const accepted=[header],positions=[];
   for(const [i,cells] of rows.entries()){
+   if(bathroomScope(target)){
+    const path=columns.findIndex(s=>/^(?:品类|类目|类目名称|商品类目)$/.test(s));
+    if(cells.length===header.length&&departmentRow(cells[path]||category,cells[names[0]])){
+     accepted.push(cells);positions.push(i+1);
+    }
+    continue;
+   }
    if(cells.length!==header.length||!compact(cells[names[0]]).includes(target)&&!(qualitative&&titleLead(cells[names[0]],target,category)))continue;
    if(qualifiers.some(j=>/(?:品类|类目)/.test(columns[j])&&cells[j]&&
     selectedCategory(cells[j])!==target&&!parentOf(selectedCategory(cells[j]),target)))continue;
@@ -156,8 +163,9 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   const byShop=([header])=>header.some(h=>shop.test(h))&&!header.some(h=>product.test(h));
   const itemTable=([header,...rows])=>rows.length>0&&rows.every(row=>row.some((value,i)=>value&&product.test(header[i])));
   const selected=selectedCategory(current);
-  const wrongCategory=target&&selected!==target;
-  const parentStudy=study&&!wantsDay&&itemGoal&&wrongCategory&&parentOf(selected,target);
+  const department=selection&&!wantsDay&&bathroomScope(target);
+  const wrongCategory=target&&selected!==target&&!(department&&departmentCategory(selected));
+  const parentStudy=study&&!wantsDay&&itemGoal&&wrongCategory&&(parentOf(selected,target)||department&&departmentBranch(selected));
   const productTab=/^榜单主体 · (?:宝贝|商品)$/;
   const wrongSubject=itemGoal&&(subject==='店铺'||page.tables.length&&page.tables.every(byShop)||
    selection&&!subject&&controls.some(c=>productTab.test(c.label)))||
@@ -214,6 +222,17 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    const all=option(name=>whole.test(leaf(name))&&selectedCategory(name)===target);
    const picked=enter(tried,all)||enter(tried,option(name=>leaf(name)===target));
    if(picked)return picked;
+   if(department){
+    // Only use a leaf exposed by this site's current selector. Never
+    // broaden a single-product request or mark a child as full coverage.
+    const groups=[...new Set(choices.map(c=>leaf(c.label.slice('类目 · '.length))))];
+    const rank=departmentPriority;
+    for(const name of groups.sort((a,b)=>rank(b)-rank(a))){
+     if(!rank(name)||rank(name)<=rank(selected))continue;
+     const step=enter(tried,option(s=>leaf(s)===name));
+     if(step)return step;
+    }
+   }
    const parents=choices.map(c=>leaf(c.label.slice('类目 · '.length)))
     .filter(name=>parentOf(name,target)&&target.endsWith(name)).sort((a,b)=>b.length-a.length);
    const nearest=parents[0];
@@ -258,7 +277,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    }
    // Some views mount the category picker only after the product tab.
    // The intermediate table is still excluded above until scope matches.
-   if(selection&&!current){
+   if(selection&&(!current||department)&&!menuOpen){
     if(wrongSubject)return once(page,one(productTab));
     if(wrongBoard)return chooseBoard();
    }

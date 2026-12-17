@@ -1,4 +1,4 @@
-import {titleLead} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
 import {reportRowDay} from './report-store.js';
 import {cleanCell,conflictingProduct} from './selection-measures.js';
 
@@ -82,7 +82,9 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
     const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
     const item=get(product)||(qualitative?get(/^品名$/):''),word=get(term),label=item||word;
     const namedLead=qualitative&&titleLead(item,scope,path||page.marketSample?.category);
-    if(scope&&!namedLead&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
+    if(bathroomScope(scope)){
+     if(!departmentRow(path||page.marketSample?.category,label))continue;
+    }else if(scope&&!namedLead&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
     const window=get(windowHeader)||page.market?.period;
     const day=reportRowDay(header,cells,site)||(trend&&asDay(get(absoluteDate)));
     if(days.length&&(day?!days.includes(day):!/^近(?:5|五)[日天]$/.test(window)))continue;
@@ -215,7 +217,9 @@ export function createResearchCheck(options){
     const title=get(product),label=search?get(term):title||get(ident)||(!launches&&get(term));
     if(!label)continue;
     const path=get(/^(?:品类|类目|类目名称)$/)||page.market?.category;
-    if(target&&!scopedItem(page,target,title)&&!(path?path.includes(target):label.includes(target)))continue;
+    if(bathroomScope(target)){
+     if(!departmentRow(path||page.marketSample?.category,label))continue;
+    }else if(target&&!scopedItem(page,target,title)&&!(path?path.includes(target):label.includes(target)))continue;
     // A report end date paired with a rolling window identifies a
     // series point. It never establishes complete daily coverage.
     const day=reportRowDay(header,cells,site)||(trend&&!strictDays&&asDay(get(absoluteDate)));
