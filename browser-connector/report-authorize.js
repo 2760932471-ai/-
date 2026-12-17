@@ -2,7 +2,7 @@ const id=new URLSearchParams(location.search).get('request');
 const approve=document.querySelector('#approve'),cancel=document.querySelector('#cancel');
 const status=document.querySelector('#status'),sites=document.querySelector('#sites');
 const send=(action,selected)=>new Promise((resolve,reject)=>{
- chrome.runtime.sendMessage({op:'reportApproval',id,action,sites:selected,supervised:action==='approve'&&document.querySelector('#supervised')?.checked===true},reply=>{
+ chrome.runtime.sendMessage({op:'reportApproval',id,action,sites:selected,priceRange:action==='approve'&&document.querySelector('#priceRange')?.checked===true,supervised:action==='approve'&&document.querySelector('#supervised')?.checked===true},reply=>{
   if(chrome.runtime.lastError||!reply)return reject(Error('扩展未响应，请回到工作台重试。'));
   if(reply.error)return reject(Error(reply.error));
   resolve(reply.value);
@@ -22,6 +22,9 @@ send('review').then(request=>{
  });
  const chosen=()=>rows.filter(row=>row.box.checked);
  function controls(busy=false){
+  const enabled=chosen().some(row=>row.site==='sycm')&&document.querySelector('#supervised').checked;
+  document.querySelector('#priceOption').hidden=!enabled;
+  if(!enabled)document.querySelector('#priceRange').checked=false;
   sites.disabled=cancel.disabled=busy;
   approve.disabled=busy||!chosen().length;
  }
@@ -39,7 +42,7 @@ send('review').then(request=>{
    window.close();
   }catch(error){status.textContent=error.message;controls();}
  }
- sites.onchange=()=>controls();
+ sites.onchange=document.querySelector('#supervised').onchange=()=>controls();
  approve.onclick=()=>finish(true);
  cancel.onclick=()=>finish(false);
  controls();

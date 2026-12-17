@@ -261,7 +261,7 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
    computer:true,
    async open(){},
    async blocked(){return !bound()||!authorized;},
-   async localSnapshot({goal,scroll,supervised,ref,reobserve}){
+   async localSnapshot({goal,scroll,supervised,ref,reobserve,listingGoal,ranking}){
     requireAccess();
     if(supervised&&!connection.supervised.has(site))throw pluginFailure('grant');
     // A fresh observation is never an instruction to repeat the last action.
@@ -269,7 +269,9 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
        !connection.saved.has(site)||!connection.grants.has(site)))throw pluginFailure('grant');
     const op=supervised?(started&&!reobserve?'interact':'observe'):scroll?'scroll':'read';
     started=true;
-    const response=await send({op,site,session,selector:reportSelector(site,goal,supervised),...(ref?{ref}:{}),...(scroll?{scroll}:{})});
+    const response=await send({op,site,session,selector:reportSelector(site,goal,supervised),
+     ...(connection.extension&&supervised&&ranking?{ranking}:{}),
+     ...(connection.extension&&site==='bi'&&supervised&&listingGoal?{listingGoal}:{}),...(ref?{ref}:{}),...(scroll?{scroll}:{})});
     requireAccess();
     if(response.condition==='login'){
      authorized=false;

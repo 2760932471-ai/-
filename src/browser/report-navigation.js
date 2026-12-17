@@ -89,7 +89,7 @@ export function navigationLabel(label){
  if(typeof label==='string'&&/^(?:分析)?类目 · (?:家装主材[ ·/]{1,3})?甲醛清除剂$/.test(label))return true;
  if(typeof label==='string'&&label.startsWith('价格带 · ')){
   const parts=/^价格带 · (0|[1-9]\d{0,3})(\.\d?[1-9])?(?:-(0|[1-9]\d{0,3})(\.\d?[1-9])?|以上)$/.exec(label);
-  if(!parts)return label==='价格带 · 不限';
+  if(!parts)return ['价格带 · 不限','价格带 · 自定义','价格带 · 应用指定范围'].includes(label);
   return !parts[3]||Number(parts[1]+(parts[2]||''))<Number(parts[3]+(parts[4]||''));
  }
  if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||

@@ -33,7 +33,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
    }catch{clearTimeout(timer);resolve(null);}
   });
  }
- const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.14.0.zip">下载 Chrome 插件</a>';
+ const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.14.1.zip">下载 Chrome 插件</a>';
  function option(mode='settings'){
   if(!active()||dedicated())return '';
   const task=mode==='task',on=ready&&(preferred||!state.agentBrowser);
@@ -43,13 +43,14 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
   const label=authorizing?'正在连接…':approval?'等待插件确认':task?'用本机 Chrome 继续':
    on?'断开天猫插件':'用本机 Chrome';
   const action=task?'switch':on?'revoke':'authorize';
-  const help=task?'':on?'新任务优先在本机 Chrome 读取评价。遇到验证时请在天猫标签页操作。':
+  const help=task?'':on?'边界 BI 可核对同款商品已售。遇到验证时请在天猫标签页操作。':
    preferred?'本机 Chrome 待连接。已选择本机的任务不会自动改用服务器账号。':
-   '可使用本机 Chrome 的天猫账号，在网页上直接拖动滑块。';
+   '边界 BI 查看上新商品已售需要单独授权天猫。可在本机 Chrome 原页完成验证。';
   const button=checked&&!installed?download:
    '<button type="button" class="text-button" data-tmall-action="'+action+'" '+(authorizing?'disabled':'')+'>'+label+'</button>';
   return '<span class="tmall-route" data-tmall-option="'+mode+'">'+
-   (note||help?'<span role="status">'+esc(note||help)+'</span>':'')+button+'</span>';
+   (note||help?'<span role="status">'+esc(note||help)+'</span>':'')+button+
+   (task?'':'<a href="https://www.tmall.com/" class="text-button" target="_blank" rel="noopener noreferrer" title="打开后在 Chrome 插件里点「检查当前页」">本机测试天猫</a>')+'</span>';
  }
  function card(inTask=false){
   if(state.agentBrowser||!active()||dedicated())return '';

@@ -1,3 +1,5 @@
+import {bathroomParent,parentOf,titleLead} from './selection-subject.js';
+export {parentOf};
 import {reportRowDay} from './report-store.js';
 import {reportView} from '../browser/report-sites.js';
 
@@ -5,7 +7,6 @@ const product=/^(?:天猫)?(?:产品|宝贝|商品)(?:ID|编号|名称|标题|�
 const shop=/^店铺(?:名称|名)?$/;
 const daily=/^(?:单日|按日|按天|日|天|昨天|昨日|近1[天日])$/;
 const whole=/^(?:全部|不限|全部类目)$/;
-const bathroomParent=/^(?:卫浴|卫浴用品|卫浴洁具|卫浴五金|淋浴设备|淋浴器)$/;
 // A breadcrumb is a path, not a keyword match. A child ranking must
 // never populate a daily record for its entire parent or vice versa.
 function selectedCategory(path){
@@ -25,11 +26,9 @@ function subjectCategory(goal,category){
 // modifier absent from the tree, e.g. 手持花洒 under 花洒. Treat the
 // nearest visible parent as a search area only, never as the requested board.
 const leaf=path=>path.split('/').at(-1);
-export const parentOf=(name,target)=>name&&name!==target&&(
- name.length>=2&&target.endsWith(name)||/花洒$/.test(target)&&bathroomParent.test(name));
 const title=/^(?:天猫)?(?:产品|宝贝|商品)(?:名称|标题|名|款式|信息)?$/;
 const compact=s=>s.normalize('NFKC').replace(/\s/g,'');
-export function productSample(page,target,category){
+export function productSample(page,target,category,qualitative=false){
  const tables=[],source=[];
  for(const [index,[header,...rows]] of page.tables.entries()){
   const columns=header.map(compact);
@@ -38,7 +37,7 @@ export function productSample(page,target,category){
   const qualifiers=columns.flatMap((label,i)=>/^(?:品类|类目|类目名称|商品类目|SKU(?:名称|规格)?|规格|型号|款式)$/i.test(label)?[i]:[]);
   const accepted=[header],positions=[];
   for(const [i,cells] of rows.entries()){
-   if(cells.length!==header.length||!compact(cells[names[0]]).includes(target))continue;
+   if(cells.length!==header.length||!compact(cells[names[0]]).includes(target)&&!(qualitative&&titleLead(cells[names[0]],target,category)))continue;
    if(qualifiers.some(j=>/(?:品类|类目)/.test(columns[j])&&cells[j]&&
     selectedCategory(cells[j])!==target&&!parentOf(selectedCategory(cells[j]),target)))continue;
    const description=[names[0],...qualifiers].map(j=>compact(cells[j])).join(' ');
@@ -81,7 +80,7 @@ export function projectMarketRows(page,tables){
 // Resolve only unambiguous read-only choices supported by the current
 // filter panel. Free exploration remains with the supervisor. In particular,
 // the selected store in a DMP ranking is unrelated to the signed-in shop.
-export function createMarketTarget(goal,category,missing,selectDay,requestedSubject,study=false,muyaju=false){
+export function createMarketTarget(goal,category,missing,selectDay,requestedSubject,study=false,muyaju=false,qualitative=false){
  const target=subjectCategory(goal,category);
  const shopGoal=requestedSubject==='shop'||/(?:达摩盘|市场).{0,10}店铺(?:榜|排行|排名|销量)|店铺(?:榜|排行|排名)|榜单主体.{0,3}店铺/.test(goal);
  const selection=!!muyaju&&study&&!shopGoal&&(!requestedSubject||['product','any'].includes(requestedSubject));
@@ -181,7 +180,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   if(wrongCategory&&!parentStudy)issues.push(current?'类目为「'+current+'」，未切到「'+target+'」':'类目不可核实，无法确认属于「'+target+'」');
   if(wrongSubject)issues.push(itemGoal?'显示店铺榜，未确认宝贝榜':'显示商品榜，未确认店铺榜');
   if(wrongBoard)issues.push('尚未确认「'+tabs[0]+'」');
-  let tables=wrongSubject||wrongBoard||parentStudy&&menuOpen?[]:parentStudy?productSample(page,target,current):
+  let tables=wrongSubject||wrongBoard||parentStudy&&menuOpen?[]:parentStudy?productSample(page,target,current,qualitative):
    wrongCategory?[]:page.tables.filter(table=>!itemGoal||itemTable(table));
   if(parentStudy&&!menuOpen&&!wrongSubject&&!wrongBoard&&!tables.length)issues.push('上级类目为「'+current+'」，未见名称可核对的「'+target+'」单品');
   if(itemGoal&&page.tables.length&&!tables.length&&!wrongCategory&&!wrongSubject&&!wrongBoard)issues.push('未取得可核对的商品名称或编号');

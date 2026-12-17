@@ -46,11 +46,50 @@ function priceBand(text){
  return Number(parts[1])+(parts[4]||'-'+Number(parts[3]));
 }
 
+// A separate, optional grant permits one bounded price filter. No field
+// text is ever returned. A bare "确认" elsewhere is not a filter control.
+function customPriceChoice(roots,range,visible,label,marked){
+ if(typeof range!=='string'||priceBand(range)!==range||!navigationLabel('价格带 · '+range))return;
+ const labels=new Set();
+ for(const root of roots)for(const el of [root,...root.querySelectorAll('label,[role=radio]')]){
+  if(el.matches('label,[role=radio]')&&visible(el)&&/^自定义价(?:格|格带|带)$/.test(label(el))&&
+     filterChoice(el,visible,label,marked)!==undefined)labels.add(el);
+ }
+ if(labels.size!==1)return;
+ const [choice]=labels;
+ if(!filterChoice(choice,visible,label,marked))return {node:choice,label:'价格带 · 自定义',cardText:label(choice)};
+ const limits=range.split('-');
+ for(let box=choice.parentElement;box&&box!==document.body;box=box.parentElement){
+  if(box.closest(excluded+',form,dialog')||label(box).length>220||box.querySelector(
+    'a,[role=link],[contenteditable],textarea,select,[form],[formaction],[type=submit],[type=password],[data-url],[data-href],iframe'))return;
+  const fields=[...box.querySelectorAll('input:not([type=radio])')];
+  if(!fields.length)continue;
+  if(fields.length!==2)return;
+  const actions=[...box.querySelectorAll('button,[role=button]')].filter(visible);
+  if(actions.length!==1)return;
+  const [node]=actions;
+  if(node.form||node.closest(excluded+',label')||!/^确定$|^应用$|^筛选$/.test(label(node))||
+     node.matches('[onclick],[data-action],[title],[aria-label]')||node.children.length>1)return;
+  const safe=fields.every((el,i)=>{
+   const hint=(el.placeholder||el.getAttribute('aria-label')||'').trim();
+   const hintOk=(i?/^(?:最高价|最大值|上限|结束价格|最高价格)$/:/^(?:最低价|最小值|下限|起始价格|最低价格)$/).test(hint);
+   return visible(el)&&!el.form&&!el.disabled&&!el.readOnly&&!el.matches('[list],[oninput],[onchange]')&&
+    !el.parentElement.closest('label,form,fieldset,[hidden],[data-url],[contenteditable]')&&
+    (el.type==='number'&&(!hint||hintOk)||el.type==='text'&&hintOk)&&
+    (el.value===''||/^\d{1,4}(?:\.\d\d?)?$/.test(el.value));
+  });
+  if(!safe)return;
+  if(fields.every((el,i)=>el.value!==''&&Number(el.value)===Number(limits[i]))&&
+     globalThis.muyajuScreen?.appliedPrice===range)return {node:choice,label:'价格带 · '+range,selected:true,confirmed:range};
+  return {node,label:'价格带 · 应用指定范围',fields,limits,cardText:label(choice)+'|'+label(node)+'|'+range};
+ }
+}
+
 // A date beside "近7天" is an end date, not a statistical day. A
 // same-day reporting caption may establish a date on a single-day view.
 // Never use the text of an editable field, a comparison period or a bare
 // day-of-month as evidence of the data period.
-export function dmpMarketControls(visible,label,marked,sycm=false){
+export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
  const targets=new Map(),fields={},conflicts=new Set(),captions=new Set(),dates=new Set();
  const groupNames=new Set(sycm?['切换类目','商品类目','分析类目','类目','榜单类型','价格带']:['分析类目','分析周期','榜单主体','榜单类型']);
  const canonical=name=>sycm&&/类目$/.test(name)?'分析类目':name;
@@ -171,6 +210,13 @@ export function dmpMarketControls(visible,label,marked,sycm=false){
      }
     }
    }
+  }
+ }
+ if(sycm&&ranking&&groups.has('价格带')&&fields.board&&!conflicts.has('board')){
+  const custom=customPriceChoice(groups.get('价格带'),ranking,visible,label,marked);
+  if(custom){
+   if(custom.confirmed)set('price',custom.confirmed);
+   targets.set(custom.node,custom);
   }
  }
  for(const key of conflicts)delete fields[key];

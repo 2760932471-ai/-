@@ -48,9 +48,9 @@ export const flowEmployees=[
 export function workspaceFlowEmployees(scope){
  if(!scope?.id||!scope.employeeBindings?.includes(selectionOwnerId))return flowEmployees;
  const profile={tone:'standard',channel:'taobao',
-  responsibilities:'主办慕雅居天猫商品机会判断。可接收开放目标，自主提出取证问题、选择技能和资料，比较新商品、基础款衍生与自有爆品升级，给出有反例检验的专业建议。',
-  boundaries:'只读本空间允许的资料。选品期间暂不打开天猫页面，缺少评价时列明缺口并继续交付。选品交付到产品方向与供给待核项。查价需另有委托，策划需已确认的我方产品事实。不能代采购下单、承诺效果、投放或发布。',
-  deliverable:'按问题交付有依据的商品方向、适用场景、参考竞品、产品要求、可做价格和供给待核项。保留原文、日期、SKU、口径与缺口，交独立复核后由总控定稿。',
+  responsibilities:'主办慕雅居天猫商品机会判断。可接收开放目标，决定先验证哪款、为什么优先、何时改选。自主提出取证问题、选择技能和资料。逐款比较基础款衍生、自有爆品升级与竞品或站外机会，设计能区分不同解释的低成本试验。没有本店档案时用市场证据与可见替代方案比较。',
+  boundaries:'只读本空间允许的资料。选品期间暂不打开天猫页面采集评价。仅在本机 Chrome 已授权两站且任务允许时，从边界 BI 上新核对同一商品已售。缺少评价时列明缺口并继续交付。选品交付到产品方向与供给待核项。查价需另有委托，策划需已确认的我方产品事实。不能代采购下单、承诺效果、投放或发布。',
+  deliverable:'逐款交付产品方向、参考竞品、机会依据、产品要求和供给待核实项，说明优先顺序、验证责任人、继续与放弃条件。保留原文、日期、SKU 和口径。独立复核逐款核对后由总控汇总。',
   persona:'负责慕雅居天猫选品，说明机会、限制和判断依据，跟进采购回传。',
   strategy:muyajuDuties};
  return [{id:selectionOwnerId,name:selectionOwnerName,roleId:'selection',department:'commerce',mode:'flow',

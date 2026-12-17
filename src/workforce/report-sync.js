@@ -50,7 +50,7 @@ function resumeMenus(site,trace){
 
 // No raw URLs, credential material, control handles or model text are stored
 // as navigation hints. A saved step is usable only on a matching live screen.
-export function createReportSync(store,site,goal,category,days=[],resumeTrace,optionalDays=false,mission,muyaju=false){
+export function createReportSync(store,site,goal,category,days=[],resumeTrace,optionalDays=false,mission,muyaju=false,qualitative=false){
  const selector=reportSelector(site.id.slice('agent-browser-'.length),goal,true);
  const key=digest([site.id,site.revision,site.executorId,site.executorRevision,site.endpoint,
   selector,category||'',...(mission?['research',mission.subject,...[...mission.signals].sort()]:[]),...(site.id==='agent-browser-dmp'&&(category==='卫浴'||!category&&goal.includes('卫浴'))?['verified-parent']:[]),goal.replace(/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/g,'')
@@ -68,9 +68,9 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
  const priorArtifacts=()=>previous.flatMap(r=>r.artifacts).map(file=>({...file,browserObservation:{
   ...file.browserObservation,sync:{...file.browserObservation.sync,fromStore:true,complete:true}
  }}));
- const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,optionalDays?()=>[]:missing,selectDay,mission?.subject,optionalDays,muyaju&&(mission||true)):null;
+ const market=site.id==='agent-browser-dmp'?createMarketTarget(goal,category,optionalDays?()=>[]:missing,selectDay,mission?.subject,optionalDays,muyaju&&(mission||true),qualitative):null;
  const hints=resumeMenus(site,resumeTrace);
- function next(page){
+ function next(page,preferred){
   if(page.blocked||page.market||page.tables.length||page.scroll?.report){
    hints.length=0;cached=null;return;
   }
@@ -80,10 +80,14 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
    if(url!==page.url)continue;
    const controls=page.controls.filter(c=>c.label===label&&c.actions.includes('click'));
    if(controls.length!==1)continue;
+   // A channel guide may independently select this same verified menu.
+   // Never let history override a different live selection.
+   if(preferred&&(preferred.action!=='click'||preferred.ref!==controls[0].ref))continue;
    hints.splice(0,i+1);
    cached=null;reused++;
    return {action:'click',ref:controls[0].ref,label};
   }
+  if(preferred)return;
   hints.length=0;
   const step=cached?.[route.length];
   if(!step||page.blocked||page.tables.length||signature(page)!==step.signature||datedLabel(step.label)){

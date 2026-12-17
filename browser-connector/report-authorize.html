@@ -14,7 +14,7 @@
   dt{color:#56647b}dd{margin:0;overflow-wrap:anywhere;font-weight:500}
   fieldset{border:0;margin:0;padding:0;min-width:0}
   legend{font-size:16px;font-weight:600;padding:0;margin-bottom:10px}
-  label{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid #dce2eb;border-radius:9px;cursor:pointer;margin-bottom:8px}
+  [hidden]{display:none!important}label{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid #dce2eb;border-radius:9px;cursor:pointer;margin-bottom:8px}
   label:has(input:checked){background:#f4f8ff;border-color:#8aaeee}
   label input{flex:none;margin:3px 0 0;width:17px;height:17px;accent-color:#1254d9}
   label span{min-width:0}small{display:block;font-size:13px;color:#5d6b82;overflow-wrap:anywhere}
@@ -34,6 +34,8 @@
   <dl><dt>工作台</dt><dd id="scope" dir="ltr">正在核对连接请求…</dd><dt>工作空间</dt><dd id="workspace">—</dd></dl>
   <fieldset id="sites"><legend>允许访问的网站</legend></fieldset>
   <label><input type="checkbox" id="supervised" checked><span><strong>允许总控根据任务浏览所选网站</strong><small>仅限所选域名。取消勾选时沿用固定报表模式。</small></span></label>
+  <label id="priceOption" hidden><input type="checkbox" id="priceRange"><span><strong>允许将任务指定的价格范围填入生意参谋</strong><small>仅限市场排行的自定义价格筛选。留空时只选择现成价带，跨档时分开核对。</small></span></label>
+  <p>已单独连接天猫时，边界 BI 上新监控可在本机核对同一商品的标题、已售和规格，遇到验证会保留已读资料。</p>
   <p>采集时，插件会为本窗口的工作台和任务报表添加紫色标签组。需要处理时变为橙色，本站浏览结束后变为灰色。固定页和已有分组保持原样。</p>
   <p>总控可关闭能明确识别的普通公告和新手引导。遇到登录、授权或无法确认的弹窗会暂停，请在原标签页处理。</p>
   <p>请在网站中自行登录。扩展不会导出密码或 Cookie。Chrome 将请求访问工作台和所选网站，便于核对当前空间和读取报表。</p>

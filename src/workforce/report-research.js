@@ -1,3 +1,4 @@
+import {titleLead} from './selection-subject.js';
 import {reportRowDay} from './report-store.js';
 import {cleanCell,conflictingProduct} from './selection-measures.js';
 
@@ -80,7 +81,8 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
     const get=re=>cells[names.findIndex((h,i)=>re.test(h)&&informative(cells[i]))]||'';
     const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
     const item=get(product)||(qualitative?get(/^品名$/):''),word=get(term),label=item||word;
-    if(scope&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
+    const namedLead=qualitative&&titleLead(item,scope,path||page.marketSample?.category);
+    if(scope&&!namedLead&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
     const window=get(windowHeader)||page.market?.period;
     const day=reportRowDay(header,cells,site)||(trend&&asDay(get(absoluteDate)));
     if(days.length&&(day?!days.includes(day):!/^近(?:5|五)[日天]$/.test(window)))continue;

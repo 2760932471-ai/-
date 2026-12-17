@@ -10,7 +10,7 @@ import {createReportMonitor} from './report-monitor.js';
 import {collectReportArtifacts,reportAnalysisGap} from './report-collection.js';
 import {createReportSync,recentReportDays} from './report-sync.js';
 import {reportCheckpoint} from './report-checkpoints.js';
-import {createSelectionGuide,selectionScopeNote} from './selection-guide.js';
+import {allowListingDetail,rankingContext,createSelectionGuide,selectionScopeNote} from './selection-guide.js';
 import {muyajuChannelHint} from './muyaju-process.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
@@ -486,7 +486,7 @@ async function readReports(input,options,reports){
 }
 
 async function runSession(input,{model,modelCall,definitions,invoke,reportStore,resumeTrace,sites=()=>[],check=()=>{},record=async()=>{},product=null,search=null,reviewMode=null,
-  reserveCall=async()=>true,executionKey=randomUUID(),maxActions=12,snapshotOnly=false}={},reportBudget=null){
+  goalId,reserveCall=async()=>true,executionKey=randomUUID(),maxActions=12,snapshotOnly=false}={},reportBudget=null){
   const {requested,excluded}=requestParts(input.goal);
   if(workspaceSourcesOnly(requested,excluded))return analysisBlocked('本任务的资料范围限于工作空间。');
   // Only the updated, explicitly approved Chrome bridge may expose
@@ -560,8 +560,11 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const siteQuestion=supervised&&(mission?.question||(selectionHint?requested:reportQuestion(builtin,requested)));
   const aim=input.muyajuProcess?.research;
   const qualitative=study&&input.muyajuProcess?.qualitative===true&&aim?.qualitative===true;
-  const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null,!!selectionHint);
+  const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null,!!selectionHint,qualitative);
   const guide=study&&selectionHint?createSelectionGuide(builtin.site,input.muyajuProcess,mission,requested):null;
+  const ranking=study&&selectionHint&&mission?.subject!=='keyword'&&mission?.subject!=='shop'?
+   rankingContext(builtin.site,input.goal,input.muyajuProcess?.priceBand,category):undefined;
+  const listingGoal=guide&&builtin.site==='bi'&&goalId&&allowListingDetail(input.goal)?goalId:undefined;
   const clause=monitor&&!mission&&requested.split(/[、，,；。]|(?:和|与|以及|及)(?=达摩盘|生意参谋|边界\s*BI|蝉妈妈)/i).find(s=>builtin.named.test(s)&&namedReports(s).length===1);
   const research=monitor&&createResearchCheck({mode:reportBudget.mode,site:builtin.site,goal:requested,category,days,strictDays:requiredDays,mission,clause,qualitative});
   // A product metric outside the requested price band is not a reason
@@ -599,7 +602,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     checkTarget();
     if(!reportBudget&&!await reserveCall())throw Error('本轮浏览器调用预算已用完');
     const result=await invoke(tool.id,args,{revision:tool.revision,...(builtin?{reportGoal:requested}:{}),
-     ...(supervised?{supervised:true}:{}),...(monitor?{beforeObserve}:{})});
+     ...(supervised?{supervised:true}:{}),...(listingGoal?{listingGoal}:{}),...(ranking?{ranking}:{}),...(monitor?{beforeObserve}:{})});
     checkTarget();
     let page=checkedSnapshot(result,sessionId);
     if(supervised)page={...page,controls:page.controls.filter(c=>!reportHelp.test(c.label))};
@@ -827,7 +830,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       // No model call is needed to expose the next verified, read-only batch.
       const focus=monitor&&!verifyOnly&&(filterChoice||sync.focusDay(page));
       const scan=monitor&&!(study&&mission)&&!verifyOnly&&!focus&&!sync.market?.gap()&&page.scroll?.report&&page.scroll.down&&!checkPoint.ready;
-      const replay=monitor&&!verifyOnly&&!focus&&!scan&&sync.next(page);
+      const replay=monitor&&!verifyOnly&&!scan&&sync.next(page,focus);
       let decision=scan?{action:'scroll',value:'down',label:scrollLabel('down')}:focus||replay||
        (supervised?await guideReport(page,attempted,decide,moves,pages,!!reportBudget,reviewOnly,recover,
         builtin?.site==='bi'&&(mission?.question||requested)):await decide());

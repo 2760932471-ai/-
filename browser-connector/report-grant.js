@@ -122,7 +122,7 @@ export async function reportGrant(cmd,sender){
  if(!sites.length)return {sites:[],...review};
  await verify(grant);
  return {...grant,...review,sites,device:record.device,approval:record.approval,authorizedAt:record.authorizedAt,
-  ...(record.supervised===true?{supervised:true}:{})};
+  ...(record.supervised===true?{supervised:true,...(record.priceRange===true?{priceRange:true}:{})}:{})};
 }
 
 export async function reportApproval(cmd,sender){
@@ -153,7 +153,8 @@ export async function reportApproval(cmd,sender){
    const grantName=key(request);
    const previous=(await chrome.storage.local.get(grantName))[grantName];
    await chrome.storage.local.set({[grantName]:{sites,device:previous?.device||crypto.randomUUID(),
-    authorizedAt:new Date().toISOString(),approval:id,supervised:cmd.supervised===true}});
+    authorizedAt:new Date().toISOString(),approval:id,supervised:cmd.supervised===true,
+    ...(cmd.supervised===true&&cmd.priceRange===true&&sites.some(row=>row.site==='sycm')?{priceRange:true}:{})}});
    await revokeReportGroups(previous?.approval);
   }
   await forgetRequest(request);

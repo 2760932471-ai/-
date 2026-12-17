@@ -29,6 +29,7 @@ import {taskMemory,relatedMethods,recalledReply} from './memory.js';
 import {randomUUID} from 'node:crypto';
 import {selectionOwnerId} from '../../public/employee-categories.js';
 import {memoryRequest,memoryReply,rememberProgress,workerMemory,retainBusinessMemory} from './business-memory.js';
+import {ownerMessage} from '../workforce/selection-decisions.js';
 import {additionalSource,bindAdditionalSource,assessGoal,isReviewGate,recordReview,reviewBasis,reviewSummary} from './goal-supervision.js';
 import {agentRuntime,agentMessages} from '../workforce/agent-runtime.js';
 import {proposeSelection,selectionGrantCurrent,extendSelectionPlanning,retryReportDispatch,delegateSourcingStudy} from './selection-dispatch.js';
@@ -377,7 +378,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.0。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.1。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -397,7 +398,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.0，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.1，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -1334,7 +1335,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     revision:n.assignment.employeeRevision,profile:n.assignment.profile,skillIds:[n.capability]}:undefined;
    input.agentRuntime=agentRuntime({actor:employee,stage:'execute',goal:n.objective||brief,skills:[n.capability],
     constraints:[...g.execution?.constraints||[],...(g.execution?.constraintsByObject||[]).map(x=>(x.kind==='preference'?'用户决定 ':'已否决 ')+x.subject+'，原因 '+x.reason),workspaceOnly?'只使用本地资料':'',
-     skipSelectionTmall(dispatch)?'本轮暂不访问天猫。缺少评价时注明局限，继续核对已有证据。':''],
+     skipSelectionTmall(dispatch)?'本轮不搜索天猫或读取在线评价。双重授权下允许边界 BI 核对同一上新商品的已售。缺少评价时注明局限，继续核对已有证据。':''],
     memory:input.workerMemory?['sharedContext']:[],evidence:[n.capability==='analysis.opportunity'?'analyses':'evidence'],
     completionCriteria:dispatch?.muyajuProcess?.qualitative?n.acceptance:dispatch?.commission?.completionCriteria||n.acceptance});
   }
@@ -1369,10 +1370,13 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
       const links=advice.refs.map(r=>r.artifactId);
       const cited=live.artifacts.filter(a=>a.version===live.version&&a.status!=='superseded'&&links.includes(a.id));
       live.messages.push({id:randomUUID(),role:'coordinator',author:dispatch.employeeName,at:now(),goalVersion:live.version,
-       text:['主办建议 · '+advice.direction,advice.reason,'还需核实　'+advice.check,advice.objection&&'异议　'+advice.objection].filter(Boolean).join('\n'),
+       text:ownerMessage(assessment),
        artifactIds:cited.map(a=>a.id),runId:n.runId});
      }
-     if(assessment.adviceReview){
+     if(assessment.decisions){
+      const count=assessment.decisions.filter(d=>d.decision==='support').length;
+      event(live,'独立复核 · 已逐款核对，支持 '+count+' 项，保留或暂缓 '+(assessment.decisions.length-count)+' 项。');
+     }else if(assessment.adviceReview){
       const {decision,reason}=assessment.adviceReview;
       event(live,'独立复核 · '+({support:'支持主办建议',revise:'要求修订',reject:'未采纳主办建议'})[decision]+'。'+reason);
      }
@@ -1435,12 +1439,12 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
       saveStation(data,live,step,entry);
      })
     }:{};
-    report=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,reviewMode:'report',reportSites,...guided,
+    report=await taskSkill(n.capability,input,{modelCall,check,reserveCall,record,executionKey:n.runId,goalId:g.id,reviewMode:'report',reportSites,...guided,
      ...resume,allowReportGaps:!!(dispatch.autoReports?.length||dispatch.muyajuProcess?.research)});
     if(report.status!=='succeeded'||!lookup||fromExport)return report;
     input.observations=[...input.observations,...report.artifacts];
    }
-   if(skipSelectionTmall(dispatch))return blocked('本轮不访问天猫，当前没有可用报表。请使用已授权的分析网站或已有资料。');
+   if(skipSelectionTmall(dispatch))return blocked('本轮不单独采集天猫评价，当前没有可用报表。请使用已授权的分析网站或已有资料。');
    if(fromExport)return output('本次补充的评论资料','改用任务中补充的评论导出资料，未访问天猫。','本任务 · 评论导出资料');
    if(dispatch?.siteId){
     const site=browserSites(g.id).find(row=>row.id===dispatch.siteId);

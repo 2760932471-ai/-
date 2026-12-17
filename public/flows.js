@@ -876,10 +876,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  function stageButton(g){
   const action=selectionAction(g,esc,true);
-  if(action)return action;
   const artifact=stageArtifact(g),n=stageNode(g);
   const preview=artifact?`<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`:'';
-  if(!n)return preview;
+  if(action||!n)return action+preview;
   const attrs=`data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}"`;
   const stage=preview||`<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" ${attrs} title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
   if(!canFinishResearch(g,n))return stage;

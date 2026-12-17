@@ -34,6 +34,16 @@ async function verifyWorkbench(grant,goalId){
   throw Error('请从当前工作空间的连接器或任务页连接天猫。');
  }
 }
+// BI and Tmall approvals are independent. Keep the same approval ID from
+// observation to action and recheck the foreground goal before each read.
+export async function listingApproval(workbench,goalId,approval){
+ const {scope,workspace,tabId,documentId}=workbench;
+ const grant={scope,workspace,tabId,documentId,approval};
+ if(!validId(goalId)||!await ready(grant))return;
+ await verifyWorkbench(grant,goalId);
+ return grant.approval;
+}
+
 export async function approveTmall(request){
  if(!await chrome.permissions.contains({origins:tmallOrigins(request.scope)}))throw Error('尚未允许访问工作台和天猫。');
  await verifyWorkbench(request);
@@ -59,6 +69,49 @@ function targetUrl(value,mode){
  }catch{}
  return null;
 }
+// A BI lookup is one observation, with no evaluation, login or purchase
+// action. Only IDs from a revalidated BI control reach this function.
+export async function readListedProduct(workbench,goalId,approval,id,authorize){
+ if(!approval||typeof id!=='string'||!/^\d{5,22}$/.test(id)||/^1[3-9]\d{9}$/.test(id))return;
+ const entryUrl='https://detail.tmall.com/item.htm?id='+id;
+ async function valid(){
+  await authorize();
+  return await listingApproval(workbench,goalId,approval)===approval;
+ }
+ if(!await valid())return;
+ const created=await chrome.tabs.create({windowId:workbench.windowId,url:entryUrl,active:false});
+ const tabId=created.id,session={tabId,mode:'tmall',entryUrl};
+ try{
+  const started=Date.now(),deadline=started+7500;
+  let lastKey='',documentId;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,230));
+   const tab=await chrome.tabs.get(tabId);
+   if(tab.incognito||tab.windowId!==workbench.windowId)return;
+   if(tab.pendingUrl||tab.url==='about:blank'||!tab.url&&tab.status==='loading')continue;
+   if(targetUrl(tab.url,'tmall')!==entryUrl){session.keep=true;return {restricted:true};}
+   if(!await valid())return;
+   const [snap]=await chrome.scripting.executeScript({target:{tabId,...(documentId?{documentIds:[documentId]}:{})},
+    func:readTmallPage,args:[{entryUrl,listing:true}],injectImmediately:true});
+   if(!snap?.documentId||documentId&&snap.documentId!==documentId)return;
+   documentId=snap.documentId;
+   const data=snap.result;
+   if(data?.restricted){session.keep=true;return {restricted:true};}
+   if(data?.error||data?.mismatch)return;
+   // Wait for asynchronous price and sales badges. A stable title is
+   // still useful when the merchant never publishes its sold count.
+   const key=(data?.sold||data?.titleOnly&&tab.status==='complete'&&Date.now()-started>=2500)&&
+    data?.title&&JSON.stringify(data);
+   if(key&&key===lastKey){
+    const current=await chrome.tabs.get(tabId);
+    if(!current.pendingUrl&&current.windowId===workbench.windowId&&targetUrl(current.url,'tmall')===entryUrl&&await valid())return data;
+    return;
+   }
+   lastKey=key;
+  }
+ }finally{await closeOwnedTab(session);}
+}
+
 async function waitForTab(id){
  for(let i=0;i<40;i++){
   const tab=await chrome.tabs.get(id);

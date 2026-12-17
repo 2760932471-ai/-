@@ -16,26 +16,37 @@ const questions={
 const channelAdvice={
  sycm:'判断类目和价带机会时，看市场洞察的市场排行，在对应类目和价格带核对商品排名、交易总量或增速，区分支付金额、支付买家数和交易指数。要解释需求时再看搜索排行中的功能词、场景词、问题词和搜索人气。搜索关注不能证明成交。',
  dmp:'找刚有市场反应的商品，优先看市场榜单的热销新品，对照商品上架天数、统计周期、成交表现与可比变化。搜索热门看关注，销量明星看成交参照，营销明星仅作补充。区分搜索新品与单榜增长，老链接高排名不能证明起量，不能用周期成交除以上架天数推日销。',
- bi:'判断同行在试什么，查看上新监控中已关注的对标店铺，按近期上新找到具体商品。比较上架日期、商品标识、可见主图、SKU、价格与配件组合，区分新款和已有款衍生。上新不证明成交。只读，不添加关注，不跳转外部商品页。',
+ bi:'判断同行在试什么，查看上新监控中已关注的对标店铺，按近期上新找到具体商品。比较上架日期、商品标识、可见主图、SKU、价格与配件组合，区分新款和已有款衍生。上新不证明成交。只读，不添加关注。仅在当前任务和双重授权有效时，核对上新卡片对应的天猫商品已售。',
  chanmama:'只作站外机会线索。保留昨日销量、直播销量、视频销量、商品卡销量的原始区间及预估口径，按需对照关联达人、关联视频与 30 天销量趋势。分清单次带货和持续需求，不能外推站内成交。',
  workspace:'仅看已有资料。用我方在售清单核对同款、配件适配与价格空间。评价与问大家按自有款和竞品分开，区分反复使用问题与购买前顾虑。产品部、数据部的供应商新品与站外发现只作线索，另核我方布局、同行表现、需求与供给。'
 };
 const channelMethods={
  sycm:'找起量商品时，进入对应类目的市场排行 → 商品，按问题选择交易总量或交易增速，再筛选目标价格带。核实已选条件与统计期。价带不吻合时标明实际范围。',
  dmp:'在目标类目的市场榜单，选榜单主体「宝贝」和榜单类型「热销新品」，同一行保留商品 ID、上架天数和成交件数原值。付费点击量不能代替成交。',
- bi:'从上新监控选择已监控的店铺，再按上新日期打开近期商品的站内详情。按店铺和商品对应记录「已售」或销量原文。保留加号和单位，区分上新窗口与销售周期。仅有外链时记录缺口。',
+ bi:'从上新监控选择已监控的店铺，再按上新日期打开近期商品的站内详情。按店铺和商品对应记录「已售」或销量原文。保留加号和单位，区分上新窗口与销售周期。授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。',
  chanmama:'卫浴五金选品从商品榜进入家居建材 → 五金卫浴，页面显示为「家具建材 → 厨房卫浴 → 卫浴五金」时按实际层级核对。确认叶类目和统计日期。'
 };
-const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>[id,(channelMethods[id]||'')+advice]));
+const operations={
+ sycm:'看成交基础选交易总量，找起量线索选交易增速。只有用户指定范围且授权时填写自定义价带，否则分档读取相交的价带。保留店铺、商品和指标区间。宽档未核实具体 SKU 售价时只作线索。',
+ dmp:'在市场分析中核实类目和榜单。店铺、商品 ID、上架时长、成交的统计窗口分开记。只有可比基期或平台明示增长时才判断增长。',
+ bi:'按同场景、品类、价格选已监控竞店。没有可比店时根据已有同价带竞品列出建议观察的店铺和依据，不擅自新增监控。保留“已售”的原值，店铺数字与当日上新数另计。',
+ chanmama:'若直播渠道集中，先检验去掉主播、补贴和演示后需求是否成立。再对照站内同类表现和已有目录，缺目录只保留市场判断。'
+};
+const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>
+ [id,(channelMethods[id]||'')+advice+(operations[id]||'')]));
+const previousBI=channelAdvice.bi.replace('。仅在当前任务和双重授权有效时，核对上新卡片对应的天猫商品已售。','，不跳转外部商品页。');
+const previousBIMethod=channelMethods.bi.replace('授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。','仅有外链时记录缺口。');
 const defaultRules=()=>Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
 // Old revisions stored a snapshot of every default, including unchanged
 // sources. Upgrade those on read, leaving edited copy and history intact.
 function currentRules(rules){
  if(!rules)return defaultRules();
- if(rules.some(rule=>rule.id==='chanmama'))return rules;
  return defaultRules().map(rule=>{
   const saved=rules.find(r=>r.id===rule.id);
-  return saved?{...saved,focus:saved.focus===channelAdvice[rule.id]?rule.focus:saved.focus}:rule;
+  if(!saved)return rule;
+  const prior=[channelAdvice[rule.id],(channelMethods[rule.id]||'')+channelAdvice[rule.id]];
+  if(rule.id==='bi')prior.push(previousBI,previousBIMethod+previousBI);
+  return prior.includes(saved.focus)?{...saved,focus:rule.focus}:saved;
  });
 }
 const externalHints=[
@@ -95,8 +106,10 @@ export function withMuyajuGuidance(inventory,guide){
 }
 export const opportunityCriteria='对每个候选方向按证据判断机会类型。已有基础款的衍生要指明我方款号、可复用结构和配件或适配变化。自有爆品升级要核对本款表现、重复的使用问题和改进方法。竞品或站外机会切入要说明参考商品或场景、已有解法和差异假设。内部推品只是线索。不能确认时标明缺哪项依据、怎么核实，不必凑齐三类。';
 export const muyajuDuties=[
- '可独立承接选品目标。先说本次要做的取舍、已有事实与能改变判断的未知项。分清目标零售价、我方可做价格和供应成本。',
- '选品期间暂不打开天猫页面，不采集在线评价或问大家。可参考已提供的评价原文。缺少评价时说明影响，继续用可核实的资料完成分析和报告，不等待登录或补采。',
+ '可独立承接选品目标。你负责逐款比较并取舍。找出谁在什么条件下做什么动作、现有解法的代价，判断问题出在产品、配件、选购表达还是流量与促销。分清目标零售价、竞品对应规格的可见价、我方可做价格和供应成本。',
+ '本店资料可选。没有本店款号、成本或反馈时，用可见竞品或原有使用方法作对照，给出具体的市场机会和可逆试验。不能断言本店有货、缺款、畅销或盈利。不为等待店铺资料中断方向判断。只在用户明确要求核实本店事实时保留该项未决。',
+ '把最有力的替代解释和最省投入的办法分开比较。写清为什么先试这一款，什么结果使另一种办法反超，谁用什么动作验证。允许只改表达、验证配件或暂缓。',
+ '选品期间暂不打开天猫页面采集评价或问大家。仅在边界 BI 与天猫均已授权且任务允许时，通过本机 Chrome 核对上新卡片对应商品的已售及规格。可参考已提供的评价原文。缺少评价时说明影响，继续用可核实的资料完成分析和报告，不等待登录或补采。',
  '按证据价值选入口。生意参谋市场排行看类目和价带内的交易总量或增速。达摩盘宝贝热销新品看上架天数和成交。边界 BI 上新监控看竞店近期商品的已售原文。蝉妈妈看卫浴五金站外预估销量与渠道。未接入渠道列待补，不虚构查过。',
  opportunityCriteria,
  '从榜单或店铺落到具体商品、主图、SKU，对照本店同款和相近款，判断是补空白、补弱项还是重复。解释可能起量的原因与反例，单期名次不推增长。分别核实消费者在意什么、竞品没满足或没讲清什么、我方能否兑现。缺一项就标明差异化假设和验证办法。示例、排名和筛选阈值都不能代替判断。',

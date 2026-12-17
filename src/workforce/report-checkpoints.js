@@ -1,3 +1,4 @@
+import {titleLead} from './selection-subject.js';
 import {createHash} from 'node:crypto';
 import {navigationUrl} from '../browser/report-navigation.js';
 import {keywordMatch} from './selection-measures.js';
@@ -167,8 +168,10 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
      // A broader category can contain an exact search term. Save it as
      // an observation only. Final scope is checked again per citation.
      const term=header.findIndex(h=>/^(?:搜索词|搜索关键词|搜索关键字|搜索热词|热搜词|关键词)$/.test(h));
-     if(mode!=='study'||!mission||term<0||!keywordMatch(row[term],category,input.muyajuProcess,
-        header.map((h,k)=>[h,row[k]])))continue;
+     const item=header.findIndex(h=>/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$/.test(h));
+     const named=input.muyajuProcess?.qualitative===true&&titleLead(row[item],target,category);
+     if(mode!=='study'||!mission||!named&&(term<0||!keywordMatch(row[term],category,input.muyajuProcess,
+        header.map((h,k)=>[h,row[k]]))))continue;
     }
     if(row.length!==header.length||!row.every(v=>typeof v==='string')||!row.some(v=>/\d/.test(v)))continue;
     const identity=key(page,header,row);

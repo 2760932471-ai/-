@@ -286,7 +286,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    commissioned?[commissioned]:[...(owner?[owner]:[]),...roster],permitted);
  const runtime=agentRuntime({goal:brief,skills:permitted,tools:inventory.sources,delegates:agents,
   constraints:[local?'限本轮本地授权资料':'',excluded,limit?'来源限定 '+limit:'',restricted?'本次不委托选品岗位':'',
-   allowReviews?'':'不访问天猫，不将线上评价列为前置条件。依据可用资料分析并说明缺口。'],
+   allowReviews?'':'不查天猫搜索结果和在线评价。仅在任务允许且两站均已授权时，边界 BI 可核对同款上新的天猫已售。依据可用资料分析并说明缺口。'],
   memory:initialMemory?['businessMemory']:[],evidence:[...(files.length?['files']:[]),...(material.length?['workspaceTables']:[]),...(recall?.hits?.length?['knowledgeMatches']:[])],
   completionCriteria:goal.criterion||'按用户的实际决策给出可核验交付，说明依据、反例、仍待核实的事项。'});
  let choice,issue='',unverifiedPlan=false;
@@ -563,7 +563,12 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const assignee=commissioned||(commission?lead:owner&&!requiresTmall&&fit==='high'&&model&&(!semantic||roleTask)?owner:null);
  const who=assignee?.name||'目标总控';
  const mandate=commission?{...commission,mode:commission.mode==='lead'&&!assignee?'self':commission.mode,
-  ...(commission.mode==='lead'&&!assignee?{issue:issue||'未确认主办方案，由总控负责本轮判断。'}:{})}:null;
+  ...(commission.mode==='lead'&&!assignee?{issue:issue||'未确认主办方案，由总控负责本轮判断。'}:{})}:
+  // A legacy selection planner can assign the bound owner without emitting
+  // "assignment". Only reuse an actual, accepted assignment and proposal.
+  qualitative&&choice?.domain==='selection'&&assignee?.id===selectionOwnerId&&proposal?.employeeId===assignee.id?
+   {mode:'lead',employeeId:assignee.id,employeeName:assignee.name,revision:assignee.revision,goal:brief,
+    completionCriteria:research.finishWhen}:null;
  const reason=[issue,restricted?'该任务超出本岗位的渠道或委托范围。':clean(choice?.reason),
    research?'\n'+describeResearch(research):process?'员工按渠道汇报事实和缺口，总控交叉核对后提出建议。':'',
    reports.length&&!research?'本次核对'+reports.map(s=>s.name).join('、')+'的可见报表。':'',

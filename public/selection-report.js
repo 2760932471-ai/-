@@ -100,14 +100,17 @@ export async function selectionDocument(goal,{api}={}){
  // Qualitative reports bind one published evidence item per direction.
  const directions=qualitative?list(o.directions):[];
  const route=d=>d.pathLabel?'<p><b>'+esc(d.pathLabel)+'</b>　'+esc(d.pathBasis)+'</p>':'';
+ const detail=(label,value)=>value?'<p><b>'+esc(label)+'</b>　'+esc(value)+'</p>':'';
  const candidates=directions.map((d,i)=>{
   const evidence=byId.get(card.id+'-'+(i+1));
   return `<article><h3>${esc(d.priority)}　${esc(d.name)}</h3>${route(d)}<p>${esc(d.scenario)}</p>
    ${tagged('样本观察　'+d.observation,evidence,'假设待验证')}<p><b>可能的需求</b>　${esc(d.hypothesis)}</p>
-   <p><b>其他解释</b>　${esc(d.alternative)}</p></article>`;
+   <p><b>其他解释</b>　${esc(d.alternative)}</p>
+   ${detail('更简单的做法',d.simpler)}${detail('取舍理由',d.tradeoff)}${detail('独立复核',d.reviewReason)}</article>`;
  }).join('');
- const trials=directions.map(d=>`<article><h3>${esc(d.name)}</h3><p>${esc(d.test)}</p>
-  <p><b>继续条件</b>　${esc(d.goWhen)}</p><p><b>停止条件</b>　${esc(d.stopWhen)}</p></article>`).join('');
+ const trials=directions.map(d=>`<article><h3>${esc(d.name)}</h3>${detail('建议负责',d.owner)}<p>${esc(d.test)}</p>
+  <p><b>继续条件</b>　${esc(d.goWhen)}</p><p><b>停止条件</b>　${esc(d.stopWhen)}</p>
+  ${detail('参考竞品',list(d.competitors).join('、'))}${detail('产品要求',d.requirement)}${detail('供给待核实项',d.supplyQuestion)}</article>`).join('');
  const brief=selectionBriefSections(o,reviewed);
  const briefNav=brief.map(s=>'<a href="#'+s.id+'">'+s.title+'</a>').join('');
  const plans=brief.map(s=>'<section class="plan" id="'+s.id+'"><h2>'+s.title+'</h2><aside>'+esc(s.note)+'</aside>'+
@@ -135,9 +138,12 @@ export async function selectionDocument(goal,{api}={}){
   [location,time].filter(Boolean).map(esc).join('　')+
   (url?'　<a target="_blank" rel="noreferrer noopener" href="'+url.replaceAll('&','&amp;').replaceAll('"','&quot;')+'">查看来源网页 ↗</a>':'')+
   '</small><blockquote>'+esc(quote)+'</blockquote></article>').join('');
+ const meeting=list(o.meeting);
+ const opening=meeting.length?'<dl class="meeting">'+meeting.map(row=>
+  '<dt>'+esc(row.label)+'</dt><dd>'+esc(row.value)+'</dd>').join('')+'</dl>':'<p class="briefing">'+esc(o.briefing)+'</p>';
  const summary=qualitative?
   `<strong class="choice">${progress?.partial?'依据待补充':'定性判断'}</strong>
-  <h2>1. 选品建议</h2><p class="briefing">${esc(o.briefing)}</p><small>本次仅对所引样本作判断，不能据此外推市场规模或批准采购。</small>`:
+  <h2>1. 选品建议</h2>${opening}<small>本次仅对所引样本作判断，不能据此外推市场规模或批准采购。</small>`:
   `<strong class="choice">${decision}</strong>
   <h2>${esc(o.direction)}</h2>${route(o)}<p>${esc(o.scenario)}</p>
   <h3>选品依据</h3><ol>${reasons}</ol>`;
@@ -161,14 +167,14 @@ ${hero?'<aside>'+(picture?esc(hero.imageReport||'使用前核实款号、文字�
 <nav>${qualitative?'<a href="#directions">候选方向</a><a href="#compare">替代方案</a><a href="#supply">打样验证</a><a href="#limits">判断边界</a>':'<a href="#compare">交叉核对</a><a href="#supply">采购交接</a>'}${briefNav}<a href="#analysis">员工汇报与策划</a><a href="#sources">依据原文（${refs.length}）</a></nav>
 ${qualitative?`<section id="directions"><h2>2. 候选方向</h2>${candidates||'<p>当前证据不足以提出具体方向。</p>'}</section>
 <section id="compare"><h2>3. 与现有商品和替代品的比较</h2>${products}</section>
-<section id="supply"><h2>4. 打样验证与供给核对</h2>${trials}`:`<section id="compare"><h2>总控交叉核对</h2>
+<section id="supply"><h2>4. 打样验证与供给核对</h2>${trials||'<p>没有通过逐款复核的方向。请先核对上面的暂缓理由，暂不安排打样或询价。</p>'}`:`<section id="compare"><h2>总控交叉核对</h2>
 ${comparisons||'<p>尚缺同款、同期、同口径的对照。不能把单一来源视为交叉验证。</p>'}
 <p>同一底层数据可能出现在多张报表中。即使数值一致，仍需核对活动、退款与流量变化。</p>
 ${limits}</section>
 <section id="supply"><h2>产品方向与采购交接</h2>
 ${o.decision!=='advance'?'<p><mark>暂不推进采购</mark> 以下内容用于补查。</p>':''}
 ${products}`}
-${o.handoff?'':(qualitative?'':'<h3>拟验证的产品要求</h3>'+bullets(o.requirements))+'<h3>采购需核实</h3>'+bullets(o.supplyChecks)}
+${o.handoff||qualitative&&!trials?'':(qualitative?'':'<h3>拟验证的产品要求</h3>'+bullets(o.requirements))+'<h3>采购需核实</h3>'+bullets(o.supplyChecks)}
 <p>这份报告仅记录建议与依据。下单、发布和实物验收须另行确认。</p></section>
 ${qualitative?`<section id="limits"><h2>5. 依据与判断边界</h2>${questions}${limits}</section>`:''}
 ${plans}
@@ -197,6 +203,10 @@ small,figcaption,aside{color:#535d6d;font-size:13px;line-height:22px}
 aside,blockquote{background:#f7f8fa;border-radius:6px;padding:12px 16px;margin:8px 0 0;white-space:pre-line}
 nav{margin:20px 0}a{color:#0052d9;text-underline-offset:3px}a.ref{white-space:nowrap;text-decoration:none;font-weight:600}
 ul,ol{padding-left:20px}
+.meeting{display:grid;grid-template-columns:minmax(6em,auto) 1fr;gap:9px 20px;margin:16px 0;padding:18px;background:#f5f8fd;border-left:3px solid #0052d9;border-radius:0 6px 6px 0}
+.meeting dt{color:#435571;font-weight:600}.meeting dd{margin:0}.meeting dd:first-of-type{font-size:16px;font-weight:650;color:#133e82}
+@media(max-width:600px){.meeting{display:block;padding:12px}.meeting dt:not(:first-child){margin-top:12px}}
+@media print{.meeting{break-inside:avoid}.meeting dt,.meeting dd{break-inside:avoid}}
 p,li{margin:8px 0}article{padding:8px 0 16px;scroll-margin:24px}
 article+article{border-top:1px solid #f0f1f3}article:target{background:#eef6ff;outline:8px solid #eef6ff}
 .plan figure.scenario{width:100%;max-width:none;margin:12px 0;break-inside:avoid}.scenario img{display:block;width:100%;height:auto;object-fit:contain}.scenario figcaption{margin:6px 0}.plan h3{color:#21416c}.plan li{white-space:pre-line}.plan article{display:grid;grid-template-columns:10em minmax(0,1fr);align-items:baseline;gap:10px}

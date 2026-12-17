@@ -18,7 +18,7 @@ send('searchGrantReview').then(request=>{
   tmallOrigins=request.tmallOrigins;
   document.querySelector('h1').textContent=document.title='连接天猫消费者洞察';
   const paragraphs=document.querySelectorAll('main > p');
-  paragraphs[0].textContent='允许该工作空间的浏览器智能体在任务中打开天猫搜索和商品页，查看候选商品与可见评价。扩展会核对当前工作台的空间和任务，再将采集结果返回工作台分析。';
+  paragraphs[0].textContent='允许该工作空间的浏览器智能体在任务中打开天猫搜索和商品页，查看候选商品与可见评价。边界 BI 选品可按上新商品编号核对标题、已售和规格，不读取评价区。扩展会核对当前工作台的空间和任务，再将采集结果返回工作台分析。';
   paragraphs[1].textContent='Chrome 会请求访问此工作台及两个天猫站点。请在 Chrome 自行登录天猫。授权会保留，可在工作台的连接器中断开。1688 授权单独管理。';
  }
  approve.disabled=false;cancel.disabled=false;

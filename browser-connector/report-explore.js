@@ -1,4 +1,5 @@
 import {reportEntries,reportLoginUrl,reportSelectors,supervisedReportSelectors} from './report-sites.js';
+import {listingApproval,readListedProduct} from './tmall-agent.js';
 import {navigationUrl} from './report-navigation.js';
 
 // A genuine store choice must stay distinct from an old, retryable menu ambiguity.
@@ -52,6 +53,37 @@ async function execute(tabId,documentId,func,args){
  return result?.documentId===documentId?result.result:undefined;
 }
 
+// A detail can only decorate a single, still visible source row. Retain
+// the item ID, listing date and merchant. Never infer a sales period.
+export function joinListing(screen,listing,details){
+ const partial=details?.titleOnly===true&&!details.sold;
+ if(screen.stale||!details?.title||!partial&&!/^\d[\d,.]{0,12}[万千]?\+?$/.test(details.sold||''))return false;
+ const matches=[];
+ for(const table of screen.tables){
+  const [headers,...rows]=table;
+  if(headers.slice(0,6).join('|')!=='店铺名称|商品名称|上新日期|已售|天猫商品ID|上新序号')continue;
+  for(const row of rows)if(row[0]===listing.shop&&row[2]===listing.day&&row[4]===listing.id&&row[5]&&!row[3])matches.push({table,row});
+ }
+ if(matches.length!==1)return false;
+ const {table,row}=matches[0];
+ const title=row[1];
+ row[1]||=details.title;
+ row[3]=details.sold||'';
+ const append=(name,value)=>{
+  if(!value||table[0].length>=12||table[0].includes(name))return;
+  table.forEach((cells,i)=>cells.push(!i?name:cells===row?value:''));
+ };
+ append('数据口径',partial?'天猫商品详情':'天猫商品页已售');
+ if(title&&title!==details.title)append('商品标题',details.title);
+ append('SKU规格',details.variants);
+ append('详情展示价',details.price);
+ append('主图说明',details.alt);
+ // Put the checked product first if the server projection has to trim rows.
+ table.splice(table.indexOf(row),1);
+ table.splice(1,0,row);
+ return true;
+}
+
 // The plugin transports one observation or one action. The workbench alone
 // decides which current control to use. No URLs, selectors or task text arrive.
 export async function explore(ctx,state,cmd,authorize){
@@ -60,11 +92,21 @@ export async function explore(ctx,state,cmd,authorize){
  const acting=op==='interact';
  const scrolling=scroll!==undefined;
  const open=op==='signIn';
- let id,previous,lost=false,grace=0;
+ let id,previous,lost=false,grace=0,listing,details;
+ const guided=['observe','interact'].includes(op);
+ const ranking=guided&&ctx.site==='bi'&&typeof cmd.ranking==='string'&&/^bi:[\u4e00-\u9fff]{2,18}$/.test(cmd.ranking)?cmd.ranking:
+  guided&&cmd.ranking&&['sycm','dmp','chanmama'].includes(ctx.site)?
+  ctx.site==='sycm'&&ctx.workbench?.priceRange===true&&typeof cmd.ranking==='string'&&
+   /^\d{1,4}(?:\.\d\d?)?-\d{1,4}(?:\.\d\d?)?$/.test(cmd.ranking)?cmd.ranking:true:false;
+ const goal=ctx.site==='bi'&&['observe','interact'].includes(op)&&cmd.listingGoal;
+ const allowed=goal&&await listingApproval(ctx.workbench,goal).catch(()=>null);
+ const paused=goal&&state.detailStop?.goal===goal&&state.detailStop.until>Date.now();
+ let listingAccess=!!(allowed&&!paused);
+ if(acting&&prior?.listingApproval&&(prior.listingApproval!==allowed||prior.listingGoal!==goal))listingAccess=false;
  const entry=ctx.entry===reportEntries.dmp?ctx.origin+'/':ctx.entry;
  if(['observe','interact'].includes(op)&&!(ctx.site==='dmp'?supervisedReportSelectors:reportSelectors).includes(selector))return {condition:'changed'};
  if(acting){
-  if(!prior||prior.session!==session||prior.selector!==selector||prior.until<=Date.now())return {condition:'changed'};
+  if(!prior||prior.session!==session||!!prior.ranking!==!!ranking||ranking&&prior.ranking!==ranking||prior.selector!==selector||prior.until<=Date.now())return {condition:'changed'};
   // The supervisor monitors progress. Each click or scroll still consumes
   // a live observation exactly once.
   if(scrolling?ref!==undefined||!['up','down'].includes(scroll):!prior.refs.includes(ref))return {condition:'changed'};
@@ -77,7 +119,15 @@ export async function explore(ctx,state,cmd,authorize){
   if(ref)previous=new Set((await tabs(ctx)).map(t=>t.id));
   await authorize();
   const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll]);
-  if(result&&result!=='acted')return {condition:issueFor(result)};
+  if(result?.listing){
+   if(!listingAccess||prior.listingApproval!==allowed||prior.listingGoal!==goal)return {condition:'changed'};
+   listing=result.listing;
+   details=await readListedProduct(ctx.workbench,goal,allowed,listing.id,authorize).catch(()=>null);
+   // Stop the optional detail lookup on a login page or timeout, retaining
+   // the already captured BI records and leaving a challenge for its owner.
+   if(!details?.sold)state.detailStop={goal,until:Date.now()+300000};
+   previous=null;
+  }else if(result&&result!=='acted')return {condition:issueFor(result)};
   // A navigation can destroy the script context before Chrome delivers
   // the reply. Observe the destination, never replay the click.
   lost=!result;
@@ -136,7 +186,7 @@ export async function explore(ctx,state,cmd,authorize){
    await authorize();
    recheck=Date.now()+2000;
   }
-  const projection=await execute(id,doc,observe,[ctx.site,ctx.entry,session,selector]);
+  const projection=await execute(id,doc,observe,[ctx.site,ctx.entry,session,selector,listingAccess,ranking]);
   if(!projection){doc=null;stable='';continue;}
   const {loadingRows,tableShell,...screen}=projection;
   if(screen.condition==='unapproved'&&pending(ctx,await get(id))){doc=null;stable='';continue;}
@@ -167,7 +217,19 @@ export async function explore(ctx,state,cmd,authorize){
    return {condition:screen.controls.length||screen.tables.length?'ok':'empty'};
   }
   await execute(id,doc,feedback,[session,false]);
-  state.explore={id,doc,session,selector,url:screen.url,refs:screen.controls.map(c=>c.ref),
+  if(listingAccess&&await listingApproval(ctx.workbench,goal,allowed).catch(()=>null)!==allowed){
+   listingAccess=false;
+   details=null;
+  }
+  if(listing||paused||!listingAccess){
+   screen.controls=screen.controls.filter(c=>!c.label.startsWith('上新商品已售（'));
+   if(listing||paused){
+    const attached=listingAccess&&listing&&joinListing(screen,listing,details);
+    screen.section.unshift(attached&&details?.sold?'上新商品已核对已售':details?.restricted?'商品详情受限':'上新商品已售未核实');
+   }
+  }
+  state.explore={id,doc,session,selector,...(ranking?{ranking}:{}),url:screen.url,refs:screen.controls.map(c=>c.ref),
+   ...(listingAccess?{listingGoal:goal,listingApproval:allowed}:{}),
    hadRows:screen.tables.length>0,until:Date.now()+180000};
   return screen;
  }

@@ -1,3 +1,5 @@
+import {requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
+import {titleLead} from './selection-subject.js';
 import {parentOf,productSample,projectMarketRows} from './report-market.js';
 
 // These are preferences for an assigned product question, never a list of
@@ -24,6 +26,33 @@ function bands(values,requested){
  // A custom range may span two native buckets. Inspect the intersecting
  // presets and retain the actual boundaries, even when coverage is partial.
  return candidates.sort((a,b)=>a.range[0]-b.range[0]);
+}
+
+// Only relay the bounded pair actually requested by the operator. A model
+// may choose a comparison, but cannot supply arbitrary form input.
+export function rankingContext(site,goal,band,category){
+ if(site==='bi'){
+  const subject=normalize(category).split('/').at(-1);
+  return /^[\u4e00-\u9fff]{2,18}$/.test(subject)?'bi:'+subject:undefined;
+ }
+ if(!['sycm','dmp','chanmama'].includes(site))return;
+ if(site!=='sycm'||!band)return true;
+ const {requested,excluded}=requestParts(goal);
+ const target=interval(band);
+ if(!target||!target.every(v=>v>=0&&v<10000&&Number(v.toFixed(2))===v)||/自定义|输入|填价/.test(excluded))return true;
+ const pair=target.join('-');
+ const candidates=normalize(requested).replace(/[¥￥元块]/g,'').match(/(?<![\d.])\d{1,4}(?:\.\d{1,2})?[-至到~–—]\d{1,4}(?:\.\d{1,2})?(?![\d.])/g);
+ return candidates?.some(value=>interval(value)?.join('-')===pair)?pair:true;
+}
+
+// This exception only links one dated BI listing to its own product detail.
+// It never enables a Tmall search, a review reader or an unrelated site.
+export function allowListingDetail(goal){
+ const {requested,excluded}=requestParts(goal);
+ const site=/天猫|tmall|跨站|外链|外部链接|站外|商品页|商品详情|详情页/i;
+ return !workspaceSourcesOnly(requested,excluded)&&!site.test(excluded)&&
+  !/(?:不要|不用|不再|暂不|不许|别|禁止|不得|不能|不准|不打开|不访问|跳过|排除|舍弃|避免).{0,16}(?:天猫|tmall|跨站|外链|跳转|详情)|(?:天猫|tmall|跨站|外链|详情页).{0,8}(?:不看|不查|不打开|不访问|禁止|跳过|不要|先停)/i.test(goal)&&
+  !/(?:只|仅)(?:用|看|读|查|限|允许|在|根据|参考|使用|核对|从|分析|打开|访问).{0,16}(?:边界|BI\b|报表|生意参谋|蝉妈妈|达摩盘)/i.test(requested);
 }
 
 export function createSelectionGuide(site,process,mission,goal=''){
@@ -59,26 +88,66 @@ export function createSelectionGuide(site,process,mission,goal=''){
    gap=message;
   }
   if(site==='bi'){
-   const shops=/^监控店铺\((\d+)\)$/,items=/^近期上新商品\((\d+)\)$/;
-   const first=re=>[...options].filter(s=>re.test(s)).sort((a,b)=>Number(a.match(re)[1])-Number(b.match(re)[1]))[0];
-   const selectedShop=[...current].some(s=>shops.test(s));
-   const shop=first(shops),item=first(items);
-   if(shop&&!selectedShop&&!hasProduct(page)){
-    const action=pick(shop);
-    if(action)return action;
+   if(current.has('商品详情受限')||current.has('上新商品已售未核实')){
+    note=(current.has('商品详情受限')?'天猫商品页需要登录或验证。':'未能核对同一商品的已售。')+
+     '已保留边界 BI 上新记录，继续分析其他证据，不将上新数当作销量。';
+    return;
    }
+   if(current.has('上新商品已核对已售')){
+    note='同一商品的已售来自天猫商品详情，保留原值，不代表上新周期内销量。';
+    return;
+   }
+   const shops=/^(同类|相关)?监控店铺\((\d+)\)$/,items=/^近期上新商品\((\d+)\)$/;
+   const selectedShop=[...current].find(s=>shops.test(s));
+   const rank=s=>s?.startsWith('同类')?2:s?.startsWith('相关')?1:0;
+   if(selectedShop)attempted.add(selectedShop);
+   const shop=[...options].filter(s=>shops.test(s)&&!attempted.has(s))
+    .sort((a,b)=>rank(b)-rank(a)||Number(a.match(shops)[2])-Number(b.match(shops)[2]))[0];
+   const item=[...options].filter(s=>items.test(s)).sort((a,b)=>Number(a.match(items)[1])-Number(b.match(items)[1]))[0];
    if(!shop&&!item&&!page.tables.length&&!current.has('上新监控')){
     const action=pick('上新监控','竞店上新监控','竞店上新');
     if(action)return action;
    }
-   const hasSales=page.tables.some(([header,...rows])=>header.some((h,i)=>
-    /^(?:已售|销量|已售件数|销售件数)$/.test(normalize(h))&&rows.some(row=>/\d/.test(row[i]))));
-   if(item&&!hasSales){
-    const action=choose(s=>s===item,{retain:hasProduct(page)});
+   const matches=[],wanted=category.split('/').at(-1);
+   let comparable=false,hasSales=false,named=false,numbered=false;
+   for(const [fields,...rows] of page.tables){
+    const col=key=>fields.indexOf(key);
+    for(const row of rows){
+     const n=Number(row[col('上新序号')]);
+     const title=normalize(row[fields.findIndex(h=>/^(?:商品|宝贝|产品)(?:名称|标题|名|信息)?$/.test(normalize(h)))]);
+     if(n)numbered=true;
+     if(title)named=true;
+     if(title&&wanted&&!title.includes(wanted)&&!titleLead(title,wanted))continue;
+     if(title)comparable=true;
+     const sold=row[fields.findIndex(h=>/^(?:已售|销量|已售件数|销售件数)$/.test(normalize(h)))];
+     if(/\d/.test(sold)){hasSales=true;continue;}
+     if(!n)continue;
+     const label=(row[col('天猫商品ID')]?'上新商品已售':'近期上新商品')+'('+n+')';
+     if(!options.has(label))continue;
+     const price=Number(String(row[fields.findIndex(h=>/^(?:价格|售价|零售价|标价)$/.test(h))]||'').replace(/[¥￥元]/g,''));
+     const fit=target&&price>0&&price>=target[0]&&price<=target[1];
+     matches.push({label,n,score:(title?2:0)+(fit?1:0)});
+    }
+   }
+   // Stay with an actual comparable product over any shop-name hint.
+   // Check only a bounded number of already monitored shops.
+   if(!comparable&&!hasSales&&shop&&!attempted.has('detail')&&
+      [...attempted].filter(s=>shops.test(s)).length<3&&
+      (!selectedShop&&!hasProduct(page)||rank(shop)>rank(selectedShop)||named&&!matches.length)){
+    const action=pick(shop);
     if(action)return action;
    }
+   const best=matches.sort((a,b)=>b.score-a.score||a.n-b.n)[0];
+   const candidate=best?.label||(!numbered&&(!named||comparable)&&!hasSales&&item);
+   if(candidate&&!attempted.has('detail')){
+    const action=choose(s=>s===candidate,{retain:hasProduct(page)});
+    if(action){attempted.add('detail');return action;}
+   }
+   if(named&&!comparable&&!matches.length&&wanted){
+    return reject('当前已监控店铺的可见上新未能对应目标品类。建议从同场景、同价带的市场排行商品找对标店并说明理由。没有新增关注。');
+   }
    if(!hasSales&&(current.has('上新商品需跨站')||current.has('商品详情链接未明'))){
-    note='上新商品详情需跨站或地址未核实，未打开外链。本站未显示已售，店铺上新数不能当作销量。';
+    note='上新商品详情需跨站或地址未核实，未打开外链。请在当前任务确认已授权本机 Chrome 的边界 BI 与天猫。本站未显示已售，店铺上新数不能当作销量。';
     if(!page.tables.length)gap=note;
    }
    return;
@@ -139,7 +208,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
     if(close)return close;
     return reject('类目菜单仍在展开，未引用遮挡的商品数据。');
    }
-   if(page.tables.length)projectMarketRows(page,productSample(page,category,active));
+   if(page.tables.length)projectMarketRows(page,productSample(page,category,active,process?.qualitative===true&&process.research?.qualitative===true));
    note='仅核实了上级类目，按商品名判断关联性，不代表目标细分类目整体。';
   }
   if(!current.has('商品')&&options.has('商品')&&ranked){
@@ -164,10 +233,17 @@ export function createSelectionGuide(site,process,mission,goal=''){
     note+='未见价格带筛选或单品售价，无法确认目标价位。';
    return;
   }
+  const exact=priceLabel+target.join('-');
+  if(!available.has(exact)){
+   const custom=pick('价格带·自定义')||pick('价格带·应用指定范围');
+   if(custom)return custom;
+  }
   const choices=bands(available,target);
   const selectedBand=choices.find(({label})=>current.has(label));
   if(selectedBand){
-   if(hasProduct(page))seenBands.add(selectedBand.label);
+   // Even an empty bucket is a completed observation. Move on to the
+   // next overlapping bucket and preserve the empty one as a limitation.
+   seenBands.add(selectedBand.label);
    if(selectedBand.range.some((value,i)=>value!==target[i]))
     note+='所选平台价带与目标价带仅部分匹配，按行核对售价，未核实目标价带整体成交。';
   }

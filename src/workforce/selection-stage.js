@@ -1,3 +1,4 @@
+import {titleLead} from './selection-subject.js';
 import {researchRows} from './research-review.js';
 import {researchText} from './research-plan.js';
 import {scopedSelectionEvidence,selectionChannel,channelLimits} from './selection-analysis.js';
@@ -18,7 +19,7 @@ const keyword=/^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜�
 const price=/^(?:商品)?(?:售价|零售价|价格|标价|到手价|成交价|单价|价格带|价带|价格区间)(?:[（(]元[）)])?$/;
 const period=/^(?:(?:统计|榜单|数据)?日期|统计周期|统计窗口|时间窗口|统计期间|统计时间|月份)$/;
 const sales=/^(?:近\d+[日天]|本期)?(?:销量|销售量|销售件数|成交件数|支付件数|支付买家数|成交人数|成交金额|销售额|成交量|支付金额)(?:[（(](?:件|人|元)[）)])?$/;
-const numeric=/^[¥￥约+\-＜＞≤≥]?\s*\d[\d.,，\s万千亿人次笔件元单名个%％+至到~～–—\-]*$/;
+const numeric=/^[¥￥约+\-＜＞≤≥]?\s*\d[\d.,，\s万千亿wW人次笔件元单名个%％+至到~～–—\-]*$/;
 const positive=v=>numeric.test(v)&&!/^[＜≤-]/.test(v)&&parseFloat(v.replace(/[¥￥约+＞≥,，\s]/g,''))>0;
 const fieldName=s=>s.replace(/\s/g,'');
 const normalize=value=>fieldName(String(value||'').normalize('NFKC')).toLowerCase();
@@ -47,7 +48,8 @@ function observation(file,site,row,scope,signals,citation){
  const match=word&&!item?keywordMatch(word,path,scope,metrics):'direct';
  if(!match)return {excluded:'category'};
  const related=match!=='direct';
- if((item||!word)&&scope.category&&![item,path].some(v=>normalize(v).includes(normalize(scope.category))))return {excluded:'category'};
+ const namedLead=scope.qualitative===true&&titleLead(item,scope.category,path);
+ if(!namedLead&&(item||!word)&&scope.category&&![item,path].some(v=>normalize(v).includes(normalize(scope.category))))return {excluded:'category'};
  if(item&&conflictingProduct([item,path,get(/^(?:SKU|规格|型号|款式)$/i)].map(normalize).join(' '),scope.category))return {excluded:'category'};
  // Apply the same category and retail-band filters as the final analysis,
  // but to each of the cited rows alone, before selecting any examples.

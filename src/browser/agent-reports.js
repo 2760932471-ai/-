@@ -81,7 +81,11 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
      // A workspace-specific report is already the operator's chosen page.
      // Never leave it for a built-in menu or tab.
      view:guided||reports.some(r=>r.site===report.site&&r.endpoint===report.endpoint)?reportView(report.site,options.reportGoal,guided):undefined,
-     entry:report.endpoint,section:'',reportGoal:options.reportGoal};
+     entry:report.endpoint,section:'',reportGoal:options.reportGoal,
+     ranking:guided&&options.ranking&&(options.ranking===true||
+      report.site==='bi'&&typeof options.ranking==='string'&&/^bi:[\u4e00-\u9fff]{2,18}$/.test(options.ranking)||report.site==='sycm'&&
+      typeof options.ranking==='string'&&navigationLabel('价格带 · '+options.ranking))?options.ranking:undefined,
+     listingGoal:guided&&report.site==='bi'&&token.test(options.listingGoal||'')?options.listingGoal:undefined};
     if(current(report)!==version)throw Error();
     await session.driver.open(report.endpoint);
    }
@@ -93,7 +97,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
    if(driver.localSnapshot&&!await driver.blocked()&&!loginRequired(report.site)){
     // Only opaque handles to the latest visible navigation items cross the link.
     // As for a server-side read, recheck the report, route and columns here.
-    let page=await driver.localSnapshot({goal:session.reportGoal,scroll:snapshot?null:args.value,...(session.supervised?{supervised:true,ref:args.ref}:{})});
+    let page=await driver.localSnapshot({goal:session.reportGoal,ranking:session.ranking,listingGoal:session.listingGoal,scroll:snapshot?null:args.value,...(session.supervised?{supervised:true,ref:args.ref}:{})});
     if(current(report)!==version)throw Error();
     if(!snapshot)session.commands.add(args.commandId);
     // A menu can be remounted while the model is deciding. Chrome may
@@ -106,7 +110,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
      if(await driver.blocked())throw Error();
      await options.beforeObserve(reportRecovery);
      if(!supervised(report.site)||!monitored(report.site)||loginRequired(report.site)||current(report)!==version)throw Error();
-     page=await driver.localSnapshot({goal:session.reportGoal,supervised:true,reobserve:true});
+     page=await driver.localSnapshot({goal:session.reportGoal,ranking:session.ranking,listingGoal:session.listingGoal,supervised:true,reobserve:true});
      if(current(report)!==version||!monitored(report.site))throw Error();
      if(transient(page)&&!loginRequired(report.site)&&!await driver.blocked()){
       reportUnavailable=page.extensionIssue;

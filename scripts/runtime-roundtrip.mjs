@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const root=resolve(process.argv[2]||'.');
 const version=JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
-assert.equal(version,'0.57.1');
+assert.equal(version,'0.57.2');
 globalThis.fetch=()=>{throw Error('Offline verification only');};
 const load=path=>import(pathToFileURL(join(root,path)));
 const {openRuntimeStorage,reportInventory}=await load('src/runtime/storage.js');

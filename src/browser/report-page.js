@@ -26,9 +26,24 @@ export function reportTables(raw,view,allowListings,custom,scan){
    // a separate board column. Retain generic measures for the selected rows.
    const rank=selectedBoards&&numeric&&name.match(/(营销|搜索|销量|热销新品)榜?排名$/)?.[1];
    if(rank&&!selectedBoards.has(rank))continue;
-   if(numeric||dimension.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
+   if(numeric||dimension.test(name)||allowListings&&/^(?:上新序号|店铺旁计数|当日上新数|详情展示价|主图说明)$/.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
+   if(scan?.ranking)continue;
    if(columns.length>12){columns.pop();if(scan)scan.truncated=true;break;}
    if(columns.length===12&&!scan)break;
+  }
+  // Wide product rankings frequently append the item ID and age after
+  // advertising metrics. Reserve room for the verified board and window.
+  if(scan?.ranking){
+   const order=scan.ranking==='dmp'?/^(?:商品ID|宝贝ID|上架天数|成交件数|成交金额|销量|支付买家数|付费点击量)$/:
+    scan.ranking==='sycm'?/^(?:支付买家数|支付金额|支付件数|交易总量|交易增速|交易指数|商品关键词|排名|售价|价格带)$/:
+    /^(?:(?:昨日|商品卡|直播|视频)?销量|关联达人|关联视频|数据口径)$/;
+   const cap=scan.ranking==='sycm'?8:scan.ranking==='dmp'?9:11;
+   if(columns.length>cap){
+    const priority=h=>/^(?:天猫)?(?:商品|宝贝)(?:ID|名称|标题|信息)?$|^(?:所属)?店铺(?:名|名称)?$|^统计(?:时间|日期|周期|窗口)$/.test(h)?0:order.test(h)?1:2;
+    columns.sort((a,b)=>priority(a.header)-priority(b.header)||a.i-b.i);
+    columns.splice(cap);
+    columns.sort((a,b)=>a.i-b.i);
+   }
   }
   // A new listing can be observed before any price or transaction is
   // shown. Require the shop, item and a dated listing in that same row.
@@ -49,7 +64,10 @@ export function reportTables(raw,view,allowListings,custom,scan){
     if(scan&&value.length>120)scan.truncated=true;
     if(!value||value.length>120||/(?:^|\D)1[3-9](?:[ -]?\d){9}(?:\D|$)/.test(value))return '';
     if(custom&&/(?:[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|[a-z0-9_-]{24,}|密钥|口令|姓名|客户编号|身份证|收货|卡号|手机号|api[_ -]?key|session|credential|passwd|access[_ -]?key|^sk-)/i.test(value))return '';
-    if(header==='数据口径')return value==='蝉妈妈预估'?value:'';
+    if(header==='店铺旁计数'||header==='当日上新数')return /^\d{1,5}$/.test(value)?value:'';
+    if(header==='详情展示价')return /^(?:平台补贴后|券后|优惠前|到手价|活动价|售价)?[¥￥]\d{1,6}(?:\.\d{1,2})?起?$/.test(value)?value:'';
+    if(header==='上新序号')return /^(?:[1-9]|1[0-2])$/.test(value)?value:'';
+    if(header==='数据口径')return value==='蝉妈妈预估'||allowListings&&['天猫商品页已售','天猫商品详情'].includes(value)?value:'';
     if(item)return /^\d{1,22}$/.test(value)?value:'';
     if(/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s*(?:至|~|-|—)\s*\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)?$/.test(value)&&/日期|窗口|周期|上架时间|上新时间/.test(header))return value;
     if(numeric){
@@ -67,7 +85,12 @@ export function reportTables(raw,view,allowListings,custom,scan){
    });
    if(selectedBoards&&board>=0&&!selectedBoards.has(cells[board].replace(/热门|明星|榜单|榜/g,'')))continue;
    if(selectedBoards&&board<0&&!columns.some((column,i)=>column.rank&&cells[i]))continue;
-   const newListing=allowListings&&listing.every(i=>cells[i])&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
+   // A dated, image-only BI tile may still identify the exact item. It is
+   // navigable as a lead, never a sale or evidence of the target category.
+   const tile=allowListings&&!cells[listing[1]]&&cells[listing[0]]&&
+    /^\d{5,22}$/.test(cells[columns.findIndex(c=>c.header==='天猫商品ID')])&&
+    cells[columns.findIndex(c=>c.header==='上新序号')];
+   const newListing=allowListings&&(tile||listing.every(i=>cells[i]))&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
    // Rank numbers may be rendered long before the search terms or
    // products. A numbered skeleton is not evidence of a business result.
    const hasMeasure=cells.some((v,i)=>v&&columns[i].numeric&&!/排名|名次/.test(columns[i].header));

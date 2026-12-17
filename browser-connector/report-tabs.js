@@ -34,7 +34,7 @@ function context(grant,site){
  if(!origin||!Number.isInteger(grant.windowId)||!Number.isInteger(grant.tabId)||!grant.documentId)invalid();
  const key='reportTab:'+JSON.stringify([grant.scope,grant.workspace,grant.tabId,site]);
  const identity=JSON.stringify([grant.approval,grant.documentId,grant.windowId,profile.endpoint,profile.epoch]);
- return {site,origin,key,identity,windowId:grant.windowId,entry:profile.endpoint};
+ return {site,origin,key,identity,windowId:grant.windowId,entry:profile.endpoint,workbench:grant};
 }
 async function locked(ctx,work){
  const {key,identity}=ctx;

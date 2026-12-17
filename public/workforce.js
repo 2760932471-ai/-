@@ -145,7 +145,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    </details>${receipt}
    <div class="staff-runtime-receipt">
     <details><summary>按问题选渠道</summary>
-     <p>围绕已有基础款衍生、自有爆品升级、从竞品或站外机会切入三类方向，按问题和授权选择资料。暂不打开天猫。少量样本也可支持初步判断，需说明依据和缺口。</p>${channels}
+     <p>围绕已有基础款衍生、自有爆品升级、从竞品或站外机会切入三类方向，按问题和授权选择资料。暂不打开天猫采集评价。边界 BI 和天猫都已授权时，可核对同一上新商品的已售。单条观察也可用于设计试验。</p>${channels}
     </details>
     <details><summary>选品交接与产品策划</summary>${handoff}</details>
    </div>
@@ -227,7 +227,7 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
    const methods=skills.filter(s=>s.id.startsWith('analysis.')&&s.id!=='analysis.opportunity');
    const resources=e.exclusive?[
     ['专属空间',esc(e.workspaceName)],['资料采集','<a class="staff-link" href="#ai-config/skills/browser.investigate">浏览器执行智能体</a>'+
-     (e.id===selectionOwnerId?'<br>按需核对生意参谋市场排行、达摩盘热销新品、边界 BI 竞店上新和蝉妈妈站外线索。暂不访问天猫，已有评价可作为补充资料。':'')],
+     (e.id===selectionOwnerId?'<br>按需核对生意参谋市场排行、达摩盘热销新品、边界 BI 竞店上新和蝉妈妈站外线索。可用双重授权核对上新商品的天猫已售。评价只用已有资料。':'')],
     [e.id===selectionOwnerId?'可选分析技能':'按需分析',methods.map(s=>'<a class="staff-link" href="#ai-config/skills/'+encodeURIComponent(s.id)+'">'+esc(s.name)+'</a>').join('　')],
     ['任务流',linked.map(t=>'<button type="button" class="text-button" data-flow-template="'+esc(t.id)+'">'+esc(t.name)+' →</button>').join('、')],
     ['执行模型',state.flows?.modelReady?'跟随总控选模':'<a class="staff-link" href="#ai-config/models">连接分析模型 →</a>']

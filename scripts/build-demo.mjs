@@ -11,7 +11,7 @@ function moduleBundle(name,source,prelude=''){
 // silently become undefined only in the downloadable preview.
 // The offline UI shares the same task and model routes. Bind the current
 // pure planning modules too, without enabling network or paid providers.
-const skillDependencies=['agent-runtime','report-routing','research-plan','muyaju-process','consumer-evidence','selection-signals','selection-measures','selection-analysis','research-review','analysis-methods','selection-opportunity','product-planning','report-monitor','report-collection','report-decision','browser-agent'].map(name=>'src/workforce/'+name+'.js');
+const skillDependencies=['agent-runtime','report-routing','research-plan','muyaju-process','consumer-evidence','selection-signals','selection-measures','selection-subject','selection-analysis','selection-decisions','research-review','analysis-methods','selection-opportunity','product-planning','report-monitor','report-collection','report-decision','browser-agent'].map(name=>'src/workforce/'+name+'.js');
 const methodDependencies=['evidence-chain','method-memory','method-search','derived-method','method-state','pilot-scheduler',
  'capability-contracts','method-planner','method-executor','method-review','exploration-runtime','exploration-delivery']
  .map(name=>'src/taskflows/'+name+'.js');
@@ -152,7 +152,7 @@ const planningModules={
  'src/taskflows/report-handoff.js':'({monitoredNode:()=>false,retireReviews(){},finishReportStudy(){throw Error("请在工作台服务中使用已保存的报表。")},stageReport(){throw Error("请在工作台服务中查看已保存的分站记录。")}})',
  'src/workforce/report-checkpoints.js':'({reportCheckpoint(){throw Error("请在工作台服务中核实报表断点。")}})',
  'src/workforce/report-research.js':'({createResearchCheck(){throw Error("请在工作台服务中核对报表。")},researchMode(){throw Error("请在工作台服务中核对报表。")}})',
- 'src/workforce/selection-guide.js':'({createSelectionGuide(){throw Error("请在工作台服务中核对选品报表。")},selectionScopeNote(){return ""}})',
+ 'src/workforce/selection-guide.js':'({rankingContext(){return undefined},allowListingDetail(){return false},createSelectionGuide(){throw Error("请在工作台服务中核对选品报表。")},selectionScopeNote(){return ""}})',
  'src/workforce/report-sync.js':'({createReportSync(){throw Error("请在工作台服务中同步报表。")},recentReportDays(){throw Error("请在工作台服务中同步报表。")}})',
  'src/taskflows/offer-search.js':'({searchPublicOffers:async()=>[],fetchOfferDetail:async()=>null})',
  'node:crypto':'({randomUUID:previewUUID,createHash:previewCreateHash})',

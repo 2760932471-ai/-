@@ -13,6 +13,7 @@ const instruction=qualitative=>[
  (qualitative?'本次只做方向初筛。依据少量直接相关的原始行，指出具体场景、可能的需求、反例和有待验证的假设。仅当下一来源能改变方向或推翻假设时补查。未核实的数量、趋势、成交归属和统计范围需保留为限制，不必为补齐这些字段继续调查。不能把线索当成市场结论。只有 canFinish 为真且引文足以支持定性判断，':
   '只有 canFinish 为真，所引用的本次证据覆盖了必要指标和对照，足以回答本题且不存在关键缺口，')+
   '返回 {"state":"enough","refs":["记录编号"],"reason":"简短解释哪些依据满足结束条件","next":null}。必须检查反例，不能因行数多就结束。',
+ qualitative?'已有有效样本时，想再查可选来源，需另附 impact:{kind:"web|sample|supplier|internal",ifYes:"核对成立时的具体决定",ifNo:"不成立时的不同决定"}。只有网页原始记录能改变下一步才用 web。若只差实物、报价、本店档案或两种结果都做同样的事，保留引文并令 next 为 null，转交主办人。无需等待本店档案。':'',
  '若存在冲突或缺口，返回 {"state":"conflict"或"missing","refs":["有则列出记录编号"],"reason":"什么仍不确定","next":"pending中的一个id","focus":"下一处优先核对的具体问题"}。优先选择独立且口径匹配的来源，仅在补查条件成立时用备选。',
  '如果再查看所有待选来源也不能解决缺口，可将 next 设为 null 并在 reason 中解释限制。指定必查的来源必须保留。不重复已查来源。不输出个人信息、原始数值、网址、操作指令或思考过程。仅输出 JSON。'
 ].join(' ');
@@ -66,6 +67,15 @@ export function referenceCheck(evidence,question){
  };
 }
 
+// Optional follow-ups must make a difference to the action. Neither an
+// ambiguous model response nor an offline dependency can widen a grant.
+export function webDecision(impact){
+ const ifYes=researchText(impact?.ifYes),ifNo=researchText(impact?.ifNo);
+ const action=s=>s.normalize('NFKC').replace(/[\p{P}\s]/gu,'');
+ if(impact?.kind==='web'&&ifYes&&ifNo&&action(ifYes)&&action(ifNo)&&action(ifYes)!==action(ifNo))
+  return {kind:'web',ifYes,ifNo};
+}
+
 export async function reviewResearch({plan,goal,pending,evidence,history,latest,canFinish,supportsRefs,qualitative=false},options){
  const {model,modelCall,check=()=>{},reserveCall=async()=>true}=options;
  if(!model||!modelCall||!pending.length)return;
@@ -88,7 +98,14 @@ export async function reviewResearch({plan,goal,pending,evidence,history,latest,
  if(value.state==='enough'){
   if(!canFinish||!refs.some(ref=>evidence.some(row=>row.ref===ref&&row.source===latest.source))||value.next!=null||supportsRefs&&!supportsRefs(refs))return;
  }else if(value.next!==null){
-  if(!focus||!pending.some(s=>s.id===value.next))return;
+  const mission=pending.find(s=>s.id===value.next);
+  if(!focus||!mission)return;
+  if(qualitative&&canFinish&&!mission.required&&refs.length&&supportsRefs?.(refs)){
+   const impact=webDecision(value.impact);
+   if(!impact)return {state:value.state,reason:'已有可核对样本。未说明继续查网页如何改变决定，转入逐款分析。'+reason,
+    refs:[...new Set(refs)],next:null};
+   return {state:value.state,reason,refs:[...new Set(refs)],next:value.next,focus,impact};
+  }
  }else if(!refs.length||qualitative&&(!canFinish||!supportsRefs?.(refs)))return;
  return {state:value.state,reason,refs:[...new Set(refs)],next:value.next||null,...(value.next?{focus}:{})};
 }
