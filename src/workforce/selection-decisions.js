@@ -1,4 +1,4 @@
-import {bathroomScope,departmentRow,departmentProduct,titleLead} from './selection-subject.js';
+import {bathroomScope,departmentRow,sinkCategory,sinkRow,sinkScopeFor,departmentProduct,titleLead,requiresProductSubject} from './selection-subject.js';
 import {createHash} from 'node:crypto';
 import {researchText} from './research-plan.js';
 import {tableRow,cleanCell,misquotedMetric} from './selection-measures.js';
@@ -80,6 +80,7 @@ export function candidateSubject(process,idea,citations){
  const target=cleanCell(process?.category);
  const name=cleanCell(idea?.name);
  const department=bathroomScope(target);
+ let sinkSubject='',hardwareSubject='';
  for(const ref of citations){
   if(!ref)continue;
   const row=tableRow(ref);
@@ -89,11 +90,23 @@ export function candidateSubject(process,idea,citations){
   // No shop, title of the report, metric or adjacent row can name the item.
   const item=title||word||(!row?cleanCell(ref.quote):'');
   if(!item)continue;
+  const sink=sinkCategory(path);
+  const scope=sinkScopeFor(process,ref.siteId);
+  if(scope&&!department&&!title)continue;
+  if(title&&(sink&&department||scope&&!department)){
+   // Separate directions may cite a kit and a single basin. They must
+   // not share a sales figure or become a single procurement item.
+   const kind=sink||scope;
+   if(!scope||!sinkRow(path,title,scope)||!sinkRow(path||sinkCategory(kind),name,kind))return '';
+   if(sinkSubject&&sinkSubject!==kind)return '';
+   sinkSubject=kind;
+   continue;
+  }
   if(department){
    if(!departmentRow(path,item))continue;
    const product=departmentProduct(item,path);
    const named=departmentProduct(name,path);
-   if(product&&named&&(product.includes(named)||named.includes(product)&&item.includes(named)))return product;
+   if(product&&named&&(product.includes(named)||named.includes(product)&&item.includes(named)))hardwareSubject||=product;
   }else if(target){
    // A linked SKU review may describe the action without repeating the
    // name of the item specified by the operator. Do not infer it for an
@@ -110,7 +123,7 @@ export function candidateSubject(process,idea,citations){
    if(product)return product;
   }
  }
- return '';
+ return sinkSubject&&hardwareSubject?'':sinkSubject||hardwareSubject;
 }
 
 // Even a row with no price or store affiliation can identify a test.
@@ -129,7 +142,7 @@ export const operatingBrief=[
  '用一件具体商品、一个可定位的原词或一次使用动作切入。把场景写到人、动作、使用条件、现有解法和不便。区分直接反馈、购前顾虑与根据商品特征推断的问题。榜单快照只说明出现过。比较同周期同规格时保留销量区间和单位，不把单期排名当成增长，不把达人覆盖当成商品力。',
  '逐款提出能竞争的解释。比如功能实际解决了什么、换成低价组合或直播演示是否同样解释观察。指出两种解释各自预期的不同现象。test 写一个能把它们分开的低成本对照办法，保持哪些条件相同、改变什么、观察什么。goWhen 和 stopWhen 必须导致不同动作。若瓶颈在实物或报价，交验证任务，不再刷榜。',
  '先比较维持现状、只改说明、单加配件、改结构、另找供方中最强的便宜替代方案。说明为何这一款更值得先占用一次验证机会、别的办法何时反超。没有可靠对照不编第二款，允许只试一个方向或全部暂缓。优先验证是试验顺序，不能说已打样、下单或批准采购。',
- '先核实每个候选的商品主体属于 brief.category 并由该方向引用的商品标题或用户原话支持。subject 填原文中的具体通用品名。name 先写具体实物再写改进点，避免只写尺寸、适配、组合或场景。不能把道具、柜内物品、使用者服装或配套商品当作候选。默认经营范围只限定调查对象，不能证明本店已经销售。没有匹配商品时不推荐其他行业商品。',
+ '先核实每个候选的商品主体属于 brief.category 或 brief.stationCategories 明确允许的本站范围，并由该方向引用的商品标题或用户原话支持。水槽单品和套餐分别判断，配件、店铺名和其他渠道的类目不能扩大范围。subject 填原文中的具体通用品名。name 先写具体实物再写改进点，避免只写尺寸、适配、组合或场景。不能把道具、柜内物品、使用者服装或配套商品当作候选。默认经营范围只限定调查对象，不能证明本店已经销售。没有匹配商品时不推荐其他行业商品。',
  '没有本店资料，直接从市场机会出发。用可见竞品、用户原做法或最简单的替代样作对照，提出具体试法，不要求先提供本店档案。不虚构本店已有、空白、畅销、缺陷、成本、毛利或供应。若用户明确要核实本店事实，标明该事实未决。目标价带是委托条件，不能当作已观察价格。',
  opportunityCriteria,estimateLimit,soldLimit,
  'path 用 new 表示竞品或站外切入，extend 需要引用本店基础款，upgrade 需要同一自有款使用评价、重复问题和畅销依据，否则用 unknown。只有购前提问可先试选购说明。没有证据的性能只写测试目标。仅采用已关联到同一商品的天猫详情已售，不发起额外搜索或评价采集，其他渠道的流量不能等同于站内需求。',
@@ -200,7 +213,7 @@ function readCandidate(raw,refs,process){
  }
  // Keep the same key when a supplementary quote changes the order of e ids.
  const subject=candidateSubject(process,{name:row.name,subject:raw.subject},citations);
- if(process?.scopeSource==='employee'&&!subject)return;
+ if(requiresProductSubject(process)&&!subject)return;
  if(subject)row.subject=subject;
  const primary=facts(citations[0]);
  row.id='c'+hash([row.name,primary.owned||primary.listing||primary.product||'',primary.sku]).slice(0,10);

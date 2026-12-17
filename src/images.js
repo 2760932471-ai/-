@@ -1,6 +1,7 @@
 import {exampleReviewLabel} from '../public/deliberation.js';
 import {productFrame} from './workforce/selection-opportunity.js';
 import {candidateSubject} from './workforce/selection-decisions.js';
+import {requiresProductSubject} from './workforce/selection-subject.js';
 import {draftSelectionExample,legacyOpenSelection,automaticSelectionExample,sameSelectionExample,selectionExampleTarget} from '../public/selection-example.js';
 import {availableSelectionFile,currentMainPlan,imagePlanReference,planningProduct,referencesPlan} from '../public/selection-design.js';
 import {imageRoles,imageRole,imageIntent} from '../public/image-routing.js';
@@ -34,6 +35,7 @@ export function selectionExamplePrompt(g,target){
  const focus=card.directions?.[0],process=g.flow.plan.dispatch.muyajuProcess;
  const subject=formal?g.skillData.copyBrief.productName:card.subject;
  const bound=!formal&&subject&&focus;
+ if(!formal&&requiresProductSubject(process)&&!bound)return '';
  if(bound&&(focus.subject!==subject||candidateSubject(process,focus,focus.citations||[])!==subject))return '';
  const name=visual(subject||focus?.name||card.proposedDirection||card.direction);
  const scene=bound?visual(productFrame(subject,focus)):formal?visual(plan?.imageBrief)||visual(plan?.sections?.[0]?.text):visual(card.concept.content.imageBrief)||visual(card.concept.content.main);

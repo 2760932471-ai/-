@@ -107,6 +107,8 @@ test('边界 BI 仅核实标价时，未显示销量只作说明，不阻断已�
  const {result}=await read('bi',[screen([],['上新监控'],[[['商品名称','标价'],[product,'169']]])],['标价'],'核对单品标价');
  assert.equal(result.status,'succeeded',result.summary);
  assert.match(JSON.stringify(result.artifacts),/未核实该商品的已售数/);
+ assert.equal(result.artifacts[0].scope.match(/仅核对可见商品标价/g)?.length,1);
+ assert.match(result.artifacts[0].scope,/未核实上新日期或实际成交价/);
  assert.doesNotMatch(JSON.stringify(result.reportGaps||[]),/上新数量不能当作销量/);
 });
 

@@ -1,7 +1,7 @@
 import {createBiSweep} from './report-bi-sweep.js';
 import {requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
-import {bathroomScope,departmentCategory,departmentBranch,departmentPriority} from './selection-subject.js';
-import {parentOf,productSample,projectMarketRows} from './report-market.js';
+import {bathroomScope,departmentCategory,departmentBranch,departmentPriority,sinkCategory,categoryRoute} from './selection-subject.js';
+import {parentOf,productSample,projectMarketRows,projectSinkRows} from './report-market.js';
 import {createRankingScan} from './selection-paging.js';
 
 // These are preferences for an assigned product question, never a list of
@@ -65,15 +65,17 @@ export function createSelectionGuide(site,process,mission,goal=''){
  const question=mission?.question||goal;
  if(site==='sycm'&&(/搜索排行|搜索词排行|关键词排行/.test(goal)&&!/交易(?:增速|总量)|市场排[名行]/.test(goal)||
     /搜索词|搜索需求|关键词/.test(question)&&!/商品|成交|交易/.test(question)))return;
- const category=normalize(process.category),target=interval(process.priceBand);
+ const category=site==='sycm'&&mission?.category==='水槽单品'&&process.kitchenSinks?'水槽单品':normalize(process.category);
+ const sink=site==='sycm'&&(sinkCategory(category)||(category==='水槽'?'水槽单品':''));
+ const target=interval(process.priceBand);
  const department=bathroomScope(category);
  const growth=/交易增速|起量|增长较快|增速排行/;
  const order=/交易增速|交易总量/.test(goal)?(/交易增速/.test(goal)?'交易增速':'交易总量'):
   growth.test(goal)||growth.test(question)?'交易增速':'交易总量';
  const attempted=new Set(),seenBands=new Set();
- const scan=site==='sycm'&&createRankingScan(category,goal,target);
+ const scan=site==='sycm'&&createRankingScan(sink||category,goal,target);
  let gap='',note='',finish='';
- function inspect(page,resume=false){
+ function inspect(page,resume=false,preference){
   finish='';
   gap=note='';
   if(page.blocked)return;
@@ -184,13 +186,49 @@ export function createSelectionGuide(site,process,mission,goal=''){
    const action=pick('市场排行','市场排名')||pick('市场洞察')||(!hasProduct(page)&&!current.has('市场')&&pick('市场'));
    if(action)return action;
   }
-  const matches=active===category||department&&departmentCategory(active)&&!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(path);
+  const matches=sink?sinkCategory(path)===sink:active===category||department&&departmentCategory(active)&&!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(path);
   if(matches&&(page.scroll?.filter==='category'||[...options].some(s=>s.startsWith('类目·')))){
    const close=choose(s=>s==='分析类目',{phase:'close:'});
    if(close)return close;
    return reject('类目菜单仍在展开，未引用遮挡的商品数据。');
   }
-  if(category&&!matches&&(hasPicker||active)){
+  if(category&&!matches&&(hasPicker||active||sink)){
+   if(preference&&controls.includes(preference)&&preference.label.startsWith('类目 · ')){
+    const name=normalize(preference.label).slice('类目·'.length);
+    if(categoryRoute(name,sink||category)){
+     const step=pick(normalize(preference.label));
+     if(step)return step;
+    }
+   }
+   if(sink){
+    // The SYCM picker has three columns. The final option may be a
+    // compound label such as 厨盆/水槽 > 水槽单品, alongside 水槽套餐.
+    const choices=[...options].filter(s=>s.startsWith('类目·'));
+    const route=[s=>sinkCategory(s)===sink,s=>/^(?:厨盆|厨房)\/水槽$/.test(s),
+     s=>s==='厨房',s=>s==='家装主材'];
+    for(const test of route){
+     const labels=choices.filter(s=>test(s.slice('类目·'.length)));
+     if(labels.length>1)return reject('发现多个同名水槽类目，未引用未确认的排行榜。');
+     if(labels.length){
+      const action=pick(labels[0]);
+      if(action)return action;
+     }
+    }
+    if(!choices.length&&!page.scroll?.filter){
+     const open=pick('分析类目');
+     if(open)return open;
+    }
+    if(page.scroll?.filter==='category'){
+     const direction=page.scroll.down?'down':page.scroll.up?'up':'';
+     const key=JSON.stringify([direction,page.scroll.position,choices]);
+     if(direction&&!attempted.has(key)){
+      attempted.add(key);
+      suppressed(page);
+      return {action:'scroll',value:direction,label:direction==='down'?'向下滚动':'向上滚动'};
+     }
+    }
+    return reject('未确认切换至「'+sink+'」，不采用'+(active?'「'+active+'」':'当前类目')+'的商品表。');
+   }
    const parent=s=>s===category||parentOf(s,category)||department&&departmentBranch(s);
    // Select a visible ancestor only to reach a matching branch. A broad
    // report may contribute named items, never a whole-category result.
@@ -229,6 +267,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
   }
   // A correct category heading alone does not make each product relevant.
   // Keep the original grid for pagination and only expose matching products.
+  if(sink&&matches&&page.tables.length)projectSinkRows(page,path,sink);
   if(department&&(matches||!path)&&page.tables.length){
    const relevant=productSample(page,category,active||'未知',process.qualitative);
    if(relevant.length!==page.tables.length||relevant.some((table,i)=>table.length!==page.tables[i].length)){
@@ -242,12 +281,16 @@ export function createSelectionGuide(site,process,mission,goal=''){
    if(!hasProduct(page))return reject('未确认市场排行已切换到商品。');
   }
   if(ranked&&current.has('店铺')&&!current.has('商品'))return reject('未确认切到商品，店铺排名不作为同款的交易依据。');
-  const metric=[...current].find(s=>/^交易(?:总量|增速)$/.test(s));
+  const metrics=[...current].filter(s=>/^交易(?:总量|增速)$/.test(s));
+  if(metrics.length>1)return reject('交易榜单同时显示了多个选中项，未合并不同口径的排行。');
+  const [metric]=metrics;
   if(metric!==order&&options.has(order)){
    const action=pick(order);
    if(action)return action;
    return reject('未确认市场排行已按'+order+'筛选。');
   }
+  if(ranked&&metric!==order&&(/交易总量|交易增速/.test(goal)||sink&&order==='交易增速'))
+   return reject('未确认市场排行已按'+order+'筛选，未用其他榜单代替。');
   if(!metric&&[...available].some(s=>/^交易(?:总量|增速)$/.test(s))){
    const action=pick('交易总量')||pick('交易增速');
    if(action)return action;
@@ -258,6 +301,23 @@ export function createSelectionGuide(site,process,mission,goal=''){
    const band=[...current].find(s=>s.startsWith(priceLabel));
    const step=scan(page,raw,[path,metric,band]);
    if(step?.rewind||step?.discard)suppressed(page);
+   else if(raw.repeated&&page.tables.length===1){
+    // Apply the overlap check to the original coordinates, after any
+    // category filter. The first observation retains its page and rank.
+    const [header,...rows]=page.tables[0],source=page.marketSample?.source[0];
+    const positions=[],keep=rows.filter((_,i)=>{
+     const index=source?.rows[i]??i+1;
+     if(raw.repeated.has(index))return false;
+     positions.push(index);
+     return true;
+    });
+    if(keep.length!==rows.length){
+     if(source)source.rows=positions;
+     else page.rankingRows=positions;
+     projectMarketRows(page,keep.length?[[header,...keep]]:[]);
+     note+='跨页重复行仅保留首次观察，未重复计入商品。';
+    }
+   }
    finish=step?.reason||'';
    return step?.move;
   }

@@ -1,3 +1,4 @@
+import {sinkCategory,sinkScopeFor,requiresProductSubject} from './selection-subject.js';
 import {selectionBriefText} from '../../public/selection-brief.js';
 import {observationDigest,candidateSubject} from './selection-decisions.js';
 import {agentMessages} from './agent-runtime.js';
@@ -281,6 +282,12 @@ export function productFrame(subject,idea){
  return '以「'+subject+'」实物为唯一视觉主体。'+shot+'。仅表现设计构想，不示意尚未核实的效果。';
 }
 
+// In a cross-department search the handoff is for the first verified
+// product, independent of the employee's default department.
+function productScope(process,focus){
+ const category=sinkCategory(focus?.subject)||process.category;
+ return [line(category),line(process.priceBand)].filter(Boolean).join(' · ');
+}
 function attachBrief(o,result,references,process){
  const focus=o.directions?.[0];
  const refs=uniqueReferences((focus?[focus]:o.reasons).flatMap(r=>r.citations));
@@ -293,7 +300,7 @@ function attachBrief(o,result,references,process){
   return selected.length?[...new Set(selected)]:fallback;
  };
  const target=o.proposedDirection||o.direction;
- const scope=[line(process.category),line(process.priceBand)].filter(Boolean).join(' · ');
+ const scope=productScope(process,focus);
  o.competitors=comparisonProducts(result,references,refs);
  if(focus){
   o.requirements=many(result.requirements,['拟解决「'+focus.scenario+'」中的使用问题，验收目标为「'+focus.goWhen+'」。功能与规格待产品部核对。']);
@@ -366,7 +373,7 @@ function qualitativeReport(result,references,reports,process,reviewed){
   const proposed=row.path??(result.directions.length===1?result.path:undefined);
   const item={priority:row.priority,citations,...candidateRoute(proposed,citations)};
   const subject=candidateSubject(process,row,citations);
-  if(process.scopeSource==='employee'&&!subject)
+  if(requiresProductSubject(process)&&!subject)
    return heldDecision([{name:'未匹配经营品类',reason:'当前引用无法对应「'+process.category+'」内的具体商品，不推荐其他类目，也不制作示例图。'}]);
   if(subject)item.subject=subject;
   for(const field of fields){
@@ -413,11 +420,14 @@ function qualitativeReport(result,references,reports,process,reviewed){
   ...(process.sampleSources?.length?[process.sampleSources.join('、')+' 仅核对了已读样本，未确认整表覆盖。']:[]),
   ...(sources.length===1?['仅有一个来源，多项分析引用同一记录只计一次。']:[]),
   ...(refs.some(r=>r.clueOnly)?['部分记录仅提供线索，无法确认具体商品或目标价带的成交。']:[]),
+  ...(directions.some(d=>sinkCategory(d.subject))?['水槽单品与套餐分开判断，价格、成交和规格不能互相套用。']:[]),
+  ...(process.kitchenSinks&&directions.some(d=>sinkCategory(d.subject)&&d.citations.some(r=>r.siteId==='agent-browser-dmp'&&sinkScopeFor(process,r.siteId)))?
+   ['达摩盘本次水槽样本不能说明卫浴五金或花洒的市场表现。']:[]),
   ...channelLimits(refs),
   ...list(result.limits).map(claimText),'样本只用于安排验证顺序，不能外推市场规模、销量增长或盈利。'
  ])];
  const heading=(partial?'阶段建议 · ':'')+first.priority+' · '+(first.subject&&!first.name.includes(first.subject)?first.subject+' · ':'')+first.name;
- const scope=[process.category,process.priceBand].filter(Boolean).join(' · ');
+ const scope=productScope(process,first);
  // All channels (discussion, Markdown and HTML) reuse the same first
  // decision. The editor cannot rewrite the chosen experiment or its owner.
  const meeting=reviewed?[
@@ -511,7 +521,7 @@ async function deliverReviewed(input,reports,process,{model,modelCall,check}){
  const {directions,refs}=reviewed,focus=directions[0];
  if(!focus)return heldDecision(reviewed.withheld);
  const subject=candidateSubject(process,focus,focus.refs.map(id=>refs.get(id)));
- if(process.scopeSource==='employee'&&!subject)return heldDecision([{name:'未匹配经营品类',reason:'已保留原始记录，未找到与「'+process.category+'」相符的实物依据。'}]);
+ if(requiresProductSubject(process)&&!subject)return heldDecision([{name:'未匹配经营品类',reason:'已保留原始记录，未找到与「'+process.category+'」相符的实物依据。'}]);
  const result={directions,decision:focus.priority==='暂缓'?'hold':'verify',
   requirements:[focus.requirement],supplyChecks:[focus.supplyQuestion],limits:[]};
  check();

@@ -1,4 +1,4 @@
-import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow,sinkCategory,sinkRow} from './selection-subject.js';
 import {reportRowDay} from './report-store.js';
 import {cleanCell,conflictingProduct} from './selection-measures.js';
 
@@ -66,7 +66,7 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
  const trend=mission.comparison?mission.comparison==='periods':/趋势|增速|同比|环比|增长|多期|变化/.test(question+criterion);
  const compare=mission.comparison==='peers';
  const count=mission.subject==='product'?requestedCount(goal):1;
- const scope=category||'';
+ const scope=site==='sycm'&&mission.category==='水槽单品'?'水槽单品':category||'';
  const facts=new Set(),subjects=new Set(),series=new Map(),peers=new Map(),seen=new Set();
  // Keep source coordinates private to this check. Never put raw rows in
  // progress events or the plan. A navigator can leave a useful report
@@ -82,10 +82,15 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
    for(const [row,cells] of batch.entries()){
     if(cells.length!==header.length||!cells.some(informative))continue;
     const get=re=>cells[names.findIndex((h,i)=>re.test(h)&&informative(cells[i]))]||'';
-    const path=get(/^(?:类目|品类|类目名称)$/)||page.market?.category;
+    const path=get(/^(?:类目|品类|类目名称|商品类目)$/)||page.market?.category||
+     (site==='sycm'?page.section?.find(s=>s.startsWith('分析类目 · '))?.slice('分析类目 · '.length):undefined);
     const item=get(product)||(qualitative?get(/^品名$/):''),word=get(term),label=item||word;
     const namedLead=qualitative&&titleLead(item,scope,path||page.marketSample?.category);
-    if(bathroomScope(scope)){
+    const sinkScope=site==='dmp'&&mission.fallbackCategory==='水槽'&&sinkCategory(path)||
+     (/^水槽(?:单品|套餐)?$/.test(scope)?scope:'');
+    if(sinkScope){
+     if(!sinkRow(path,item,sinkScope))continue;
+    }else if(bathroomScope(scope)){
      if(!departmentRow(path||page.marketSample?.category,label))continue;
     }else if(scope&&!namedLead&&!scopedItem(page,scope,item)&&(path?!path.includes(scope):label&&!label.includes(scope)))continue;
     const window=get(windowHeader)||page.market?.period;
@@ -115,7 +120,7 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
      if(stationField||!fields.length||valid.some(Boolean)){
       contributed=true;
       const lead=qualitative?directionalLead(mission.subject==='product'?item:mission.subject==='any'?label||owner||path:id,
-       names,cells,stationField?[...fields,direct]:fields,scope):mission.comparison&&id&&valid.some(Boolean);
+       names,cells,stationField?[...fields,direct]:fields,sinkScope||scope):mission.comparison&&id&&valid.some(Boolean);
       if(lead&&!page.blocked&&!page.monitor.filterGap&&page.snapshotId){
        if(!observed.has(page))observed.set(page,[]);
        observed.get(page).push({table:table+1,row:row+1,quote:cells.join('\t')});

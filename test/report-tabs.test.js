@@ -105,7 +105,12 @@ test('supervised sign-in checks, clicks and scrolls pass only JSON values to Chr
   assert.deepEqual(args,JSON.parse(JSON.stringify(args)));
   assert.deepEqual(target.documentIds,[tab.doc]);
   const screen={condition:'ok',portal:true,controls,tables:[],url};
-  if(func.name==='interact')actions.push(args.slice(3));
+  if(func.name==='interact'){
+   assert.equal(args.length,7);
+   const deadline=args.at(-1);
+   assert.ok(Number.isSafeInteger(deadline)&&deadline>Date.now()&&deadline<=Date.now()+6000);
+   actions.push(args.slice(3,-1));
+  }
   const result=func.name==='observe'?screen:'acted';
   return Promise.resolve([{documentId:tab.doc,result}]);
  };
@@ -114,7 +119,7 @@ test('supervised sign-in checks, clicks and scrolls pass only JSON values to Chr
  assert.deepEqual((await run('observe',{selector})).controls,controls);
  assert.equal((await run('interact',{selector,ref})).condition,'ok');
  assert.equal((await run('interact',{selector,scroll:'down'})).condition,'ok');
- assert.deepEqual(actions,[[ref,null],[null,'down']]);
+ assert.deepEqual(actions,[[ref,null,false],[null,'down',false]]);
  controls=[];
  assert.deepEqual(await run('signInCheck'),{condition:'portal'});
 });
@@ -160,6 +165,8 @@ async function guidedTab(t){
  f.click=(target=ref)=>run('interact',{ref:target});
  f.scroll=()=>run('interact',{scroll:'down'});
  f.cursor=()=>Object.values(f.state)[0].explore;
+ f.observe=()=>run('observe');
+ f.advance=ms=>{clock+=ms;};
  return f;
 }
 
@@ -563,4 +570,74 @@ test('DMP hands a verification redirect to the operator without running the read
  assert.equal(clicks,1);
  assert.equal(f.calls.length,0);
  assert(!JSON.stringify(f.state).includes('private'));
+});
+
+for(const flag of ['frozen','discarded','unloaded']){
+ test('SYCM wakes a '+flag+' tab, retires the stale handle and requires a new observation',async t=>{
+  const f=await guidedTab(t),old=f.cursor().refs[0];
+  const before=f.actions.length;
+  if(flag==='unloaded')f.opener.status='unloaded';
+  else f.opener[flag]=true;
+  assert.deepEqual(await f.click(old),{condition:'changed'});
+  assert.equal(f.clicks,0);
+  assert.equal(f.cursor(),undefined);
+  assert.deepEqual(f.actions.slice(before),[{id:f.opener.id,active:true}]);
+  Object.assign(f.opener,{status:'complete',frozen:false,discarded:false,doc:randomUUID()});
+  const fresh=await f.observe();
+  assert.equal(fresh.condition,'ok');
+  assert.notEqual(fresh.controls[0].ref,old);
+  assert.deepEqual(await f.click(old),{condition:'changed'});
+  assert.equal(f.clicks,0);
+  f.reply=true;
+  assert.equal((await f.click()).condition,'ok');
+  assert.equal(f.clicks,1);
+ });
+}
+
+test('a worker interrupted during authorization cannot replay the previous observation',async t=>{
+ const f=await guidedTab(t),old=f.cursor();
+ f.authorize=()=>{throw Error('grant expired');};
+ await assert.rejects(f.click(old.refs[0]),/grant expired/);
+ assert.equal(f.cursor(),undefined);
+ const {reportTabCommand:restarted}=await import('../browser-connector/report-tabs.js?interrupted');
+ const reply=await restarted(f.grant,{site:'sycm',op:'interact',session:old.session,selector:'市场排行',ref:old.refs[0]},
+  {authorize:async()=>{}});
+ assert.deepEqual(reply,{condition:'changed'});
+ assert.equal(f.clicks,0);
+ f.authorize=undefined;
+ assert.equal((await f.observe()).condition,'ok');
+ assert.notEqual(f.cursor().refs[0],old.refs[0]);
+});
+
+test('an authorization delay or a changed destination cannot extend the lifetime of a click',async t=>{
+ const f=await guidedTab(t);
+ f.authorize=()=>f.advance(180001);
+ assert.equal((await f.click()).condition,'changed');
+ assert.equal(f.clicks,0);
+ f.authorize=undefined;
+ assert.equal((await f.observe()).condition,'ok');
+ f.authorize=()=>{f.opener.pendingUrl='https://example.org/';};
+ assert.equal((await f.click()).condition,'changed');
+ assert.equal(f.clicks,0);
+});
+
+test('a stalled injection expires without replaying the command, even after the tab resumes',async t=>{
+ const f=await guidedTab(t);
+ const old=f.cursor().refs[0];
+ let request,actualClicks=0;
+ t.mock.method(AbortSignal,'timeout',ms=>{
+  const controller=new AbortController();
+  queueMicrotask(()=>{f.advance(ms);controller.abort();});
+  return controller.signal;
+ });
+ chrome.scripting.executeScript=input=>{request=input;return new Promise(()=>{});};
+ const previous=globalThis.muyajuInteract;
+ t.after(()=>{if(previous)globalThis.muyajuInteract=previous;else delete globalThis.muyajuInteract;});
+ globalThis.muyajuInteract=()=>{actualClicks++;};
+ assert.equal((await f.click(old)).condition,'loading');
+ assert.equal(request.func.name,'interact');
+ assert.equal(await request.func(...request.args),'loading');
+ assert.equal(actualClicks,0);
+ assert.equal((await f.click(old)).condition,'changed');
+ assert.equal(f.cursor(),undefined);
 });

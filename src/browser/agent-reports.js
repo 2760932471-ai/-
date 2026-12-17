@@ -5,7 +5,7 @@ import {validateToolArguments,validateToolOutput} from '../connectors-mcp.js';
 import {browserTools} from './protocol.js';
 import {allReportSites as reports,reportUrl,reportView} from './report-sites.js';
 import {readReport,reportTables} from './report-page.js';
-import {pluginIssues} from './report-link.js';
+import {pluginIssues,temporaryReportIssue} from './report-issues.js';
 
 const toolsFor=report=>browserTools.map(tool=>({
  id:report.id+'-'+tool.name,toolName:tool.name,name:tool.name,description:tool.name==='workbench_browser_action'?'在最新页面按编号点击已授权的只读导航项或滚动查看。':tool.description,
@@ -57,6 +57,9 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
   const report=owner(toolId);
   const tool=report&&toolsFor(report).find(t=>t.id===toolId);
   if(!tool)throw Error('报表浏览器工具无效。');
+  // Internal execution options are outside model arguments and page data.
+  const optionalGap=code=>options.optionalReport===true&&options.supervised===true&&
+   session?.supervised&&monitored(report.site)&&temporaryReportIssue(code);
   const args=validateToolArguments(input,tool.inputSchema);
   if(!token.test(args.sessionId)||busy)throw Error('报表浏览器任务标识无效或正在读取。');
   const snapshot=tool.toolName==='workbench_browser_snapshot',release=tool.toolName==='workbench_browser_release';
@@ -117,7 +120,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
       blocked=reportUnavailable==='loading'?'重新读取后报表仍在加载，尚未确认数据。':'重新读取后页面仍在变化，尚未确认数据。';
      }
     }
-    if(page.condition==='handoff'&&Object.hasOwn(pluginIssues,page.extensionIssue)){
+    if(page.condition==='handoff'&&typeof page.extensionIssue==='string'&&Object.hasOwn(pluginIssues,page.extensionIssue)){
      extensionIssue=page.extensionIssue;
     }else if(page.condition==='ok'&&session.supervised){
      url=navigationUrl(report.endpoint,page.url);
@@ -201,7 +204,8 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
    if(current(report)!==version)throw Error();
    if(!blocked&&!tables.length&&!controls.length&&!scroll?.up&&!scroll?.down){
     blocked=report.name+' '+(extensionIssue?pluginIssues[extensionIssue]:'需要登录或验证，请接管浏览器后继续。');
-    await driver.handoff(blocked,extensionIssue);
+    if(!optionalGap(extensionIssue))await driver.handoff(blocked,extensionIssue);
+    extensionIssue??='login';
    }
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
@@ -209,25 +213,30 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(section?.length?{section}:{}),...(market?{market}:{}),...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
    if(blocked)await close();
    // Local metadata only, never taken from an untrusted plugin payload.
+   if(extensionIssue)result.reportIssue=extensionIssue;
    return reportRecovery?{...result,reportRecovery,reportUnavailable}:result;
   }catch(error){
    // Some login redirects interrupt the initial navigation before the snapshot.
-   let reason=report.name+' 入口或会话不可用，请检查当前空间的浏览器登录状态和报表页面。';
-   if(!release&&session&&error?.code==='COMPUTER_LINK'&&Object.hasOwn(pluginIssues,error.browserHandoffIssue)){
+   let reportIssue='unavailable',reason=report.name+' 入口或会话不可用，请检查当前空间的浏览器登录状态和报表页面。';
+   if(!release&&session&&error?.code==='COMPUTER_LINK'&&typeof error.browserHandoffIssue==='string'&&Object.hasOwn(pluginIssues,error.browserHandoffIssue)){
     reason=report.name+' '+pluginIssues[error.browserHandoffIssue];
-    await session.driver.handoff(reason,error.browserHandoffIssue);
-   }else if(error?.code==='COMPUTER_LINK')reason=report.name+' 本机浏览器连接中断，请连接后重试。';
-   else if(error?.code==='BROWSER_BUSY')reason=report.name+' 浏览器正在使用中，请完成当前操作后重试。';
-   else if(!release&&session&&session.version===current(report)){
+    reportIssue=error.browserHandoffIssue;
+    if(!optionalGap(reportIssue))await session.driver.handoff(reason,reportIssue);
+   }else if(error?.code==='COMPUTER_LINK'){
+    reportIssue='disconnected';reason=report.name+' 本机浏览器连接中断，请连接后重试。';
+   }else if(error?.code==='BROWSER_BUSY'){
+    reportIssue='busy';reason=report.name+' 浏览器正在使用中，请完成当前操作后重试。';
+   }else if(!release&&session&&session.version===current(report)){
     try{
      if(await session.driver.blocked()){
+      reportIssue='login';
       reason=report.name+' 需要登录或验证，请接管浏览器后继续。';
       await session.driver.handoff(reason);
      }
     }catch{}
    }
    await close().catch(()=>{});
-   throw Error(reason);
+   throw Object.assign(Error(reason),{reportIssue});
   }finally{busy=false;}
  }
  return {sites,definitions,owns,invoke,close};

@@ -23,7 +23,23 @@ function pending(ctx,tab){
   return !!navigationUrl(ctx.entry,route.href);
  }catch{return false;}
 }
-function observe(...args){return globalThis.muyajuObserve(...args);}
+const sleeping=tab=>tab.frozen||tab.discarded||tab.status==='unloaded';
+async function wake(ctx,tab,authorize){
+ if(access(ctx,tab)||tab.pendingUrl||!sleeping(tab))return tab;
+ await authorize();
+ const live=await get(tab.id);
+ if(access(ctx,live)||live.pendingUrl||live.url!==tab.url)return null;
+ if(!sleeping(live))return live;
+ return chrome.tabs.update(tab.id,{active:true}).catch(()=>null);
+}
+const stalled=Symbol('stalled');
+async function inject(request,ms){
+ const signal=AbortSignal.timeout(ms);
+ let abort;
+ const expired=new Promise(resolve=>{abort=()=>resolve(stalled);signal.addEventListener('abort',abort,{once:true});});
+ try{return await Promise.race([chrome.scripting.executeScript(request).catch(()=>[]),expired]);}finally{signal.removeEventListener('abort',abort);}
+}
+function observe(...args){if(Date.now()>=args.pop())return {condition:'loading'};return globalThis.muyajuObserve(...args);}
 // A mounted menu or an outer scrollbar can become usable seconds before
 // the report. Poll the same projection, never repeat the previous action.
 function settleTime(screen,prior,original,ref,shell){
@@ -42,14 +58,20 @@ export async function releaseScreen(ctx,prior,authorize){
  await authorize();
  await execute(prior.id,prior.doc,feedback,[prior.session,true]);
 }
-function interact(...args){return globalThis.muyajuInteract(...args);}
-async function execute(tabId,documentId,func,args){
+function interact(...args){
+ if(Date.now()>=args.at(-1))return 'loading';
+ return globalThis.muyajuInteract(...args);
+}
+async function execute(tabId,documentId,func,args,until=Infinity){
  // Chrome validates args before returning a Promise. A login check has no
  // selector, and a click or scroll has only one of the two action fields.
  const parameters=args.map(value=>value===undefined?null:value);
- const [result]=await chrome.scripting.executeScript({
-  target:{tabId,documentIds:[documentId]},func,args:parameters,injectImmediately:true
- }).catch(()=>[]);
+ const budget=Math.min(func===feedback?1200:6000,until-Date.now());
+ if(budget<=0)return stalled;
+ if(func===interact||func===observe)parameters.push(Date.now()+budget);
+ const reply=await inject({target:{tabId,documentIds:[documentId]},func,args:parameters,injectImmediately:true},budget);
+ if(reply===stalled)return stalled;
+ const [result]=reply;
  return result?.documentId===documentId?result.result:undefined;
 }
 
@@ -104,11 +126,14 @@ async function readBiCard(ctx,card,session,selector,authorize){
    if(tab.url!==href||access(ctx,tab))return;
    await authorize();
    if(!doc){
-    const [result]=await chrome.scripting.executeScript({target:{tabId:id},files:['report-reader.js'],injectImmediately:true});
+    const scripts=await inject({target:{tabId:id},files:['report-reader.js'],injectImmediately:true},6000);
+    if(scripts===stalled)return;
+    const [result]=scripts;
     doc=result?.documentId;
     if(!doc)return;
    }
    const page=await execute(id,doc,observe,['bi',ctx.entry,session,selector,false,false]);
+   if(page===stalled)return;
    if(!page||page.condition==='loading')continue;
    if(page.condition!=='ok'){keep=true;return;}
    if(page.url!==navigationUrl(ctx.entry,href)||page.stale)return;
@@ -180,13 +205,25 @@ export async function explore(ctx,state,cmd,authorize){
   if(scrolling?ref!==undefined||!['up','down'].includes(scroll):!prior.refs.includes(ref))return {condition:'changed'};
   id=prior.id;
   delete state.explore;
+  // A worker may be suspended or authorization may fail after the click.
+  // Retire the handle in session storage before any browser side effect.
+  await ctx.persist?.();
   const tab=await get(id);
   const issue=access(ctx,tab);
   if(issue)return {condition:issue};
   if(tab.pendingUrl||navigationUrl(entry,tab.url)!==prior.url)return {condition:'changed'};
+  // A frozen document can resume much later. Wake it, retire the old
+  // reference and let the workbench authorize a fresh observation.
+  if(sleeping(tab)){
+   await wake(ctx,tab,authorize);
+   return {condition:'changed'};
+  }
   if(ref)previous=new Set((await tabs(ctx)).map(t=>t.id));
   await authorize();
-  const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll,ctx.site==='bi'&&!!ranking]);
+  const live=await get(id);
+  if(access(ctx,live)||live.pendingUrl||sleeping(live)||live.url!==tab.url||Date.now()>=prior.until)return {condition:'changed'};
+  const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll,ctx.site==='bi'&&!!ranking],prior.until);
+  if(result===stalled)return {condition:'loading'};
   if(result?.listing){
    if(!listingAccess||prior.listingApproval!==allowed||prior.listingGoal!==goal)return {condition:'changed'};
    listing=result.listing;
@@ -223,6 +260,7 @@ export async function explore(ctx,state,cmd,authorize){
  if(!Number.isInteger(id))return {condition:'changed'};
  const until=Date.now()+(op==='signInCheck'?9500:15000);
  let stable='',since=0,doc,timeout='loading',recheck=0,child=false;
+ const woken=new Set();
  while(Date.now()<until){
   await wait(200);
   if(previous){
@@ -233,6 +271,10 @@ export async function explore(ctx,state,cmd,authorize){
    }
   }
   const tab=await get(id);
+  if(!access(ctx,tab)&&!tab.pendingUrl&&sleeping(tab)){
+   if(!woken.has(id)){woken.add(id);if(!await wake(ctx,tab,authorize))return {condition:'changed'};}
+   doc=null;stable='';continue;
+  }
   if(pending(ctx,tab)){
    timeout=!tab.pendingUrl&&tab.url!=='about:blank'&&access(ctx,tab)==='unapproved'?'unapproved':'loading';
    doc=null;stable='';continue;
@@ -249,16 +291,20 @@ export async function explore(ctx,state,cmd,authorize){
    if(pending(ctx,live))continue;
    const denied=access(ctx,live);
    if(denied)return {condition:denied};
-   if(live.url!==tab.url)continue;
+   if(live.url!==tab.url||sleeping(live))continue;
    if(child){await ctx.mark(id);child=false;}
-   const [loaded]=await chrome.scripting.executeScript({target:{tabId:id},files:['report-reader.js'],injectImmediately:true}).catch(()=>[]);
-   doc=loaded?.documentId;
+   const remaining=until-Date.now();
+   if(remaining<=0)break;
+   const scripts=await inject({target:{tabId:id},files:['report-reader.js'],injectImmediately:true},Math.min(6000,remaining));
+   if(scripts===stalled)return {condition:'loading'};
+   doc=scripts[0]?.documentId;
    if(!doc)continue;
   }else if(Date.now()>=recheck){
    await authorize();
    recheck=Date.now()+2000;
   }
-  const projection=await execute(id,doc,observe,[ctx.site,ctx.entry,session,selector,listingAccess,ranking]);
+  const projection=await execute(id,doc,observe,[ctx.site,ctx.entry,session,selector,listingAccess,ranking],until);
+  if(projection===stalled)return {condition:'loading'};
   if(!projection){doc=null;stable='';continue;}
   const {loadingRows,tableShell,...screen}=projection;
   if(screen.condition==='unapproved'&&pending(ctx,await get(id))){doc=null;stable='';continue;}
@@ -294,7 +340,7 @@ export async function explore(ctx,state,cmd,authorize){
    details=null;
   }
   if(biCard){
-   const attached=biSold&&await execute(id,doc,cardStillVisible,[session,biCard])&&joinBiCard(screen,biCard,biSold);
+   const attached=biSold&&await execute(id,doc,cardStillVisible,[session,biCard])===true&&joinBiCard(screen,biCard,biSold);
    screen.section.unshift(attached?'上新商品站内已售':'上新商品详情未核实');
    screen.controls=screen.controls.filter(c=>c.label!=='近期上新商品（'+biCard.number+'）');
   }

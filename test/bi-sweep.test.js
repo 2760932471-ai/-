@@ -85,3 +85,22 @@ test('BI same-site detail cannot be joined across shops, dates, titles, duplicat
  assert.equal(joinBiCard(good,card,'100+'),true);
  assert.equal(good.tables[0][1][3],'100+');
 });
+
+test('边界 BI 单独核对标价可用无日期的价格表，不用于证明上新或已售',()=>{
+ const mission={subject:'product',question:'核实可调花洒的价格',signals:['价格']};
+ const priceTable=()=>({...frame([],['竞店上新']),tables:[[['商品名称','统计周期','价格'],['可调花洒','近7天','169']]]});
+ const price=priceTable();
+ const lookup=createBiSweep({category:'花洒'},mission,'交叉分析花洒新品和竞店上新情况');
+ lookup.inspect(price);
+ assert.equal(price.tables[0][1][2],'169');
+ assert.match(lookup.note(),/仅核对.*标价.*未核实上新日期/);
+ assert.doesNotMatch(lookup.progress(),/已核对 0 家店/);
+ for(const extra of [{sweep:true},{signals:['上新日期','价格']},{question:'上新商品的价格'}]){
+  const p=priceTable();
+  const sweep=createBiSweep({category:'花洒'},{...mission,...extra},'查看竞店上新');
+  sweep.inspect(p);assert.equal(p.tables.length,0);
+ }
+ const recent=priceTable();
+ createBiSweep({category:'花洒'},mission,'只查近三天上新的商品').inspect(recent);
+ assert.equal(recent.tables.length,0);
+});

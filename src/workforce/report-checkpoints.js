@@ -1,4 +1,5 @@
-import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow,sinkCategory,sinkRow,sinkScopeFor} from './selection-subject.js';
+import {marketSampleScope} from './report-monitor.js';
 import {createHash} from 'node:crypto';
 import {navigationUrl} from '../browser/report-navigation.js';
 import {keywordMatch} from './selection-measures.js';
@@ -79,13 +80,14 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  const scope=options.reportScope;
  if(!scope?.goalId||!scope.nodeId||!Number.isSafeInteger(scope.version)||!site.supervised||!site.monitored)return;
  const day=reportDate(options.reportNow);
+ const sinkScope=mode==='study'?sinkScopeFor(input.muyajuProcess,site.id):'';
  const signature=hash([scope.goalId,scope.version,scope.nodeId,input.goal,input.muyajuProcess?.category,
-  mission,mode,day,site.id,site.name,site.endpoint,site.revision,site.executorId,site.executorRevision]);
+  ...(sinkScope?[sinkScope]:[]),mission,mode,day,site.id,site.name,site.endpoint,site.revision,site.executorId,site.executorRevision]);
  // Plan/node IDs are deliberately excluded only from this secondary
  // fingerprint. It permits rechecking original cells, never a completion
  // receipt. Versioned grants, brief, category, price and date must still match.
  const projection=scope.binding&&mode==='study'&&mission?hash([scope.goalId,scope.binding,input.goal,
-  input.muyajuProcess?.category,input.muyajuProcess?.priceBand,day,site.id,site.name,site.endpoint,
+  input.muyajuProcess?.category,input.muyajuProcess?.priceBand,...(sinkScope?[sinkScope]:[]),day,site.id,site.name,site.endpoint,
   site.revision,site.executorId,site.executorRevision]):null;
  const valid=entry=>Array.isArray(entry.artifacts)&&entry.artifacts.length>0&&entry.artifacts.every(file=>validArtifact(file,site));
  const seen=new Set(),batches=[];
@@ -155,7 +157,8 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  async function observe(page,progress){
   if(!options.saveReportCheckpoint||!page.tables.length||page.blocked||page.monitor?.filterGap||
      options.stageOnly||navigationUrl(site.endpoint,page.url)!==page.url)return;
-  const target=input.muyajuProcess?.category;
+  const target=sinkScope==='水槽'&&site.id==='agent-browser-dmp'?
+   sinkCategory(page.market?.category)||input.muyajuProcess?.category:sinkScope||input.muyajuProcess?.category;
   const sample=mode==='study'&&['agent-browser-dmp','agent-browser-sycm','agent-browser-chanmama'].includes(site.id)&&target&&page.marketSample?.target===target?page.marketSample:null;
   const tables=[],citations=[],quotes=[],positions=new Map();
   // The authorized reader has already projected these tables through
@@ -163,10 +166,13 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   // the model's proposed metric names and any later citation choices.
   for(const [i,[header,...rows]] of page.tables.entries()){
    if(!header?.length||header.some(h=>/手机|电话|密码|用户ID|买家昵称|身份证|收货|邮箱|地址|账号|订单号|密钥|cookie|token/i.test(h)))continue;
-   const path=header.findIndex(h=>/^(?:类目|品类|类目名称)$/.test(h));
+   const path=header.findIndex(h=>/^(?:类目|品类|类目名称|商品类目)$/.test(h));
    for(const [j,row] of rows.entries()){
     const category=row[path]||page.market?.category||sample?.category;
-    if(mode==='study'&&bathroomScope(target)){
+    if(mode==='study'&&(sinkCategory(target)||target==='水槽')){
+     const item=header.findIndex(h=>/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$/.test(h));
+     if(!sinkRow(category,row[item],target))continue;
+    }else if(mode==='study'&&bathroomScope(target)){
      const item=header.findIndex(h=>/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$|^(?:搜索词|关键词|搜索关键词|热搜词)$/.test(h));
      if(!departmentRow(category,row[item]))continue;
     }else if(!sample&&category&&target&&!category.includes(target)){
@@ -184,13 +190,13 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
     seen.add(identity);
     if(!positions.has(i))positions.set(i,tables.push([header]));
     const table=positions.get(i);
-    citations.push({table,row:tables[table-1].push(row)-1,sourceTable:sample?.source[i]?.table??i+1,sourceRow:sample?.source[i]?.rows[j]??j+1,
+    citations.push({table,row:tables[table-1].push(row)-1,sourceTable:sample?.source[i]?.table??i+1,sourceRow:sample?.source[i]?.rows[j]??page.rankingRows?.[j]??j+1,
      snapshotId:page.snapshotId,observedAt:page.observedAt,...(page.monitor?.pageNo?{sourcePage:page.monitor.pageNo}:{})});
     quotes.push(row.join('\t'));
    }
   }
   if(!citations.length)return;
-  const marketScope=sample?.channel==='chanmama'?'蝉妈妈仅按名称筛选同类商品，销量为站外预估。':sample?'在榜单类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
+  const marketScope=sample&&['sink','dmp-fallback'].includes(sample.channel)?marketSampleScope(sample):sample?.channel==='chanmama'?'蝉妈妈仅按名称筛选同类商品，销量为站外预估。':sample?'在榜单类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
   const note=marketScope+'已保存当前读到的原始行，本站仍待核对。未确认读完或通过独立复核。';
   const file={title:page.title,evidence:page.url,body:note,scope:note,browserObservation:{
    sessionId:page.sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,supervised:true,

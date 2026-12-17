@@ -39,8 +39,12 @@ const sweepHints={
  bi:'卫浴五金找方向时，在已监控的店铺逐家查看近3天上新，逐件核对已售。',
  chanmama:'将站外新形态带回天猫同类报表核对替代品、价格和使用场景。'
 };
+const kitchenHints={
+ sycm:'开放打样任务可查水槽单品。根据页面实际类目，识别厨盆或水槽所在分支，排除水槽套餐和配件。按价带查看，点右下角下一页并核对页码与商品变化。',
+ dmp:'开放打样任务优先查花洒等卫浴五金。分析类目无法切换时可核对当前已确认的厨房水槽单品或水槽套餐，分别记录，标明未查到的花洒类目。'
+};
 const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>
- [id,(channelMethods[id]||'')+advice+(operations[id]||'')+(sweepHints[id]||'')]));
+ [id,(channelMethods[id]||'')+advice+(operations[id]||'')+(sweepHints[id]||'')+(kitchenHints[id]||'')]));
 const previousBI=channelAdvice.bi.replace('。仅在当前任务和双重授权有效时，核对上新卡片对应的天猫商品已售。','，不跳转外部商品页。');
 const previousBIMethod=channelMethods.bi.replace('授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。','仅有外链时记录缺口。');
 const defaultRules=()=>Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
@@ -53,6 +57,7 @@ function currentRules(rules){
   if(!saved)return rule;
   const previous=(channelMethods[rule.id]||'')+channelAdvice[rule.id];
   const prior=[channelAdvice[rule.id],previous,previous+(operations[rule.id]||'')];
+  if(kitchenHints[rule.id])prior.push(previous+operations[rule.id]+sweepHints[rule.id]);
   if(rule.id==='bi')prior.push(previousBI,previousBIMethod+previousBI);
   return prior.includes(saved.focus)?{...saved,focus:rule.focus}:saved;
  });
@@ -116,22 +121,27 @@ export function withMuyajuGuidance(inventory,guide){
   return selectionHint?{...source,selectionHint}:source;
  });
  const defaultCategory=guide?.defaultCategory||defaultSelectionCategory;
- return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，各站核实同一范围，不能顺着网站默认榜单改选其他品类。前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。在卫浴五金全类目找打样方向时，按岗位约定逐站核对已授权的达摩盘、生意参谋、边界 BI 和蝉妈妈，用户限定范围优先。一站未取到数据，仍要查其他站，不以四站都有数据作为建议前提。'};
+ return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，按本次渠道任务核对，不能顺着网站默认榜单改选其他品类。'+(bathroomScope(defaultCategory)?'默认开放式任务兼顾厨房水槽。生意参谋切到水槽单品，达摩盘先查卫浴五金和花洒，类目切换失败时仅回退到已确认的水槽单品或套餐。明确指定类目时不作此扩展。':'')+'前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。在卫浴五金全类目找打样方向时，按岗位约定逐站核对已授权的达摩盘、生意参谋、边界 BI 和蝉妈妈，用户限定范围优先。一站未取到数据，仍要查其他站，不以四站都有数据作为建议前提。'};
 }
 // Build operations only after validating the planner's proposal. Neither a
 // model-supplied flag nor a familiar site name can grant browser access.
-export function planHardwareSweep(research,inventory,{category,priceBand,requested,excluded,roles}){
+export function planHardwareSweep(research,inventory,{category,priceBand,requested,excluded,roles,kitchenSinks}){
  if(!bathroomScope(category))return research;
+ const sinks=kitchenSinks===true&&!/厨房|水槽|厨盆|洗菜盆|洗菜池/.test(excluded);
  const metric=/交易增速|起量|增长/.test(requested)&&!/交易总量/.test(requested)?'交易增速':'交易总量';
  const missions={
   dmp:{
-   question:'市场分析 → 市场榜单 → 分析类目 → 家装主材 → 卫浴五金，逐个子类选择宝贝 → 热销新品。哪些新链接已出现成交？',
+   ...(sinks?{fallbackCategory:'水槽'}:{}),
+   question:'市场分析 → 市场榜单 → 分析类目，按实际菜单找到家装主材下的卫浴五金，逐个子类选择宝贝 → 热销新品。'+
+    (sinks?'优先查花洒。若菜单无法切换，仅核查已确认的当前厨房水槽榜，区分水槽套餐和水槽单品，标明未查范围。':'')+'哪些新链接已出现成交？',
    why:'对照上架天数、统计期与成交件数，不用付费点击或排名代替成交。',
    signals:['商品ID|宝贝ID','所属店铺|店铺','上架天数|上架日期','成交件数|成交量'],
    enoughWhen:'各子类记录具体商品或未读原因，单期成交不推算日销。'
   },
   sycm:{
-   question:'市场洞察 → 卫浴五金 → 市场排行 → 商品 → '+metric+'，筛选'+(priceBand||'可见价格带')+'，逐页查看到末页。哪些五金商品值得跟进？',
+   ...(sinks?{category:'水槽单品'}:{}),
+   question:'市场洞察 → '+(sinks?'切换类目，按实时菜单找到水槽单品（如家装主材 → 厨房 → 厨盆/水槽 > 水槽单品）':'卫浴五金')+' → 市场排行 → 商品 → '+metric+
+    '，筛选'+(priceBand||'可见价格带')+'，在右下角逐页核对至末页。哪些'+(sinks?'水槽单品':'五金商品')+'值得跟进？',
    why:'核对榜单口径、价格带和统计期，按商品与店铺关联原值。',
    signals:['商品|商品名称','店铺',metric+'|支付买家数|支付金额|交易指数','价格带|价格'],
    enoughWhen:'记录已查范围和未读页，区间保留原值，跨档需另核具体规格。'
@@ -184,13 +194,16 @@ export const muyajuDuties=[
 ].join('');
 export const muyajuIntent=/(?:找|挑|选|挖掘|发现|寻找|评估|跟进|跟做|做|开发|上|推).{0,14}(?:新品|新款|潜力款|机会款|新方向|选品机会)|(?:上新|新品|新款|爆品|爆款|推品|选品).{0,18}(?:机会|推荐|方向|升级|改进|值得|要不要|跟进|潜力)|(?:最近|近期|有什么).{0,16}(?:卖什么|适合卖|适合做|好卖|值得卖|值得跟)|(?:自家|本店|在售|自有|现有|慕雅居).{0,20}(?:升级|衍生|迭代)|(?:产品部|数据部).{0,8}(?:推品|推荐|推了)|(?:评估|看看|判断).{0,20}(?:能不能做|能不能跟|能否做|能否跟)/;
 
-const products=/手持花洒|恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴五金|五金卫浴|卫浴/;
+const products=/水槽单品|水槽套餐|水槽(?:下水器|皂液器|沥水篮|配件|龙头)|花洒配件|手持花洒|恒温花洒|增压花洒|花洒|水龙头|龙头|角阀|地漏|软管|喷头|顶喷|浴室柜|毛巾架|置物架|淋浴器|马桶盖|卫浴五金|五金卫浴|卫浴/;
 function categoryOf(request,suggested){
  const typed=request.match(/(?:品类|类目|商品词|选品范围)\s*[：:为是]\s*([\p{L}\d]{2,18})/u)?.[1];
  const term=typeof suggested==='string'?suggested.trim():'';
  if(typed)return typed;
  const found=request.match(new RegExp(products,'g'))||[];
- const product=found.find(s=>!['五金卫浴','卫浴五金','卫浴'].includes(s))||found[0];
+ if(!found.length&&/厨盆|洗菜盆|洗菜池/.test(request)&&!/配件|下水|皂液|沥水/.test(request))
+  return /套餐/.test(request)?'水槽套餐':/单品/.test(request)?'水槽单品':'水槽';
+ const product=found.find(s=>!['五金卫浴','卫浴五金','卫浴'].includes(s))||(/水槽/.test(request)?'水槽':found[0]);
+ if(/^水槽/.test(product))return product;
  if(product&&product.endsWith(term))return product;
  if(/^[\p{L}\d]{2,18}$/u.test(term)&&request.includes(term)&&!/慕雅居|选品|网站|平台|搜索|分析|升级|公司|1688|价格带|供货/.test(term))return term;
  return product||'';
@@ -231,9 +244,11 @@ export function ownerContext(requested,choice,defaultCategory){
  if(bathroomScope(defaultCategory)&&!tools&&
     /^(?:五金|五金类目|五金品类)(?:下的?(?:所有|全部)?子(?:分类|类目))?$/.test(context.category))
   return {...context,category:defaultCategory,scopeSource:'employee'};
- if(context.category&&!/^(?:近期|最近|哪些|什么|值得|适合|产品|商品|方向|新品|新款|打样|选品|机会|推荐|品类|类目|款式|调研|开发|潜力|优先|本店|店铺|配件|升级|衍生)+$/.test(context.category))
+ if(context.category&&!/^(?:近期|最近|有|哪些|什么|值得|适合|产品|商品|方向|新品|新款|打样|选品|机会|推荐|品类|类目|款式|调研|开发|潜力|优先|本店|店铺|配件|升级|衍生|啊|呢)+$/.test(context.category))
   return {...context,scopeSource:'request'};
- return {category:defaultCategory,scopeSource:'employee',path:context.path,priceBand:context.priceBand};
+ const kitchenSinks=bathroomScope(defaultCategory)&&!/五金|卫浴|淋浴|花洒/.test(requested);
+ return {category:defaultCategory,scopeSource:'employee',path:context.path,priceBand:context.priceBand,
+  ...(kitchenSinks?{kitchenSinks:true}:{})};
 }
 
 // A fallback can explain the user's explicit commission. An employee

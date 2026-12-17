@@ -84,6 +84,10 @@ function reportScope(href,page){
 // Bind only the product report's own pager. The adjacent date selector,
 // page-size dropdown and bare numbers elsewhere are never page handles.
 function sycmPager(entry){
+ const isCurrent=node=>marked(node)||node.matches('[aria-current=true],[data-current=true],.cur')||
+  /(?:[pP]age|[nN]umber|[iI]tem)(?:Active|Selected|Current)(?:$|[_-])/.test(node.className)||
+  (parseFloat(getComputedStyle(node).borderBottomWidth)>0&&
+   getComputedStyle(node).borderBottomStyle==='solid'&&parseFloat(getComputedStyle(node).borderTopWidth)===0);
  const grids=[...document.querySelectorAll('table,[role=grid],[role=table]')].filter(grid=>{
   if(!screenVisible(grid)||grid.closest('aside,[class*="calendar" i]'))return false;
   const header=grid.querySelector('thead,tr,[role=row]');
@@ -92,8 +96,8 @@ function sycmPager(entry){
  });
  if(!grids.length)return;
  const regions=new Set(document.querySelectorAll(pager));
- for(const current of document.querySelectorAll('[aria-current=page],[aria-selected=true],[data-active=true],[class*="active" i],[class*="current" i],[class*="selected" i]')){
-  if(current.textContent.length>12||current.closest(pager+','+pagerOutside)||!marked(current)||!pageNumber(screenLabel(current)))continue;
+ for(const current of document.querySelectorAll('[aria-current=page],[aria-current=true],[data-current=true],.cur,[aria-selected=true],[data-active=true],[class*="active" i],[class*="current" i],[class*="selected" i]')){
+  if(current.textContent.length>12||current.closest(pagerOutside)||!isCurrent(current)||!pageNumber(screenLabel(current)))continue;
   // Some SYCM templates supply neither a pager class nor ARIA. A compact
   // row enclosing the highlighted number between both arrows is sufficient.
   let box=current.parentElement;
@@ -104,20 +108,32 @@ function sycmPager(entry){
   if(current.matches('[aria-current=page]')&&![...regions].some(r=>r.contains(current)))
    regions.add(current.closest('nav,ul,ol,[role=navigation]')||current.parentElement);
  }
- const matches=[...regions].filter(region=>screenVisible(region)&&!region.closest(pagerOutside)&&
-  !region.parentElement?.closest(pager)&&grids.some(grid=>grid.compareDocumentPosition(region)&Node.DOCUMENT_POSITION_FOLLOWING));
+ // A custom footer can have only an underline on the current number.
+ for(const el of document.querySelectorAll('a,button,li,span,div,[role=button]')){
+  if(el.textContent.length>14||!el.textContent.includes('下')||!/^下(?:一)?页[>＞›»]*$/.test(screenLabel(el)))continue;
+  if(el.closest(pagerOutside))continue;
+  let box=el.parentElement;
+  for(let depth=0;box&&box!==document.body&&depth<4;depth++,box=box.parentElement){
+   if(box.textContent.length>300||box.querySelector('table,[role=grid],[role=table]'))break;
+   if(/上(?:一)?页.*\d.*下(?:一)?页/.test(screenLabel(box))){regions.add(box);break;}
+  }
+ }
+ const viable=[...regions].filter(region=>screenVisible(region)&&!region.closest(pagerOutside)&&
+  /\d/.test(screenLabel(region))&&region.childElementCount>0&&
+  grids.some(grid=>grid.compareDocumentPosition(region)&Node.DOCUMENT_POSITION_FOLLOWING));
+ const matches=viable.filter(region=>!viable.some(other=>other!==region&&other.contains(region)));
  if(matches.length!==1)return;
  const [region]=matches;
  const numbers=new Set(),candidates=[],nextNames=/^(?:下一页|下页|next(?:page)?)$/i;
  let disabledNext=false;
  for(const el of region.querySelectorAll('button,a,li,span,div,[role=button],[aria-current],[rel~=next]')){
   if(el.textContent.length>32||el.closest('label,select,[role=option],[role=listbox],[role=combobox],'+pagerOutside))continue;
-  const text=screenLabel(el).replace(/^[>›»]+|[>›»]+$/g,''),number=pageNumber(text);
+  const text=screenLabel(el).replace(/^[>＞›»]+|[>＞›»]+$/g,''),number=pageNumber(text);
   const titles=[el.title,el.getAttribute('aria-label')].filter(Boolean).map(s=>s.replace(/\s/g,''));
   const next=nextNames.test(text)||!text&&(titles.some(s=>nextNames.test(s))||el.matches('[rel~=next]')||
    pagerArrow.test(el.className));
   if(!number&&!next||!el.getClientRects().length||el.closest('[hidden],[aria-hidden=true]'))continue;
-  if(number&&marked(el))numbers.add(number);
+  if(number&&isCurrent(el))numbers.add(number);
   if(!screenVisible(el)||el.closest(inactive)||el.querySelector(inactive)){
    if(next)disabledNext=true;
    continue;
@@ -152,8 +168,11 @@ function sycmPager(entry){
  };
  if(current>1)add('第一页',candidates.filter(i=>i.number===1));
  const next=candidates.filter(i=>i.next);
- if(!disabledNext&&end!==current)add('下一页',next.length?next:candidates.filter(i=>i.number===current+1));
- return {items,labels,current};
+ if(!disabledNext&&end!==current&&next.length<=1){
+  add('下一页',next);
+  if(!items.some(i=>i.page===current+1))add('下一页',candidates.filter(i=>i.number===current+1));
+ }
+ return {items,labels,current,grid:grids.length===1?grids[0]:null};
 }
 
 // A visible next control is evidence that the scroll boundary is not
@@ -229,6 +248,13 @@ function screenScroll(scan){
  // Inspect each menu column from the start, without reversing at its end.
  if(typeof scan?.filterPane?.seekStart==='boolean')info[scan.filterPane.seekStart?'down':'up']=false;
  if(report)info.report=true;
+ // A footer can be many screens below a short ranking. Once the bottom
+ // of its unique grid is visible, scrolling the document would lose the
+ // rows before we can validate the next page. A nested pane, queued row
+ // batch or virtual grid must still be drained in the usual way.
+ if(report&&node===root&&!scan.next&&scan.targets.size===1&&scan.targets.has(scan.pagedGrid)&&
+    !scan.pagedGrid.closest('[aria-rowcount],[data-virtual],[data-has-more],[class*="virtual" i]')&&
+    scan.pagedGrid.getBoundingClientRect().bottom<=innerHeight)info.down=false;
  if(scan?.truncated)info.truncated=true;
  if(report&&node!==root){
   const rect=node.getBoundingClientRect();
@@ -612,7 +638,7 @@ function screenActions(entry,site,listingAccess,ranking){
     item.label=navigationLabel(labelled)?labelled:name+suffix;
     if(!navigationLabel(item.label))continue;
    }
-   if(item.selected||viewport(item.node))items.push(item);
+   if(item.selected||item.page||viewport(item.node))items.push(item);
   }
  }
  if(filters.biActions){
@@ -861,6 +887,7 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  const study=ranking&&['sycm','dmp','chanmama'].includes(site);
  const windowText=study?rankingWindow(site):'';
  const scan={ranking:study?site:'',offset:resume&&!filterPane?previous.scan.offset:0,elements:[],targets:new Set(),inView:viewport,filterPane};
+ if(study&&pages?.grid)scan.pagedGrid=pages.grid;
  let tables=[];
  if(!portal&&!filterPane){
   const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
@@ -902,7 +929,7 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  // Only append unambiguous selected filters to a single product ranking.
  // Do this after stale-grid detection so a filter change can't turn the
  // previous rows into new data. An advertised band is never a SKU price.
- if(rank&&active.includes('商品')&&tables.length===1&&scan.targets.size===1){
+ if(rank&&(active.includes('商品')||rank.board&&rank.category&&!active.includes('店铺')&&!active.includes('内容'))&&tables.length===1&&scan.targets.size===1){
   const rows=tables[0],header=rows[0];
   if(header.some(h=>/^(?:商品|宝贝)(?:标题|名称|信息)?$/.test(h))){
    const append=(name,value,existing)=>{
@@ -911,7 +938,10 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
     if(JSON.stringify(rows).length+rows.length*(value.length+3)>4800)return;
     rows.forEach((r,i)=>r.push(i?value:name));
    };
-   append('价格带',rank.price!=='不限'&&rank.price,/价格带|价格区间/);
+   // Keep the established column order, reserving the last available
+   // column for the applied category when the report is already wide.
+   if(header.length<11||!rank.category||header.some(h=>/类目|品类/.test(h)))
+    append('价格带',rank.price!=='不限'&&rank.price,/价格带|价格区间/);
    append('类目',rank.category,/类目|品类/);
    append('榜单类型',rank.board,/榜单/);
   }
@@ -965,7 +995,10 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  await staticReportDigest({entry,site,board,requested,scroller,scroll,tables,day}).catch(()=>{});
  const anchored=scroll.report&&(!scroll.up||same&&previous.anchored&&previous.scroller===scroller&&
   previous.selectedDay===selectedDay&&JSON.stringify(previous.market)===JSON.stringify(market));
- globalThis.muyajuScreen={session,refs,listingAccess,ranking,turning,
+ // Opening a scrollable picker can hide the entire old grid. Preserve
+ // its fingerprint until we actually see the applied category's new rows.
+ const lastGrid=signature!=='[]'?signature:same&&previous.href===href?previous.lastGrid:undefined;
+ globalThis.muyajuScreen={session,refs,listingAccess,ranking,turning,lastGrid,
   appliedPrice:same&&previous.ranking===ranking?previous.appliedPrice:undefined,href,selectedDay,market,marketDay,rank,anchored,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
  // Scope stored rows by the actual filters without disclosing their values.
  const parts=[reportScope(href),section];
@@ -994,12 +1027,15 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
   ...(scan.pending?{loadingRows:true}:{}),...(scan.tableShell&&!tables.length?{tableShell:true}:{})};
 }
 
-export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false){
+export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,expires=Infinity){
+ const expired=()=>Date.now()>=expires;
+ if(expired())return 'loading';
  const state=globalThis.muyajuScreen;
  const live=state?.session===session&&state?.href===location.href;
  const valid=live&&(ref?state.refs.has(ref)&&!scroll:['up','down'].includes(scroll));
  const problem=screenGate(site,entry,valid&&session);
  if(problem)return problem;
+ if(expired())return 'loading';
  if(!live)return 'changed';
  const item=state.refs.get(ref);
  state.refs.clear();
@@ -1036,6 +1072,7 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
  const sameControl=i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href&&i.cardText===item.cardText&&
   i.click===item.click&&i.hoverOnly===item.hoverOnly;
  const current=items.find(sameControl);
+ if(expired())return 'loading';
  if(!current)return 'changed';
  if(site==='bi'&&(current.biPane||current.biBatch)){
   const window=globalThis.muyajuBiWindow;
@@ -1049,12 +1086,21 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
   }
   return 'acted';
  }
+ if(current.page&&!viewport(current.node)){
+  current.node.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  await new Promise(resolve=>setTimeout(resolve,100));
+  if(expired())return 'loading';
+  if(state!==globalThis.muyajuScreen||state.href!==location.href||!viewport(current.node))return 'changed';
+  const fresh=screenActions(entry,site,state.listingAccess,state.ranking);
+  if(fresh.condition||JSON.stringify(state.rank)!==JSON.stringify(fresh.rank)||
+     !fresh.items.some(i=>i.page===current.page&&sameControl(i)))return 'changed';
+ }
  if(coveredControl(current.node))return 'popup';
  if(current.fields){
   // Revalidate the two numeric controls, their radio and the only permitted
   // confirmation before every write. No Enter key, form submission or paste.
   const match=()=>{
-   if(site!=='sycm'||!state.ranking||state!==globalThis.muyajuScreen||state.href!==location.href||
+   if(expired()||site!=='sycm'||!state.ranking||state!==globalThis.muyajuScreen||state.href!==location.href||
       screenGate(site,entry,session)||coveredControl(current.node))return false;
    const {targets,rank}=dmpMarketControls(screenVisible,screenLabel,marked,true,state.ranking);
    const live=targets.get(current.node);
@@ -1081,19 +1127,26 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
  if(site==='bi'&&globalThis.muyajuBiWindow?.session===session)globalThis.muyajuBiWindow.offset=0;
  if(site==='sycm'&&current.label.startsWith('价格带'))delete state.appliedPrice;
  screenStatus('总控选择了「'+current.label+'」');
- state.pending=state.pending||state.signature;
+ const picker=current.label==='分析类目',categoryItem=current.label.startsWith('类目 · ');
+ // Opening/closing the menu or hovering a parent does not change the grid.
+ if(!picker&&!categoryItem)state.pending=state.pending||state.signature;
  state.turning=current.page||0;
  state.scan.offset=0;
  const {node,link}=current;
- if(!current.page&&(current.branch||node.closest(menuRegion)||current.label.startsWith('类目 · ')||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
+ if(!current.page&&(current.branch||node.closest(menuRegion)||picker||categoryItem||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
   // Hover menus often use delegated mouseover or framework mouseenter.
   // If a submenu appears, give the new choices back before any further click.
   const beforeHover=screenScroll().node;
-  node.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,view:window}));
-  node.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
+  const box=node.getBoundingClientRect();
+  const mouse={bubbles:true,view:window,clientX:box.x+box.width/2,clientY:box.y+box.height/2};
+  if((picker||categoryItem)&&typeof PointerEvent!=='undefined')node.dispatchEvent(new PointerEvent('pointerover',{...mouse,pointerType:'mouse'}));
+  node.dispatchEvent(new MouseEvent('mouseover',mouse));
+  node.dispatchEvent(new MouseEvent('mouseenter',{...mouse,bubbles:false}));
+  if(picker||categoryItem)node.dispatchEvent(new MouseEvent('mousemove',mouse));
   if(node.parentElement?.matches(menuTrigger+',[role=menuitem]')&&node.parentElement.querySelector('[role=menu],ul,ol'))
    node.parentElement.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
   await new Promise(resolve=>setTimeout(resolve,160));
+  if(expired())return 'loading';
   if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
   const afterHover=screenGate(site,entry,session);
   if(afterHover)return afterHover;
@@ -1107,11 +1160,33 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
      screenScroll().node!==beforeHover)return 'acted';
   if(!next.items.some(sameControl))return 'changed';
   if(coveredControl(node))return 'popup';
+  if(picker){
+   if(expired())return 'loading';
+   node.dispatchEvent(new MouseEvent('mousedown',{...mouse,buttons:1,cancelable:true}));
+   node.dispatchEvent(new MouseEvent('mouseup',mouse));
+   await new Promise(resolve=>setTimeout(resolve,80));
+   if(expired())return 'loading';
+   if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
+   const afterPress=screenActions(entry,site,state.listingAccess,state.ranking);
+   if(afterPress.condition)return afterPress.condition;
+   const menu=list=>list.filter(i=>i.label.startsWith('类目 · ')).map(i=>i.label).join('|');
+   if(menu(afterPress.items)!==menu(items))return 'acted';
+   if(!afterPress.items.some(sameControl)||coveredControl(node))return 'changed';
+  }
  }
+ if(expired())return 'loading';
+ if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
+ if(categoryItem)state.pending=state.pending||state.lastGrid||state.signature;
  const target=link?.getAttribute('target');
  // Keep ordinary links in the task tab even when the page uses noopener.
  if(target?.toLowerCase()==='_blank')link.setAttribute('target','_self');
  try{(current.click||node).click();}
  finally{if(target?.toLowerCase()==='_blank')link.setAttribute('target',target);}
+ // A pager need not reset document scroll. If centering its button moved
+ // this same grid fully off screen, return to the table for the new read.
+ const grid=state.scan.pagedGrid;
+ if(current.page&&grid?.isConnected&&!expired()&&state===globalThis.muyajuScreen&&
+    state.href===location.href&&grid.getBoundingClientRect().bottom<=0)
+  grid.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
  return 'acted';
 }

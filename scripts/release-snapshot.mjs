@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {join,relative,isAbsolute,resolve,sep,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const target='0.57.6';
+const target='0.57.7';
 const roots=['src','config','public','scripts','test','browser-connector','design-system','docs'];
 const excluded=new Set(['.git','node_modules','.agent-browser-tools','.browser-profile','browser-sessions',
  'runtime-backups','report-backups','upgrade-backups','__pycache__','test-results']);

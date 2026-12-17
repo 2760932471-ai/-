@@ -37,7 +37,7 @@ export function createSupplyBrowser({state,esc,currentWorkspace,act,toast,reconn
    n?.status==='needs_input'&&n.runId===target.runId&&n.capability==='sourcing.1688'&&
    search?.query===target.query&&(search.directionId||'')===target.directionId&&target.live();
  };
- const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.14.3.zip">下载 Chrome 插件</a>';
+ const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.14.4.zip">下载 Chrome 插件</a>';
  function option(mode='settings'){
   if(!active())return '';
   if(mode==='badge')return '<span data-supply-option="badge" class="badge'+(granted&&preferred?' green':'')+'">'+
@@ -79,7 +79,7 @@ export function createSupplyBrowser({state,esc,currentWorkspace,act,toast,reconn
    const status=await call('status');
    if(!valid(target))return;
    installed=!!status?.nativeSearch;
-   if(!installed)throw Error('请安装或更新 Chrome 插件到 1.14.3，刷新工作台后再试。');
+   if(!installed)throw Error('请安装或更新 Chrome 插件到 1.14.4，刷新工作台后再试。');
    const result=await call(revoke?'revokeSearch':'connectSearch',fields);
    if(!valid(target))return;
    if(!result)throw Error('没有收到插件确认，当前任务保持原样。');

@@ -1,4 +1,4 @@
-import {navigationLabel} from './report-navigation.js';
+import {navigationLabel,navigationUrl} from './report-navigation.js';
 
 // Only these visible business filters can leave the DMP market board.
 // Recheck the same vocabulary at the receiving end of the Chrome link.
@@ -20,7 +20,7 @@ const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-men
 const categoryOption='[role=option],[role=treeitem],[role=menuitem],li,.next-menu-item,.ant-select-item-option,[class*="cascader-menu-item" i]';
 const optionName=/^[\u4e00-\u9fff]{2,12}$/;
 const categoryCaption=/^(?:分析|商品|行业|切换|请选择)?(?:类目|品类)(?:筛选|选择)?$/;
-const categoryText=text=>text.replace(/[＞›>／]/g,'/');
+const categoryText=text=>text.replace(/\s+/g,'').replace(/[＞›>／/]+/g,'/');
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
@@ -29,7 +29,7 @@ const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id]
 // Bind these to the labelled filter by its popup ID, or a nearby "请选择类目"
 // heading and a column containing the current path. Never scan unlabelled
 // clickable text across the dashboard as a list of category options.
-function categoryColumns(popups,current,visible,label){
+function categoryColumns(popups,current,visible,label,sycm){
  const rows=new Map(),previous=new Map();
  const safePanel='aside,form,nav,table,[role=table],[role=grid],dialog,[role=dialog],[contenteditable]';
  const caption=/^(?:请选择类目|请选择品类|选择类目)[:：]?$/;
@@ -41,9 +41,10 @@ function categoryColumns(popups,current,visible,label){
    if(!visible(column)||caption.test(label(column)))continue;
    // Libraries may place a scrolling ul one wrapper below each column.
    while(column.childElementCount===1&&column.firstElementChild.childElementCount>1)column=column.firstElementChild;
-   const items=[...column.children].filter(el=>visible(el)&&!caption.test(label(el)));
-   if(!items.length||items.length>150||!items.every(el=>el.matches('li,div,span,button,[role=option],[role=menuitem]')&&
-     el.textContent.length<=32&&categoryPath.test(categoryText(label(el)))))continue;
+   const shown=[...column.children].filter(el=>visible(el)&&!caption.test(label(el))&&!el.querySelector('input'));
+   const items=shown.filter(el=>el.matches('li,div,span,button,a,[role=option],[role=menuitem]')&&
+     el.textContent.length<=32&&categoryPath.test(categoryText(label(el))));
+   if(!items.length||items.length>150||items.length*2<shown.length)continue;
    columns.push({column,items});
   }
   if(columns.length<2||columns.length>5)return false;
@@ -59,6 +60,15 @@ function categoryColumns(popups,current,visible,label){
   if(heading.textContent.length>14||!heading.textContent.includes('选择')||!caption.test(label(heading))||!visible(heading))continue;
   let box=heading.parentElement;
   for(let i=0;i<4&&box&&box!==document.body;i++,box=box.parentElement){
+   if(discover(box,false))break;
+  }
+ }
+ // SYCM has a search box in place of the caption. Require both a
+ // matching breadcrumb and sibling menu columns. Never read the input.
+ if(sycm&&current.size)for(const search of document.querySelectorAll('input[placeholder*="关键字"],input[placeholder*="关键词"]')){
+  if(!visible(search)||search.closest(safePanel))continue;
+  let box=search.parentElement;
+  for(let i=0;i<5&&box&&box!==document.body;i++,box=box.parentElement){
    if(discover(box,false))break;
   }
  }
@@ -144,7 +154,7 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    const full=categoryText((node.getAttribute('title')||'').replace(/\s/g,''));
    return prefix&&full.startsWith(prefix)&&marketFilters({category:full})?full:'';
   }
-  return raw.replace(/^.*(?:…|\.{3})/,'');
+  return raw.replace(/^.*(?:…|\.{3})\/?/,'');
  };
  const set=(key,value)=>{
   if(fields[key]&&fields[key]!==value)conflicts.add(key);
@@ -180,7 +190,9 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    if(groupNames.has(key))for(const child of node.children)group(key,child);
   }
   const text=label(node),caption=text.match(rangePattern);
-  if((sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
+  const captionOnly=/^(?:切换|分析)类目[:：]?$/.test(text)&&node.nextElementSibling&&
+   !!marketFilters({category:filterPath(node.nextElementSibling,label(node.nextElementSibling))});
+  if(!captionOnly&&(sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
      (node.matches(option+',[role=combobox],[aria-haspopup]')||getComputedStyle(node).cursor==='pointer')&&eligible(node)){
    const path=filterPath(node,text);
    if(!path||marketFilters({category:path})){
@@ -197,7 +209,7 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   if(!groupNames.has(name))continue;
   let peer=node;
   while(peer.parentElement&&peer.parentElement!==document.body&&label(peer.parentElement)===text)peer=peer.parentElement;
-  if(sycm&&name==='切换类目'&&getComputedStyle(peer).cursor==='pointer'&&eligible(peer))add(peer,'分析类目');
+  if(sycm&&name==='切换类目'&&!captionOnly&&!peer.nextElementSibling&&getComputedStyle(peer).cursor==='pointer'&&eligible(peer))add(peer,'分析类目');
   // Stop before a neighbouring filter. The subject and period can
   // consist of two inline controls, or a single shared wrapper.
   let sibling=peer.nextElementSibling;
@@ -286,7 +298,7 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
  const rowName=parent=>{
   if(!parent||!visible(parent)||parent.closest(excluded))return;
   const text=label(parent);
-  if(optionName.test(text)&&!parent.querySelector('[role=group],[role=tree],ul,ol'))return text;
+  if(categoryPath.test(categoryText(text))&&!parent.querySelector('[role=group],[role=tree],ul,ol'))return text;
   const titles=[...parent.children].filter(el=>visible(el)&&el.matches('span,div,button')&&
     !el.querySelector(categoryOption)&&optionName.test(label(el)));
   if(titles.length===1)return label(titles[0]);
@@ -298,7 +310,7 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   const root=target.label==='分析类目'&&label(node).match(/^(?:(?:分析|切换)类目[:：]?)?([\u4e00-\u9fff]{2,12})(?:…|\.{3})/);
   if(root)breadcrumbs.add(root[1]);
  }
- const menuColumns=groups.has('分析类目')?categoryColumns(categoryPopups,breadcrumbs,visible,label):{rows:new Map(),previous:new Map()};
+ const menuColumns=groups.has('分析类目')?categoryColumns(categoryPopups,breadcrumbs,visible,label,sycm):{rows:new Map(),previous:new Map()};
  const ownerName=(node,tree)=>{
   const ancestor=node.parentElement.closest('[role=treeitem],li[aria-expanded=true]');
   if(ancestor&&ancestor.matches('[aria-expanded=true]'))return rowName(ancestor);
@@ -320,7 +332,16 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   if(node.textContent.length>28)continue;
   const column=menuColumns.rows.get(node);
   const linked=column||[...categoryPopups].find(panel=>panel.contains(node));
-  if((!linked&&!node.closest(categoryMenu+','+periodMenu+','+calendar))||!eligible(node))continue;
+  // Some SYCM leaves are report links. Only accept the same authorized
+  // report route with a validated category parameter; no external targets.
+  const anchor=sycm&&linked&&node.matches('a[href]')&&node;
+  const href=anchor&&navigationUrl(location.href,anchor.href);
+  const categoryLink=href&&href===navigationUrl(location.href,location.href)&&
+   location.origin==='https://sycm.taobao.com'&&location.pathname.startsWith('/mc/')&&
+   /[?&](?:cateId|catId|categoryId)=[1-9]\d*(?:&|$)/.test(anchor.search)&&
+   visible(anchor)&&!anchor.closest(excluded.replace('a[href],','')+',[target],[onclick],[data-action],[mx-click]')&&
+   !anchor.querySelector(excluded+',button')&&getComputedStyle(anchor).pointerEvents!=='none';
+  if((!linked&&!node.closest(categoryMenu+','+periodMenu+','+calendar))||!categoryLink&&!eligible(node))continue;
   const text=label(node);
   const tree=column||node.closest(categoryMenu)||linked;
   const path=categoryText(text);
@@ -334,11 +355,13 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    // slash-separated compound names intact for category traversal.
    const owner=ownerName(node,tree);
    const scoped=owner&&(/^(全部|不限|全部类目)$/.test(text)||
-    !sycm&&/^(?:卫浴五金|五金卫浴)(?:配件)?$/.test(owner)&&!path.startsWith(owner+'/'));
+    !sycm&&/^(?:(?:卫浴五金|五金卫浴)(?:配件)?|卫浴用品\/配件)$/.test(owner)&&!path.startsWith(owner+'/'));
    const name=scoped?owner+'/'+path:path;
    if(!categoryPath.test(name))continue;
    const expanded=node.matches('[aria-expanded=true]')||node.parentElement.matches('[role=treeitem][aria-expanded=true]');
-   add(node,'类目 · '+name,selected(node)||expanded);
+   if(categoryLink&&navigationLabel('类目 · '+name)){
+    targets.set(node,{label:'类目 · '+name,selected:selected(node)||expanded,link:anchor,href:anchor.href});
+   }else add(node,'类目 · '+name,selected(node)||expanded);
    categoryMenus.set(node,tree);
   }else if(groups.has('分析周期')&&periodName.test(text)&&node.closest(periodMenu)){
    add(node,'分析周期 · '+text,selected(node));

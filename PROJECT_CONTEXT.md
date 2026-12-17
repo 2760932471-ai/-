@@ -1,5 +1,13 @@
 # 项目交接：AI数字员工协作工作台
 
+## V0.57.7 慕雅居选品总控
+
+- 基于 V0.57.6，配套 Chrome 插件 1.14.4。[隔离安装、分站验收、诊断和回退](docs/慕雅居选品验收-0.57.7.md)。
+- `ownerContext` 区分岗位默认范围与明确委托。`planHardwareSweep` 生成分站计划，`sinkScopeFor` 核对任务及站点。`createCategoryChoice` 仅返回本次观察的一个菜单选项。读取前仍需校验类目、榜单、商品和授权。
+- `createRankingScan` 分价带跟踪页码及商品。`projectSinkRows` 保留筛选前的位置，批次、断点及最终引文都使用原始坐标。标价、周期成交、已售和站外预估各自保留口径。
+- `report-explore.js` 在操作前使旧引用失效。冻结、加载超时或授权变化后，先核对页面和权限。读取源码在 `src/browser`，修改后用 `python3 scripts/pack-browser.py` 生成插件读取器，勿直接修改生成文件。
+- 回归入口包括 `test/muyaju-live-categories.test.js`、`test/muyaju-channel-evidence.test.js`、`test/report-tabs.test.js`。浏览器端到端测试需显式配置 Playwright、Chromium 和扩展模式。模拟站点的通过记录与真实账户验收分开保留。
+
 ## V0.57.5 生意参谋翻页与达摩盘分析类目
 
 - 生意参谋的分页器在当前表格内提供一次性控件，页码进入进度和原始行记录，不改变表格筛选范围。选品核对实际类目和价格带后逐页找对照。达摩盘按「分析类目 → 家装主材 → 卫浴五金」展开，等待已应用的类目和商品榜。

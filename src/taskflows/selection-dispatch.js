@@ -179,7 +179,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  if(goal.specialistRequest&&commissioned?.revision!==goal.specialistRequest.revision)throw Error('指定岗位已更新或停用，请重新选择。');
  if(preferred&&preferred!==selectionOwnerId&&!commissioned)return null;
  const brief=businessBrief(goal),{requested,excluded}=requestParts(brief.replace(
-  /(?:跳过|排除|禁止访问|不打开|不访问)(?=\s*(?:生意参谋|达摩盘|边界\s*BI|蝉妈妈|站外))/gi,'不要看'));
+  /(?:跳过|排除|禁止访问|不打开|不访问)(?=\s*(?:生意参谋|达摩盘|边界\s*BI|蝉妈妈|站外|厨房|水槽|洗菜盆|厨盆|洗菜池))/gi,'不要看'));
  const urls=requestedWebUrls(brief);
  const custom=matchCustomReport(sites.filter(s=>eligibleReport(s,excluded)),definiteRequests(requested),urls);
  const directRead=brief.trim()===urls[0]||/查|读|打开|查看|看看|访问|进入|采集|获取|取数|核对|浏览器/.test(requested);
@@ -528,6 +528,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  if(process&&useGuide){
   Object.assign(process,finalScope);
   process.channelGuide='muyaju';
+  if(!research?.sources.some(s=>s.sweep&&(s.category==='水槽单品'||s.fallbackCategory==='水槽')))delete process.kitchenSinks;
   if(data.selectionGuides?.length)process.roleGuide=structuredClone(data.selectionGuides.at(-1));
  }
  if(qualitative&&process?.research)process.qualitative=true;

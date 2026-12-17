@@ -69,6 +69,9 @@ test('a qualifying saved sample may retire optional work without reopening a tab
  }
  let raw;
  const first=await read({study,partial:true,onSave:entry=>{if(entry.inProgress&&entry.siteId===ids[0])raw=entry;}});
+ assert.deepEqual(first.opened,['sycm','dmp','bi']);
+ assert.match(first.result.reportGaps.join(' '),/达摩盘.*需要登录或验证/);
+ assert.equal(first.saved[ids[1]],undefined);
  const checkpoints={[ids[0]]:first.saved[ids[0]]};
  const resumed=await read({study,checkpoints,review:c=>({state:'enough',refs:[c.evidence[0].ref],
   reason:'已能识别待验证的产品形态，实际统计期仍未知。',next:null})});

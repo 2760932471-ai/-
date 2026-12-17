@@ -1,4 +1,4 @@
-import {titleLead,bathroomScope,departmentRow} from './selection-subject.js';
+import {titleLead,bathroomScope,departmentRow,sinkScopeFor,sinkCategory,sinkRow} from './selection-subject.js';
 import {researchRows} from './research-review.js';
 import {researchText} from './research-plan.js';
 import {scopedSelectionEvidence,selectionChannel,channelLimits} from './selection-analysis.js';
@@ -36,7 +36,7 @@ function observation(file,site,row,scope,signals,citation){
   .filter(([name,value])=>name&&useful(value));
  if(new Set(fields.map(([k])=>fieldName(k))).size!==fields.length)return;
  const get=pattern=>fields.find(([name])=>pattern.test(fieldName(name)))?.[1];
- const item=get(product),word=get(keyword),path=get(/^(?:类目|品类|类目名称)$/);
+ const item=get(product),word=get(keyword),path=get(/^(?:类目|品类|类目名称|商品类目)$/);
  const subject=item||word||get(/^(?:店铺|竞店)(?:名称|名)?$/)||path||get(/^(?:SKU|规格|型号|款式)$/i);
  if(!subject)return {excluded:'subject'};
  const date=get(period),listed=get(/^上(?:架|新)(?:时间|日期)$/);
@@ -49,13 +49,16 @@ function observation(file,site,row,scope,signals,citation){
  if(!match)return {excluded:'category'};
  const related=match!=='direct';
  const namedLead=scope.qualitative===true&&titleLead(item,scope.category,path);
- if(bathroomScope(scope.category)){
+ const sink=sinkScopeFor(scope,page.siteId);
+ if(sink&&item&&(!bathroomScope(scope.category)||sinkCategory(path))){
+  if(!sinkRow(path,item,sink))return {excluded:'category'};
+ }else if(bathroomScope(scope.category)){
   if(!departmentRow(path,item||word))return {excluded:'category'};
  }else if(!namedLead&&(item||!word)&&scope.category&&![item,path].some(v=>normalize(v).includes(normalize(scope.category))))return {excluded:'category'};
  if(item&&conflictingProduct([item,path,get(/^(?:SKU|规格|型号|款式)$/i)].map(normalize).join(' '),scope.category))return {excluded:'category'};
  // Apply the same category and retail-band filters as the final analysis,
  // but to each of the cited rows alone, before selecting any examples.
- const sample={title:site.name,body:'',evidence:site.name,browserObservation:{supervised:true,
+ const sample={title:site.name,body:'',evidence:site.name,browserObservation:{supervised:true,siteId:page.siteId,
   tables:[[fields.map(([k])=>k),fields.map(([,v])=>v)]]}};
  const scoped=scopedSelectionEvidence({muyajuProcess:related?{...scope,category:word}:scope,observations:[sample]});
  const table=[...scoped.tables.values()][0];
@@ -71,9 +74,10 @@ function observation(file,site,row,scope,signals,citation){
  const sourceTable=Number.isSafeInteger(citation?.sourceTable)&&citation.sourceTable>0?citation.sourceTable:t;
  const sourceRow=Number.isSafeInteger(citation?.sourceRow)&&citation.sourceRow>0?citation.sourceRow:r;
  const observed=/^\d{4}-\d\d-\d\d/.exec(citation?.observedAt||page.observedAt)?.[0];
- const location=[site.name,text(file.title,62),observed&&'采集日 '+observed,'原表 '+sourceTable+' · 数据行 '+sourceRow,
+ const location=[site.name,text(file.title,62),observed&&'采集日 '+observed,
+  Number.isSafeInteger(citation?.sourcePage)&&citation.sourcePage>0&&'第 '+citation.sourcePage+' 页','原表 '+sourceTable+' · 数据行 '+sourceRow,
   text(page.sync?.marketScope)].filter(Boolean).join(' · ');
- const selected=fields.filter(([k])=>period.test(fieldName(k))||price.test(fieldName(k))||/^(?:类目|品类|类目名称|上(?:架|新)(?:日期|时间)|SKU|规格|榜单名称)$/i.test(fieldName(k)));
+ const selected=fields.filter(([k])=>period.test(fieldName(k))||price.test(fieldName(k))||/^(?:类目|商品类目|品类|类目名称|上(?:架|新)(?:日期|时间)|SKU|规格|榜单(?:名称|类型)?)$/i.test(fieldName(k)));
  if(sold)selected.push(sold);
  const search=word&&!item&&metrics.find(([name])=>searchMetric.test(fieldName(name)));
  if(search)selected.push(search);

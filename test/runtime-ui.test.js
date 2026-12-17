@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {access,mkdtemp,rm} from 'node:fs/promises';
+import {access,readFile,mkdtemp,rm} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
@@ -137,7 +137,15 @@ test('single-file preview boots offline and can inspect the task mission',async 
   if(e.code!=='ENOENT')throw e;
   preview=new URL('../先打开预览.html',import.meta.url);
  }
- await page.goto(preview.href);
+ // Managed Chromium may block file URLs. In that case exercise exactly
+ // the packed document in memory, with no network or local web server.
+ try{await page.goto(preview.href);}catch(error){
+  if(!error.message.includes('ERR_BLOCKED_BY_ADMINISTRATOR'))throw error;
+  const body=await readFile(preview,'utf8'),url='http://127.0.0.1:46123/';
+  await page.route(url,route=>route.fulfill({contentType:'text/html;charset=utf-8',body}));
+  await page.context().setOffline(true);
+  await page.goto(url);
+ }
  try{
   const trigger=page.locator('[data-runtime-goal]');
   if(!await trigger.count())await page.locator('[data-open]').first().click();

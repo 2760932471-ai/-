@@ -1,3 +1,4 @@
+import {stationCategories,sinkScopeFor,sinkCategory,sinkRow,bathroomScope} from '../workforce/selection-subject.js';
 import {challengeGrowth} from '../runtime/growth.js';
 import {createHash} from 'node:crypto';
 import {readResearchPlan,processForResearch,researchText} from '../workforce/research-plan.js';
@@ -55,7 +56,9 @@ export function reviewBasis(g){
  const {dispatch}=g.flow.plan,process=dispatch.muyajuProcess;
  // A prior quantitative verdict cannot be reused when reissuing a brief
  // from the same receipts, or when a required source has changed.
+ const stations=stationCategories(process);
  const scope=process?.qualitative===true?[{qualitative:true,category:process.category,priceBand:process.priceBand,
+  ...(stations?{stationCategories:stations}:{}),
   required:process.research.sources.filter(s=>s.required).map(s=>s.id)}]:[];
  const amendments=[...g.execution?.constraintsByObject||[],...(g.execution?.issues||[]).filter(i=>i.peer&&i.phase!=='retired').map(i=>i.peer.runId)];
  return digest([g.version,...amendments,...scope,...(dispatch.growth?[publicationRequest(dispatch)]:[]),work.map(n=>[n.id,n.runId]),files.map(a=>[a.id,a.revision,a.citations,...(a.selectionFindings?[a.selectionFindings]:[])])]);
@@ -113,6 +116,15 @@ function relevantObservation(row,process,goal,days){
  const item=get(/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$/);
  const word=get(/^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/);
  let category=process.category;
+ const sinkTarget=sinkScopeFor(process,row.source);
+ if(sinkTarget&&bathroomScope(category)){
+  const path=get(/^(?:类目(?:名称)?|品类|商品类目)$/);
+  const sink=sinkCategory(path);
+  if(sink||row.source==='agent-browser-sycm'){
+   if(!sink||!sinkRow(path,item,sinkTarget))return false;
+   category=sink;
+  }
+ }
  if(word&&!item){
   const path=get(/^(?:类目(?:名称)?|品类)$/);
   const match=keywordMatch(word,path,process,fields);
@@ -282,7 +294,7 @@ async function recommend(g,{goal,evidence,reports,refs,shared,advise,reserveCall
   previous&&'previous 是待复查的上轮判断。用新一轮引文重新核对，保留仍成立的方向，在 tradeoff 说明维持或改判的具体原因。不要照抄旧编号。'
  ].filter(Boolean).join(' '):recommendationPrompt;
  const request={phase:'employee_recommendation',agentRuntime:runtime,
-  goal,brief:{category:process.category,priceBand:process.priceBand,path:process.path},
+  goal,brief:{category:process.category,priceBand:process.priceBand,path:process.path,stationCategories:stationCategories(process)},
   research:process.research,gaps:process.reportGaps,evidence,reports,shared,
   ...(qualitative?{market:operatingContext(refs,process),previous:previous||undefined}:{})};
  const raw=await ask(model,advise,instruction,request,reserveCall,check,qualitative?4000:1300);
@@ -294,7 +306,7 @@ async function recommend(g,{goal,evidence,reports,refs,shared,advise,reserveCall
   // A single repair under the original task budget, with the same rows.
   // Never let malformed advice trigger re-collection or a free-form rewrite.
   const repaired=await ask(model,advise,instruction,{...request,repair:
-   '逐款记录未能核实。name 必须包含所引原始商品的具体品名和改法，商品须属于 brief.category。请只保留有本轮编号支持的候选，按给定结构补齐字段，核准数字，明确简便替代、反例和不同的继续与停止动作。没有本款证据时不能断言我方持有。'},
+   '逐款记录未能核实。name 必须包含所引原始商品的具体品名和改法，商品须属于 brief.category 或 brief.stationCategories 明确允许的本站范围。请只保留有本轮编号支持的候选，按给定结构补齐字段，核准数字，明确简便替代、反例和不同的继续与停止动作。没有本款证据时不能断言我方持有。'},
    reserveCall,check,4000);
   answer=readOwnerDecisions(repaired,refs,process);
   if(!answer)return {unverifiedDecision:true};
@@ -326,7 +338,7 @@ export async function assessGoal(g,{goal,sites,review,replan,advise,challenge,re
  if(dispatch.commission?.mode==='lead'&&g.flow.nodes.some(n=>n.capability==='analysis.opportunity')&&!advice)
   issues.push('未收到可追溯到本轮原始引文的主办建议。');
  const inspection=evidence.length?await ask(model,review,reviewPrompt(qualitative,perProduct),
-  {phase:'goal_review',goal,category:dispatch.muyajuProcess.category,research,reports,evidence,objections,shared,conflicts:issues,
+  {phase:'goal_review',goal,category:dispatch.muyajuProcess.category,stationCategories:stationCategories(dispatch.muyajuProcess),research,reports,evidence,objections,shared,conflicts:issues,
    ...(perProduct?{market:operatingContext(refs,dispatch.muyajuProcess),disputes:conflicts.map(c=>({
     indicator:c.indicator,refs:[...refs].filter(([,r])=>c.citations.includes(r)).map(([id])=>id)
    }))}:{}),

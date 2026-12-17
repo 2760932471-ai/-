@@ -44,7 +44,8 @@ function merge(parts,used){
    if(!seen.has(key)){seen.set(key,rows.length);rows.push(cells);}
    return seen.get(key);
   });
-  const source=page.marketSample?.source[table-1],sourceTable=source?.table??table;
+  const source=page.marketSample?.source[table-1]||(page.rankingRows?{table,rows:page.rankingRows}:undefined);
+  const sourceTable=source?.table??table;
   const sourcePage=page.monitor?.pageNo?{sourcePage:page.monitor.pageNo}:{};
   batches.push({snapshotId,observedAt,table:sourceTable,rows:positions,...sourcePage,...(source?{sourceRows:source.rows}:{})});
   for(const ref of used.get(page)||[]){
@@ -82,7 +83,7 @@ export function collectReportArtifacts({pages,used,sessionId,site,stop}){
   if(!runs.get(page).some(run=>run.long)){
    const missing=(page.monitor||page.scopeHash)&&page.monitor?.atEnd!==true?unconfirmed(page):'';
    if(missing)gaps.add(missing);
-   artifact({tables:page.tables,citations:refs.map(({table,row})=>({table,row})),quotes:refs.map(r=>r.quote)},
+   artifact({tables:page.tables,citations:refs.map(({table,row})=>({table,row,...(page.monitor?.pageNo?{sourcePage:page.monitor.pageNo,sourceTable:table,sourceRow:row}:{})})),quotes:refs.map(r=>r.quote)},
     '仅本次页面可见的业务表格'+(stop||missing?'。'+(stop||'')+missing:page.scopeHash&&page.monitor?.atEnd?'。'+page.monitor.coverage:''));
    continue;
   }

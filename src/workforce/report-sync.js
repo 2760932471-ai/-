@@ -53,7 +53,7 @@ function resumeMenus(site,trace){
 export function createReportSync(store,site,goal,category,days=[],resumeTrace,optionalDays=false,mission,muyaju=false,qualitative=false){
  const selector=reportSelector(site.id.slice('agent-browser-'.length),goal,true);
  const key=digest([site.id,site.revision,site.executorId,site.executorRevision,site.endpoint,
-  selector,category||'',...(mission?['research',mission.subject,...[...mission.signals].sort()]:[]),...(site.id==='agent-browser-dmp'&&(category==='卫浴'||!category&&goal.includes('卫浴'))?['verified-parent']:[]),goal.replace(/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/g,'')
+  selector,category||'',...(mission?.fallbackCategory?['fallback',mission.fallbackCategory]:[]),...(mission?['research',mission.subject,...[...mission.signals].sort()]:[]),...(site.id==='agent-browser-dmp'&&(category==='卫浴'||!category&&goal.includes('卫浴'))?['verified-parent']:[]),goal.replace(/强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/g,'')
    .replace(/^[，。；,;\s]+|[，。；,;\s]+$/g,'').replace(/\s+/g,' ')]);
  const signature=page=>digest([page.url,page.scopeHash,page.title,page.controls.map(c=>c.label),page.scroll]);
  const route=[],attempted=new Set();

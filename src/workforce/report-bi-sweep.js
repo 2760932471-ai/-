@@ -19,6 +19,14 @@ export function createBiSweep(process,mission,goal=''){
  const band=norm(process.priceBand).replace(/[¥￥元块]/g,'').match(/(\d+(?:\.\d+)?)[-至到~–—](\d+(?:\.\d+)?)/);
  const request=goal+' '+(mission?.question||'');
  const priceOnly=/标价|售价|价格/.test(request)&&!/上新|上架|新品|已售|销量|竞店/.test(request);
+ // A joint assignment can separately ask BI only for the visible list
+ // price. A flat price table gives no evidence of launch time or sales.
+ const priceQuestion=(!mission&&/交叉分析|多源对照/.test(goal)||
+  !mission?.sweep&&mission?.subject==='product'&&mission.signals?.length&&
+  mission.signals.every(s=>s.split('|').every(h=>/^(?:商品)?(?:标价|价格|售价|展示价|零售价)$/.test(norm(h))))&&
+  /标价|价格|售价|展示价/.test(mission.question)&&!/上新|上架|新品|已售|销量|成交/.test(mission.question))&&
+  !/(?:近|过去)[一二三四五六七八九十两\d]+[天日].{0,10}上[新架]|上[新架]日期/.test(norm(goal));
+ let priceLookup=false;
  const duration=norm(goal).match(/(?:近|过去)([1-9]\d?)[天日]/);
  const days=duration?Number(duration[1]):3;
  const opened=new Set(),visited=new Set(),shops=new Set(),details=new Set(),received=new Map();
@@ -26,6 +34,7 @@ export function createBiSweep(process,mission,goal=''){
  let day,expected=0,gap='',note='',finish='',pending,expectedShop='',detailPaused=false,missingDate=false,entry=false;
  let unverified=false,restricted=false,unknown=false,missingShop=false,unlinked=false;
  function progress(){
+  if(priceLookup)return '已找到商品标价表。';
   const values=[...received.values()],sold=values.filter(Boolean).length;
   const positive=values.filter(v=>Number.parseFloat(norm(v).replace(/^(?:已售|销量)[:：]?/,'').replace(/,/g,''))>0).length;
   const count=expected||shops.size;
@@ -34,6 +43,7 @@ export function createBiSweep(process,mission,goal=''){
  }
  function inspect(page){
   note=finish=gap='';
+  priceLookup=false;
   if(page.blocked)return;
   if(day===undefined){
    const at=Date.parse(page.observedAt);
@@ -66,7 +76,20 @@ export function createBiSweep(process,mission,goal=''){
    const menus=buttons.filter(s=>/^(?:竞店上新监控|上新监控|竞店上新|店铺上新)$/.test(s));
    if(menus.length===1){entry=true;return pick(menus[0]);}
   }
-  if(priceOnly&&!selecting)return;
+  if(!selecting&&!detail&&(priceOnly||priceQuestion)){
+   const flat=page.tables.length&&page.tables.every(([header])=>{
+    const fields=header.map(norm);
+    return fields.some(h=>/^(?:商品|宝贝|产品)(?:名称|标题|名|信息)?$/.test(h))&&
+     fields.some(h=>/^(?:商品)?(?:标价|价格|售价|展示价|零售价)$/.test(h))&&
+     !fields.some(h=>/上[新架]|已售|销量|成交|天猫商品ID/.test(h));
+   });
+   if(flat){
+    priceLookup=true;
+    note='本站仅核对可见商品标价，未核实该商品的已售数，也未核实上新日期或实际成交价。';
+    return;
+   }
+   if(priceOnly)return;
+  }
   if(expectedShop&&expectedShop!==store)missingShop=true;
   expectedShop='';
   if(store){

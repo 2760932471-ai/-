@@ -176,3 +176,19 @@ test('已有资料和授权的站外表只提供选品线索，不通过网站�
  assert(!JSON.stringify(sources).includes('private'));
  assert(!inventory.sources.some(s=>s.selectionHint));
 });
+
+test('开放任务把厨房水槽限制在分站计划，明确品类或排除后不扩大',async()=>{
+ const planFor=async text=>(await planSelection({directory:monitored,text})).plan.dispatch.muyajuProcess;
+ const sweep=await planFor('分析一下，近期有哪些产品方向值得打样啊');
+ const mission=(p,site)=>p.research.sources.find(s=>s.id==='agent-browser-'+site);
+ assert.equal(sweep.kitchenSinks,true);
+ assert.equal(mission(sweep,'sycm').category,'水槽单品');
+ assert.equal(mission(sweep,'dmp').fallbackCategory,'水槽');
+ assert.equal(mission(sweep,'bi').category,undefined);
+ assert.equal(mission(sweep,'chanmama').fallbackCategory,undefined);
+ for(const suffix of ['，不要水槽','，排除水槽','，不查厨房','，跳过厨盆','，只研究卫浴五金','，只分析手持花洒']){
+  const scoped=await planFor('近期有哪些产品方向值得打样'+suffix);
+  assert.equal(scoped.kitchenSinks,undefined,suffix);
+  assert.ok(!scoped.research.sources.some(s=>s.fallbackCategory||s.category==='水槽单品'),suffix);
+ }
+});

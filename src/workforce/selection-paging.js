@@ -1,4 +1,4 @@
-import {bathroomScope,departmentRow,titleLead} from './selection-subject.js';
+import {bathroomScope,departmentRow,titleLead,sinkCategory,sinkRow} from './selection-subject.js';
 
 const compact=value=>String(value||'').normalize('NFKC').replace(/\s/g,'');
 const nameField=/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$/;
@@ -51,16 +51,23 @@ export function createRankingScan(category,goal,band){
    if(state?.pending)return stop('翻页时榜单筛选或表头发生变化，未合并不同口径的商品。');
    if(!pageNo&&!forward&&!page.scroll.more){scope=state=undefined;return;}
    scope=key;
-   state={seen:new Set(),products:new Set(),grids:new Set(),turned:0,pages:new Set(),selected};
+   state={seen:new Set(),firstPage:new Map(),products:new Set(),grids:new Set(),turned:0,pages:new Set(),selected};
   }
   if(state.partial)page.scanInterrupted=true;
   if(state.done)return finish(state.done);
   if(totalPages)state.total=totalPages;
   const total=state.total;
-  const ids=names.findIndex(s=>/^(?:宝贝|商品|产品)(?:id|编号)$/i.test(s));
+  const ids=names.findIndex(s=>/^(?:天猫)?(?:宝贝|商品|产品)(?:id|编号)$/i.test(s));
   const shop=names.findIndex(s=>/^(?:所属)?店铺(?:名称|名)?$/.test(s));
-  const itemId=row=>compact(row[ids])||(compact(row[title])&&JSON.stringify([compact(row[title]),compact(row[shop])]));
-  const grid=JSON.stringify(rows.map(itemId));
+  const sku=names.findIndex(s=>/^(?:sku(?:id|规格|名称)?|规格|型号)$/i.test(s));
+  const itemId=row=>{
+   const code=compact(row[ids]),name=compact(row[title]);
+   const product=/^[a-z0-9][a-z0-9_-]*$/i.test(code)?code:name;
+   return product&&JSON.stringify([product,compact(row[shop]),compact(row[sku])]);
+  };
+  // A new rank or a reordering of the previous products does not prove
+  // that the next batch loaded. Check the set before exposing any quotes.
+  const grid=JSON.stringify(rows.map(itemId).sort());
   const scroll=value=>({action:'scroll',value,label:value==='down'?'向下滚动':'向上滚动'});
   if(state.pending){
    if(state.pending!==true&&pageNo!==state.pending||state.grids.has(grid)){
@@ -99,14 +106,21 @@ export function createRankingScan(category,goal,band){
   }
   state.pages.add(pageNo||state.turned+1);
   const path=names.findIndex(s=>/^(?:类目|商品类目|品类|类目名称)$/.test(s));
+  const rank=names.findIndex(s=>/^(?:排名|排行|名次|序号)$/.test(s));
   const price=names.findIndex(s=>/^(?:商品)?(?:价格|售价|单价|零售价|到手价)$/.test(s));
   const measures=names.flatMap((s,i)=>transaction.test(s)?[i]:[]);
-  for(const row of rows){
+  for(const [index,row] of rows.entries()){
    const item=compact(row[title]);
    if(!item)continue;
    const id=itemId(row);
+   // A live ranking can repeat the previous page's tail at the top of
+   // this page. Keep different SKUs, stores and changed measurements.
+   const record=JSON.stringify(row.filter((_,column)=>column!==rank));
+   if(!state.firstPage.has(record))state.firstPage.set(record,state.turned);
+   else if(state.firstPage.get(record)<state.turned)(raw.repeated??=new Set()).add(index+1);
    if(!state.seen.has(id)){state.seen.add(id);state.added=true;}
-   if(bathroomScope(category)?!departmentRow(row[path]||raw.active,item):
+   if(sinkCategory(category)?!sinkRow(row[path]||raw.active,item,category):
+      bathroomScope(category)?!departmentRow(row[path]||raw.active,item):
       !item.includes(category)&&!titleLead(item,category,row[path]))continue;
    const amount=Number(compact(row[price]).replace(/[¥￥元]/g,''));
    if(band&&amount>0&&(amount<band[0]||amount>band[1]))continue;
@@ -118,7 +132,7 @@ export function createRankingScan(category,goal,band){
    return {move:scroll('down')};
   }
   if(down)return finish('表格滚动未取得新内容，保留已读范围。');
-  if(!state.added&&state.turned)return finish('翻页后商品重复，已停止扩读。');
+  if(!state.added&&state.turned)return stop('翻页后商品重复，已停止扩读。');
   if(!forward||pageNo&&pageNo===total){
    const last=pageNo&&pageNo===total;
    if(!forward&&(last||!page.scroll.more&&!(total>pageNo)))

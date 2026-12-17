@@ -9,7 +9,7 @@ export const exampleReviewLabel={
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.6';
+export const supervisorVersion='0.57.7';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A generic plan from an older planner can ask for a browser even though it
@@ -314,6 +314,11 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
   const count=new Set(refs.map(r=>JSON.stringify([r.source,r.location,r.quote]))).size;
   const process=plan.dispatch.muyajuProcess;
   row('选品范围',process.category||'原计划未限定品类',process.scopeSource==='employee'?'岗位默认经营品类':process.scopeSource==='request'?'本次交办':'',process.priceBand);
+  if(process.kitchenSinks&&process.research?.sweep){
+   const missions=process.research.sources||[];
+   if(missions.some(s=>s.id==='agent-browser-dmp'&&s.fallbackCategory==='水槽'))row('达摩盘取证计划','优先花洒，无法切换时仅核对当前已确认的厨房水槽，单品和套餐分别记录。');
+   if(missions.some(s=>s.id==='agent-browser-sycm'&&s.category==='水槽单品'))row('生意参谋取证计划','水槽单品，按实际类目、价带和页码核对。');
+  }
   const step=f.nodes.find(n=>n.capability==='analysis.opportunity'&&n.status==='succeeded');
   const card=step&&(g.artifacts||[]).find(a=>a.version===g.version&&a.runId===step.runId&&step.artifactIds?.includes(a.id)&&a.opportunity&&!a.partial&&a.status!=='superseded');
   const opportunity=card?.opportunity,first=opportunity?.directions?.[0];

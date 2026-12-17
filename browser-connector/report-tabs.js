@@ -43,9 +43,10 @@ async function locked(ctx,work){
  try{
   const old=(await chrome.storage.session.get(key))[key];
   const state=old?.identity===identity?old:{identity};
-  const result=await work(state);
   // No provider URLs with parameters, page content, table data or credentials.
-  await chrome.storage.session.set({[key]:state});
+  ctx.persist=()=>chrome.storage.session.set({[key]:state});
+  const result=await work(state);
+  await ctx.persist();
   return result;
  }finally{busy.delete(key);}
 }
