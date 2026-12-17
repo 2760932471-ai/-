@@ -80,7 +80,7 @@ export function createReportMonitor({clock=Date.now,timeoutMs=30*60*1000}={}){
   // even a newly visible button is not progress through the data.
   const labels=[...new Set((page.controls||[]).map(c=>stableLabel(c.label)).filter(Boolean))].sort();
   const scanning=move?.direction&&(page.scroll?.report===true||knownRows.size>0);
-  const progress=added>0||!scanning&&labels.some(label=>!knownLabels.has(label));
+  const progress=added>0||page.rankingAdvanced===true||!scanning&&labels.some(label=>!knownLabels.has(label));
   for(const label of labels)knownLabels.add(label);
   const view=JSON.stringify([labels,[...visible].sort((a,b)=>a-b)]);
   const target=move?(move.direction?null:clickTarget(move.label)):undefined;

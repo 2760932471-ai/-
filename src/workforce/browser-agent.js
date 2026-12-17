@@ -11,6 +11,7 @@ import {collectReportArtifacts,reportAnalysisGap} from './report-collection.js';
 import {createReportSync,recentReportDays} from './report-sync.js';
 import {reportCheckpoint} from './report-checkpoints.js';
 import {allowListingDetail,rankingContext,createSelectionGuide,selectionScopeNote} from './selection-guide.js';
+import {rankingPosition} from './selection-paging.js';
 import {muyajuChannelHint} from './muyaju-process.js';
 
 export const browserAgentDefinition={id:'browser.investigate',name:'浏览器执行智能体',
@@ -628,7 +629,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     // Suppress incompatible rows before the monitor, model and evidence
     // history see them. Only use handles from this observation.
     if(monitor){
-     filterChoice=sync.market?.inspect(page)??guide?.inspect(page);
+     filterChoice=sync.market?.inspect(page)??guide?.inspect(page,reportBudget.checkpoint?.resuming());
      if(guide?.note())page.selectionNote=guide.note();
      if(sync.market&&page.market&&page.tables.length&&page.scroll?.report&&marketStart!==scanId&&!page.blocked){
       marketStart=scanId;
@@ -657,12 +658,18 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       page.scroll={...page.scroll,down:false};
      }
      page.monitor=monitor.observe(page,moves.at(-1));
+     if(builtin.site==='sycm')Object.assign(page.monitor,rankingPosition(page));
      if(prior)page.monitor.coverage='已核对静态表内容摘要，与上次读至表尾的 '+prior.rows.length+' 行一致。';
      const filterGap=sync.market?.gap()||guide?.gap();
      if(filterGap)page.monitor.filterGap=filterGap;
      entry.monitor=page.monitor;
      checkPoint=research.inspect(page,moves.at(-1));
      reportBudget.progress=research.progress();
+     if(page.monitor.pageNo){
+      const {pageNo,totalPages}=page.monitor;
+      reportBudget.progress.summary='市场排行第 '+pageNo+' 页'+(totalPages?'，共 '+totalPages+' 页':'')+'。'+
+       (filterChoice?.label==='下一页'?'已核对本页，继续翻页寻找同类商品。':guide?.finish()||reportBudget.progress.summary);
+     }
      entry.research={index:reportBudget.index,progress:reportBudget.progress};
      // Persist projected, traceable rows before announcing progress or asking
      // the model for another action. A crash here cannot lose an earlier site.
@@ -761,7 +768,13 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        reportBudget.unmatched=true;
        break;
       }
-      const verifyOnly=hasRows&&(guide?.gap()||stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
+      const pageEnd=!filterChoice&&guide?.finish();
+      if(pageEnd&&!hasRows&&!page.blocked){
+       reportGap=pageEnd+'未找到匹配品类的商品记录。';
+       reportBudget.unmatched=true;
+       break;
+      }
+      const verifyOnly=hasRows&&(pageEnd||guide?.gap()||stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
       if(page.blocked&&!(emptyReport&&verifyOnly)){
        reason=page.blocked;
        if(emptyReport){
@@ -863,7 +876,8 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
           else studyNote='已核对初筛所需的对照行，结论仍需结合来源和统计口径。';
          }
          if(study&&(unfinished||decision.observedOnly)&&!stop){
-          if(checkpointStop)sampleReason='连续两批未补到新的判断依据，结束抽样。';
+          if(pageEnd)sampleReason=pageEnd;
+          else if(checkpointStop)sampleReason='连续两批未补到新的判断依据，结束抽样。';
           else if(checkPoint.ready||mission)sampleReason='总控已结束本站抽样。';
           if(sampleReason)sampleReason+='只分析已读样本，未核实整表。';
          }

@@ -51,8 +51,10 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
   const label=connected?peer?plugin?'Chrome 插件已连接':'本机已连接':'其他标签页已连接':
    local?plugin?'Chrome 插件待连接':'本机待连接':serverReady()?'服务器':'未连接';
   const version=plugin&&connected&&/^\d+\.\d+\.\d+$/.test(peer?.pluginVersion)?' v'+peer.pluginVersion:'';
+  const [major,minor,patch]=version?peer.pluginVersion.split('.').map(Number):[];
+  const oldReader=major===1&&(minor<14||minor===14&&patch<2);
   const hint=plugin?connected&&peer?
-    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?peer.sites.some(row=>row.supervised&&!row.monitored)?'请更新并重新加载 Chrome 插件 v1.14.1，以支持生意参谋搜索排行和滚动监控。':'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
+    (peer.sites.length?'已授权'+siteLabels(peer.sites)+'。':'请勾选需要的报表网站。')+(peer.sites.some(row=>row.supervised)?peer.sites.some(row=>row.supervised&&!row.monitored)?'请更新并重新加载 Chrome 插件 v1.14.2，以支持生意参谋搜索排行和滚动监控。':'直接发任务，总控会根据页面选择下一步。请保持工作台标签页打开。':'当前仅支持固定报表。请更新插件并在「管理插件授权」中重新授权总控浏览。'):
     connected?'请在已连接的标签页操作。':'请在日常登录报表的 Chrome 中重新连接插件。':
    connected?peer?'所选报表使用这台电脑登录和取数。请保持助手和本标签页打开。':
    '请在连接助手的工作台标签页中登录已启用的报表网站。':local?
@@ -60,7 +62,7 @@ export function createReportComputer({workspace,workspaceName,request,active,upd
    '使用 Chrome 插件可直接读取日常浏览器中的达摩盘、生意参谋、边界 BI 和已添加的蝉妈妈。';
   return `<div class="report-location">
    <div><strong>报表浏览器</strong><span ${plugin&&peer&&connected?'data-report-extension-connected':''} class="badge ${connected?'green':local?'pending':''}">${label}${version}</span>
-    <p>${hint}</p></div>
+    <p>${hint}</p>${oldReader?'<p>生意参谋翻页与达摩盘类目切换需要 <a href="/cloud-browser.zip" download="chrome-connector-1.14.2.zip">新版插件 1.14.2</a>。覆盖原插件目录，在 Chrome 重新加载并刷新报表页和工作台。</p>':''}</div>
    <div class="report-location-actions">
     <button class="${plugin&&peer?'secondary':'primary'}" type="button" data-report-extension-connect>${plugin&&peer?'管理插件授权':'连接 Chrome 插件'}</button>
     ${plugin&&peer?'<button class="text-button" type="button" data-plugin-revoke>撤销插件授权</button>':''}

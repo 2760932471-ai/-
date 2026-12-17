@@ -128,7 +128,8 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
       if(typeof up!=='boolean'||typeof down!=='boolean'||!Number.isInteger(position)||position<0||position>10000000)throw Error();
       const {contentHash,contentRows}=page.scroll;
       const digest=typeof contentHash==='string'&&/^[0-9a-f]{64}$/.test(contentHash)&&Number.isSafeInteger(contentRows)&&contentRows>0;
-      const filter=report.site==='dmp'&&!page.scroll.report&&['category','period'].includes(page.scroll.filter)?page.scroll.filter:null;
+      const filter=!page.scroll.report&&(report.site==='dmp'&&['category','period'].includes(page.scroll.filter)||
+       report.site==='sycm'&&page.scroll.filter==='category')?page.scroll.filter:null;
       scroll={up,down,position,...(filter?{filter}:{}),...(digest?{contentHash,contentRows}:{}),...(page.scroll.report===true?{report:true}:{}),...(page.scroll.more===true?{more:true}:{}),...(page.scroll.truncated===true?{truncated:true}:{})};
      }
      session.refs.clear();
@@ -138,7 +139,10 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
       controls.push({ref,label,actions:['click']});
      }
      section=!page.portal&&Array.isArray(page.section)?page.section.filter(navigationLabel).slice(0,12):[];
-     session.section=page.portal?'网站首页':section.join(' · ')||'浏览中';
+     // Keep pagination in section for navigation and receipts, not the
+     // table's identity. The same filtered report can span many pages.
+     const titles=report.site==='sycm'?section.filter(s=>!/^([第共]\d+页)$/.test(s)):section;
+     session.section=page.portal?'网站首页':titles.join(' · ')||'浏览中';
      if(report.site==='dmp'&&!page.portal){
       market=marketFilters(page.market);
       if(market)session.section=[session.section,market.category,market.subject,market.period].filter(Boolean).join(' · ');

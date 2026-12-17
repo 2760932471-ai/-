@@ -45,12 +45,13 @@ function merge(parts,used){
    return seen.get(key);
   });
   const source=page.marketSample?.source[table-1],sourceTable=source?.table??table;
-  batches.push({snapshotId,observedAt,table:sourceTable,rows:positions,...(source?{sourceRows:source.rows}:{})});
+  const sourcePage=page.monitor?.pageNo?{sourcePage:page.monitor.pageNo}:{};
+  batches.push({snapshotId,observedAt,table:sourceTable,rows:positions,...sourcePage,...(source?{sourceRows:source.rows}:{})});
   for(const ref of used.get(page)||[]){
    if(ref.table!==table)continue;
    const row=positions[ref.row-1];
    if(citations.some(c=>c.row===row))continue;
-   citations.push({table:1,row,snapshotId,observedAt,sourceTable,sourceRow:source?.rows[ref.row-1]??ref.row});
+   citations.push({table:1,row,snapshotId,observedAt,sourceTable,sourceRow:source?.rows[ref.row-1]??ref.row,...sourcePage});
    quotes.push(ref.quote);
   }
  }
@@ -106,7 +107,8 @@ export function collectReportArtifacts({pages,used,sessionId,site,stop}){
    const coverage=limits.length?'仅采集到部分可见数据。':last.monitor?.coverage||'已读至当前可见表尾。';
    const analysis=analysisClipped(table)?clipping:'';
    for(const limit of limits)gaps.add(limit);
-   const scope='本次读取 '+parts.length+' 批，按整行去重后保存 '+(table.length-1)+' 行。'+coverage+limits.join('')+analysis;
+   const numbered=new Set(data.batches.map(b=>b.sourcePage).filter(Boolean));
+   const scope=(numbered.size?'已核对 '+numbered.size+' 个分页。':'')+'本次读取 '+parts.length+' 批，按整行去重后保存 '+(table.length-1)+' 行。'+coverage+limits.join('')+analysis;
    artifact(data,scope,table.map(row=>row.join('\t')).join('\n'));
   }
  }

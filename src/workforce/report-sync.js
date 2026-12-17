@@ -110,7 +110,7 @@ export function createReportSync(store,site,goal,category,days=[],resumeTrace,op
   interrupted=true;
  }
  function note(page,decision){
-  if(!decision.label)return;
+  if(!decision.label||/^(?:第一页|下一页|下页|下一屏|加载更多)$/.test(decision.label))return;
   if(datedLabel(decision.label))attempted.add(decision.label);
   if(!interrupted&&!page.tables.length&&!attempted.size)route.push({signature:signature(page),label:decision.label,
    ...(decision.action==='scroll'?{value:decision.value}:{})});

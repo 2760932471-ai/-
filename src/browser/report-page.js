@@ -74,7 +74,7 @@ export function reportTables(raw,view,allowListings,custom,scan){
      // Keep a lower bound as such. "已售 100+" must never become exactly 100.
      if(/^已售/.test(header))value=value.replace(/^已售\s*[:：]?\s*/,'');
      if(/^(?:行业|市场|榜单)?排名$/.test(header))
-      value=value.replace(/^([1-9]\d{0,5})\s*(?:持平|(?:上升|下降)\s*\d{1,6}\s*名)$/,'$1');
+      value=value.replace(/^([1-9]\d{0,5})\s*(?:持平|新上榜|(?:上升|下降|升|降)\s*\d{1,6}\s*名)$/,'$1');
      // Keep only the primary measure if a separately labelled comparison
      // follows it. Never concatenate a change percentage with a count.
      value=value.replace(/(?:环比|同比|较昨日|较上期)\s*[:：]?\s*[↑↓+−-]?\s*[\d,.]+[%％]$/,'')

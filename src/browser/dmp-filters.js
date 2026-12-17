@@ -18,11 +18,51 @@ const calendar='[aria-label="统计日期"],[aria-label="选择日期"],[aria-la
 const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-menu" i]:not([class*="menu-item" i]),[class*="cascader-panel" i],.next-menu';
 const categoryOption='[role=option],[role=treeitem],[role=menuitem],li,.next-menu-item,.ant-select-item-option,[class*="cascader-menu-item" i]';
 const optionName=/^[\u4e00-\u9fff]{2,12}$/;
-const categoryCaption=/^(?:分析|商品|行业)?(?:类目|品类)(?:筛选|选择)?$/;
+const categoryCaption=/^(?:分析|商品|行业|切换|请选择)?(?:类目|品类)(?:筛选|选择)?$/;
 const categoryText=text=>text.replace(/[＞›>／]/g,'/');
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
+
+// Some market boards render sibling columns of plain divs in a portal.
+// Bind these to the labelled filter by its popup ID, or a nearby "请选择类目"
+// heading and a column containing the current path. Never scan unlabelled
+// clickable text across the dashboard as a list of category options.
+function categoryColumns(popups,current,visible,label){
+ const rows=new Map(),previous=new Map();
+ const safePanel='aside,form,nav,table,[role=table],[role=grid],dialog,[role=dialog],[contenteditable]';
+ const caption=/^(?:请选择类目|请选择品类|选择类目)[:：]?$/;
+ const discover=(host,linked)=>{
+  if(!host||host===document.body||host.closest(safePanel)||host.querySelector(safePanel)||
+     host.childElementCount>9||!visible(host))return false;
+  const columns=[];
+  for(let column of host.children){
+   if(!visible(column)||caption.test(label(column)))continue;
+   // Libraries may place a scrolling ul one wrapper below each column.
+   while(column.childElementCount===1&&column.firstElementChild.childElementCount>1)column=column.firstElementChild;
+   const items=[...column.children].filter(el=>visible(el)&&!caption.test(label(el)));
+   if(!items.length||items.length>150||!items.every(el=>el.matches('li,div,span,button,[role=option],[role=menuitem]')&&
+     el.textContent.length<=32&&categoryPath.test(categoryText(label(el)))))continue;
+   columns.push({column,items});
+  }
+  if(columns.length<2||columns.length>5)return false;
+  if(!linked&&!columns.some(({items})=>items.some(el=>current.has(label(el)))))return false;
+  for(const [i,{column,items}] of columns.entries()){
+   if(i)previous.set(column,columns[i-1].items);
+   for(const item of items)rows.set(item,column);
+  }
+  return true;
+ };
+ for(const panel of popups)discover(panel,true);
+ for(const heading of document.querySelectorAll('div,span,dt,b,strong,p,li')){
+  if(heading.textContent.length>14||!heading.textContent.includes('选择')||!caption.test(label(heading))||!visible(heading))continue;
+  let box=heading.parentElement;
+  for(let i=0;i<4&&box&&box!==document.body;i++,box=box.parentElement){
+   if(discover(box,false))break;
+  }
+ }
+ return {rows,previous};
+}
 // A radio is allowed only through its own bounded label in a named filter.
 // Never read a value, type into a field, or follow a label to another input.
 function filterChoice(node,visible,label,marked){
@@ -128,7 +168,8 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    if(groupNames.has(key))for(const child of node.children)group(key,child);
   }
   const text=label(node),caption=text.match(rangePattern);
-  if(sycm&&text.startsWith('切换类目')&&node.matches(option+',[role=combobox],[aria-haspopup]')&&eligible(node)){
+  if((sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
+     (node.matches(option+',[role=combobox],[aria-haspopup]')||getComputedStyle(node).cursor==='pointer')&&eligible(node)){
    const path=categoryText(text.slice(4).replace(/^[:：]/,'').replace(/^.*(?:…|\.{3})/,''));
    if(!path||marketFilters({category:path})){
     if(path)set('category',path);
@@ -195,11 +236,11 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
     }
     if(node.matches('a,button,[role=button],[role=link],[onclick],[mx-click],[data-action]')&&!eligible(node))continue;
     if(name==='分析类目'){
-     const path=categoryText(sycm?text.replace(/^.*(?:…|\.{3})/,''):text);
+     const path=categoryText(text.replace(/^(?:分析类目|切换类目)[:：]?/,'').replace(/^.*(?:…|\.{3})/,''));
      if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择|切换类目)/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
      set('category',path);
-     if(!sycm||![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
+     if(![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
     }else if(name==='分析周期'){
      if(periodName.test(text)){
       set('period',text);
@@ -233,9 +274,22 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
     !el.querySelector(categoryOption)&&optionName.test(label(el)));
   if(titles.length===1)return label(titles[0]);
  };
+ const breadcrumbs=new Set(fields.category?.split('/'));
+ // SYCM abbreviates the middle levels. Keep the displayed root solely
+ // for binding the menu after hovering away from the previous leaf.
+ if(sycm)for(const [node,target] of targets){
+  const root=target.label==='分析类目'&&label(node).match(/^(?:(?:分析|切换)类目[:：]?)?([\u4e00-\u9fff]{2,12})(?:…|\.{3})/);
+  if(root)breadcrumbs.add(root[1]);
+ }
+ const menuColumns=groups.has('分析类目')?categoryColumns(categoryPopups,breadcrumbs,visible,label):{rows:new Map(),previous:new Map()};
  const ownerName=(node,tree)=>{
   const ancestor=node.parentElement.closest('[role=treeitem],li[aria-expanded=true]');
   if(ancestor&&ancestor.matches('[aria-expanded=true]'))return rowName(ancestor);
+  const neighbours=menuColumns.previous.get(tree);
+  if(neighbours){
+   const active=neighbours.filter(el=>selected(el)||el.matches('[aria-expanded=true]'));
+   return active.length===1?rowName(active[0]):undefined;
+  }
   const previous=tree?.previousElementSibling;
   if(!previous?.matches(categoryMenu)||!tree.closest('[class*="cascader" i]'))return;
   const active=[...previous.querySelectorAll(categoryOption)].filter(el=>visible(el)&&
@@ -243,16 +297,19 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   if(active.length===1)return rowName(active[0]);
  };
  const categoryMenus=new Map();
- for(const node of document.querySelectorAll(option+','+categoryOption+',[role=treeitem] > span,[role=treeitem] > div,[data-date],[role=gridcell][title],td[title]')){
+ const candidates=new Set(menuColumns.rows.keys());
+ for(const node of document.querySelectorAll(option+','+categoryOption+',[role=treeitem] > span,[role=treeitem] > div,[data-date],[role=gridcell][title],td[title]'))candidates.add(node);
+ for(const node of candidates){
   if(node.textContent.length>28)continue;
-  const linked=[...categoryPopups].find(panel=>panel.contains(node));
+  const column=menuColumns.rows.get(node);
+  const linked=column||[...categoryPopups].find(panel=>panel.contains(node));
   if((!linked&&!node.closest(categoryMenu+','+periodMenu+','+calendar))||!eligible(node))continue;
   const text=label(node);
-  const tree=node.closest(categoryMenu)||linked;
+  const tree=column||node.closest(categoryMenu)||linked;
   const path=categoryText(text);
   if(groups.has('分析类目')&&tree&&categoryPath.test(path)&&
      (linked||categoryCaption.test(tree.getAttribute('aria-label'))||tree.closest('[class*="cascader" i]'))){
-   if(node.querySelector('[role=group],[role=tree],ul,ol'))continue;
+   if(node.querySelector('[role=group],[role=tree],ul,ol')||node.closest('[data-url],[data-href],[type=submit],[popovertarget],[command]'))continue;
    if(node.matches('[role=treeitem] > span,[role=treeitem] > div')&&!node.matches(option)&&
       (rowName(node.parentElement)!==text||targets.has(node.parentElement)))continue;
    const owner=/^(全部|不限|全部类目)$/.test(text)?ownerName(node,tree):null;

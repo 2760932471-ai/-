@@ -1,6 +1,7 @@
 import {requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
 import {titleLead,bathroomScope,departmentCategory,departmentBranch,departmentPriority,departmentRow} from './selection-subject.js';
 import {parentOf,productSample,projectMarketRows} from './report-market.js';
+import {createRankingScan} from './selection-paging.js';
 
 // These are preferences for an assigned product question, never a list of
 // mandatory sites. Only current, reader-approved handles can advance a step.
@@ -66,8 +67,10 @@ export function createSelectionGuide(site,process,mission,goal=''){
  const order=/交易增速/.test(goal)?'交易增速':/交易总量/.test(goal)?'交易总量':
   /交易增速|起量|增长较快|增速排行/.test(question)?'交易增速':'交易总量';
  const attempted=new Set(),seenBands=new Set();
- let gap='',note='';
- function inspect(page){
+ const scan=site==='sycm'&&createRankingScan(category,goal,target);
+ let gap='',note='',finish='';
+ function inspect(page,resume=false){
+  finish='';
   gap=note='';
   if(page.blocked)return;
   const current=selected(page);
@@ -170,23 +173,32 @@ export function createSelectionGuide(site,process,mission,goal=''){
   }
 
   delete page.marketSample;
-  const active=[...current].find(s=>s.startsWith('分析类目·'))?.split('·')[1]?.split('/').at(-1);
+  const path=[...current].find(s=>s.startsWith('分析类目·'))?.slice('分析类目·'.length);
+  const active=path?.split('/').filter(s=>!/^(全部|不限|全部类目)$/.test(s)).at(-1);
+  const raw={tables:page.tables,report:page.scroll?.report,active,resume};
   const hasPicker=[...options].some(s=>s.startsWith('类目·')||s==='分析类目');
   const ranked=[...current].some(s=>/^市场排[行名]$/.test(s))||[...available].some(s=>/^交易(?:总量|增速)$/.test(s));
   if(!ranked){
    const action=pick('市场排行','市场排名')||(!hasProduct(page)&&!current.has('市场')&&pick('市场'));
    if(action)return action;
   }
-  if(category&&active!==category&&!(department&&departmentCategory(active))&&(hasPicker||active)){
+  const matches=active===category||department&&departmentCategory(active)&&!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(path);
+  if(matches&&(page.scroll?.filter==='category'||[...options].some(s=>s.startsWith('类目·')))){
+   const close=choose(s=>s==='分析类目',{phase:'close:'});
+   if(close)return close;
+   return reject('类目菜单仍在展开，未引用遮挡的商品数据。');
+  }
+  if(category&&!matches&&(hasPicker||active)){
    const parent=s=>s===category||parentOf(s,category)||department&&departmentBranch(s);
    // Select a visible ancestor only to reach a matching branch. A broad
    // report may contribute named items, never a whole-category result.
    const labels=[...options].filter(s=>s.startsWith('类目·'));
-   const name=s=>s.slice('类目·'.length).split('/').at(-1);
+   const name=s=>s.slice('类目·'.length).split('/').filter(p=>!/^(全部|不限|全部类目)$/.test(p)).at(-1)||'';
    const priority=s=>department?departmentPriority(s):
     s===category?4:category.endsWith(s)?3:parent(s)?2:
     /卫浴|花洒|龙头|地漏|浴室|马桶/.test(category)&&/^(?:家装主材|家居建材|家具建材|厨房卫浴)$/.test(s)?1:0;
-   const matching=labels.filter(s=>priority(name(s))).sort((a,b)=>priority(name(b))-priority(name(a))||name(b).length-name(a).length);
+   const matching=labels.filter(s=>priority(name(s))&&(!department||!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(s.slice(3))))
+    .sort((a,b)=>priority(name(b))-priority(name(a))||name(b).length-name(a).length);
    const candidate=matching.find(s=>name(s)!==active&&!attempted.has(s)&&(!parent(active)||priority(name(s))>priority(active)));
    const action=candidate?pick(candidate):!labels.length&&pick('分析类目');
    if(action)return action;
@@ -229,11 +241,19 @@ export function createSelectionGuide(site,process,mission,goal=''){
    if(action)return action;
    return reject('未确认商品交易榜单，未将流量等其他榜单作为交易依据。');
   }
-  if(!target)return;
+  function pageTurn(){
+   if(!ranked||current.has('店铺')&&!current.has('商品'))return;
+   const band=[...current].find(s=>s.startsWith(priceLabel));
+   const step=scan(page,raw,[path,metric,band]);
+   if(step?.rewind||step?.discard)suppressed(page);
+   finish=step?.reason||'';
+   return step?.move;
+  }
+  if(!target)return pageTurn();
   if(![...available].some(s=>s.startsWith(priceLabel))){
    if(hasProduct(page)&&!page.tables.some(([header])=>header.some(h=>/^(?:商品)?(?:价格|售价|单价|价格带|价格区间)$/.test(h))))
     note+='未见价格带筛选或单品售价，无法确认目标价位。';
-   return;
+   return pageTurn();
   }
   const exact=priceLabel+target.join('-');
   if(!available.has(exact)){
@@ -248,6 +268,8 @@ export function createSelectionGuide(site,process,mission,goal=''){
    seenBands.add(selectedBand.label);
    if(selectedBand.range.some((value,i)=>value!==target[i]))
     note+='所选平台价带与目标价带仅部分匹配，按行核对售价，未核实目标价带整体成交。';
+   const turn=pageTurn();
+   if(turn)return turn;
   }
   if(!selectedBand||seenBands.has(selectedBand.label)){
    const next=choices.find(({label})=>!current.has(label)&&!seenBands.has(label)&&!attempted.has(label));
@@ -259,12 +281,12 @@ export function createSelectionGuide(site,process,mission,goal=''){
   if(!selectedBand){
    if(!choices.length&&current.has('价格带·不限')){
     note+='平台未提供相交预设，按行核对可见商品售价，缺价仅作线索。';
-    return;
+    return pageTurn();
    }
    return reject('未确认目标价格带或重叠区间，未引用当前价格榜。');
   }
  }
- return {inspect,gap:()=>gap,note:()=>note};
+ return {inspect,gap:()=>gap,note:()=>note,finish:()=>finish};
 }
 
 

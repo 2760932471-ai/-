@@ -4,6 +4,8 @@ import {reportIssues,reportTitles} from './report-extension.js';
 // application state, discussion history, draft capture and diagnostic export.
 const names={'1688':'1688',tmall:'天猫',...reportTitles};
 const reportSites=Object.keys(reportTitles);
+const pagePosition=monitor=>monitor.pageNo?'第 '+monitor.pageNo+' 页'+
+ (monitor.totalPages?' / 共 '+monitor.totalPages+' 页':'')+' · ':'';
 const globe='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>';
 const expand='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>';
 const hostAction={'s.1688.com':'搜索货源与报价','detail.1688.com':'核对商品详情','list.tmall.com':'查找相关商品','detail.tmall.com':'查看商品与评价'};
@@ -85,7 +87,7 @@ function researchList(g,esc){
   const question=site.question?'<p>'+esc(site.question)+'</p>':'';
   const review=site.review?'<p>'+esc(site.review)+'</p>':'';
   const activity=monitor&&(monitor.clicks||monitor.scrolls)?
-   '<p>点击 '+esc(monitor.clicks)+' 次 · 滚动 '+esc(monitor.scrolls)+' 次 · 本次新增 '+esc(monitor.added)+' 行</p>':'';
+   '<p>'+esc(pagePosition(monitor))+'点击 '+esc(monitor.clicks)+' 次 · 滚动 '+esc(monitor.scrolls)+' 次 · 本次新增 '+esc(monitor.added)+' 行</p>':'';
   return '<li data-state="'+esc(status)+'"><div><b>'+esc(site.name)+'</b><span>'+esc(siteStates[status])+'</span>'+counts+'</div>'+question+summary+review+activity+'</li>';
  }).join('')+'</ol>';
 }
@@ -196,7 +198,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
     restart==='recheck'?'本轮未取得可核实的数据行':restart==='empty'?'三站报表尚未核实':
     restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
    const summary=saved?'符合目标的原始行可用于局部分析，尚缺的依据会从已授权来源补查。':restart==='recheck'?(research?'各站缺口见下方。':blocked.reportGaps.join('\n')+'\n')+'已核实的历史日报会保留。':counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
-   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.14.1。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.14.2。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
@@ -235,7 +237,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    badge=latest.site+' · Chrome 插件';tone='live';title='总控正在浏览网页';
    const actions=latest.siteActions??latest.actions?.filter(step=>step.site===latest.site).length??0;
    const monitor=latest.monitor;
-   const activity=monitor?'点击 '+monitor.clicks+' 次 · 滚动 '+monitor.scrolls+' 次 · 去重后 '+monitor.rows+' 行（本次新增 '+monitor.added+' 行）':
+   const activity=monitor?pagePosition(monitor)+'点击 '+monitor.clicks+' 次 · 滚动 '+monitor.scrolls+' 次 · 去重后 '+monitor.rows+' 行（本次新增 '+monitor.added+' 行）':
     '本站网页操作 '+actions+' 次';
    hint=latest.message+(g.flow.policy?.guidedReports?'。'+activity+' · 本轮已调用 '+g.flow.calls+' 次。':'');
    if(monitor?.filterGap)hint+=monitor.filterGap;

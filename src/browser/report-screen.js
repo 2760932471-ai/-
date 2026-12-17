@@ -56,16 +56,115 @@ const viewport=node=>{
  return true;
 };
 
+const pager='[class*="pagination" i],[class*="paginator" i],[class*="pager" i],[aria-label*="分页"],[aria-label*="翻页"],[aria-label*="pagination" i]';
+const inactive='[disabled],[aria-disabled=true],[inert],.disabled,[class$="-disabled"],[class*="-disabled "]';
+const pagerOutside='form,fieldset,aside,table,[role=grid],[role=table],dialog,[role=dialog],[class*="calendar" i],[class*="picker" i],[class*="carousel" i],[class*="tour" i],[aria-label*="日期"]';
+const pageNumber=text=>Number(/^(?:第)?([1-9]\d{0,3})(?:页)?$/.exec(text)?.[1]||0);
+const pagerArrow=/(?:^|[\s_-])next(?:[-_]page)?(?:$|\s)/i;
+
+// A link may change the page, never the category, dates or sort order.
+// Also used for checkpoint scope. Only the digest leaves the browser.
+function reportScope(href,page){
+ const scope=new URL(href);
+ const [route,fragmentQuery]=scope.hash.split('?');
+ const filters=new URLSearchParams(fragmentQuery);
+ for(const params of [scope.searchParams,filters]){
+  for(const name of ['page','pageNo','currentPage']){
+   if(page&&params.has(name)&&Number(params.get(name))!==page)return '';
+   params.delete(name);
+  }
+  for(const name of ['spm','scm','_t','timestamp','_'])params.delete(name);
+  params.sort();
+ }
+ scope.hash=route+(filters.size?'?'+filters:'');
+ return scope.href;
+}
+
+// Bind only the product report's own pager. The adjacent date selector,
+// page-size dropdown and bare numbers elsewhere are never page handles.
+function sycmPager(entry){
+ const grids=[...document.querySelectorAll('table,[role=grid],[role=table]')].filter(grid=>{
+  if(!screenVisible(grid)||grid.closest('aside,[class*="calendar" i]'))return false;
+  const header=grid.querySelector('thead,tr,[role=row]');
+  return header&&/排名|商品|宝贝|店铺|关键词/.test(screenLabel(header))&&
+   /支付|成交|交易|搜索|访客|销量|流量/.test(screenLabel(header));
+ });
+ if(!grids.length)return;
+ const regions=new Set(document.querySelectorAll(pager));
+ for(const current of document.querySelectorAll('[aria-current=page],[aria-selected=true],[data-active=true],[class*="active" i],[class*="current" i],[class*="selected" i]')){
+  if(current.textContent.length>12||current.closest(pager+','+pagerOutside)||!marked(current)||!pageNumber(screenLabel(current)))continue;
+  // Some SYCM templates supply neither a pager class nor ARIA. A compact
+  // row enclosing the highlighted number between both arrows is sufficient.
+  let box=current.parentElement;
+  for(let depth=0;box&&box!==document.body&&depth<4;depth++,box=box.parentElement){
+   if(box.textContent.length>300||box.querySelector('table,[role=grid],[role=table]'))break;
+   if(/上(?:一)?页.*下(?:一)?页/.test(screenLabel(box))){regions.add(box);break;}
+  }
+  if(current.matches('[aria-current=page]')&&![...regions].some(r=>r.contains(current)))
+   regions.add(current.closest('nav,ul,ol,[role=navigation]')||current.parentElement);
+ }
+ const matches=[...regions].filter(region=>screenVisible(region)&&!region.closest(pagerOutside)&&
+  !region.parentElement?.closest(pager)&&grids.some(grid=>grid.compareDocumentPosition(region)&Node.DOCUMENT_POSITION_FOLLOWING));
+ if(matches.length!==1)return;
+ const [region]=matches;
+ const numbers=new Set(),candidates=[],nextNames=/^(?:下一页|下页|next(?:page)?)$/i;
+ let disabledNext=false;
+ for(const el of region.querySelectorAll('button,a,li,span,div,[role=button],[aria-current],[rel~=next]')){
+  if(el.textContent.length>32||el.closest('label,select,[role=option],[role=listbox],[role=combobox],'+pagerOutside))continue;
+  const text=screenLabel(el).replace(/^[>›»]+|[>›»]+$/g,''),number=pageNumber(text);
+  const titles=[el.title,el.getAttribute('aria-label')].filter(Boolean).map(s=>s.replace(/\s/g,''));
+  const next=nextNames.test(text)||!text&&(titles.some(s=>nextNames.test(s))||el.matches('[rel~=next]')||
+   pagerArrow.test(el.className));
+  if(!number&&!next||!el.getClientRects().length||el.closest('[hidden],[aria-hidden=true]'))continue;
+  if(number&&marked(el))numbers.add(number);
+  if(!screenVisible(el)||el.closest(inactive)||el.querySelector(inactive)){
+   if(next)disabledNext=true;
+   continue;
+  }
+  if(getComputedStyle(el).pointerEvents==='none'||!el.matches('button,a,li,[role=button],[mx-click],[onclick],[rel~=next]')&&
+     getComputedStyle(el).cursor!=='pointer')continue;
+  const danger='[form],[formaction],[type=reset],[type=submit],[download],[contenteditable],[data-url],[data-href],[popovertarget],[command],[target],input,select,textarea';
+  if(el.closest(danger)||el.querySelector(danger+',a,button,[role=button]')||
+     titles.some(s=>next?!nextNames.test(s):pageNumber(s)!==number))continue;
+  if(el.closest('[data-action]')&&!/^(?:next|first|page|next[-_]?page|first[-_]?page|go[-_]?to[-_]?page)$/i.test(
+   el.closest('[data-action]').getAttribute('data-action')))continue;
+  const owner=el.closest('a,button,[role=button],li,[onclick],[mx-click]');
+  if(owner&&owner!==el&&screenLabel(owner)!==screenLabel(el))continue;
+  const link=el.closest('a[href]');
+  if(link&&navigationUrl(entry,link.href)!==navigationUrl(entry,location.href))continue;
+  if(candidates.some(item=>item.node.contains(el)))continue;
+  candidates.push({node:el,number,next,link,href:link?.href});
+ }
+ if(numbers.size!==1)return;
+ const [current]=numbers,items=[],labels=['第'+current+'页'];
+ const total=Number(screenLabel(region).match(/共([1-9]\d{0,3})页/)?.[1]);
+ const last=candidates.filter(c=>c.number).at(-1);
+ const tail=last?.node.closest('li')||last?.node;
+ const ellipsis=tail?.previousElementSibling;
+ const end=total||(ellipsis&&/^(?:…+|\.{3})$/.test(screenLabel(ellipsis))?last.number:0);
+ if(end>=current)labels.push('共'+end+'页');
+ const add=(label,list)=>{
+  if(list.length!==1)return;
+  const [item]=list,page=label==='第一页'?1:current+1;
+  if(item.href&&reportScope(item.href,page)!==reportScope(location.href))return;
+  items.push({...item,label,page,cardText:current+'|'+screenLabel(item.node)});
+ };
+ if(current>1)add('第一页',candidates.filter(i=>i.number===1));
+ const next=candidates.filter(i=>i.next);
+ if(!disabledNext&&end!==current)add('下一页',next.length?next:candidates.filter(i=>i.number===current+1));
+ return {items,labels,current};
+}
+
 // A visible next control is evidence that the scroll boundary is not
 // the end of the report. Never expose pager text, URLs or selectors.
-function screenMore(){
- const pager='[class*="pagination" i],[class*="paginator" i],[class*="pager" i],[aria-label*="分页"],[aria-label*="翻页"],[aria-label*="pagination" i]';
+function screenMore(sycm=false){
  const drawn=node=>node.getClientRects().length&&!node.closest('[hidden],[aria-hidden=true]')&&
   (node.checkVisibility?node.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(node).visibility!=='hidden');
- const disabled=node=>node.closest('[disabled],[aria-disabled=true],[inert],.disabled,[class$="-disabled"],[class*="-disabled "]');
+ const disabled=node=>node.closest(inactive);
  const forward=node=>node.matches('[rel~=next]')||[node.innerText,node.getAttribute('aria-label'),node.title].some(
   s=>s&&s.length<50&&/^(?:下一页|下页|下一屏|下一批|加载更多|显示更多|查看更多(?:数据|商品|记录)|(?:go to )?next(?: page)?|load more)/i.test(s.trim()));
  for(const node of document.querySelectorAll('button,a,[role=button],[rel~=next],[aria-label],[title],[mx-click],[onclick],[data-action]')){
+  if(sycm&&node.closest(pagerOutside))continue;
   if(forward(node)&&drawn(node)&&!disabled(node))return true;
  }
  const regions=new Set(document.querySelectorAll(pager));
@@ -74,11 +173,11 @@ function screenMore(){
    regions.add(current.closest('nav,ul,ol,[role=navigation]')||current.parentElement);
  }
  for(const region of regions){
-  if(region.parentElement?.closest(pager)||!drawn(region))continue;
+  if(region.parentElement?.closest(pager)||!drawn(region)||sycm&&region.closest(pagerOutside))continue;
   let ended=false,active=0,last=0;
   for(const node of region.querySelectorAll('button,a,[role=button],li,span,[aria-current],[title],[aria-label]')){
    if(!drawn(node))continue;
-   if(forward(node)||/(?:^|[-_ ])next(?:$|[-_ ])/i.test(node.className)){
+   if(forward(node)||(sycm?pagerArrow:/(?:^|[-_ ])next(?:$|[-_ ])/i).test(node.className)){
     if(!disabled(node))return true;
     ended=true;
    }
@@ -373,10 +472,18 @@ function biMonitor(entry,listingAccess,ranking){
 function screenActions(entry,site,listingAccess,ranking){
  const filters=site==='dmp'||site==='sycm'?dmpMarketControls(screenVisible,screenLabel,marked,site==='sycm',ranking):
   site==='chanmama'?channelControls():site==='bi'?biMonitor(entry,listingAccess,ranking):{};
+ const pages=site==='sycm'&&!filters.pane?sycmPager(entry):undefined;
  const groups=new Map();
+ for(const item of pages?.items||[])groups.set(item.label,[item]);
+ const categoryTargets=new Set();
+ const inCategory=el=>{
+  for(let node=el;node;node=node.parentElement)if(categoryTargets.has(node))return true;
+  return false;
+ };
  const cards=site==='bi'?biWorkCards(entry,groups):[];
  const shopCards=new Set();
  for(const [node,item] of filters.targets||[]){
+  if(item.label.startsWith('类目 · ')||item.label==='分析类目')categoryTargets.add(node);
   const list=groups.get(item.label)||[];
   if(!list.some(other=>other.node.contains(node)))list.push({node,...item});
   groups.set(item.label,list);
@@ -384,6 +491,7 @@ function screenActions(entry,site,listingAccess,ranking){
  for(const el of document.querySelectorAll(surfaceTargets+',li,div,span')){
   if(el.childElementCount>8||el.textContent.length>75||cards.some(card=>card.contains(el))||!screenVisible(el))continue;
   if(site==='chanmama'&&channelCategory.test(screenLabel(el)))continue;
+  if(categoryTargets.size&&inCategory(el))continue;
   if(site==='sycm'&&filters.rank&&/^(?:交易总量|交易增速|价格带)$/.test(screenLabel(el))&&
      [...filters.targets.values()].some(t=>t.label===screenLabel(el)||t.label.startsWith(screenLabel(el)+' · ')))continue;
   if(site==='bi'&&/^(?:查看)?(?:商品|产品|宝贝)(?:详情|明细)$/.test(screenLabel(el))){
@@ -405,6 +513,7 @@ function screenActions(entry,site,listingAccess,ranking){
   if(!screenVisible(node)||node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset]')||
      node.querySelector('input,select,textarea,form,[contenteditable],button,a')||getComputedStyle(node).pointerEvents==='none')continue;
   const raw=screenLabel(node);
+  if(site==='sycm'&&(node.closest(pager)||/^(?:第[一\d]+页|共\d+页|下一页|下页|上一页)/.test(raw)))continue;
   const text=(site==='sycm'||site==='dmp')?raw.replace(/^(市场排行|市场排名|市场榜单)NEW$/i,'$1'):raw;
   if(raw!==screenLabel(el)||filters.targets?.has(node)||filters.targets?.has(el))continue;
   const category=node.matches('[role=option],[role=treeitem],li')&&node.closest('[role=listbox],[role=tree]');
@@ -445,7 +554,7 @@ function screenActions(entry,site,listingAccess,ranking){
    if(item.selected||viewport(item.node))items.push(item);
   }
  }
- return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane,
+ return {items:items.slice(0,60),market:filters.market,marketDay:filters.day,filterPane:filters.pane,pages,
   extra:filters.section,rank:filters.rank,rows:filters.rows};
 }
 
@@ -666,14 +775,15 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  const problem=screenGate(site,entry,selector&&session);
  if(problem)return {condition:problem};
  const url=navigationUrl(entry,location.href),href=location.href;
- const {items,condition,market,marketDay,filterPane,extra,rank,rows:cards}=screenActions(entry,site,listingAccess,ranking);
+ const {items,condition,market,marketDay,filterPane,extra,rank,rows:cards,pages}=screenActions(entry,site,listingAccess,ranking);
  if(condition)return {condition};
  const portal=dashboardState(site)==='dmpPortal'||site==='dmp'&&location.pathname==='/'&&!location.hash;
  const headings=[...document.querySelectorAll('h1,h2,h3,[role=heading]')].filter(screenVisible).map(screenLabel).filter(navigationLabel).slice(0,4);
  const active=items.filter(i=>i.selected).map(i=>i.label);
  const board=active.filter(label=>/^(热销新品榜?|搜索热门榜?|搜索榜|销量明星榜?|销量榜|营销明星榜?|营销榜)$/.test(label));
  const context=rank?.category?['分析类目 · '+rank.category]:[];
- const section=[...new Set(context.concat(extra||[],active,headings))].filter(navigationLabel).slice(0,12);
+ const section=[...new Set(context.concat(extra||[],active,headings))].filter(label=>navigationLabel(label)&&
+  !/^(?:第|共)\d+页$/.test(label)).slice(0,pages?10:12);
  const previous=globalThis.muyajuScreen;
  const resume=previous?.session===session&&previous.href===href&&previous.scroller?.scrollTop===previous.top&&
   previous.scan?.offset&&[...previous.scan.targets].every(table=>table.isConnected);
@@ -712,7 +822,11 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  const same=previous?.session===session;
  const dayChanged=same&&selectedDay&&selectedDay!==previous.selectedDay;
  const pending=same&&(previous.pending||(dayChanged?previous.signature:null));
- const stale=pending===signature&&tables.length;
+ // A framework may scroll the old rows into a different viewport before
+ // its page marker changes. Require both a fresh grid and the intended page.
+ const turning=same&&previous.turning&&JSON.stringify(previous.rank)===JSON.stringify(rank)&&
+  previous.turning!==pages?.current?previous.turning:0;
+ const stale=(!!turning||pending===signature)&&tables.length;
  if(stale)tables=[];
  // Only append unambiguous selected filters to a single product ranking.
  // Do this after stale-grid detection so a filter change can't turn the
@@ -767,6 +881,7 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  const refs=new Map();
  for(const item of items){
   if(item.selected)continue;
+  if(item.page&&stale)continue;
   if(item.listing&&!tables.some(([header,...rows])=>header[4]==='天猫商品ID'&&rows.some(row=>
    row[0]===item.listing.shop&&row[2]===item.listing.day&&row[4]===item.listing.id&&row[5])))continue;
   const ref=crypto.randomUUID();
@@ -775,22 +890,14 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
  }
  if(stale)scan.targets.clear();
  const {node:scroller,info:scroll}=screenScroll(scan);
- if(!portal&&screenMore())scroll.more=true;
+ if(!portal&&(pages?.items.some(i=>i.label==='下一页')||screenMore(site==='sycm')))scroll.more=true;
  await staticReportDigest({entry,site,board,requested,scroller,scroll,tables,day}).catch(()=>{});
  const anchored=scroll.report&&(!scroll.up||same&&previous.anchored&&previous.scroller===scroller&&
   previous.selectedDay===selectedDay&&JSON.stringify(previous.market)===JSON.stringify(market));
- globalThis.muyajuScreen={session,refs,listingAccess,ranking,
+ globalThis.muyajuScreen={session,refs,listingAccess,ranking,turning,
   appliedPrice:same&&previous.ranking===ranking?previous.appliedPrice:undefined,href,selectedDay,market,marketDay,rank,anchored,scroller,top:scroller.scrollTop,scan,signature,pending:stale||signature==='[]'?pending:null};
  // Scope stored rows by the actual filters without disclosing their values.
- const scope=new URL(href);
- const [route,fragmentQuery]=scope.hash.split('?');
- const filters=new URLSearchParams(fragmentQuery);
- for(const params of [scope.searchParams,filters]){
-  for(const name of ['spm','scm','page','pageNo','currentPage','_t','timestamp','_'])params.delete(name);
-  params.sort();
- }
- scope.hash=route+(filters.size?'?'+filters:'');
- const parts=[scope.href,section];
+ const parts=[reportScope(href),section];
  if(windowText)parts.push(windowText);
  if(market)parts.push(market);
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts)));
@@ -803,6 +910,12 @@ export async function observeScreen(site,entry,session,selector,listingAccess=fa
     latest.day!==marketDay||latest.pane?.node!==filterPane?.node)return {condition:'changed'};
  }
  const scopeHash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+ // Pagination describes the position within this report. It must not
+ // split a single report into multiple filter scopes or checkpoint keys.
+ if(pages){
+  if(JSON.stringify(pages.labels)!==JSON.stringify(sycmPager(entry)?.labels))return {condition:'changed'};
+  section.push(...pages.labels);
+ }
  // Local settling hints for the extension. A stable empty shell is
  // different from a report explicitly marked as still loading.
  return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale,...(market?{market}:{}),
@@ -883,9 +996,10 @@ export async function interactScreen(site,entry,session,ref,scroll){
  if(site==='sycm'&&current.label.startsWith('价格带'))delete state.appliedPrice;
  screenStatus('总控选择了「'+current.label+'」');
  state.pending=state.pending||state.signature;
+ state.turning=current.page||0;
  state.scan.offset=0;
  const {node,link}=current;
- if((current.branch||node.closest(menuRegion)||current.label.startsWith('类目 · ')||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
+ if(!current.page&&(current.branch||node.closest(menuRegion)||current.label.startsWith('类目 · ')||/^(市场|市场洞察|货品|商品|行业|经营|竞店监控|品类|类目)$/.test(current.label))&&!storeEntry.test(current.label)){
   // Hover menus often use delegated mouseover or framework mouseenter.
   // If a submenu appears, give the new choices back before any further click.
   const beforeHover=screenScroll().node;

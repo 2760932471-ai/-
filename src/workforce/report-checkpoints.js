@@ -89,6 +89,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   site.revision,site.executorId,site.executorRevision]):null;
  const valid=entry=>Array.isArray(entry.artifacts)&&entry.artifacts.length>0&&entry.artifacts.every(file=>validArtifact(file,site));
  const seen=new Set(),batches=[];
+ let resumed=false;
  const key=(page,header,row)=>hash([page.url,page.scopeHash,page.title,header,row]);
  function related(){
   if(!projection||site.loginRequired||options.stageOnly||!options.previousProjection||
@@ -115,6 +116,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
    const {digest,...payload}=saved;
    if(signature!==payload.signature||site.id!==payload.siteId||hash(payload)!==digest||!valid(payload))return;
    if(payload.inProgress&&!options.stageOnly){
+    resumed=true;
     // An interrupted observation is available to the preview, never a
     // finished answer. Retain its original coordinates across retries.
     for(const file of payload.artifacts){
@@ -183,7 +185,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
     if(!positions.has(i))positions.set(i,tables.push([header]));
     const table=positions.get(i);
     citations.push({table,row:tables[table-1].push(row)-1,sourceTable:sample?.source[i]?.table??i+1,sourceRow:sample?.source[i]?.rows[j]??j+1,
-     snapshotId:page.snapshotId,observedAt:page.observedAt});
+     snapshotId:page.snapshotId,observedAt:page.observedAt,...(page.monitor?.pageNo?{sourcePage:page.monitor.pageNo}:{})});
     quotes.push(row.join('\t'));
    }
   }
@@ -206,5 +208,5 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   // copies. Never let these mutations alter the persisted receipt.
   await options.saveReportCheckpoint(structuredClone({...payload,digest:hash(payload)}));
  }
- return {read,save,observe,clues,related};
+ return {read,save,observe,clues,related,resuming:()=>resumed};
 }
