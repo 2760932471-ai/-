@@ -22,7 +22,7 @@ export function createRankingScan(category,goal,band){
  // The number of recommendations is not a browsing limit. Only an
  // explicit page restriction may cut a valid product ranking short.
  const limit=Number(compact(goal).match(/(?:只|仅|最多)(?:看|查|读|浏览|采集|翻)?前?([1-9]\d{0,3})页/)?.[1]);
- let scope,state;
+ let scope,state,saved;
  function inspect(page,raw,selected){
   if(single||!category||page.scroll?.filter)return;
   const finish=reason=>{state.done=reason;return {reason};};
@@ -47,11 +47,25 @@ export function createRankingScan(category,goal,band){
   };
   const forward=unique(/^(?:下一页|下页)$/);
   const key=JSON.stringify([page.url,page.scopeHash,selected,header]);
+  const restored=saved&&JSON.stringify(selected)===JSON.stringify(saved.selected)&&saved.url===page.url&&saved.scopeHash===page.scopeHash;
+  if(restored&&pageNo&&pageNo<saved.pageNo&&forward){
+   if(pageNo<=saved.last)return {reason:'无法前往已保存的页码，保留原记录。',discard:true};
+   saved.last=pageNo;
+   page.rankingAdvanced=true;
+   return {move:forward,discard:true};
+  }
   if(key!==scope){
    if(state?.pending)return stop('翻页时榜单筛选或表头发生变化，未合并不同口径的商品。');
    if(!pageNo&&!forward&&!page.scroll.more){scope=state=undefined;return;}
    scope=key;
    state={seen:new Set(),firstPage:new Map(),products:new Set(),grids:new Set(),turned:0,pages:new Set(),selected};
+   if(restored&&pageNo===saved.pageNo){
+    state.turned=saved.pages.length;
+    state.pages=new Set(saved.pages);
+    state.partial=!!saved.partial;
+    if(page.scroll.position===saved.offset)state.offset='restored';
+   }
+   saved=undefined;
   }
   if(state.partial)page.scanInterrupted=true;
   if(state.done)return finish(state.done);
@@ -97,10 +111,11 @@ export function createRankingScan(category,goal,band){
   if(!state.turned&&pageNo>1)state.partial=page.scanInterrupted=true;
   if(!forward&&total>pageNo)page.scanInterrupted=true;
   state.current=pageNo;
+  state.position={url:page.url,scopeHash:page.scopeHash,selected:state.selected,pageNo,offset:page.scroll.position};
   // Drain each visible portion of the table before following its pager.
   // Some dashboards retain the bottom offset when a page is changed.
   const {up,down,position}=page.scroll;
-  if(up&&state.offset===undefined&&state.up!==(position??0)){
+  if(up&&state.offset===undefined&&state.up!==(position??0)&&!restored){
    state.up=position??0;
    return {move:scroll('up')};
   }
@@ -151,6 +166,12 @@ export function createRankingScan(category,goal,band){
   const filters=state.selected.filter(Boolean).join(' · ').replace('价格带·','价格带');
   const position=state.current?'，第 '+state.current+(state.total?'/'+state.total:'')+' 页':'';
   return filters+'，已读 '+state.pages.size+' 页'+position+'，有交易字段的同类商品 '+state.products.size+' 款。'+(state.done||'');
+ };
+ inspect.position=()=>state?.position?.pageNo&&state.pages.size?{...state.position,
+  pages:[...state.pages].filter(n=>n<state.current),partial:!!state.partial}:undefined;
+ inspect.restore=p=>{
+  if(p&&Array.isArray(p.selected)&&Number.isSafeInteger(p.pageNo)&&p.pageNo>=1&&p.pageNo<=9999&&
+     Array.isArray(p.pages)&&p.pages.every(n=>Number.isSafeInteger(n)&&n>0&&n<p.pageNo))saved={...p,last:0};
  };
  return inspect;
 }

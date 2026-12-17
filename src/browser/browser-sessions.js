@@ -204,6 +204,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     async handoff(reason,extensionIssue){
      if(!context||context.challenge||closed||stopping)return;
      lease.browserHandoffIssue=handoffIssue(site,extensionIssue);
+     if(lease.browserHandoffIssue==='popup')lease.popupRevision=revision(site);
      context.challenge={site,slot,lease};
     },
     async close(){
@@ -540,12 +541,15 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     if(lease.target&&!sameStep(lease.target,checkBrowserStep(getGoal(lease.target.goalId),site,lease.target)))changed();
     const driver=lease.driver;
     const extension=viaExtension(site);
-    // Inspecting an already connected website is not a new login. A task
-    // handoff or a fresh login still invalidates the old revision.
-    const inspecting=extension&&!lease.target&&link.supervised(site)&&!!saved(slot);
+    // Only the same live document in the same supervised grant can return
+    // from dismissing a popup without creating a new login revision.
+    let inspecting=extension&&!lease.target&&link.supervised(site)&&!!saved(slot);
     if(driver.computer){
      if(action!=='finish')bad(extension?'请在 Chrome 标签页完成登录。':'请在本机完成登录操作。',409);
-     await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
+     const same=extension&&lease.target&&lease.browserHandoffIssue==='popup'&&!!saved(slot)&&
+      !lease.needsLogin&&lease.popupRevision===revision(site)&&link.monitored(site)&&link.supervised(site);
+     const confirmed=await link.confirm(site,owner,lease.link,msg.receipt,lease.sessionId);
+     if(same&&confirmed?.samePopup&&lease.popupRevision===revision(site))inspecting=true;
     }else{
      if(action==='input'&&msg.input?.kind==='pointer')return await relayPointer(slot,lease,msg);
      if(lease.press)bad('请先松开鼠标。',409);

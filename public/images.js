@@ -133,7 +133,8 @@ ENABLE_CODEX_LOCAL=1 npm start</pre></details>`:`
    const file=state.goals.flatMap(g=>g.artifacts||[]).find(file=>file.imageJobId===id);
    const skill=result.selectedSkill||job?.selectedSkill||file?.selectedSkill;
    const note=job?.imageReport||file?.imageReport;
-   body.innerHTML=`<img class="generated-image" src="${value}" alt="生成的商品图片，发布前需核对实物一致性">${note?`<p class="image-use-note">${esc(note)}</p>`:''}${skillDetails(skill)}<p class="field-hint">此图由图片服务生成，未经人工审核，不代表已发布。</p><a class="primary image-download" href="${value}" download="商品图片-${id}.png">下载 PNG ↓</a>`;
+   const label=file?.selectionExample?.kind==='detail'?'商品详情页图':file?.selectionExample?.kind==='main'?'商品主图':'商品图片';
+   body.innerHTML=`<img class="generated-image" src="${value}" alt="生成的商品图片，发布前需核对实物一致性">${note?`<p class="image-use-note">${esc(note)}</p>`:''}${skillDetails(skill)}<p class="field-hint">此图由图片服务生成，未经人工审核，不代表已发布。</p><a class="primary image-download" href="${value}" download="${label}-${id}.png">下载 PNG ↓</a>`;
    body.querySelector('img').onerror=()=>{if(view===imageView&&dialog.open)loadError(body,new Error('PNG 文件无法显示，请重试或检查原文件。'),()=>openJob(id));};
   }catch(e){if(dialog.dataset.job===id&&view===imageView&&dialog.open)loadError(body,e,()=>openJob(id));}
  }

@@ -275,7 +275,10 @@ test('生意参谋实测注入脚本，选动态上级、核对缩写、空首�
  const files=result.artifacts;
  const refs=files.flatMap(f=>f.browserObservation.citations);
  assert.deepEqual(refs.map(c=>[c.sourcePage,c.sourceRow]),[[2,2],[3,3],[4,2]],evidence);
- assert.deepEqual(saves.filter(c=>c.inProgress).map(c=>c.artifacts.length),[1,2,3]);
+ const snapshots=saves.filter(c=>c.inProgress);
+ assert.deepEqual(snapshots.map(c=>c.artifacts.length),[0,1,2,3]);
+ assert.equal(snapshots[0].cursor.page.pageNo,1);
+ assert.doesNotMatch(JSON.stringify(snapshots[0]),/MUST_NOT_LEAVE_TAB|甲醛清除剂|水槽套餐|下水器/);
  assert.equal(saves.filter(c=>c.inProgress).at(-1).artifacts[1].browserObservation.citations[0].sourceRow,3);
  const stage=selectionStage({goal,process,sites:api.sites(),files});
  assert.match(stage.body,/第 4 页.*数据行 2/);

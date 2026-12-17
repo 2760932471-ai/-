@@ -5,6 +5,7 @@ import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
 import {currentSelection,selectionDocument,customerSelection,customerDownload} from './selection-report.js';
+import {installSelectionReader} from './selection-reader.js';
 import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
@@ -912,11 +913,12 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   }catch(error){toast(error.message||'暂时无法生成报告。');}
   finally{stageRequests.delete(runId);button.disabled=false;}
  });
+ const syncSelectionReader=installSelectionReader({state,currentWorkspace,api,toast});
  function selectionExport(g){
   if(!currentSelection(g))return '';
   const customer=customerSelection(g);
-  const button=(format,text)=>'<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(format==='pdf'?'':customer.jobId||'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
-  return (customer?button('pdf','下载客户版 PDF')+(customer.plan?button('plan','下载内容方案'):'')+(customer.jobId?button('main','下载概念主图'):''):'')+
+  const button=(format,text)=>'<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(customer.jobId||'')+'" data-copy-detail="'+esc(customer.detailJobId||'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
+  return (customer?button('pdf','下载客户版 PDF')+(customer.plan?button('plan','下载内容方案'):'')+(customer.jobId?button('main','下载概念主图'):'')+(customer.detailJobId?button('detail','下载详情页图'):''):'')+
    '<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载含原始引文、员工汇报和分析过程的内部评审版">导出选品报告'+(customer?'（内部版）':'')+'</button>';
  }
  document.addEventListener('click',async event=>{
@@ -928,7 +930,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const fresh=()=>{
    const g=current(),view=g&&customerSelection(g);
    return ws===currentWorkspace()&&view&&view.cardId===data.copyCard&&String(g.version)===data.copyVersion&&
-    g.updatedAt===time&&(pdf||((plan?view.plan:view.jobId)&&(view.jobId||'')===data.copyJob));
+    g.updatedAt===time&&(view.jobId||'')===data.copyJob&&(view.detailJobId||'')===data.copyDetail&&
+    (pdf||(plan?view.plan:data.copyType==='detail'?view.detailJobId:view.jobId));
   };
   if(!fresh())return toast('任务或交付物已更新，请刷新后重新导出。');
   button.disabled=true;
@@ -939,10 +942,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    try{
     const link=document.createElement('a');
     link.href=url;
-    link.download='慕雅居-'+(pdf?'选品决策报告':plan?'形成内容方案':'概念主图')+'-v'+goal.version+(pdf?'.pdf':plan?'.html':'.png');
+    link.download='慕雅居-'+(pdf?'选品决策报告':plan?'形成内容方案':data.copyType==='detail'?'商品详情页图':'概念主图')+'-v'+goal.version+(pdf?'.pdf':plan?'.html':'.png');
     document.body.append(link);link.click();link.remove();
    }finally{setTimeout(()=>URL.revokeObjectURL(url),30000);}
-   toast(pdf?'已导出三页选品报告，请在分享前核对。':plan?'已导出内容方案。用浏览器打开可查看或打印。':'已导出方形概念主图，请在使用前核对实物。');
+   toast(pdf?'已导出三页选品报告，请在分享前核对。':plan?'已导出内容方案。用浏览器打开可查看或打印。':'已导出对应图片，请在使用前核对实物。');
   }catch(error){toast(error.message);}
   finally{button.disabled=false;}
  });
@@ -952,19 +955,22 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!button||button.disabled||state.images?.previewOnly)return;
   const data=button.dataset,workspace=currentWorkspace();
   const goal=state.goals.find(g=>g.id===state.goal&&g.id===data.selectionExample);
-  const example=goal&&selectionExampleState(goal);
-  if(!example||goal.paused||!['review','completed'].includes(goal.stage)||String(goal.version)!==data.version||
+  const example=goal&&selectionExampleState(goal,data.kind||'main');
+  if(!example||(example.kind||'')!==(data.kind||'')||(example.mainJobId||'')!==(data.mainJob||'')||goal.paused||!['review','completed'].includes(goal.stage)||String(goal.version)!==data.version||
      example.cardId!==data.card||(example.briefId||'')!==data.brief||(example.reviewId||'')!==data.review||
      (example.jobId||'')!==data.job||example.status!==data.status||!['idle','unavailable','failed','unknown'].includes(example.status))
    return toast('选品方案或示例图已更新，请核对最新状态。');
   if(exampleRequests.has(goal.id))return;
   const warning=example.status==='unknown'?'上次请求可能已计费，请先核对模型用量。':'';
-  if(!window.confirm(warning+'使用当前图片模型生成一张方案示例图？本次会使用生图额度。'))return;
+  const request=example.kind==='detail'?{kind:'detail',mainJobId:example.mainJobId}:example.kind==='main'?{pair:true}:{};
+  const work=request.pair?'生成主图，再以主图为参考生成详情页图？最多调用两次图片模型。':
+   request.kind==='detail'?'以本轮主图为参考，只补一张详情页图？':'生成一张方案示例图？';
+  if(!window.confirm(warning+'使用当前图片模型'+work+'本次会使用生图额度。'))return;
   exampleRequests.add(goal.id);button.disabled=true;
   try{
    await api('images/selection-example',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     goalId:goal.id,version:goal.version,cardId:example.cardId,briefId:example.briefId||null,reviewId:example.reviewId||null,
-    previousJobId:example.jobId||null,confirmed:true
+    previousJobId:example.jobId||null,confirmed:true,...request
    })});
    if(workspace===currentWorkspace())toast('已提交示例图请求，可先查看文字方案。');
   }catch(error){if(workspace===currentWorkspace())toast(error.message||'提交未确认，请先核对示例图状态。');}
@@ -1224,5 +1230,5 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!node)return;
   try{await cdp.execute(goal,node);}catch(error){toast(error.message);}
  });
- return {panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources,needsTmallBrowser,selectionExport};
+ return {syncSelectionReader,panel,page,attachEditor,discussion,remakeAction,context,extraFacts,label,stepLabel,nodeIssue,researchProgress,needsResearchSources,needsTmallBrowser,selectionExport};
 }

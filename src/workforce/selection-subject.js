@@ -4,6 +4,20 @@ export const parentOf=(name,target)=>name&&name!==target&&(
 const normalize=value=>String(value||'').normalize('NFKC').replace(/\s/g,'').toLowerCase();
 const words=Intl.Segmenter&&new Intl.Segmenter('zh-Hans',{granularity:'word'});
 
+// Use one window for the briefing and the actual BI date filter. A
+// separate market comparison in the question may cover a different period.
+export function listingWindowDays(brief){
+ const clauses=String(brief||'').split(/[。；;，,！!？?\n]+/).map(normalize);
+ const range=/(?:近|过去)([1-9]\d?|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])[天日]/;
+ const scope=clauses.find(s=>/边界bi|上新监控|监控店铺|店铺上新|上新|上架/.test(s)&&range.test(s));
+ const duration=(scope||clauses.find(s=>range.test(s)))?.match(range)?.[1];
+ if(!duration)return 3;
+ if(Number(duration))return Number(duration);
+ const digit=c=>'零一二三四五六七八九'.indexOf(c==='两'?'二':c);
+ const [tens,ones]=duration.split('十');
+ return ones===undefined?digit(tens):(tens?digit(tens):1)*10+(ones?digit(ones):0);
+}
+
 // A department is a search boundary, not a product name and not proof
 // that the store sells any given item. Match the leaf, not a breadcrumb
 // containing an unrelated item or a marketing word in the shop name.

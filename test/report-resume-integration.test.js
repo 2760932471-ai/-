@@ -260,6 +260,30 @@ test('a clean no-match in a selection study yields cited clues and can resume an
  assert.equal(reused.snapshotId,line.browserObservation.snapshotId);
 });
 
+test('已排除全部样本的站点也可交接，下一站两次接管和重启都不应重查上一站',async()=>{
+ const task=setup({irrelevant:true,noMatch:true});
+ await task.pump();
+ assert.deepEqual(task.opened,['sycm','dmp']);
+ assert.equal(task.n.status,'needs_input');
+ for(let i=0;i<2;i++){
+  const checkpoint=task.runs[0].reportCheckpoints?.[sycm];
+  assert.equal(checkpoint?.finishedEmpty,true,JSON.stringify(checkpoint?.progress));
+  assert.equal(checkpoint.artifacts.length,0);
+  task.restart();
+  if(i)task.authorize();
+  await task.action('retry');
+  await task.pump();
+  assert.equal(task.opened.filter(id=>id==='sycm').length,1);
+  assert.equal(task.n.reportResearch.sites[0].resumed,true);
+  assert.equal(task.n.reportResearch.sites[0].status,'gap');
+ }
+ assert.deepEqual(task.opened,['sycm','dmp','dmp','dmp']);
+ const stage=task.g.artifacts.findLast(a=>a.reportStage&&a.status!=='superseded');
+ assert.match(stage?.body,/排除原因/);
+ assert.doesNotMatch(stage.body,/厨房水槽|987/);
+ assert.equal(task.runs[0].result.artifacts.length,0);
+});
+
 test('irrelevant rows are explained on exhaustion without manufacturing an accepted report',async()=>{
  const task=setup({irrelevant:true,noMatch:true});
  task.authorize();

@@ -76,7 +76,7 @@ export async function reportMessage(cmd,sender){
       record.lease!==lease||record.receipt!==command.receipt||record.until<=Date.now())throw reportError('report_lease');
    await chrome.storage.session.remove(receiptKey);
    await reportGroupResult(grant,command);
-   return {savedAt:record.savedAt};
+   return {savedAt:record.savedAt,...(record.samePopup?{samePopup:true}:{})};
   }finally{confirming.delete(receiptKey);}
  }
  if(op==='check'&&!uuid(lease))throw reportError('report_lease');
@@ -96,6 +96,7 @@ export async function reportMessage(cmd,sender){
  if(op!=='check'||result.condition!=='ok')return result;
  const receipt=crypto.randomUUID();
  await chrome.storage.session.set({[receiptKey]:{doc:grant.documentId,approval:grant.approval,
+  ...(result.samePopup===true?{samePopup:true}:{}),
   receipt,lease,until:Date.now()+60000,savedAt:new Date().toISOString()}});
  return {condition:'ok',receipt,...(result.section?{section:result.section}:{})};
 }

@@ -1,4 +1,5 @@
 import {navigationLabel,navigationUrl} from './report-navigation.js';
+import {dmpButtonLink} from './dmp-navigation.js';
 
 // Only these visible business filters can leave the DMP market board.
 // Recheck the same vocabulary at the receiving end of the Chrome link.
@@ -95,6 +96,53 @@ function priceBand(text){
  const parts=text.replace(/[￥¥元]/g,'').match(/^(\d{1,4}(?:\.\d\d?)?)(?:([-~～–—至])(\d{1,4}(?:\.\d\d?)?)|(以上|以下))$/);
  if(!parts||parts[2]&&Number(parts[3])<=Number(parts[1]))return;
  return Number(parts[1])+(parts[4]||'-'+Number(parts[3]));
+}
+
+// The market board also uses Magix segmented controls. A highlighted pill
+// can be the only indication of selection. Restrict that inference to a
+// complete, labelled group with one contrasting raised option. Never use
+// the colour of a lone link, a hover highlight or a page heading.
+function dmpSegments(name,roots,visible,label,marked){
+ const subject=name==='榜单主体';
+ const allowed=subject?/^(?:店铺|宝贝|商品)$/:/^(?:销量明星|搜索热门|营销明星|热销新品)榜?$/;
+ const found=new Map();
+ for(const root of roots){
+  if(!visible(root)||root.closest('nav,aside,[role=menu],table,[role=grid],form,fieldset,footer'))continue;
+  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,[role=tab],[role=radio]')]){
+   if(el.textContent.length>35||!visible(el)||!allowed.test(label(el)))continue;
+   const text=label(el);
+   let node=el;
+   while(node!==root&&node.parentElement&&label(node.parentElement)===text)node=node.parentElement;
+   if(found.has(node))continue;
+   const link=node.closest('a[href]')||node.querySelector('a[href]');
+   const invalid=excluded.replace('a[href],','')+',[data-url],[data-href],[type=submit],[command],[popovertarget],[ping],label';
+   if(node.closest(invalid)||node.querySelector(invalid)||getComputedStyle(node).pointerEvents==='none'||
+      node.querySelectorAll('button,a,[role=button]').length>1||
+      link&&(!dmpButtonLink(link)||link.target||label(link)!==text)||
+      ['title','aria-label'].some(key=>node.hasAttribute(key)&&node.getAttribute(key).trim()!==text))continue;
+   const owner=node.parentElement?.closest('a,button,[role=button],[onclick],[data-action],[mx-click]');
+   if(owner&&label(owner)!==text)continue;
+   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button')].filter(n=>visible(n)&&label(n)===text);
+   const active=parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-selected=true]')||
+    /(?:Item|Option|Tab|Pill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
+   const raised=parts.some(n=>{
+    const style=getComputedStyle(n);
+    const rgb=style.color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25&&style.backgroundColor==='rgb(255, 255, 255)'&&
+     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
+   });
+   const click=parts.at(-1);
+   found.set(node,{node,click,text,active,raised,link});
+  }
+ }
+ const options=[...found.values()];
+ if(options.length<2||new Set(options.map(o=>o.text)).size!==options.length||
+    subject&&(!options.some(o=>o.text==='店铺')||options.length!==2))return [];
+ const explicit=options.filter(o=>o.active),pill=options.filter(o=>o.raised);
+ const chosen=explicit.length===1?explicit[0]:!explicit.length&&pill.length===1&&
+  !pill[0].node.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]')?pill[0]:null;
+ return options.map(o=>({node:o.node,click:o.click,label:subject?'榜单主体 · '+o.text:o.text,
+  selected:o===chosen,cardText:o.text,segment:true,href:o.link?.href}));
 }
 
 // A separate, optional grant permits one bounded price filter. No field
@@ -220,6 +268,17 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   }
  }
  for(const [name,roots] of groups){
+  if(!sycm&&(name==='榜单主体'||name==='榜单类型')){
+   const segments=dmpSegments(name,roots,visible,label,marked);
+   if(segments.length){
+    for(const {node,...item} of segments){
+     if(!navigationLabel(item.label))continue;
+     targets.set(node,item);
+     if(item.selected)set(name==='榜单主体'?'subject':'board',item.cardText);
+    }
+    continue;
+   }
+  }
   for(const root of roots){
    if(!visible(root)||root.closest(excluded))continue;
    if(name==='分析类目'&&!root.closest(categoryMenu)){

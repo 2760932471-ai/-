@@ -62,7 +62,14 @@ export function reportPopup(){
   return box.height>0&&box.width>0&&box.bottom>0&&box.right>0&&box.top<innerHeight&&box.left<innerWidth;
  };
  const modals='dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.mx-dialog,.arco-modal,.semi-modal,.modal,.layui-layer-dialog';
- const dialogs=[...document.querySelectorAll(modals)].filter(drawn);
+ const sycm=location.hostname==='sycm.taobao.com';
+ const panels=sycm?',.oui-dialog,.oui-modal,.rc-dialog,.sycm-dialog,.sycm-modal,.sycm-popup,.next-dialog-inner,.ant-tour,.driver-popover,[class*="notice-modal" i],[class*="guide-popup" i],[class*="announcement-popup" i]':'';
+ const dialogs=[...document.querySelectorAll(modals+panels)].filter(drawn);
+ if(sycm)for(const exit of document.querySelectorAll('.oui-dialog-close,.oui-modal-close,.rc-dialog-close,.sycm-modal-close,.next-dialog-close,.ant-modal-close,[aria-label="关闭弹窗"]')){
+  if(!drawn(exit)||dialogs.some(d=>d.contains(exit)))continue;
+  const panel=exit.closest('.dialog,.popup,[class*="popover" i],[class*="modal" i]:not([class*="close" i])');
+  if(panel&&drawn(panel)&&['fixed','absolute'].includes(getComputedStyle(panel).position))dialogs.push(panel);
+ }
  for(const exit of guideExits(document.body)){
   if(!drawn(exit)||dialogs.some(el=>el.contains(exit)))continue;
   for(let el=exit.parentElement;el&&el!==document.body;el=el.parentElement){

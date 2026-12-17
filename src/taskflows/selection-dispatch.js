@@ -218,9 +218,16 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const related=!!commissioned||proactive||wantsRole||selected||wantsInsights||ranking||explicit.length||writing||analytical||businessData;
  // These controls keep explicit tools, templates, and non-read operations
  // on their handlers, including when a planner proposes an unrelated role.
+ // A concept pair attached to a new product decision is fulfilled by the
+ // selection report. Standalone design, editing and other outputs still
+ // belong to their own executor, including in the pre-domain fallback.
+ const illustratedStudy=!!owner&&!commissioned&&selected&&
+  /值得|打样方向|先打样|选品流程|选品建议|选品分析|分析.{0,14}(?:新品|上新|类目|方向|选品)|推荐.{0,12}(?:商品|新品|方向|打样)|选哪/.test(requested)&&
+  /选品报告|放[进入].{0,8}报告|插入.{0,8}报告|首选款|首选方向|入选款|主图.{0,15}详情页?图|详情页?图.{0,15}主图/.test(requested)&&
+  /主图|详情页?图/.test(requested)&&!/海报|(?:制作|生成|输出).{0,10}视频|精修|修图|抠图/.test(requested);
  const dedicated=(!writing&&asksForMethod(requested))||!sourcingOnly&&/1688|阿里巴巴/.test(requested)||
   /跨平台选品|算利润|计算利润|保本价|核算利润|统计库存|候选商品评分|选品评分|商品参数比较|人群预览|营销触达|自动下单|自动发布|立即发布|发送给/.test(requested)||
-  !planning&&/(生成|制作|输出|做|给我出).{0,12}(?:图片|主图|海报|详情图|视频)/.test(requested);
+  !planning&&!illustratedStudy&&/(生成|制作|输出|做|给我出).{0,12}(?:图片|主图|海报|详情图|视频)/.test(requested);
  // Preserve explicit sourcing operations. A platform name in a natural
  // language brief is not by itself a reason to bypass goal interpretation.
  const sourcingMention=!sourcingOnly&&/1688|阿里巴巴/.test(requested);
@@ -299,7 +306,8 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  else if(model){
   try{
    const roleGuide=sourcingOnly?' 本轮只设计在 1688 找货前需要的零售查证。货源、报价和采购验证由后续专门的流程负责。优先使用已有依据。':canAssign?' employee.method 提供经验参考。员工自主选法并报告有依据的异议，总控按目标决定是否补查、换方法或停止。':'';
-   const system=commissionPrompt+' '+instruction+roleGuide+(planResearch?researchInstruction+(inventory.selectionGuide||''):'')+
+   const illustrationGuide=canAssign?' 需要先选品、判断是否打样，并为选出的商品在报告中附主图或详情页图时，按选品判断分配 domain=selection。图片由报告在本轮结论形成后生成，无需另建制图任务或询问待选商品资料。单独制图仍按 other 处理，明确要求正式产品策划时按 planning 处理。':'';
+   const system=commissionPrompt+' '+instruction+roleGuide+illustrationGuide+(planResearch?researchInstruction+(inventory.selectionGuide||''):'')+
     ' 先判断 domain。text 和 other 只返回 domain。交给岗位主办时可以只给子目标与验收标准，留给员工选择技能和 research，省略调研方案。';
    choice=parseChoice(await modelCall(model,agentMessages(runtime,system,
     {phase:'selection_dispatch',goal:brief,businessMemory:initialMemory,autonomy,agents,
@@ -351,6 +359,28 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  }
  inventory.skipTmall=!allowReviews;
  inventory.skipFeedback=disabled.has(insight);
+ const known=items=>items.filter(id=>methods.some(x=>x.id===id)&&!disabled.has(id));
+ const direct=known(explicit.map(item=>item.id));
+ const only=/(?:仅|只)(?:做|需|要|运行|调用|分析|使用|看)(?!附件|文件|上传|本地|导出|工作空间)/.test(requested);
+ const decisionRequested=/值得|要不要|推荐|选哪|能否|可否|是否.{0,10}(跟进|打样|改款|上新|采购)|采购核实/.test(requested);
+ const recommend=selected&&!writing&&!/不做选品|只做分析|仅做分析|不(?:用|要|需|做|出)(?:要)?(?:机会单|采购交接)/.test(brief);
+ // A missing member of an explicitly named group must not stop the
+ // remaining sites. Ambiguous accounts and bookmark errors still block.
+ const missingMember=inventory.issue&&roles.length>1&&!bookmarks.issue&&
+  roles.some(role=>!available.some(s=>reportRole(s)===role))&&
+  roles.every(role=>available.filter(s=>reportRole(s)===role).length<=1);
+ const canSweep=()=>roleTask&&boundOwner&&canAssign&&!local&&!pinned.length&&!urls.length&&
+  (!inventory.issue||missingMember)&&!choice?.adaptedMethod&&!(only&&direct.length)&&!ranking&&!commissioned&&
+  (!limit||roles.length)&&!/(?:只|仅)(?:分析|看|查|参考|用)(?:站外|站内|天猫|竞店|本店|用户|买家|评价|反馈)/.test(requested);
+ const sweepBrief=requested.replace(/遍历(?=(?:所有|全部|各个)?(?:子类|店铺|竞店|已监控店铺))/g,'查阅');
+ // A model can give one useful question while omitting a second site
+ // named by the user. Supply only the role's existing, authorized checks.
+ if(roles.length>1&&!inventory.issue&&canSweep()&&recommend&&decisionRequested&&!planning&&!sourcingOnly&&
+    !goal.initiative&&choice?.fit==='high'&&qualitativeGoal(sweepBrief)){
+  const coverage=planHardwareSweep({sources:[],gaps:[]},inventory,{...taskScope(choice,true),requested,excluded,roles});
+  if(coverage.sweep&&coverage.sources.length===roles.length&&coverage.sources.every(item=>
+   inventory.sources.some(s=>s.id===item.id&&s.required)))inventory.requiredChecks=coverage.sources;
+ }
  scopeReviewProposal(choice,inventory);
  if(inventory.skipFeedback)wantsInsights=false;
  const openMandate=['lead','consult'].includes(commission?.mode)&&!choice.research;
@@ -393,10 +423,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   const {materials}=scopedSelectionEvidence({...workspaceInput,muyajuProcess:scope});
   return reviewWorkspace(research,requested,scope.category,materials,{model,modelCall,qualitative:research.qualitative===true,priceBand:scope.priceBand});
  };
- const known=items=>items.filter(id=>methods.some(x=>x.id===id)&&!disabled.has(id));
  const memory=recallFor(taskScope(choice).category);
- const direct=known(explicit.map(item=>item.id));
- const only=/(?:仅|只)(?:做|需|要|运行|调用|分析|使用|看)(?!附件|文件|上传|本地|导出|工作空间)/.test(requested);
  const options=methods.filter(m=>!disabled.has(m.id)&&(!only||!direct.length||direct.includes(m.id))&&
   (m.id!==insight&&!m.consumerEvidence||wantsInsights||inventory.sources.some(s=>s.id==='tmall')||localFeedback.reviews>0));
  const reused=!commissioned&&!goal.initiative&&!writing&&!missing&&matchingApprovedMethod(options,choice?.adaptedMethod);
@@ -444,20 +471,12 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   }
  }
  if(commission?.issue)issue=[issue,commission.issue].filter(Boolean).join(' ');
- const decisionRequested=/值得|要不要|推荐|选哪|能否|可否|是否.{0,10}(跟进|打样|改款|上新|采购)|采购核实/.test(requested);
- const wantsDecision=()=>selected&&(research?.outcome!=='answer'||decisionRequested||planning||choice?.domain==='selection')&&!writing&&!/不做选品|只做分析|仅做分析|不(?:用|要|需|做|出)(?:要)?(?:机会单|采购交接)/.test(brief);
+ const wantsDecision=()=>recommend&&(research?.outcome!=='answer'||decisionRequested||planning||choice?.domain==='selection');
  // The role's channel coverage is decided after the manager and employee
  // agree on the evidence plan. A single useful sample may support a limited
  // recommendation, but cannot cancel the rest of the assigned visits.
- // A missing member of an explicitly named group must not stop the
- // remaining sites. Ambiguous accounts and bookmark errors still block.
- const missingMember=inventory.issue&&roles.length>1&&!bookmarks.issue&&
-  roles.some(role=>!available.some(s=>reportRole(s)===role))&&
-  roles.every(role=>available.filter(s=>reportRole(s)===role).length<=1);
- const hardwareSearch=roleTask&&boundOwner&&canAssign&&!local&&!pinned.length&&!urls.length&&
-  (!inventory.issue||missingMember)&&!choice?.adaptedMethod&&!(only&&direct.length)&&!ranking&&!commissioned&&
-  (!limit||roles.length)&&!/(?:只|仅)(?:分析|看|查|参考|用)(?:站外|站内|天猫|竞店|本店|用户|买家|评价|反馈)/.test(requested);
- const ask=hardwareSearch?requested.replace(/遍历(?=(?:所有|全部|各个)?(?:子类|店铺|竞店|已监控店铺))/g,'查阅'):requested;
+ const hardwareSearch=canSweep();
+ const ask=hardwareSearch?sweepBrief:requested;
  const qualitative=!!(wantsDecision()&&research&&boundOwner&&!planning&&!sourcingOnly&&!goal.initiative&&qualitativeGoal(ask,research));
  if(qualitative)research.qualitative=true;
  if(qualitative&&hardwareSearch)research=planHardwareSweep(research,inventory,{...taskScope(choice,true),requested,excluded,roles});

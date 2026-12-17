@@ -26,7 +26,7 @@ function wrap(value,width,size,bold,measure){
  return out;
 }
 
-export function selectionLayout(b,measure){
+export function selectionLayout(b,measure,art={}){
  const pages=[[],[],[]];
  let page;
  const put=(type,...args)=>page.push([type,...args]);
@@ -56,7 +56,7 @@ export function selectionLayout(b,measure){
  const start=(p,right,foot)=>{
   page=pages[p-1];
   box(0,0,pageWidth,pageHeight,'#fcfcfa');
-  type('慕雅居  /  商品研究',40,35,174,10,7.6,true,teal);
+  type('慕雅居  /  商品研究'+(b.internal?'     '+b.internal:''),40,35,245,10,7.6,true,teal);
   type(right,207,35,251,10,7.6,false,body,'right');
   rule(40,54,458,54);
   rule(40,666,458,666);
@@ -74,82 +74,92 @@ export function selectionLayout(b,measure){
    }
   }
  };
- const dark='#a3e5de';
- start(1,b.category+'  |  选品决策',b.footer);
- box(40,77,418,206,navy,8);
- type('选品决策报告  ·  会议摘要',59,97,270,13,8,true,dark);
- type(b.category+'选品\n'+b.name,59,124,250,88,25.5,true,white,'left',1.23);
- type(b.intro,59,216,246,51,9.5,false,'#def1f3','left',1.5);
- for(let i=0;i<15;i++)for(let j=0;j<16;j++)put('circle',294+i*10,94+j*10,.49,'#3e6470','',0);
- put('circle',369,163,47,'','#46717b',.6);
- if(/花洒|淋浴喷头/.test(b.subject)){
-  rule(352,208,375,158,dark,17);rule(352,208,375,158,navy,14);
-  rule(344,220,358,227,dark,12);rule(344,220,358,227,navy,9);rule(341,222,355,229,dark,1.5);
-  put('circle',382,139,28,navy,dark,1.6);put('circle',382,139,22,navy,dark,1);
-  for(const [x,y] of [[0,0],[-8,-3],[2,-9],[10,-2],[5,8],[-6,6]])put('circle',382+x,139+y,1.5,dark,'',0);
+ const heading=(s,y)=>type(s,40,y,418,17,12.4,true,ink);
+ const labeled=(title,content,y,h=25,left=89)=>{
+  type(title,40,y,left-46,h,8.5,true,teal);
+  type(content,left,y,458-left,h,8.95,false,ink,'left',1.38);
+ };
+ const note=(s,y)=>type(s,40,y,418,24,8.2);
+ const photo=(kind,x,y,w,h)=>put('photo',kind,x,y,w,h);
+ // A picture must be the current job's actual PNG. The text-only layout
+ // describes the planned shot without drawing a stand-in product.
+ start(1,'01 / 选品结论与依据',b.footer);
+ const hero=art.main&&!b.held;
+ const width=hero?335:418;
+ type(b.category+'  /  '+b.route,40,74,width,14,8.9,true,teal);
+ type(b.name,40,94,width,58,21,true,navy,'left',1.32);
+ type(b.intro||b.scene,40,155,418,37,9.2,false,body,'left',1.36);
+ if(hero)photo('main',390,79,68,68);
+ box(40,199,418,40,mint,4);
+ type('本轮建议  /  '+b.status,50,212,116,14,9.3,true,teal);
+ type(b.advice,167,206,280,28,8.7,true,ink);
+ heading(b.held?'为什么先暂缓':'为什么值得继续看',257);
+ rule(40,280,458,280);
+ const evidence=b.cards.slice(0,3);
+ for(const [i,[tag,title,text]] of evidence.entries()){
+  const y=289+i*62;
+  type(['需求','自有商品','竞品'][i],40,y,59,16,8.4,true,teal);
+  type(title,106,y,350,15,10,true,ink);
+  type(text,106,y+18,i?352:286,33,8.8,false,body,'left',1.29);
+  if(!i)type(tag.slice(tag.indexOf('[')),396,y+18,62,29,7.9,true,teal,'right');
+  rule(40,y+53,458,y+53);
+ }
+ heading('策划定位与核心卖点',488);
+ labeled('定位',b.position,514,33);
+ labeled('卖点',b.sellingPoint,551,33);
+ labeled('边界',b.boundary,588,33);
+ note('停止条件　'+b.stop,630);
+
+ start(2,'02 / 验证、采购与证据','目标价带用于核对同款可做性。报价、成本与利润仍待核实。');
+ type(b.held?'重新评估前的核实清单':'从选品建议到采购验证',40,76,418,31,19.6,true,ink);
+ heading('对比自有款与参考竞品',118);
+ table(b.compare,141,[75,91,100,152],31);
+ heading('目标价带与可做性',273);
+ type(b.price+'  |  '+b.priceNote,40,296,418,17,10.3,true,teal);
+ type(b.priceBasis,40,315,418,28,8.9);
+ heading(b.held?'复核前暂停采购与制作':'采购及转入正式制作的条件',353);
+ for(const [i,[label,value]] of b.procurement.entries())labeled(label,value,379+i*30,27,135);
+ heading('证据索引',479);
+ table([['编号','来源','当前状态与边界'],...b.index],503,[45,107,266],27);
+ note((b.sourceCount>4?'仅列首选方向的四条依据，其他记录详见内部评审版。':'仅列首选方向的关键依据。')+'“待核”项仍需核实。',640);
+
+ const illustrated=!b.held&&!!(art.main||art.detail);
+ start(3,illustrated?'03 / 主图与详情页图':'03 / 内容方案与核实清单',
+  illustrated?'AI 生成的概念图，非商品实拍。画面与规格须以实物核验。':'未附商品图片。未下单，未发布。');
+ type('内容方案',40,73,200,14,8.8,true,teal);
+ type(b.held?'复核通过后再确定内容方向':b.position,40,91,418,50,19.3,true,navy,'left',1.22);
+ type(illustrated?'以下画面用于讨论定位和卖点。对外使用前请核对真实 SKU、素材授权和测试结果。':
+  b.held?b.advice:'本页保留文字方案。尚无可附的已核对图片，画面与文案需按实物复核。',40,147,418,34,8.9);
+ if(illustrated){
+  type('主图  ·  1:1',40,188,195,15,10,true,ink);
+  type('商品详情页  ·  三屏长图',263,188,195,15,10,true,ink);
+  if(art.main)photo('main',40,210,195,195);
+  if(art.detail)photo('detail',263,210,195,195*16/9);
+  else {
+   box(263,210,195,96,mint,3);
+   type('详情页图暂未附入',274,222,173,16,9.6,true,teal);
+   type('可先核对下方文字方案。图片生成并完成复核后，可重新查看带图版本。',274,245,173,56,8.7);
+  }
+  type('主图构思　'+b.mainCopy,40,art.main?415:210,195,56,8.4);
+  type('详情页构思　'+b.detailCopy,263,art.detail?567:320,195,77,8.4);
+  rule(40,484,235,484);
+  type('发布前检查',40,496,195,17,10.3,true,ink);
+  type(b.publishCheck,40,520,195,54,8.6);
+  type(b.boundary,40,580,195,66,8.4);
  }else{
-  for(const [x,y,u,v] of [[332,153,369,133],[369,133,406,153],[332,153,369,173],[369,173,406,153],[332,153,332,194],[369,173,369,214],[406,153,406,194],[332,194,369,214],[369,214,406,194],[351,143,388,163],[388,163,388,181]])rule(x,y,u,v,dark,1.3);
+  const rows=b.held?[['复核原因',b.intro],['待补证据',b.cards[3][2]],['重新评估条件',b.pass],['停止条件',b.stop]]:
+   [['主图 · 1:1',b.mainCopy],['商品详情页 · 三屏长图',b.detailCopy],['发布前检查',b.publishCheck],['适用边界',b.boundary]];
+  for(const [i,[title,text]] of rows.entries()){
+   const y=201+i*105;
+   rule(40,y,458,y);
+   type(title,40,y+13,418,16,10.9,true,teal);
+   type(text,40,y+39,418,57,9.6,false,ink);
+  }
  }
- rule(420,214,430,214,dark);rule(430,214,430,204,dark);
- box(40,301,418,59,mint);box(40,301,3.5,59,teal);
- type(b.decision,53,310,390,14,10,true,ink);
- type(b.advice,53,327,390,28,9);
- type('机会路径　'+b.route,40,388,334,19,13.5,true,ink);
- box(383,385,75,20,mint,4);type(b.status,393,390,54,11,8.3,true,teal,'right');
- rule(40,417,458,417,ink,1);
- for(const [i,[label,value]] of b.reasons.entries()){
-  const y=429+i*63;
-  type(pad(i+1),42,y,27,16,12,true,teal);
-  type(label,75,y,380,13,10.4,true,ink);
-  type(value,75,y+18,380,31,9.2);
-  rule(40,y+51,458,y+51);
- }
- type(b.held?'本轮暂停，先解决分歧。':'后续条件　'+b.pass,40,619,416,30,8.3);
- start(2,(b.held?'暂缓推进':b.cautious?'待核机会':'优先机会')+'  |  '+b.route,'目标价带用于核对同款可做性。报价、成本与利润仍待核实。');
- type(b.route,40,76,415,12,8.2,true,teal);
- const splitFocus=b.focus.length>12?b.focus.replace(/^(.{5,15}?[，。；、])(?=.{4,})/u,'$1\n'):b.focus;
- type(splitFocus,40,96,415,57,23.5,true,ink,'left',1.26);
- type('目标人群与场景　'+b.scene,40,165,415,33,9.6);
- for(const [i,[tag,title,text]] of b.cards.entries()){
-  const x=40+(i%2)*214,y=208+Math.floor(i/2)*101;
-  box(x,y,204,92,white,8,line);
-  type(pad(i+1)+' / '+tag,x+10,y+8,184,11,7.5,true,teal);
-  type(title,x+10,y+20,184,15,9.9,true,ink);
-  type(text,x+10,y+37,184,49,8.6,false,body,'left',1.36);
- }
- type('价格怎么判断',40,419,410,19,13.5,true,ink);
- box(40,442,418,52,'#f1f7f5',4,line);
- type(b.price,50,455,85,33,17,true,teal,'left',1.12);
- type(b.priceNote,140,450,305,11,8.4,true,ink);
- type(b.priceBasis,140,465,307,24,8.1);
- type('具体对标　哪一部分值得改？',40,511,416,18,13,true,ink);
- table(b.compare,534,[72,98,109,139],31);
- start(3,'执行交接  |  采购与产品策划','仅供选品与找样讨论。未下单，未发布。');
- type('HANDOFF & EVIDENCE',40,75,300,12,8.5,true,teal);
- type(b.returnTitle,40,95,415,58,24,true,ink,'left',1.24);
- type((b.held?'重启条件　':'优先动作　')+b.action,40,164,416,26,9.1);
- type(b.held?'重新评估前要补什么':'采购需要带回什么',40,192,410,17,13,true,ink);
- for(const [i,[label,text]] of b.procurement.entries()){
-  const x=40+i*143;
-  rule(x,214,x+132,214,teal,1.4);
-  type(pad(i+1)+' / '+label,x,222,132,13,9.3,true,ink);
-  type(text,x,239,132,46,8.6,false,body,'left',1.32);
- }
- type('通过后，策划应该交付什么',40,291,410,18,13,true,ink);
- for(const [i,[label,text]] of b.plan.entries()){
-  const x=40+i*214;
-  box(x,314,204,70,white,8,line);
-  type(label,x+10,324,184,13,9.8,true,ink);
-  type(text,x+10,341,184,38,8.6,false,body,'left',1.3);
- }
- type('证据索引',40,400,410,19,13.5,true,ink);
- table([['编号','对应材料','已核实内容或需补充的材料'],...b.index],424,[46,118,254],32);
- type('仅列首选方向的关键依据。'+(b.sourceCount>4?'其余记录详见内部评审版。':'')+'标为“待核”的内容尚无可核对的结论。',40,590,416,29,8.4);
- type('停止条件　'+b.stop,40,622,416,32,8.5,true,ink);
  return pages;
 }
 
-export function reportCanvases(brief,create=()=>document.createElement('canvas')){
+export function reportCanvases(brief,create=()=>document.createElement('canvas'),art={}){
  const scale=4;
  const pages=Array.from({length:3},create);
  for(const c of pages){c.width=pageWidth*scale;c.height=pageHeight*scale;}
@@ -159,7 +169,7 @@ export function reportCanvases(brief,create=()=>document.createElement('canvas')
  const commands=selectionLayout(brief,(value,size,bold)=>{
   contexts[0].font=family(size,bold);
   return contexts[0].measureText(value).width;
- });
+ },art);
  const textPages=commands.map((sheet,i)=>{
   const ctx=contexts[i],text=[];
   ctx.scale(scale,scale);
@@ -170,20 +180,20 @@ export function reportCanvases(brief,create=()=>document.createElement('canvas')
     const [value,x,y,size,bold,color,width]=args;
     ctx.fillStyle=color;ctx.font=family(size,bold);ctx.fillText(value,x,y);
     text.push({text:value,x:x*scale,y:y*scale,size:size*scale,width:width*scale});
+   }else if(kind==='photo'){
+    const [role,x,y,w,h]=args,img=art[role];
+    const factor=Math.min(w/img.naturalWidth,h/img.naturalHeight);
+    const dw=img.naturalWidth*factor,dh=img.naturalHeight*factor;
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(img,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
    }else if(kind==='line'){
     const [x,y,x2,y2,color,width]=args;
     ctx.strokeStyle=color;ctx.lineWidth=width;
     ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke();
    }else{
     const [x,y]=args;
-    let fill,edge,width;
-    if(kind==='circle'){
-     const [, ,r,bg,stroke,w]=args;fill=bg;edge=stroke;width=w;
-     ctx.arc(x,y,r,0,Math.PI*2);
-    }else{
-     const [, ,w,h,bg,r,stroke]=args;fill=bg;edge=stroke;width=.65;
-     if(r&&ctx.roundRect)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h);
-    }
+    const [, ,w,h,fill,r,edge]=args,width=.65;
+    if(r&&ctx.roundRect)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h);
     if(fill){ctx.fillStyle=fill;ctx.fill();}
     if(edge){ctx.strokeStyle=edge;ctx.lineWidth=width;ctx.stroke();}
    }

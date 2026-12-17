@@ -63,6 +63,21 @@ test('optional detail challenge retains BI data, avoids retries and continues ot
  assert.match(g.finish(),/停止跨站/);
 });
 
+test('手动交接跨过北京时间午夜后，边界 BI 沿用任务指定的近五天窗口',()=>{
+ const study=()=>createBiSweep({category:'卫浴五金'},{subject:'product'},'分析过去五天所有店铺的上新');
+ const g=study();
+ const page=frame([read(1)],[shop(1)],[row(1,'2026年12月13日')]);
+ page.biShops=[{index:1,key:'a'.repeat(24)}];
+ assert.equal(g.inspect(page).label,read(1));
+ const resumed=study();
+ resumed.restore(g.position());
+ const later=frame([read(1),read(2)],[shop(1)],[row(1,'2026年12月13日'),row(2,'2026年12月18日')]);
+ later.biShops=page.biShops;
+ later.observedAt='2026-12-17T16:01:00Z';
+ assert.equal(resumed.inspect(later).label,read(1));
+ assert.match(resumed.progress(),/近 5 个北京时间自然日/);
+});
+
 test('BI independent product pane and within-viewport batching precede a shop change',()=>{
  const g=guide();
  for(const label of ['监控店铺列表顶部','上新商品列表顶部','上新商品下一批','上新商品下一屏']){
@@ -70,6 +85,23 @@ test('BI independent product pane and within-viewport batching precede a shop ch
   assert.equal(g.inspect(page).label,label);
  }
  assert.equal(g.inspect(frame([shop(2)],[shop(1)])).label,shop(2));
+});
+
+test('交还 BI 后按店铺标识跳过已读店，商品断点不依赖旧序号或已消费的点击引用',()=>{
+ const first=guide();
+ const panel=(index,keys,products,controls=[])=>({...frame(controls,[shop(index)],products),
+  biShops:keys.map((k,i)=>({index:i+1,key:k.repeat(24)}))});
+ assert.equal(first.inspect(panel(1,['a','b'],[],[shop(2)])).label,shop(2));
+ assert.equal(first.inspect(panel(2,['a','b'],[row(1),row(2)],[read(1),read(2)])).label,read(1));
+ assert.equal(first.inspect(panel(2,['a','b'],[row(1,undefined,'0'),row(2)],[read(2)])).label,read(2));
+ const saved=JSON.stringify(first.position());
+ assert.doesNotMatch(saved,/甲店|花洒|9856100|https:|ref"/);
+ const resumed=guide();
+ resumed.restore(JSON.parse(saved));
+ const next=panel(1,['b','a','c'],[row(1),row(2)],[read(1),read(2),shop(2),shop(3),'上新商品列表顶部']);
+ assert.equal(resumed.inspect(next).label,read(2));
+ assert.equal(resumed.inspect(panel(1,['b','a','c'],[row(1),row(2,undefined,'200+')],[read(1),shop(2),shop(3)])).label,shop(3));
+ assert.match(resumed.progress(),/2 款同类上新，已读到 2 款已售。.*1 款已售非零/);
 });
 
 test('BI same-site detail cannot be joined across shops, dates, titles, duplicates, stale or Tmall rows',()=>{

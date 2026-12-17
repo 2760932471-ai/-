@@ -185,6 +185,34 @@ test('独立复核的逐款决定控制最后动作，写作模型不能恢复�
  g.artifacts[0].citations[1].quote='其他商品';
  assert.equal((await deliver(g,verdict)).status,'needs_input');
 });
+test('单款缺证不清空其他候选，只复核有效引用，未通过的提案不外传',async()=>{
+ const g=study([row,{...row,id:'r2',quote:'手持花洒轻触,10~50,0'}]);
+ const {verdict,calls}=await decide(g,[{...example,name:'未验证的商品主张',refs:['e99']},{...backup,refs:[' [E2] ']}]);
+ assert.deepEqual(calls.map(c=>c.phase),['employee_recommendation','goal_review']);
+ assert.deepEqual(calls[1].advice.candidates.map(c=>c.refs),[['e2']]);
+ assert.doesNotMatch(JSON.stringify(calls[1]),/未验证的商品主张|e99/);
+ assert.deepEqual(verdict.decisionSources.map(s=>s.id),['e2']);
+ const result=await deliver(g,verdict);
+ const item=result.artifacts[0].opportunity;
+ assert.equal(item.decision,'verify');
+ assert.equal(item.directions.length,1);
+ assert.equal(item.directions[0].priority,'备选');
+ assert.equal(item.directions[0].citations[0].id,'r2');
+ assert.match(item.withheld[0].reason,/引用编号/);
+ assert.doesNotMatch(result.artifacts[0].body,/未验证的商品主张/);
+});
+
+test('主办建议缺少验证条件时只用原始记录修正一次，失败给出具体原因',async()=>{
+ const g=study(),{verdict,calls}=await decide(g,[{...example,stopWhen:''}]);
+ assert.equal(verdict.unverifiedDecision,true);
+ assert.equal(calls.filter(c=>c.phase==='employee_recommendation').length,2);
+ assert.deepEqual(calls[0].evidence,calls[1].evidence);
+ assert.match(calls[1].validation[0].reason,/停止条件/);
+ const result=await deliver(g,verdict);
+ assert.equal(result.artifacts[0].opportunity.decision,'hold');
+ assert.match(result.artifacts[0].body,/停止条件/);
+});
+
 test('所有候选都未通过时仅保留暂缓和原因，无需重复采集或再次决定',async()=>{
  const g=study();
  const {verdict}=await decide(g,[example],req=>({candidateReviews:[{id:req.advice.candidates[0].id,

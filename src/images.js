@@ -19,7 +19,9 @@ import {materialProblem} from './sources.js';
 const fail=(m,status=400)=>{throw Object.assign(new Error(m),{status});};
 const now=()=>new Date().toISOString();
 const imageDigest=base64=>createHash('sha256').update(Buffer.from(base64,'base64')).digest('hex');
-const exampleNotice='AI 生成的构图示例，非商品实拍。外观、规格与适用条件以核验后的实物为准。';
+const exampleNotice='AI 生成的选品概念图，非商品实拍。外观、规格与适用条件以核验后的实物为准。';
+const exampleSlot=target=>target?.kind==='detail'?'selectionDetail':'selectionExample';
+const exampleTitle=target=>target.kind==='detail'?'商品详情页图':target.kind==='main'?'商品主图':'内容方案示例图';
 export function selectionExamplePrompt(g,target){
  const card=g.artifacts.find(a=>a.id===target.cardId).opportunity;
  // Forward only the visual direction. Do not attach research notes, pricing,
@@ -31,7 +33,8 @@ export function selectionExamplePrompt(g,target){
   return publicImageBrief({description,layoutBrief:description,goal:{text:''}}).description;
  }
  const formal=!!target.reviewId;
- const plan=formal&&['main','detail','video','sku'].map(k=>availableSelectionFile(g,'planning.'+k)?.planning).find(Boolean);
+ const detail=target.kind==='detail';
+ const plan=formal&&(detail?['detail','main']:['main','detail']).map(k=>availableSelectionFile(g,'planning.'+k)?.planning).find(Boolean);
  const focus=card.directions?.[0],process=g.flow.plan.dispatch.muyajuProcess;
  const subject=formal?g.skillData.copyBrief.productName:card.subject;
  const bound=!formal&&subject&&focus;
@@ -41,11 +44,15 @@ export function selectionExamplePrompt(g,target){
  const scene=bound?visual(productFrame(subject,focus)):formal?visual(plan?.imageBrief)||visual(plan?.sections?.[0]?.text):visual(card.concept.content.imageBrief)||visual(card.concept.content.main);
  if(!name||subject&&name!==subject)return '';
  const situation=formal||bound?'':visual(card.scenario);
- return ['为产品策划绘制一张横版、无字的使用场景概念图。仅作内部创意参考。',
+ const framing=detail?
+  '以随附的同款主图为外观参考，生成一张完整的商品详情页三屏长图。竖版 9:16，三段上下衔接，保持商品的外形、用色、结构和配件一致。不得原样返回、拉伸或重复拼贴主图。左右各留 10% 安全边距，关键信息在中央 80% 以内。':
+  '生成一张正方形 1:1 电商商品主图，适合手机端列表缩略图。主体完整，轮廓与背景有清晰对比，四边留出安全间距。';
+ return [framing,
   name&&'主体为'+name,situation&&'使用情境为'+situation,scene&&'画面构思为'+scene,
-  '唯一主角是「'+name+'」。让该商品完整居中、占据大部分画幅、细节最清晰。只保留必要的环境参照，背景虚化。手如入镜只能直接操作该商品，不得遮挡主体，不展示无关物品。',
-  '聚焦一种关键操作，清楚展示产品与周围物品的空间关系。自然侧光，真实材质，简洁背景，主体清晰可辨。',
-  '只画一个完整画面。不得出现文字、商标、价格、数据、认证、包装宣称、功效对比或水印。'].filter(Boolean).join('\n');
+  '唯一主角是「'+name+'」。以商品为视觉中心，细节清晰，只保留必要的环境参照。手如入镜只能直接操作该商品，不得遮挡主体。',
+  detail?'第一屏展示整体和使用环境。第二屏切换至侧前方特写，展示使用动作与接触位置。第三屏近拍同一商品可见的结构细节。三屏景别不同，使用统一的自然侧光、色彩和简洁背景。':
+   '只画一个完整场景。商品居中占据画面大部分，突出关键使用部位。自然侧光，清晰材质，简洁背景。',
+  '只表现设计构想，不虚构结构、功能和效果。不得出现文字、商标、价格、参数、认证、包装宣称、功效对比或水印。'].filter(Boolean).join('\n');
 }
 
 function imageSkillInput(checked,preparation,goal){
@@ -279,30 +286,46 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
  function current(j){const pinned=models(getData()).find(m=>m.id===(j.config.id||legacyId));if(!pinned?.enabled||pinned.revision!==j.config.revision)fail('生图配置已变更，请重新提交');if(j.reference){const m=reference(j.reference.id);if(m.revision!==j.reference.revision)fail('参考图已变更，请重新核对');}if(j.recall)knowledge.assertRecall(j.recall);assertContentEvidence(getData(),j.contentEvidence);if(j.goalId){const g=getData().goals.find(g=>g.id===j.goalId);if(!g||g.paused||g.version!==j.goalVersion)fail('目标已暂停或更新，本次结果不交付到旧版本');}}
  // Draft artwork is a supplement to a finished text report. It never creates
  // a required flow node, consumes a new research round, or authorizes a retry.
- function exampleTarget(d,g){
+ function exampleTarget(d,g,kind='main'){
   if(!g?.flow?.plan?.dispatch?.muyajuProcess)return;
-  return selectionExampleTarget(g,selectionEvidence(g,d));
+  const base=selectionExampleTarget(g,selectionEvidence(g,d));
+  if(base&&['main','detail'].includes(kind))return {...base,kind};
  }
  function checkExample(d,job){
   if(!job.selectionExample)return;
   const goal=d.goals.find(x=>x.id===job.goalId);
-  if(!goal||goal.version!==job.goalVersion||goal.flow?.selectionExample?.jobId!==job.id||
-     !sameSelectionExample(exampleTarget(d,goal),job.selectionExample))fail('选品方案已更新或不可用，请核对当前方案。',409);
+  const target=job.selectionExample;
+  if(!goal||goal.version!==job.goalVersion||goal.flow?.[exampleSlot(target)]?.jobId!==job.id||
+     !sameSelectionExample(exampleTarget(d,goal,target.kind),target))fail('选品方案已更新或不可用，请核对当前方案。',409);
+  if(target.kind){
+   const subject=target.reviewId?goal.skillData?.copyBrief?.productName:
+    goal.artifacts.find(a=>a.id===target.cardId)?.opportunity?.subject;
+   if(job.exampleSubject!==subject||job.outputKind!==target.kind)fail('选品主体或图片用途已变更，请核对当前方案。',409);
+  }
+  if(target.kind==='detail'&&(!job.mainJobId||goal.flow.selectionExample?.jobId!==job.mainJobId||
+     goal.flow.selectionExample.status!=='succeeded'||goal.flow.selectionDetail?.mainJobId!==job.mainJobId||
+     goal.flow.selectionExample.subject!==job.exampleSubject||!goal.artifacts.some(a=>a.version===goal.version&&
+      a.goalId===goal.id&&a.outputKind==='main'&&a.imageJobId===job.mainJobId&&sameSelectionExample(a.selectionExample,{...target,kind:'main'})&&
+      !a.partial&&['draft','accepted'].includes(a.status))))fail('对应的选品主图已变更，详情页图已停止。',409);
  }
  function updateExample(d,j){
   if(!j.selectionExample)return;
-  const g=d.goals.find(x=>x.id===j.goalId),state=g?.flow?.selectionExample;
+  const g=d.goals.find(x=>x.id===j.goalId),state=g?.flow?.[exampleSlot(j.selectionExample)];
   if(state?.jobId!==j.id||g.version!==j.goalVersion)return;
   state.status=j.status;
+  if(j.width&&j.height)Object.assign(state,{width:j.width,height:j.height});
   if(j.exampleReview)state.visualReview=j.exampleReview;
   state.message=j.status==='unknown'?'图片服务结果未确认，请核对用量后再决定是否重试。':
    j.status==='failed'&&j.exampleReview?exampleReviewLabel[j.exampleReview]+'。图片服务已调用，文字报告保留，不会自动重试。':
-   j.status==='failed'?'示例图未生成，可核对图片模型后单独重试。':'';
+   j.status==='failed'?exampleTitle(j.selectionExample)+'未生成，可核对图片模型后单独重试。':'';
   g.updatedAt=now();
  }
  function enqueueExample(d,g,target,manual){
   if(legacyOpenSelection(g))fail('原任务未限定经营品类，请按岗位品类重新规划后再生成示例图。',409);
-  const state=g.flow.selectionExample;
+  const slot=exampleSlot(target),detail=target.kind==='detail';
+  const state=g.flow[slot],main=g.flow.selectionExample;
+  if(detail&&(main?.kind!=='main'||main.status!=='succeeded'||!sameSelectionExample(main,{...target,kind:'main'})||
+    manual&&main.jobId!==manual.mainJobId))fail('请先核对本轮主图。',409);
   if(sameSelectionExample(state,target)){
    if(!manual)return state;
    if((state.jobId||null)!==manual.previousJobId||!['unavailable','failed','unknown'].includes(state.status))
@@ -311,22 +334,29 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
   const prompt=selectionExamplePrompt(g,target);
   const subject=target.reviewId?g.skillData.copyBrief.productName:g.artifacts.find(a=>a.id===target.cardId)?.opportunity?.subject;
   const jobs=d.imageJobs??=[];
-  const config=['creative','delivery'].map(role=>routeFor(d,role))
-   .find(c=>c?.enabled&&imageReady(resolvedConfig(c,d)));
+  // Never redirect the reference PNG to a new connection selected while
+  // the first call was in flight. An explicit retry can pick a new model.
+  const paired=detail&&!manual;
+  const source=paired&&jobs.find(j=>j.id===main.jobId&&j.status==='succeeded')?.config;
+  const routes=paired?models(d).filter(m=>source&&m.id===(source.id||legacyId)&&m.revision===source.revision):
+   ['delivery','creative'].map(role=>routeFor(d,role));
+  const config=routes.find(c=>c?.enabled&&imageReady(resolvedConfig(c,d)));
   const message=!prompt?'还没有可用于构图的产品和场景说明。':!config?'请在本空间启用可用的图片模型，再单独补图。':
    jobs.filter(j=>['queued','running'].includes(j.status)).length>=10?'图片队列已满，请稍后单独补图。':'';
   if(message){
    if(manual)fail(message);
-   return g.flow.selectionExample={...target,status:'unavailable',message,prompt};
+   return g.flow[slot]={...target,...(detail?{mainJobId:main.jobId}:{}),status:'unavailable',message,prompt,subject};
   }
   const id=randomUUID();
   const job={id,requestId:'selection-example-'+id,exampleSubject:subject,goalId:g.id,goalVersion:g.version,selectionExample:target,
-   mode:'concept',outputKind:'main',size:'1536x1024',status:'queued',createdAt:now(),error:'',config:structuredClone(config),
-   prompt,description:'内容策划示例图',imageReport:exampleNotice,
-   imageRoute:{role:imageRole(config.model)||'delivery',reason:'选品方案的场景构图示例'}};
+   mode:detail?'reference':'concept',outputKind:target.kind,size:detail?'1024x1536':'1024x1024',
+   composition:{ratio:detail?'9:16':'1:1',crop:true},status:'queued',createdAt:now(),error:'',config:structuredClone(config),
+   ...(detail?{mainJobId:main.jobId}:{generateDetail:!manual||manual.pair===true}),
+   prompt,description:exampleTitle(target),imageReport:exampleNotice,
+   imageRoute:{role:imageRole(config.model)||'delivery',reason:'选品报告 · '+exampleTitle(target)}};
   jobs.unshift(job);
   g.updatedAt=now();
-  return g.flow.selectionExample={...target,jobId:id,model:config.model,status:'queued',prompt,subject};
+  return g.flow[slot]={...target,...(detail?{mainJobId:main.jobId}:{}),jobId:id,model:config.model,status:'queued',prompt,subject};
  }
  function queueSelectionExample(d,g){
   if(g.flow?.exampleOnHold||!automaticSelectionExample(g))return;
@@ -337,7 +367,7 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
   return transaction(d=>{
    const g=d.goals.find(goal=>goal.id===input?.goalId);
    if(!g||input.version!==g.version||input.confirmed!==true)fail('请确认本轮示例图和模型用量。',409);
-   const target=exampleTarget(d,g);
+   const target=exampleTarget(d,g,input.kind);
    if(!sameSelectionExample(target,input))fail('选品方案已更新，请重新核对。',409);
    return enqueueExample(d,g,target,input);
   });
@@ -498,6 +528,13 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
   return {mime:file.mime,buffer:Buffer.from(base64,'base64')};
  }
  async function jobUpload(job){
+  if(job.selectionExample?.kind==='detail'){
+   const main=assertDelivery(job.mainJobId);
+   if(main.selectionExample?.kind!=='main'||main.goalId!==job.goalId||main.goalVersion!==job.goalVersion||
+      main.exampleSubject!==job.exampleSubject||!sameSelectionExample(main.selectionExample,{...job.selectionExample,kind:'main'}))
+    fail('主图与详情页方案不匹配。',409);
+   return {mime:'image/png',buffer:Buffer.from(await readVerified(main),'base64')};
+  }
   if(job.attachmentId){
    const {mime,base64}=await readGoalAttachment(job.goalId,job.attachmentId);
    return {mime,buffer:Buffer.from(base64,'base64')};
@@ -539,11 +576,16 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
    const direction=j.imageRoute?.variants?'本次是一张创意对比稿。在一张图中分区并排展示不同构图与光影，按用户指定版数，未指定时展示两版。各版保持相同商品外观和颜色。':
     j.imageRoute?.role==='creative'?'探索一种有辨识度的构图和光影，保留商品结构和颜色。':'';
    const prompt=j.trial||j.selectionExample?j.prompt:direction+j.prompt+'\n\n总控为本次交付选用的拍摄方法（遵守实物依据、已确认文案和用户最新画面要求）：\n'+guidance;
-   const out=await submitImage(j,onDispatch=>imageCall(resolvedConfig(j.config),{prompt,size:j.size,requireDesignedMain,referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})},imageCall===generateImage?{onDispatch}:undefined),()=>{
+   const out=await submitImage(j,onDispatch=>imageCall(resolvedConfig(j.config),{prompt,size:j.size,requireDesignedMain,
+    ...(j.selectionExample?.kind==='detail'?{aspectRatio:'9:16'}:{}),referenceUrl:j.attachmentId?null:(j.reference?.imageUrl||j.contentEvidence?.offerPhoto||null),offerPhoto:!j.attachmentId&&!j.reference&&!!j.contentEvidence?.offerPhoto,...(upload?{upload}:{})},imageCall===generateImage?{onDispatch}:undefined),()=>{
     current(j);checkExample(getData(),j);
     assertCurrentImageStep(j,getData().goals.find(g=>g.id===j.goalId));
    },imageCall===generateImage);
    const native=validPNG(out.base64),originalDigest=imageDigest(out.base64);
+   if(j.selectionExample?.kind==='detail'&&(native.width>=native.height||
+      originalDigest===createHash('sha256').update(upload.buffer).digest('hex')))
+    throw Object.assign(Error('图片模型没有返回独立的竖版详情页长图。主图已保留，请核对模型后单独补图。'),
+     {imageSafe:true,failureKind:'invalid_result'});
    if(requireDesignedMain){
     const referenceSha256=upload?createHash('sha256').update(upload.buffer).digest('hex'):out.referenceSha256;
     if(referenceSha256===originalDigest){
@@ -554,12 +596,18 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
    const framed=j.composition?.crop&&fitMainFrame(out.base64,native,j.composition.ratio);
    const base64=framed||out.base64;
    const dimensions=framed?validPNG(base64):native;
+   if(j.selectionExample?.kind){
+    const aspect=j.selectionExample.kind==='detail'?9/16:1;
+    if(Math.abs(dimensions.width/dimensions.height-aspect)>.01)
+     throw Object.assign(Error('图片比例与选品方案不一致。请核对图片模型后单独补图。'),{imageSafe:true,failureKind:'invalid_result'});
+   }
    const sha256=framed?imageDigest(base64):originalDigest;
    let visualReview;
    if(j.selectionExample&&j.exampleSubject){
     const guard=()=>{current(j);checkExample(getData(),j);};
     guard();
-    try{visualReview=reviewExample?await reviewExample(goal,j.exampleSubject,base64,guard):'unavailable';}
+    try{visualReview=reviewExample?await reviewExample(goal,j.exampleSubject,base64,guard,j.selectionExample.kind,
+      j.selectionExample.kind==='detail'?upload.buffer.toString('base64'):undefined):'unavailable';}
     catch{visualReview='uncertain';}
     guard();
     if(!['passed','unavailable'].includes(visualReview)){
@@ -582,12 +630,21 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
     if(!g)return;
     if(j.selectionExample){
      updateExample(d,row);
+     const kind=j.selectionExample.kind,name=exampleTitle(j.selectionExample);
      const art={id:randomUUID(),goalId:g.id,version:g.version,imageJobId:j.id,selectionExample:j.selectionExample,
-      title:'内容方案示例图',body:imageReport,imageReport,evidence:'图片模型 '+j.config.model,
+      title:name,body:imageReport,imageReport,evidence:'图片模型 '+j.config.model,
+      ...(kind?{outputKind:kind,width:dimensions.width,height:dimensions.height}:{}),
       origin:'reference',requiredForAcceptance:false,status:'draft'};
      g.artifacts.push(art);
-     const notice=draftSelectionExample(g,g.flow.selectionExample)?'示例图仅供内部预览，暂不随报告导出。':'示例图已加入「形成内容方案」。';
+     const notice=draftSelectionExample(g,g.flow[exampleSlot(j.selectionExample)])?name+'已生成，尚待复核。':name+'已加入选品报告。';
      g.messages.push({id:randomUUID(),role:'agent',author:'图片制作',at:now(),text:notice+imageReport,artifactIds:[art.id]});
+     // The second job is committed atomically with the first deliverable.
+     // No view, page refresh or restart can initiate an extra paid call.
+     if(kind==='main'&&j.generateDetail){
+      const target={...j.selectionExample,kind:'detail'};
+      try{enqueueExample(d,g,target);}
+      catch{g.flow.selectionDetail={...target,mainJobId:j.id,status:'unavailable',message:'请核对主图和模型后单独生成详情页图。'};}
+     }
      return;
     }
     const product=j.productSku&&j.contentEvidence?.candidate;

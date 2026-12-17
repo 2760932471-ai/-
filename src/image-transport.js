@@ -75,7 +75,8 @@ export async function generateImage(config,input,{fetch:request=fetch,resolve,co
  try{
   await validateDestination(endpoint,resolve);let body,headers;const ref=input.upload|| (input.referenceUrl?await referenceImage(input.referenceUrl,{request,resolve,supplierPhoto:input.offerPhoto,signal}):null);
   if(provider==='gemini'){
-   const aspectRatio={'1024x1024':'1:1','1024x1536':'2:3','1536x1024':'3:2'}[input.size];if(!aspectRatio)throw safe('请选择支持的图片比例');
+   const aspectRatio=input.aspectRatio==='9:16'&&input.size==='1024x1536'&&ref?'9:16':
+    {'1024x1024':'1:1','1024x1536':'2:3','1536x1024':'3:2'}[input.size];if(!aspectRatio)throw safe('请选择支持的图片比例');
    headers={'Content-Type':'application/json','x-goog-api-key':key};body=JSON.stringify({contents:[{role:'user',parts:[{text:input.prompt},...(ref?[{inlineData:{mimeType:ref.mime,data:ref.buffer.toString('base64')}}]:[])]}],generationConfig:{responseModalities:['TEXT','IMAGE'],imageConfig:{aspectRatio}}});
   }else{
    headers={Authorization:'Bearer '+key};if(ref){body=new FormData();for(const [k,v]of Object.entries({model:config.model,prompt:input.prompt,n:'1',size:input.size,quality:'medium',output_format:'png'}))body.append(k,v);body.append('image',new Blob([ref.buffer],{type:ref.mime}),'product.'+ref.mime.split('/')[1]);}

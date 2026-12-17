@@ -73,6 +73,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
  const order=/交易增速|交易总量/.test(goal)?(/交易增速/.test(goal)?'交易增速':'交易总量'):
   growth.test(goal)||growth.test(question)?'交易增速':'交易总量';
  const attempted=new Set(),seenBands=new Set();
+ const finishedBands=new Set(),restoredBands=new Set();
  const scan=site==='sycm'&&createRankingScan(sink||category,goal,target);
  let gap='',note='',finish='';
  function inspect(page,resume=false,preference){
@@ -352,8 +353,14 @@ export function createSelectionGuide(site,process,mission,goal=''){
    seenBands.add(selectedBand.label);
    if(target&&selectedBand.range.some((value,i)=>value!==target[i]))
     note+='所选平台价带与目标价带仅部分匹配，按行核对售价，未核实目标价带整体成交。';
-   const turn=pageTurn();
-   if(turn)return turn;
+   if(restoredBands.has(selectedBand.label)){
+    suppressed(page);
+    finish='已沿用该价带的原始记录。';
+   }else{
+    const turn=pageTurn();
+    if(turn)return turn;
+    if(!page.scanInterrupted)finishedBands.add(selectedBand.label);
+   }
   }
   if(!selectedBand||seenBands.has(selectedBand.label)){
    const next=choices.find(({label})=>!current.has(label)&&!seenBands.has(label)&&!attempted.has(label));
@@ -372,7 +379,16 @@ export function createSelectionGuide(site,process,mission,goal=''){
    return reject('未确认目标价格带或重叠区间，未引用当前价格榜。');
   }
  }
- return {inspect,gap:()=>gap,note:()=>note,finish:()=>finish,progress:()=>scan?scan.progress():''};
+ function restore(p){
+  if(!scan||p?.site!=='sycm'||!Array.isArray(p.finished))return;
+  for(const name of p.finished.slice(0,100))if(typeof name==='string'&&name.startsWith(priceLabel)&&interval(name)){
+   seenBands.add(name);restoredBands.add(name);finishedBands.add(name);
+  }
+  scan.restore(p.page);
+ }
+ const position=()=>scan&&(finishedBands.size||scan.position())?
+  {site:'sycm',finished:[...finishedBands],page:scan.position()}:undefined;
+ return {inspect,gap:()=>gap,note:()=>note,finish:()=>finish,progress:()=>scan?scan.progress():'',position,restore};
 }
 
 

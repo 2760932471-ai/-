@@ -26,7 +26,7 @@ export function reportTables(raw,view,allowListings,custom,scan){
    // a separate board column. Retain generic measures for the selected rows.
    const rank=selectedBoards&&numeric&&name.match(/(营销|搜索|销量|热销新品)榜?排名$/)?.[1];
    if(rank&&!selectedBoards.has(rank))continue;
-   if(numeric||dimension.test(name)||allowListings&&/^(?:上新序号|店铺旁计数|当日上新数|详情展示价|主图说明)$/.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
+   if(numeric||dimension.test(name)||allowListings&&/^(?:上新序号|上新图标识|店铺旁计数|当日上新数|详情展示价|主图说明)$/.test(name)||custom&&businessDimension.test(name))columns.push({i,header,numeric,rank,item:/(?:ID|编号)$/i.test(name)});
    if(scan?.ranking)continue;
    if(columns.length>12){columns.pop();if(scan)scan.truncated=true;break;}
    if(columns.length===12&&!scan)break;
@@ -65,8 +65,9 @@ export function reportTables(raw,view,allowListings,custom,scan){
     if(!value||value.length>120||/(?:^|\D)1[3-9](?:[ -]?\d){9}(?:\D|$)/.test(value))return '';
     if(custom&&/(?:[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|[a-z0-9_-]{24,}|密钥|口令|姓名|客户编号|身份证|收货|卡号|手机号|api[_ -]?key|session|credential|passwd|access[_ -]?key|^sk-)/i.test(value))return '';
     if(header==='店铺旁计数'||header==='当日上新数')return /^\d{1,5}$/.test(value)?value:'';
-    if(header==='详情展示价')return /^(?:平台补贴后|券后|优惠前|到手价|活动价|售价)?[¥￥]\d{1,6}(?:\.\d{1,2})?起?$/.test(value)?value:'';
+    if(header==='详情展示价')return /^(?:平台补贴后|店铺优惠后|券后|优惠前|到手价|活动价|售价)?[¥￥]\d{1,6}(?:\.\d{1,2})?起?$/.test(value)?value:'';
     if(header==='上新序号')return /^(?:[1-9]|1[0-2])$/.test(value)?value:'';
+    if(header==='上新图标识')return allowListings&&/^[a-p]{24}$/.test(value)?value:'';
     if(header==='数据口径')return value==='蝉妈妈预估'||allowListings&&['天猫商品页已售','天猫商品详情'].includes(value)?value:'';
     if(item)return /^\d{1,22}$/.test(value)?value:'';
     if(/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?:\s*(?:至|~|-|—)\s*\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)?$/.test(value)&&/日期|窗口|周期|上架时间|上新时间/.test(header))return value;
@@ -88,7 +89,8 @@ export function reportTables(raw,view,allowListings,custom,scan){
    // A dated, image-only BI tile may still identify the exact item. It is
    // navigable as a lead, never a sale or evidence of the target category.
    const tile=allowListings&&!cells[listing[1]]&&cells[listing[0]]&&
-    /^\d{5,22}$/.test(cells[columns.findIndex(c=>c.header==='天猫商品ID')])&&
+    (/^\d{5,22}$/.test(cells[columns.findIndex(c=>c.header==='天猫商品ID')])||
+     cells[columns.findIndex(c=>c.header==='上新图标识')])&&
     cells[columns.findIndex(c=>c.header==='上新序号')];
    const newListing=allowListings&&(tile||listing.every(i=>cells[i]))&&/^\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?$/.test(cells[listing[2]]);
    // Rank numbers may be rendered long before the search terms or

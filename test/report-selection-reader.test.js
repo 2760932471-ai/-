@@ -45,6 +45,31 @@ test('guided reader follows visible selection filters and same-origin commercial
   assert.equal(await tab.evaluate(ref=>clickRef(ref),ref),expect);
  };
  const labels=p=>p.controls.map(c=>c.label);
+ await t.test('达摩盘的分段按钮按实选样式识别宝贝和热销新品，先等待旧行退出',async()=>{
+  await show('dmp',`<style>.track{display:inline-flex;background:#eee;padding:5px}
+   .track a{padding:6px 12px;cursor:pointer;color:#777}.track .chosen{color:#5363fa;background:white;border-radius:18px;box-shadow:0 1px 4px #0002}</style>
+   <div><span>分析类目</span><button>家装主材/厨房/水槽套餐</button></div>
+   <div><span>榜单主体</span><div class="track"><a href="javascript:;">店铺</a><a class="chosen" href="javascript:;"><span>宝贝</span></a></div>
+    <span>榜单类型</span><div class="track"><a class="chosen">销量明星</a><a>搜索热门</a><a>营销明星</a><a href="javascript:;" id="new"><span>热销新品</span></a></div></div>
+   <table><tr><th>宝贝名称</th><th>成交件数</th></tr><tr><td>旧水槽套餐</td><td>80</td></tr></table>`);
+  await tab.evaluate(()=>{
+   document.querySelector('#new span').onclick=e=>{
+    document.querySelector('.track:last-child .chosen').className='';
+    e.target.parentNode.className='chosen';
+   };
+  });
+  const first=await see();
+  assert.equal(first.market.subject,'宝贝');
+  assert.ok(first.section.includes('销量明星'));
+  await click(first,'热销新品');
+  const waiting=await see();
+  assert.ok(waiting.section.includes('热销新品'));
+  assert.deepEqual(waiting.tables,[]);
+  await tab.evaluate(()=>document.querySelector('td').textContent='新水槽套餐');
+  const result=await see();
+  assert.deepEqual(result.tables[0][1],['新水槽套餐','80','热销新品']);
+  assert.ok(!labels(result).some(s=>s.startsWith('热销新品')));
+ });
  await t.test('SYCM groups, category, normalized bands and stale data',async()=>{
   await show('sycm','<nav><button class="active">市场排行<small>NEW</small></button><button>商品</button></nav>'+
    '<section><span>切换类目</span><button id="picker">家装主材 … 手持花洒</button></section>'+

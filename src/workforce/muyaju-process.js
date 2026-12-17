@@ -1,4 +1,4 @@
-import {defaultSelectionCategory,bathroomScope} from './selection-subject.js';
+import {defaultSelectionCategory,bathroomScope,listingWindowDays} from './selection-subject.js';
 import {reportRole,builtinReport,reportRoles} from './report-routing.js';
 
 // Operational policy of the workspace-bound role. A source describes a
@@ -21,10 +21,13 @@ const channelAdvice={
  chanmama:'只作站外机会线索。保留昨日销量、直播销量、视频销量、商品卡销量的原始区间及预估口径，按需对照关联达人、关联视频与 30 天销量趋势。分清单次带货和持续需求，不能外推站内成交。',
  workspace:'仅看已有资料。用我方在售清单核对同款、配件适配与价格空间。评价与问大家按自有款和竞品分开，区分反复使用问题与购买前顾虑。产品部、数据部的供应商新品与站外发现只作线索，另核我方布局、同行表现、需求与供给。'
 };
+const oldBiSteps='从上新监控选择已监控的店铺，再按上新日期打开近期商品的站内详情。';
+const oldBiWindow='卫浴五金找方向时，在已监控的店铺逐家查看近3天上新，逐件核对已售。';
+const biSteps='在竞争分析中进入上新监控，逐家查看左侧店铺，确认右侧商品已切换。双站授权有效时从上新商品核对天猫标题下的已售。';
 const channelMethods={
  sycm:'找起量商品时，进入对应类目的市场排行 → 商品，按问题选择交易总量或交易增速，再筛选目标价格带。核实已选条件与统计期。价带不吻合时标明实际范围。',
  dmp:'在目标类目的市场榜单，选榜单主体「宝贝」和榜单类型「热销新品」，同一行保留商品 ID、上架天数和成交件数原值。付费点击量不能代替成交。',
- bi:'从上新监控选择已监控的店铺，再按上新日期打开近期商品的站内详情。按店铺和商品对应记录「已售」或销量原文。保留加号和单位，区分上新窗口与销售周期。授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。',
+ bi:biSteps+'按店铺和商品对应记录「已售」或销量原文。保留加号和单位，区分上新窗口与销售周期。授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。',
  chanmama:'卫浴五金选品从商品榜进入家居建材 → 五金卫浴，页面显示为「家具建材 → 厨房卫浴 → 卫浴五金」时按实际层级核对。确认叶类目和统计日期。'
 };
 const operations={
@@ -36,7 +39,7 @@ const operations={
 const sweepHints={
  sycm:'卫浴五金找方向时，筛价带后逐页查看至末页，只采纳相关商品。',
  dmp:'卫浴五金找方向时，打开分析类目 → 家装主材 → 卫浴五金，按实际菜单逐个子类查宝贝热销新品，不能停在店铺榜。',
- bi:'卫浴五金找方向时，在已监控的店铺逐家查看近3天上新，逐件核对已售。',
+ bi:'默认看近3天上新，用户指定天数时按指定窗口核对。',
  chanmama:'将站外新形态带回天猫同类报表核对替代品、价格和使用场景。'
 };
 const kitchenHints={
@@ -46,7 +49,8 @@ const kitchenHints={
 const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>
  [id,(channelMethods[id]||'')+advice+(operations[id]||'')+(sweepHints[id]||'')+(kitchenHints[id]||'')]));
 const previousBI=channelAdvice.bi.replace('。仅在当前任务和双重授权有效时，核对上新卡片对应的天猫商品已售。','，不跳转外部商品页。');
-const previousBIMethod=channelMethods.bi.replace('授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。','仅有外链时记录缺口。');
+const biMethod577=channelMethods.bi.replace(biSteps,oldBiSteps);
+const previousBIMethod=biMethod577.replace('授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。','仅有外链时记录缺口。');
 const defaultRules=()=>Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
 // Old revisions stored a snapshot of every default, including unchanged
 // sources. Upgrade those on read, leaving edited copy and history intact.
@@ -58,7 +62,10 @@ function currentRules(rules){
   const previous=(channelMethods[rule.id]||'')+channelAdvice[rule.id];
   const prior=[channelAdvice[rule.id],previous,previous+(operations[rule.id]||'')];
   if(kitchenHints[rule.id])prior.push(previous+operations[rule.id]+sweepHints[rule.id]);
-  if(rule.id==='bi')prior.push(previousBI,previousBIMethod+previousBI);
+  if(rule.id==='bi'){
+   const old=biMethod577+channelAdvice.bi;
+   prior.push(previousBI,previousBIMethod+previousBI,old,old+operations.bi,old+operations.bi+oldBiWindow);
+  }
   return prior.includes(saved.focus)?{...saved,focus:rule.focus}:saved;
  });
 }
@@ -129,6 +136,7 @@ export function planHardwareSweep(research,inventory,{category,priceBand,request
  if(!bathroomScope(category))return research;
  const sinks=kitchenSinks===true&&!/厨房|水槽|厨盆|洗菜盆|洗菜池/.test(excluded);
  const metric=/交易增速|起量|增长/.test(requested)&&!/交易总量/.test(requested)?'交易增速':'交易总量';
+ const listingDays=listingWindowDays(requested);
  const missions={
   dmp:{
    ...(sinks?{fallbackCategory:'水槽'}:{}),
@@ -147,10 +155,10 @@ export function planHardwareSweep(research,inventory,{category,priceBand,request
    enoughWhen:'记录已查范围和未读页，区间保留原值，跨档需另核具体规格。'
   },
   bi:{
-   question:'上新监控 → 逐家已监控店铺 → 近3天上新 → 对应商品详情。哪些卫浴五金新品出现销售线索？',
+   question:'上新监控 → 逐家已监控店铺 → 近'+listingDays+'天上新 → 对应商品详情。哪些卫浴五金新品出现销售线索？',
    why:'逐件核对主图、规格、展示价和已售原文，区分上新数与销量。',
    signals:['店铺','上新日期|上架日期','商品|商品名称','已售|销量','规格|SKU','展示价|价格'],
-   enoughWhen:'逐店记录新品、无上新或未读原因。未标周期的已售不当作近3天销量。'
+   enoughWhen:'逐店记录新品、无上新或未读原因。未标周期的已售不当作近'+listingDays+'天销量。'
   },
   chanmama:{
    question:'商品榜 → 家居建材 → 五金卫浴，兼容家具建材 → 厨房卫浴 → 卫浴五金。哪些形态值得回站内验证？',

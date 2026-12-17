@@ -51,7 +51,9 @@ function invalidate(data,g,affected){
    supersedeArtifact(g,file,'原方案已调整，示例图仅作历史记录。');
   for(const job of data.imageJobs||[])if(job.goalId===g.id&&job.goalVersion===g.version&&job.selectionExample&&job.status==='queued')
    Object.assign(job,{status:'cancelled',error:'原建议已调整，未提交出图。',finishedAt:new Date().toISOString()});
-  if(g.flow.selectionExample){g.flow.exampleOnHold=true;delete g.flow.selectionExample;}
+  if(g.flow.selectionExample||g.flow.selectionDetail){
+   g.flow.exampleOnHold=true;delete g.flow.selectionExample;delete g.flow.selectionDetail;
+  }
  }
 }
 
@@ -236,5 +238,6 @@ export function vetoDirection(data,g,{reason,subject,revision,version,requestId,
  }
  g.flow.exampleOnHold=true;
  delete g.flow.selectionExample;
+ delete g.flow.selectionDetail;
  return review;
 }

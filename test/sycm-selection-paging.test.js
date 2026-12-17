@@ -75,6 +75,25 @@ test('跨价格带分别翻页，保留当前档的行再进入下一档',()=>{
  }
 });
 
+test('接管中途不重查已完成价格档，页面退回时用新按钮定位到进度页',()=>{
+ const make=()=>guide({...role,priceBand:'99–199 元'});
+ const reader=make();
+ const frame=(n,band)=>board(n,'手持花洒'+n,{band,labels:['价格带 · 45-145','价格带 · 145-360','第一页',...(n<4?['下一页']:[])]});
+ for(let n=1;n<=4;n++)next(reader,frame(n,'45-145'));
+ for(let n=1;n<=3;n++)next(reader,frame(n,'145-360'));
+ const p=JSON.parse(JSON.stringify(reader.position()));
+ assert.doesNotMatch(JSON.stringify(p),/ref"|手持花洒|五金店/);
+ const continued=make();
+ continued.restore(p);
+ assert.equal(continued.inspect(frame(1,'45-145'),true).label,'价格带 · 145-360');
+ for(let n=1;n<=4;n++){
+  const page=frame(n,'145-360');
+  assert.equal(continued.inspect(page,true)?.label,n<4?'下一页':undefined);
+  assert.equal(page.tables.length,n<3?0:1);
+ }
+ assert.match(continued.progress(),/已读 4 页/);
+});
+
 test('从中间页启动可回到第一页，已在续读或没有唯一首页控件时不倒退',()=>{
  const middle=()=>board(3,'手持花洒',{labels:['第一页','下一页']});
  const reader=guide(),third=middle();

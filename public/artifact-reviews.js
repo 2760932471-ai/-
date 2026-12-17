@@ -1,23 +1,21 @@
 import {exampleReviewLabel} from './deliberation.js';
 import {canReassessSelection} from './selection-mode.js';
 import {selectionExampleState,legacyOpenSelection,draftSelectionExample} from './selection-example.js';
-import {availableSelectionFile} from './selection-design.js';
+import {availableSelectionFile,readableSelection as qualitativeFile} from './selection-design.js';
 
 // A file review records one deliverable decision. Overall task completion remains a server-side check.
 const names={draft:'待验收',accepted:'已通过',revision_requested:'待修改',superseded:'历史版本',verified:'已核验'};
 function fileRoute(goal,file){return '#overview/goal/'+encodeURIComponent(goal.id)+'/artifacts'+(file?'/'+encodeURIComponent(file.id):'');}
-function qualitativeFile(goal){
- if(!['review','completed'].includes(goal.stage)||goal.flow?.refreshNodes?.length)return;
- return goal.artifacts?.findLast(file=>file.version===goal.version&&file.opportunity?.qualitative===true&&
-  !['superseded','revision_requested'].includes(file.status)&&goal.flow?.nodes?.some(node=>
-   node.capability==='analysis.opportunity'&&node.status==='succeeded'&&node.runId===file.runId&&node.artifactIds?.includes(file.id)));
-}
 function exampleShortcut(goal,esc){
- const example=selectionExampleState(goal);
- if(!example)return '';
- if(example.status==='succeeded')return `<button type="button" class="text-button" data-image-view="${esc(example.jobId)}">查看方案示例图</button>`;
- if(['queued','running'].includes(example.status))return '<small role="status">方案示例图生成中</small>';
- return '';
+ return ['main','detail'].map(kind=>{
+  const item=selectionExampleState(goal,kind);
+  if(!item)return '';
+  const label=item.kind==='detail'?'详情页图':item.kind==='main'?'主图':'方案示例图';
+  if(item.status==='succeeded')return `<button type="button" class="text-button" data-image-view="${esc(item.jobId)}">查看${label}</button>`;
+  if(['queued','running'].includes(item.status))return '<small role="status">'+label+'生成中</small>';
+  if(item.status==='waiting')return '<small role="status">详情页图等待主图</small>';
+  return '';
+ }).join('');
 }
 function reassessNode(goal){
  if(goal&&canReassessSelection(goal))return goal.flow.nodes.find(n=>n.capability==='analysis.opportunity'&&n.runId);
@@ -27,7 +25,7 @@ export function hasSelectionLead(goal){
 }
 export function selectionAction(goal,esc,compact=false){
  const file=qualitativeFile(goal);
- if(file)return `<a class="${compact?'text-button':'selection-open'}" data-stage-report-action href="${fileRoute(goal,file)}">${compact?'查看选品报告':'阅读完整报告'}</a>`;
+ if(file)return `<button type="button" class="${compact?'text-button':'selection-open'}" data-stage-report-action data-read-selection="${esc(goal.id)}" data-version="${esc(goal.version)}" data-card="${esc(file.id)}" aria-haspopup="dialog">${compact?'查看选品报告':'阅读完整报告'}</button>`;
  const node=reassessNode(goal);
  return node?`<button type="button" class="${compact?'text-button':'primary'}" data-stage-report-action data-reassess-selection="${esc(goal.id)}" data-version="${esc(goal.version)}" data-node="${esc(node.id)}" data-run="${esc(node.runId)}">用现有证据出定性报告</button>`:'';
 }
@@ -129,7 +127,11 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const {total,passed,label}=progress(goal);
   const footer=label==='待补证'?'请先补充依据并重新复核。':goal.stage==='completed'?'任务已结束，可查看各文件的验收结果。':total&&total===passed?label==='待总控复核'?'文件已全部通过，等待整体目标检查结果。':'查看上方的整体复核结果。':'内容发生变化的文件，需按新版本重新验收。';
   const report=qualitativeFile(goal);
-  if(report)current.unshift(...current.splice(current.indexOf(report),1));
+  const featured=[report,...['main','detail'].map(kind=>{
+   const example=selectionExampleState(goal,kind);
+   if(example?.status==='succeeded')return current.find(f=>f.imageJobId===example.jobId);
+  })].filter(file=>file&&current.includes(file));
+  current.sort((a,b)=>(featured.includes(b)?featured.length-featured.indexOf(b):0)-(featured.includes(a)?featured.length-featured.indexOf(a):0));
   return `${selectionLead(goal,esc,false,report&&selectionExport?.(goal))}<section class="delivery-sheet">${summary(goal)}<div class="delivery-rows">
    ${current.map(file=>row(goal,file)).join('')||'<p class="delivery-empty">暂无当前版本的交付文件。</p>'}</div>${current.length?`<footer>${footer}</footer>`:''}</section>
    ${history.length?`<details class="delivery-sheet delivery-history"><summary>历史版本 <small>${history.length} 份</small></summary><div class="delivery-rows">${history.map(file=>row(goal,file)).join('')}</div></details>`:''}`;
@@ -149,21 +151,31 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   // A reviewed product may differ from the concept in the original handoff.
   const summary=availableSelectionFile(goal,'result.compile');
   if(file.id!==summary?.id&&(file.id!==example.cardId||example.briefId))return '';
-  const {status,model,prompt,jobId,cardId,briefId,reviewId}=example;
+  const detail=selectionExampleState(goal,'detail');
+  const first=picturePanel(goal,example);
+  return detail?'<div class="selection-pair">'+first+picturePanel(goal,detail)+'</div>':first;
+ }
+ function picturePanel(goal,example){
+  const {status,model,prompt,jobId,cardId,briefId,reviewId,kind,mainJobId}=example;
+  const name=kind==='main'?'商品主图 · 1:1':kind==='detail'?'商品详情页图 · 三屏长图':'内容方案示例图';
+  const action=kind==='main'?'生成主图和详情页图':kind==='detail'?'生成详情页图':'生成示例图';
   const preview=state.images?.previewOnly;
   const retry=!preview&&!legacyOpenSelection(goal)&&!goal.paused&&['review','completed'].includes(goal.stage)&&['idle','unavailable','failed','unknown'].includes(status);
+  const label=kind==='main'?'主图':kind==='detail'?'详情页图':'示例图';
   const messages={
-   idle:'可按本轮内容方案补一张构图示例。',queued:'示例图已排队，可先阅读或导出文字方案。',
-   running:'正在生成示例图，可先阅读或导出文字方案。',failed:'本次未生成示例图，文字方案已保留。',
+   waiting:'主图生成后将以它为参考出图。',blocked:'需先取得本轮主图。',
+   idle:kind==='detail'?'可根据本轮主图单独补一张详情页图。':kind==='main'?'可先生成主图，再以主图为参考生成详情页图。':'可按本轮内容方案补一张构图示例。',
+   queued:label+'已排队，可先阅读或导出文字方案。',running:'正在生成'+label+'，可先阅读或导出文字方案。',
+   failed:'本次未生成'+label+'，文字方案已保留。',
    unavailable:'图片模型暂不可用，可先阅读或导出文字方案。',unknown:'暂时无法确认生成结果。请先核对模型用量，避免重复计费。'
   };
   const notice=preview?'请在已连接图片模型的工作台生成示例图。':messages[status]||'暂时无法读取示例图。';
-  const media=status==='succeeded'?`<button type="button" class="example-zoom" data-image-view="${esc(jobId)}" aria-label="放大查看内容方案示例图">${thumbnail?.(jobId)||'查看大图'}</button>
+  const media=status==='succeeded'?`<button type="button" class="example-zoom" data-image-view="${esc(jobId)}" aria-label="放大查看${name}">${thumbnail?.(jobId)||'查看大图'}</button>
    <button type="button" class="text-button" data-image-view="${esc(jobId)}">查看原图与下载 PNG</button>`:
    `<p role="status">${esc(notice)}</p>${example.message&&example.message!==notice?'<small>'+esc(example.message)+'</small>':''}
-   ${retry?`<button type="button" class="secondary" data-selection-example="${esc(goal.id)}" data-version="${esc(goal.version)}" data-card="${esc(cardId)}" data-brief="${esc(briefId||'')}" data-review="${esc(reviewId||'')}" data-job="${esc(jobId||'')}" data-status="${esc(status)}">${jobId?'重新生成示例图':'生成示例图'}</button>`:''}
+   ${retry?`<button type="button" class="secondary" data-selection-example="${esc(goal.id)}" data-version="${esc(goal.version)}" data-card="${esc(cardId)}" data-brief="${esc(briefId||'')}" data-review="${esc(reviewId||'')}" data-job="${esc(jobId||'')}" data-status="${esc(status)}" data-kind="${esc(kind||'')}" data-main-job="${esc(mainJobId||'')}">${jobId?'重新':''}${action}</button>`:''}
    ${!preview&&status==='unavailable'?'<button type="button" data-view="ai-config/models" class="text-button">检查图片模型</button>':''}`;
-  return `<figure class="selection-example"><figcaption><strong>内容方案示例图</strong><small>AI 概念示意 · 非商品实拍</small></figcaption>
+  return `<figure class="selection-example"><figcaption><strong>${name}</strong><small>AI 概念示意 · 非商品实拍</small></figcaption>
    ${legacyOpenSelection(goal)||draftSelectionExample(goal,example)?'<small>仅供内部核对，导出的选品报告不附此图。</small>':''}
    ${example.subject?'<small>所选商品 · '+esc(example.subject)+'</small>':''}
    ${example.visualReview&&status==='succeeded'?'<small>'+esc(exampleReviewLabel[example.visualReview]||'待核对画面主体')+'</small>':''}
@@ -172,16 +184,17 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
  }
  function textBody(text,example=''){
   // Keep source text intact while giving common Markdown headings a readable hierarchy.
-  return String(text||'').split(/(?:\r?\n){2,}/).map(block=>block.split(/\r?\n(?=#{1,6}\s)/).map(part=>{
+  const markup=String(text||'').split(/(?:\r?\n){2,}/).map(block=>block.split(/\r?\n(?=#{1,6}\s)/).map(part=>{
    const heading=part.match(/^#{1,6}\s+([^\n]+)(?:\r?\n([\s\S]*))?$/);
    if(heading){
     const tag=part.startsWith('#### ')?'h5':part.startsWith('### ')?'h4':'h3';
-    const panel=heading[1]==='形成内容方案'?example:'';
+    const panel=heading[1].trim()==='形成内容方案'?example:'';
     if(panel)example='';
     return '<'+tag+'>'+esc(heading[1])+'</'+tag+'>'+panel+(heading[2]?'<p>'+linkedText(heading[2])+'</p>':'');
    }
    return '<p>'+linkedText(part)+'</p>';
   }).join('')).join('');
+  return markup+example;
  }
  function selectionOutcome(goal,message){
   if(message.role!=='coordinator'||message.reportVersion!==goal.version)return '';
@@ -200,10 +213,10 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const download=type=>`<button class="text-button" data-download="${esc(file.id)}" data-download-format="${type}" ${target}>下载 ${type}</button>`;
   const media=file.imageJobId&&thumbnail?`<div class="delivery-image">${thumbnail(file.imageJobId)}${imageAction}</div>`:'';
   const body=file.opportunity?.qualitative?String(file.body||'').replace(/^##(?=#? )/gm,'###').replace(/^([1-5]\. [^\n]{1,24})$/gm,'## $1'):file.body;
-  const reportExport=qualitativeFile(goal)?.id===file.id?selectionExport?.(goal)||'':'';
+  const reportExport=qualitativeFile(goal)?.id===file.id?selectionAction(goal,esc)+(selectionExport?.(goal)||''):'';
   return `<div class="delivery-columns"><section class="delivery-sheet delivery-paper"><div class="delivery-paper-title"><h2 data-delivery-title tabindex="-1">${esc(file.title)}</h2>${statusTag(view,file)}</div>
    <p class="delivery-caption">${esc([owner,'v'+view.revision,format(file)].filter(Boolean).join(' · '))}</p>${media}
-   <div class="delivery-body">${textBody(body,String(body||'').includes('形成内容方案')?examplePanel(goal,file):'')||(!media?'<p>这份文件没有正文。</p>':'')}</div>
+   <div class="delivery-body">${textBody(body,examplePanel(goal,file))||(!media?'<p>这份文件没有正文。</p>':'')}</div>
    ${!file.imageJobId?`<footer>${reportExport}${download('Markdown')}${officeFormat?.(file)?download(officeFormat(file)):''}</footer>`:''}</section>
    <aside class="delivery-sheet delivery-checks">${controls(goal,file,'page')}<h3>交付检查摘要</h3>
     <dl><div><dt>文件内容</dt><dd>${file.imageJobId?'图片交付':'文档交付'} · ${view.required?'必需交付':'补充资料'} · 任务 v${esc(file.version)}</dd></div>

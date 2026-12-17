@@ -93,7 +93,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     await session.driver.open(report.endpoint);
    }
    const {driver}=session;
-   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable,market,section;
+   let blocked='',tables=[],controls=[],url=session.entry,extensionIssue,scroll,scopeHash,reportRecovery,reportUnavailable,market,section,biShops;
    if(session.supervised&&(!supervised(report.site)||!driver.localSnapshot))throw Error();
    // A guest may only reach an interactive handoff. The operator must save
    // this workspace's login before a dashboard can be read or sent to a model.
@@ -125,6 +125,10 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     }else if(page.condition==='ok'&&session.supervised){
      url=navigationUrl(report.endpoint,page.url);
      if(typeof page.scopeHash==='string'&&/^[a-f0-9]{64}$/.test(page.scopeHash))scopeHash=page.scopeHash;
+     if(report.site==='bi'&&Array.isArray(page.biShops)&&page.biShops.length<=60&&
+      page.biShops.every(s=>Number.isSafeInteger(s?.index)&&s.index>0&&s.index<=9999&&typeof s.key==='string'&&/^[a-p]{24}$/.test(s.key))&&
+      new Set(page.biShops.map(s=>s.index)).size===page.biShops.length)
+       biShops=page.biShops.map(({index,key})=>({index,key}));
      if(!url||!supervised(report.site)||loginRequired(report.site)||!Array.isArray(page.controls)||page.controls.length>60)throw Error();
      if(page.scroll!==undefined){
       const {up,down,position}=page.scroll;
@@ -210,7 +214,7 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
    const text=tables.map(rows=>rows.map(row=>row.join('\t')).join('\n')).join('\n\n');
    session.snapshotId=randomUUID();
    const result=output({sessionId:args.sessionId,snapshotId:session.snapshotId,observedAt:new Date().toISOString(),
-    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(section?.length?{section}:{}),...(market?{market}:{}),...(scopeHash?{scopeHash}:{}),...(scroll?{scroll}:{})});
+    url,title:(report.name+' · '+(session.section||'可见报表')).slice(0,160),blocked,text,tables,controls,...(section?.length?{section}:{}),...(market?{market}:{}),...(scopeHash?{scopeHash}:{}),...(biShops?{biShops}:{}),...(scroll?{scroll}:{})});
    if(blocked)await close();
    // Local metadata only, never taken from an untrusted plugin payload.
    if(extensionIssue)result.reportIssue=extensionIssue;

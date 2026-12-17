@@ -138,6 +138,7 @@ export function operatingContext(refs,process){
 }
 
 export const operatingBrief=[
+ '每款的 refs 仅填写 evidence 中实际存在的 ref 字符串，例如 ["e1"]。商品 ID、报告行号和上次任务的编号都不能作为 ref。每款单独提供完整依据和验证条件。',
  '作为主办人，由你决定先试哪一种商品改法、为什么、何时换方向。先看原始 evidence。reports 的五项分析、过往判断和调研计划只能提出假设。只引用本轮 e 编号。不要按报告篇数、同一记录的重复出现或固定销量门槛打分。',
  '用一件具体商品、一个可定位的原词或一次使用动作切入。把场景写到人、动作、使用条件、现有解法和不便。区分直接反馈、购前顾虑与根据商品特征推断的问题。榜单快照只说明出现过。比较同周期同规格时保留销量区间和单位，不把单期排名当成增长，不把达人覆盖当成商品力。',
  '逐款提出能竞争的解释。比如功能实际解决了什么、换成低价组合或直播演示是否同样解释观察。指出两种解释各自预期的不同现象。test 写一个能把它们分开的低成本对照办法，保持哪些条件相同、改变什么、观察什么。goWhen 和 stopWhen 必须导致不同动作。若瓶颈在实物或报价，交验证任务，不再刷榜。',
@@ -192,19 +193,37 @@ function upgradeProof(raw,refs,ids,own){
  });
  if(sold)return proof;
 }
-function readCandidate(raw,refs,process){
- if(!Array.isArray(raw?.refs)||!raw.refs.length||raw.refs.length>16||raw.refs.some(id=>!refs.has(id))||
-    !priorities.includes(raw.priority)||!paths.has(raw.path))return;
- const ids=unique(raw.refs),citations=ids.map(id=>refs.get(id));
+// Normalise only an explicit evidence number. Never guess from a row
+// position, item name, product ID, or a link belonging to another worker.
+function evidenceId(id,refs){
+ if(typeof id!=='string')return;
+ const value=id.trim();
+ if(refs.has(value))return value;
+ const match=value.match(/^(?:\[(e[1-9]\d*)\]|(e[1-9]\d*))$/i);
+ if(!match)return;
+ const key=(match[1]||match[2]).toLowerCase();
+ if(refs.has(key))return key;
+}
+const fieldLabels={name:'商品和改法',scenario:'使用场景',observation:'样本观察',hypothesis:'待验证需求',
+ alternative:'其他解释',test:'对照试验',stopWhen:'停止条件',simpler:'简单替代办法',tradeoff:'取舍理由',
+ goWhen:'继续条件',owner:'负责人',requirement:'产品要求',supplyQuestion:'供货核实项'};
+function readCandidate(raw,refs,process,reject){
+ if(!Array.isArray(raw?.refs)||!raw.refs.length||raw.refs.length>16)return reject('缺少本款可核对的原始引文编号，或超过 16 条。');
+ const lookup=raw.refs.map(id=>evidenceId(id,refs));
+ if(lookup.some(id=>!id))return reject('引用编号不在本轮证据中。请按原始引文重新核对。');
+ if(!priorities.includes(raw.priority)||!paths.has(raw.path))return reject('缺少明确的验证顺序或产品路径。');
+ const ids=unique(lookup),citations=ids.map(id=>refs.get(id));
  const row={path:raw.path,priority:raw.priority,refs:ids};
  const own=unique(citations.filter(ref=>!ref.clueOnly).map(ref=>cleanCell(ref.ownSku)));
  for(const key of businessFields){
   const value=researchText(raw[key],key==='name'?90:key==='owner'?32:280);
-  if(!value||misquotedMetric(value,citations))return;
+  if(!value)return reject('缺少可核对的'+fieldLabels[key]+'。');
+  if(misquotedMetric(value,citations))return reject(fieldLabels[key]+'的数字或指标口径与所引原文不符。');
   row[key]=value;
  }
- if(row.hypothesis===row.alternative||row.goWhen===row.stopWhen||row.test===row.stopWhen)return;
- if(!own.length&&businessFields.some(key=>claimedOwn(row[key])))return;
+ if(row.hypothesis===row.alternative||row.goWhen===row.stopWhen||row.test===row.stopWhen)
+  return reject('试验未区分不同解释或继续、停止条件。');
+ if(!own.length&&businessFields.some(key=>claimedOwn(row[key])))return reject('本店持有或供货判断缺少同款依据。');
  if(!own.length&&['extend','upgrade'].includes(row.path))row.path='unknown';
  if(row.path==='upgrade'){
   const proof=upgradeProof(raw,refs,ids,own);
@@ -213,18 +232,28 @@ function readCandidate(raw,refs,process){
  }
  // Keep the same key when a supplementary quote changes the order of e ids.
  const subject=candidateSubject(process,{name:row.name,subject:raw.subject},citations);
- if(requiresProductSubject(process)&&!subject)return;
+ if(requiresProductSubject(process)&&!subject)return reject('品名、委托类目与本款商品标题无法相互核对。');
  if(subject)row.subject=subject;
  const primary=facts(citations[0]);
  row.id='c'+hash([row.name,primary.owned||primary.listing||primary.product||'',primary.sku]).slice(0,10);
  return row;
 }
 
-export function readOwnerDecisions(raw,refs,process){
- if(!Array.isArray(raw?.candidates)||!raw.candidates.length||raw.candidates.length>maxIdeas)return;
- const candidates=raw.candidates.map(c=>readCandidate(c,refs,process));
- if(candidates.some(c=>!c)||new Set(candidates.map(c=>c.id)).size!==candidates.length||
-    candidates.filter(c=>c.priority==='优先验证').length>1)return;
+export function readOwnerDecisions(raw,refs,process,excluded=[]){
+ if(!Array.isArray(raw?.candidates)||!raw.candidates.length||raw.candidates.length>maxIdeas){
+  excluded.push({name:'主办建议',reason:'未收到一至五款可逐项核对的建议。'});
+  return;
+ }
+ // An invalid sibling cannot erase a valid choice. Never borrow its
+ // evidence, turn it into a new suggestion, or promote a backup's priority.
+ const candidates=raw.candidates.map((c,i)=>readCandidate(c,refs,process,reason=>{
+  excluded.push({name:'第 '+(i+1)+' 个候选',reason});
+ })).filter(Boolean);
+ if(!candidates.length)return;
+ if(new Set(candidates.map(c=>c.id)).size!==candidates.length||candidates.filter(c=>c.priority==='优先验证').length>1){
+  excluded.push({name:'候选排序',reason:'商品建议重复或同时指定多个优先方向。'});
+  return;
+ }
  candidates.sort((a,b)=>priorities.indexOf(a.priority)-priorities.indexOf(b.priority));
  const first=candidates[0];
  const ids=unique(candidates.flatMap(c=>c.refs));

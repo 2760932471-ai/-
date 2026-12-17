@@ -71,7 +71,7 @@ function targetUrl(value,mode){
 }
 // A BI lookup is one observation, with no evaluation, login or purchase
 // action. Only IDs from a revalidated BI control reach this function.
-export async function readListedProduct(workbench,goalId,approval,id,authorize){
+export async function readListedProduct(workbench,goalId,approval,id,authorize,opened){
  if(!approval||typeof id!=='string'||!/^\d{5,22}$/.test(id)||/^1[3-9]\d{9}$/.test(id))return;
  const entryUrl='https://detail.tmall.com/item.htm?id='+id;
  async function valid(){
@@ -79,15 +79,16 @@ export async function readListedProduct(workbench,goalId,approval,id,authorize){
   return await listingApproval(workbench,goalId,approval)===approval;
  }
  if(!await valid())return;
- const created=await chrome.tabs.create({windowId:workbench.windowId,url:entryUrl,active:false});
+ const created=opened||await chrome.tabs.create({windowId:workbench.windowId,url:entryUrl,active:false});
  const tabId=created.id,session={tabId,mode:'tmall',entryUrl};
+ if(opened)session.operatorTab=true; // The opener owns cleanup of this particular child.
  try{
   const started=Date.now(),deadline=started+7500;
   let lastKey='',documentId;
   while(Date.now()<deadline){
    await new Promise(resolve=>setTimeout(resolve,230));
    const tab=await chrome.tabs.get(tabId);
-   if(tab.incognito||tab.windowId!==workbench.windowId)return;
+   if(tab.incognito||tab.windowId!==workbench.windowId||opened&&tab.openerTabId!==opened.openerTabId)return;
    if(tab.pendingUrl||tab.url==='about:blank'||!tab.url&&tab.status==='loading')continue;
    if(targetUrl(tab.url,'tmall')!==entryUrl){session.keep=true;return {restricted:true};}
    if(!await valid())return;
@@ -100,11 +101,13 @@ export async function readListedProduct(workbench,goalId,approval,id,authorize){
    if(data?.error||data?.mismatch)return;
    // Wait for asynchronous price and sales badges. A stable title is
    // still useful when the merchant never publishes its sold count.
-   const key=(data?.sold||data?.titleOnly&&tab.status==='complete'&&Date.now()-started>=2500)&&
+   const settled=tab.status==='complete'&&Date.now()-started>=2500;
+   const key=(!opened||data?.shop||settled)&&(data?.sold||data?.titleOnly&&settled)&&
     data?.title&&JSON.stringify(data);
    if(key&&key===lastKey){
     const current=await chrome.tabs.get(tabId);
-    if(!current.pendingUrl&&current.windowId===workbench.windowId&&targetUrl(current.url,'tmall')===entryUrl&&await valid())return data;
+    if(!current.pendingUrl&&!current.incognito&&current.windowId===workbench.windowId&&
+       (!opened||current.openerTabId===opened.openerTabId)&&targetUrl(current.url,'tmall')===entryUrl&&await valid())return data;
     return;
    }
    lastKey=key;

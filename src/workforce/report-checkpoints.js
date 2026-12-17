@@ -89,9 +89,12 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  const projection=scope.binding&&mode==='study'&&mission?hash([scope.goalId,scope.binding,input.goal,
   input.muyajuProcess?.category,input.muyajuProcess?.priceBand,...(sinkScope?[sinkScope]:[]),day,site.id,site.name,site.endpoint,
   site.revision,site.executorId,site.executorRevision]):null;
+ // Older tasks acquire their first explicit execution grant on handback.
+ // The optional projection below pins an existing grant when one was saved.
+ const bounds=hash([input.muyajuProcess?.priceBand,input.muyajuProcess?.channelGuide]);
  const valid=entry=>Array.isArray(entry.artifacts)&&entry.artifacts.length>0&&entry.artifacts.every(file=>validArtifact(file,site));
  const seen=new Set(),batches=[];
- let resumed=false;
+ let resumed=false,cursor,prior=[],resumeProgress;
  const key=(page,header,row)=>hash([page.url,page.scopeHash,page.title,header,row]);
  function related(){
   if(!projection||site.loginRequired||options.stageOnly||!options.previousProjection||
@@ -116,9 +119,21 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   let entry;
   if(saved){
    const {digest,...payload}=saved;
-   if(signature!==payload.signature||site.id!==payload.siteId||hash(payload)!==digest||!valid(payload))return;
+   if(signature!==payload.signature||site.id!==payload.siteId||hash(payload)!==digest||
+      payload.bounds&&payload.bounds!==bounds||payload.projection&&payload.projection!==projection)return;
+   const empty=mode==='study'&&mission&&payload.bounds===bounds&&Array.isArray(payload.artifacts)&&!payload.artifacts.length;
+   if(empty&&payload.finishedEmpty===true&&payload.reportGap&&payload.progress?.status==='gap'&&!payload.inProgress){
+    if(!options.recoverStudyGaps)return {...structuredClone(payload),status:'succeeded',limitedEvidence:true};
+    return;
+   }
+   if(!valid(payload)&&!(empty&&payload.inProgress&&payload.cursor&&!options.stageOnly))return;
    if(payload.inProgress&&!options.stageOnly){
     resumed=true;
+    if(mode==='study'&&mission){
+     cursor=structuredClone(payload.cursor);
+     prior=structuredClone(payload.artifacts);
+     resumeProgress=structuredClone(payload.progress);
+    }
     // An interrupted observation is available to the preview, never a
     // finished answer. Retain its original coordinates across retries.
     for(const file of payload.artifacts){
@@ -141,6 +156,40 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   return {status:'succeeded',summary,reportGap,limitedEvidence,artifacts,progress,
    ...(artifacts.every(a=>a.browserObservation.sync.clueOnly)?{clueOnly:true}:{})};
  }
+ // A fresh result and the interrupted projection can overlap on the same
+ // viewport. Retain earlier in-scope rows once, with their original snapshot
+ // and source coordinates. These rows never certify a complete ranking.
+ function combine(result){
+  if(!prior.length||!cursor||result.status!=='succeeded'||!result.artifacts?.length||result.clueOnly)return result;
+  const used=new Set(),kept=[];
+  const identity=(file,header,row)=>hash([file.evidence,header,row]);
+  for(const file of result.artifacts)for(const [header,...rows] of file.browserObservation.tables)
+   for(const row of rows)used.add(identity(file,header,row));
+  for(const saved of prior){
+   const {file}=projectClues(saved,site,input);
+   if(!file)continue;
+   const o=file.browserObservation,tables=[],citations=[],quotes=[],mapping=new Map();
+   for(const c of o.citations){
+    const source=o.tables[c.table-1],row=source[c.row],token=identity(file,source[0],row);
+    if(used.has(token))continue;
+    used.add(token);
+    if(!mapping.has(c.table))mapping.set(c.table,tables.push([source[0]]));
+    const table=mapping.get(c.table);
+    citations.push({...c,table,row:tables[table-1].push(row)-1});
+    quotes.push(row.join('\t'));
+   }
+   if(!citations.length)continue;
+   file.body=[file.scope,...tables.map(t=>t.map(r=>r.join('\t')).join('\n'))].join('\n');
+   Object.assign(o,{tables,citations,quotes});
+   o.sync.resumed=true;
+   kept.push(file);
+  }
+  if(!kept.length)return result;
+  const rows=kept.reduce((n,a)=>n+a.browserObservation.citations.length,0);
+  const note='接管前已核对的 '+rows+' 行原文按样本保留。';
+  return {...result,artifacts:[...result.artifacts,...kept],limitedEvidence:true,
+   researchSummary:note+(result.researchSummary||result.summary||'')};
+ }
  function clues(){
   if(mode!=='study'||!mission||!batches.length||site.loginRequired||options.stageOnly)return;
   const selected=batches.map(file=>projectClues(file,site,input));
@@ -154,9 +203,16 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
  // Keep only projected report cells, not the page, action handles or
  // credentials. Deduplicate overlaps in a scrolling window, retaining a
  // changed value and different filters as distinct observations.
- async function observe(page,progress){
-  if(!options.saveReportCheckpoint||!page.tables.length||page.blocked||page.monitor?.filterGap||
+ async function observe(page,progress,position){
+  if(!options.saveReportCheckpoint||page.blocked||page.monitor?.filterGap||
      options.stageOnly||navigationUrl(site.endpoint,page.url)!==page.url)return;
+  if(position&&mode==='study'&&mission)cursor=position;
+  const savePosition=async()=>{
+   if(!position||!cursor||mode!=='study'||!mission)return;
+   await save({status:'succeeded',artifacts:batches,summary:progress.summary||'已保存本站进度。',
+    reportGap:'本站尚未核对结束。',limitedEvidence:true},progress,true);
+  };
+  if(!page.tables.length)return savePosition();
   const target=sinkScope==='水槽'&&site.id==='agent-browser-dmp'?
    sinkCategory(page.market?.category)||input.muyajuProcess?.category:sinkScope||input.muyajuProcess?.category;
   const sample=mode==='study'&&['agent-browser-dmp','agent-browser-sycm','agent-browser-chanmama'].includes(site.id)&&target&&page.marketSample?.target===target?page.marketSample:null;
@@ -195,7 +251,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
     quotes.push(row.join('\t'));
    }
   }
-  if(!citations.length)return;
+  if(!citations.length)return savePosition();
   const marketScope=sample&&['sink','dmp-fallback'].includes(sample.channel)?marketSampleScope(sample):sample?.channel==='chanmama'?'蝉妈妈仅按名称筛选同类商品，销量为站外预估。':sample?'在榜单类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
   const note=marketScope+'已保存当前读到的原始行，本站仍待核对。未确认读完或通过独立复核。';
   const file={title:page.title,evidence:page.url,body:note,scope:note,browserObservation:{
@@ -207,12 +263,15 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   await save({status:'succeeded',artifacts:batches,summary:note,reportGap:note,limitedEvidence:true},progress,true);
  }
  async function save(result,progress,inProgress=false){
-  if(!options.saveReportCheckpoint||result.status!=='succeeded'||!valid(result))return;
-  const payload={siteId:site.id,signature,...(projection?{projection}:{}),...(inProgress?{inProgress:true}:{}),artifacts:result.artifacts,progress,summary:result.researchSummary||result.summary,
+  const finishedEmpty=mode==='study'&&mission&&!inProgress&&result.finishedEmpty===true&&
+   !!result.reportGap&&progress.status==='gap'&&!result.artifacts?.length;
+  if(!options.saveReportCheckpoint||!finishedEmpty&&(result.status!=='succeeded'||!valid(result)&&!(inProgress&&cursor&&!result.artifacts.length)))return;
+  const payload={siteId:site.id,signature,bounds,...(projection?{projection}:{}),...(inProgress?{inProgress:true,...(cursor?{cursor}:{})}:{}),
+   ...(finishedEmpty?{finishedEmpty:true}:{}),artifacts:result.artifacts,progress,summary:result.researchSummary||result.summary,
    reportGap:result.reportGap||'',limitedEvidence:!!result.limitedEvidence};
   // The later cross-check and artifact registrar may decorate their own
   // copies. Never let these mutations alter the persisted receipt.
   await options.saveReportCheckpoint(structuredClone({...payload,digest:hash(payload)}));
  }
- return {read,save,observe,clues,related,resuming:()=>resumed};
+ return {read,save,observe,clues,related,combine,resuming:()=>resumed,position:()=>cursor,previous:()=>resumeProgress};
 }

@@ -126,6 +126,33 @@ const anchoredTour='<div class="mask" style="position:fixed;inset:0;z-index:12;b
  '<div><b>1</b> / 5</div><p>原「消费者」板块已迁入「人群」板块</p>'+
  '<button type="button">下一步</button><span id="exit">关闭引导</span></div>';
 
+test('生意参谋关闭公告和新版提示后只读取新页面，跳过推广入口和业务确认',options,async t=>{
+ const {page,open}=await fixture(t);
+ const box=(title,content)=>'<div class="oui-dialog" style="position:fixed;left:40%;top:15%"><h3>'+title+'</h3>'+content+'</div>';
+ const close='<i class="oui-dialog-close" style="display:inline-block;width:25px;height:25px"></i>';
+ await open('sycm',table);
+ await page.evaluate(()=>document.addEventListener('click',e=>{
+  if(e.target.closest('.oui-dialog')){
+   document.querySelector('.oui-dialog').remove();
+   document.querySelector('td').textContent='新版商品';
+  }
+ }));
+ for(const unsafe of [box('升级通知','需同意服务协议'+close),box('新功能上线','选择店铺'+close),
+      box('系统公告','前往订购'+close),box('新版本介绍','<button>继续办理</button>'+close),
+      box('账号确认','<button>我知道了</button>'),box('新功能上线',close+close)]){
+  await page.evaluate(html=>document.body.innerHTML=html,table+unsafe);
+  assert.equal((await page.evaluate(()=>see())).condition,'popup');
+  assert.deepEqual(await page.evaluate(()=>clicks),[]);
+ }
+ for(const popup of [box('市场排行改版公告','<a href="/mc/intro">查看详情</a>'+close),
+     box('新功能上线','市场洞察新功能已上线<button type="button">我知道了</button>')]){
+  await page.evaluate(html=>document.body.innerHTML=html,table+popup);
+  assert.equal((await page.evaluate(()=>see())).condition,'loading');
+  assert.equal((await page.evaluate(()=>see())).tables[0][1][0],'新版商品');
+ }
+ assert.deepEqual(await page.evaluate(()=>clicks),['','我知道了']);
+});
+
 test('the DMP offset 1/5 tour closes only the explicit exit, without walking the tour or a covered report',options,async t=>{
  const {page,open}=await fixture(t);
  for(const tour of [anchoredTour,anchoredTour.replace('<span id="exit">关闭引导</span>','<button id="exit"><span>关闭引导</span></button>')]){

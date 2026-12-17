@@ -8,3 +8,5 @@ test-results/
 .agent-browser-tools/
 browser-sessions/
 .agent-browser-enabled
+muyaju-backup-*/
+muyaju-staging-*/

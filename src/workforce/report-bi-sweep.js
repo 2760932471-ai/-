@@ -1,4 +1,5 @@
-import {bathroomScope,departmentRow,titleLead} from './selection-subject.js';
+import {createHash} from 'node:crypto';
+import {bathroomScope,departmentRow,titleLead,listingWindowDays} from './selection-subject.js';
 import {projectMarketRows} from './report-market.js';
 
 const norm=value=>String(value||'').normalize('NFKC').replace(/\s/g,'');
@@ -27,10 +28,28 @@ export function createBiSweep(process,mission,goal=''){
   /标价|价格|售价|展示价/.test(mission.question)&&!/上新|上架|新品|已售|销量|成交/.test(mission.question))&&
   !/(?:近|过去)[一二三四五六七八九十两\d]+[天日].{0,10}上[新架]|上[新架]日期/.test(norm(goal));
  let priceLookup=false;
- const duration=norm(goal).match(/(?:近|过去)([1-9]\d?)[天日]/);
- const days=duration?Number(duration[1]):3;
+ const days=listingWindowDays(goal);
  const opened=new Set(),visited=new Set(),shops=new Set(),details=new Set(),received=new Map();
  const moves=new Set(),seenStores=new Set(),panePositions=new Set();
+ const confirmed=new Set(),completed=new Set();
+ let returning=false,remembered='';
+ const fingerprint=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,24);
+ function restore(p){
+  if(p?.site!=='bi'||p.days!==days||!Array.isArray(p.shops)||!Array.isArray(p.checked)||!Array.isArray(p.rows))return;
+  // A handoff across midnight must not silently move the study window.
+  if(Number.isSafeInteger(p.day)&&p.day>0)day=p.day;
+  for(const key of p.shops)if(/^[a-p]{24}$/.test(key)){
+   completed.add(key);opened.add(key);visited.add(key);shops.add(key);
+  }
+  for(const key of p.checked)if(/^[0-9a-f]{24}$/.test(key)){confirmed.add(key);details.add(key);}
+  for(const row of p.rows)if(Array.isArray(row)&&/^[0-9a-f]{24}$/.test(row[0])&&/^(?:\d[\d,.]{0,12}[万千]?\+?)?$/.test(row[1]))
+   received.set(row[0],row[1]);
+  if(/^[a-p]{24}$/.test(p.current))remembered=p.current;
+  returning=!!remembered;
+  if(p.partial)unverified=true;
+ }
+ const position=()=>completed.size||confirmed.size||remembered?{site:'bi',days,day,shops:[...completed],
+  checked:[...confirmed],current:remembered,rows:[...received],partial:unverified||unknown||unlinked||missingDate||missingShop}:undefined;
  let day,expected=0,gap='',note='',finish='',pending,expectedShop='',detailPaused=false,missingDate=false,entry=false;
  let unverified=false,restricted=false,unknown=false,missingShop=false,unlinked=false;
  function progress(){
@@ -51,7 +70,11 @@ export function createBiSweep(process,mission,goal=''){
   }
   const section=(page.section||[]).map(norm);
   const controls=page.controls.filter(c=>c.actions.includes('click'));
-  const current=section.filter(shopId),store=current.length===1?shopId(current[0]):'';
+  // Anonymous display numbers are assigned on each new document. Resume by
+  // the opaque shop identity, never by ordinal or an old click handle.
+  const keys=new Map((page.biShops||[]).map(s=>[String(s.index),s.key]));
+  const identity=label=>keys.get(shopId(label))||shopId(label);
+  const current=section.filter(shopId),store=current.length===1?identity(current[0]):'';
   const buttons=controls.map(c=>norm(c.label));
   const pane=section.filter(s=>/^上新商品第\d{1,4}[屏批]$/.test(s));
   if(store&&pane.length){
@@ -68,13 +91,14 @@ export function createBiSweep(process,mission,goal=''){
   const total=section.find(s=>/^监控店铺共\d{1,4}家$/.test(s));
   if(total)expected=Number(total.match(/\d+/)[0]);
   const names=buttons.filter(shopId);
-  for(const label of names)shops.add(shopId(label));
+  for(const label of names)shops.add(identity(label));
   const selecting=names.length||current.length||total;
   const detail=pending;
   pending=undefined;
-  if(!selecting&&!detail&&!page.tables.length&&!entry){
+  if(!selecting&&!detail&&!entry&&(!page.tables.length||mission?.sweep||section.includes('竞争分析'))){
    const menus=buttons.filter(s=>/^(?:竞店上新监控|上新监控|竞店上新|店铺上新)$/.test(s));
-   if(menus.length===1){entry=true;return pick(menus[0]);}
+   const action=pick('上新监控')||menus.length===1&&pick(menus[0]);
+   if(action){entry=true;projectMarketRows(page,[]);return action;}
   }
   if(!selecting&&!detail&&(priceOnly||priceQuestion)){
    const flat=page.tables.length&&page.tables.every(([header])=>{
@@ -92,6 +116,17 @@ export function createBiSweep(process,mission,goal=''){
   }
   if(expectedShop&&expectedShop!==store)missingShop=true;
   expectedShop='';
+  if(returning&&selecting){
+   returning=false;
+   if(store===remembered){
+    seenStores.add('shops');seenStores.add(store);
+   }else{
+    const prior=names.find(s=>identity(s)===remembered&&!completed.has(remembered));
+    const action=prior&&pick(prior);
+    if(action){expectedShop=remembered;projectMarketRows(page,[]);return action;}
+   }
+  }
+  if(store&&keys.size&&!completed.has(store))remembered=store;
   if(store){
    if(!visited.has(store))page.rankingAdvanced=true;
    visited.add(store);shops.add(store);opened.add(store);
@@ -108,7 +143,8 @@ export function createBiSweep(process,mission,goal=''){
   }
   if(section.includes('上新商品需跨站')||section.includes('商品详情链接未明')){
    unlinked=true;
-   note+='未核实的详情链接不打开，店铺上新数不能当作销量。';
+   note+=section.includes('上新商品需跨站')?'核对天猫已售需在同一工作空间连接天猫并保持本任务打开。':'未核实的详情链接不打开。';
+   note+='店铺上新数不能当作销量。';
   }
   const skip=()=>projectMarketRows(page,[]);
   const move=(name,phase)=>{
@@ -127,7 +163,7 @@ export function createBiSweep(process,mission,goal=''){
    const action=move('监控店铺列表顶部','shops');
    if(action){skip();return action;}
   }
-  if(store&&!seenStores.has(store)){
+  if(store&&!completed.has(store)&&!seenStores.has(store)){
    seenStores.add(store);
    const action=move('上新商品列表顶部','products');
    if(action){skip();return action;}
@@ -137,7 +173,7 @@ export function createBiSweep(process,mission,goal=''){
   const localDetail=detail?.local&&!selecting&&section.includes('商品详情');
   const inScope=title=>!target||title.includes(target)||titleLead(title,target);
   let inRange=false,old=false;
-  for(const [header,...rows] of page.tables){
+  for(const [header,...rows] of completed.has(store)?[]:page.tables){
    const table=[header],fields=header.map(norm);
    for(const cells of rows){
     const value=re=>cells[fields.findIndex(h=>re.test(h))]||'';
@@ -160,21 +196,26 @@ export function createBiSweep(process,mission,goal=''){
     inRange=true;
     if(!shop||current.length>1||selecting&&!store){missingShop=true;continue;}
     const id=get(/^天猫商品ID$/),n=Number(get(/^上新序号$/));
-    const local=!id;
+    const picture=get(/^上新图标识$/);
+    const local=!id&&!picture;
     const label=n?(local?'近期上新商品':'上新商品已售')+'('+n+')':
      rows.length===1&&!fields.includes('上新序号')?localButtons[0]:'';
-    const key=JSON.stringify([shop,date,id||title]);
+    const key=fingerprint([shop,date,picture||id||title]);
+    if(detail&&detail.key===key){
+     page.rankingAdvanced=true;
+     if(count||get(/^数据口径$/)==='天猫商品详情')confirmed.add(key);
+    }
     const relevant=title&&(bathroomScope(target)?departmentRow(get(/^(?:类目|品类)$/),title):inScope(title));
     if(title&&!relevant)continue;
-    if(!title&&!id)continue;
+    if(!title&&!id&&!picture)continue;
     const action=label&&pick(label);
-    if(!count&&action&&!details.has(key)&&!(id&&detailPaused)){
+    if(!count&&action&&!details.has(key)&&!(!local&&detailPaused)){
      const price=Number(value(/^(?:价格|售价|零售价|标价)$/).replace(/[¥￥元]/g,''));
      const fit=band&&price>0&&price>=Number(band[1])&&price<=Number(band[2]);
      leads.push({action,key,title,local,shop,date,n,score:(title?2:0)+(fit?1:0)});
      continue;
     }
-    if(!title){unknown=true;continue;}
+    if(!title||picture&&!id){if(!confirmed.has(key))unknown=true;continue;}
     if(received.has(key)&&(!count||received.get(key)))continue;
     table.push(cells);
     received.set(key,count);
@@ -187,7 +228,7 @@ export function createBiSweep(process,mission,goal=''){
    details.add(pending.key);
    return pending.action;
   }
-  if(store){
+  if(store&&!completed.has(store)){
    // Consume all cards of the current viewport before scrolling.
    const batch=move('上新商品下一批','cards');
    if(batch)return batch;
@@ -195,14 +236,15 @@ export function createBiSweep(process,mission,goal=''){
     const next=move('上新商品下一屏','products');
     if(next)return next;
    }
+   if(/^[a-p]{24}$/.test(store)){completed.add(store);remembered='';}
   }
   // A missing count or a challenge in an optional detail cannot prevent
   // the remaining authorized BI shops being inspected.
-  const unvisited=names.filter(s=>!opened.has(shopId(s))).sort((a,b)=>rank(b)-rank(a)||Number(shopId(a))-Number(shopId(b)));
+  const unvisited=names.filter(s=>!opened.has(identity(s))).sort((a,b)=>rank(b)-rank(a)||Number(shopId(a))-Number(shopId(b)));
   for(const label of unvisited){
    const action=pick(label);
    if(!action){missingShop=true;continue;}
-   expectedShop=shopId(label);opened.add(expectedShop);
+   expectedShop=identity(label);opened.add(expectedShop);
    return action;
   }
   const more=move('监控店铺下一屏','shops');
@@ -223,5 +265,5 @@ export function createBiSweep(process,mission,goal=''){
    if(!received.size)gap=finish;
   }
  }
- return {inspect,progress,gap:()=>gap,note:()=>note,finish:()=>finish};
+ return {inspect,progress,restore,position,gap:()=>gap,note:()=>note,finish:()=>finish};
 }

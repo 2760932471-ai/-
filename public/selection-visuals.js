@@ -4,7 +4,7 @@ const ink='#17343f',teal='#00736e',muted='#45656e';
 const family='"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif';
 const clean=value=>typeof value==='string'?value.replace(/\s+/g,' ').trim():'';
 
-function productImage(picture){
+export function productImage(picture){
  const prefix='data:image/png;base64,';
  if(typeof picture!=='string'||picture.length>32*1024*1024+prefix.length||
     !picture.startsWith(prefix+'iVBORw0KGgo')||/[^a-zA-Z0-9+/=]/.test(picture.slice(prefix.length)))

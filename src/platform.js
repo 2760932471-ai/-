@@ -182,7 +182,8 @@ export async function createPlatform(dataDir,{workspace=()=>null,resources=creat
    j.status='unknown';
    j.error='服务重启中断出图，结果未确认。不会自动重新提交或扣费';
    if(j.selectionExample){
-    const state=d.goals.find(g=>g.id===j.goalId)?.flow?.selectionExample;
+    const flow=d.goals.find(g=>g.id===j.goalId)?.flow;
+    const state=j.selectionExample.kind==='detail'?flow?.selectionDetail:flow?.selectionExample;
     if(state?.jobId===j.id)Object.assign(state,{status:j.status,message:j.error});
    }
   }
@@ -767,9 +768,8 @@ export async function createPlatform(dataDir,{workspace=()=>null,resources=creat
      if(report?.id===current.id)Object.assign(report,{
       revision:current.revision,executorRevision:current.executorRevision
      });
-     // A challenged multi-report read discards its partial results and starts
-     // again at the first dashboard. Only renew siblings whose sole change
-     // was the move to the newly connected report browser.
+     // Unchanged siblings keep their independent receipts. Only renew a
+     // sibling binding if its sole change was the move to the new browser.
      const step=g.flow.nodes.find(n=>n.id===target.nodeId);
      if(transition&&step?.capability==='browser.investigate'&&step.browserHandoff===site&&
         dispatch.reportSites?.includes(report)&&!step.artifactIds?.length&&

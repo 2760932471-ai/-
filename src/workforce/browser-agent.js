@@ -355,7 +355,8 @@ async function readReports(input,options,reports){
  const prior=new Set(adaptive&&options.reportScope?[...Object.keys(options.reportCheckpoints||{}),
    ...(options.resumeArtifacts||[]).map(a=>a?.browserObservation?.siteId)]:[]);
  if(prior.size){
-  queue.sort((a,b)=>Number(prior.has(reports[b].id))-Number(prior.has(reports[a].id)));
+  const order=i=>!prior.has(reports[i].id)?2:options.reportCheckpoints?.[reports[i].id]?.inProgress?1:0;
+  queue.sort((a,b)=>order(a)-order(b));
  }
  const completedQuestions=[];
  let focus;
@@ -414,7 +415,9 @@ async function readReports(input,options,reports){
   // monitored sweep, an account choice, or a changed browser grant here.
   const optionalLogin=!!(monitored&&adaptive&&!sweep&&!mission.sweep&&!mission.required&&artifacts.length);
   const reportBudget=share===null?null:{left:share,monitored,days,mode,index:i,optionalDays,mission:task,checkpoint,optionalReport,optionalLogin};
-  if(!saved&&(monitored||mission))await reportProgress(i,{status:'reading',rows:0,subjects:0,summary:focus||mission?.why||'正在核对历史记录与本次范围。',
+  const previous=checkpoint&&checkpoint.previous();
+  if(!saved&&(monitored||mission))await reportProgress(i,{status:'reading',rows:previous?.rows||0,subjects:previous?.subjects||0,
+   ...(previous?{resumed:true}:{}),summary:previous?'从本站断点继续。'+(previous.summary||''):focus||mission?.why||'正在核对历史记录与本次范围。',
    ...(task?{question:task.question,criterion:task.enoughWhen}:{})});
   focus=undefined;
   const maxActions=monitored?Infinity:reportBudget?Math.min(options.maxActions??12,12):options.maxActions;
@@ -431,6 +434,9 @@ async function readReports(input,options,reports){
    if(limited?.artifacts?.length)result=limited;
    else if(limited?.excluded)result.reportGap+=' 已排除原始记录，'+limited.excluded+'。';
   }
+  if(!saved&&checkpoint&&checkpoint.resuming())result=checkpoint.combine(result);
+  if(!saved&&adaptive&&reportBudget?.finishedEmpty&&result.reportGap&&!result.artifacts?.length&&
+     !/登录|验证|授权|访问受限|仍在加载|等待连接/.test(result.reportGap))result.finishedEmpty=true;
   const files=result.artifacts||[];
   const empty=!reportBudget&&(options.allowReportGaps||mission)&&/未找到可核对的可见报表|未找到匹配的可见报表/.test(result.summary);
   const blocked=result.status!=='succeeded'&&!result.reportGap&&!empty;
@@ -442,9 +448,9 @@ async function readReports(input,options,reports){
   if(monitored||mission){
    const rows=files.reduce((sum,f)=>sum+(f.browserObservation?.tables||[]).reduce((n,t)=>n+t.length-1,0),0);
    const progress=result.progress||reportBudget?.progress||{rows,subjects:0};
-   const final={...progress,status,summary};
+   const final={...progress,status,summary,...(checkpoint&&checkpoint.resuming()?{resumed:true,rows:Math.max(rows,progress.rows||0)}:{})};
    if(checkpoint)await checkpoint.save(result,final);
-   await reportProgress(i,saved?{...final,resumed:true,summary:(result.projected?'按新问题重新核对已保存原行，仅作线索。':result.clueOnly?'复用原任务保存的相关行，未重复访问。':'沿用原任务已核实的记录，未重复访问。')+summary}:final);
+   await reportProgress(i,saved?{...final,resumed:true,summary:(result.finishedEmpty?'本站已查完，保留原缺口。':result.projected?'按新问题重新核对已保存原行，仅作线索。':result.clueOnly?'复用原任务保存的相关行，未重复访问。':'沿用原任务已核实的记录，未重复访问。')+summary}:final);
   }
   if(blocked){
    if(!monitored&&adaptive&&!mission.required&&(artifacts.length||queue.length)&&
@@ -598,6 +604,8 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null,!!selectionHint,qualitative);
   const sweep=study&&!!selectionHint&&mission?.sweep===true;
   const guide=study&&selectionHint?createSelectionGuide(builtin.site,{...input.muyajuProcess,category},mission,requested):null;
+  const navigator=guide||sync?.market;
+  if(study&&reportBudget.checkpoint?.position?.())navigator?.restore?.(reportBudget.checkpoint.position());
   const ranking=study&&selectionHint&&mission?.subject!=='keyword'&&(mission?.subject!=='shop'||builtin.site==='bi'&&guide)?
    rankingContext(builtin.site,input.goal,input.muyajuProcess?.priceBand,category):undefined;
   const scopeProgress=()=>sync?.market?.coverage?.()?.summary||(builtin?.site==='sycm'&&guide?.progress?.())||guide?.finish?.()||guide?.progress?.()||'';
@@ -727,8 +735,10 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
      entry.research={index:reportBudget.index,progress:reportBudget.progress};
      // Persist projected, traceable rows before announcing progress or asking
      // the model for another action. A crash here cannot lose an earlier site.
-     if(reportBudget.checkpoint&&(!filterChoice||(guide||sync.market?.coverage?.())&&page.tables.length)&&!page.blocked&&!page.monitor.filterGap){
-      await reportBudget.checkpoint.observe(page,reportBudget.progress);
+     if(reportBudget.checkpoint&&!page.blocked&&!page.monitor.filterGap){
+      const position=study&&navigator?.position?.();
+      if(!filterChoice||(guide||sync.market?.coverage?.())&&(page.tables.length||position))
+       await reportBudget.checkpoint.observe(page,reportBudget.progress,position);
      }
     }
     trace.push(entry);await record(entry);
@@ -820,6 +830,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       if(guide?.gap()&&!page.blocked&&!hasRows&&!filterChoice){
        reportGap=guide.gap();
        reportBudget.unmatched=true;
+       reportBudget.finishedEmpty=!!guide.finish();
        break;
       }
       const coverage=sync?.market?.coverage?.();
@@ -828,6 +839,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       if(pageEnd&&!hasRows&&!page.blocked){
        reportGap=pageEnd+'未找到匹配品类的商品记录。';
        reportBudget.unmatched=true;
+       reportBudget.finishedEmpty=true;
        break;
       }
       const verifyOnly=hasRows&&(pageEnd||guide?.gap()||stop||page.monitor?.reviewDue||checkpointStop||questionMet||turn===maxActions||reportBudget.left===1||noTargets||emptyReport);
@@ -1006,7 +1018,10 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       }
       if(supervised&&decision.action==='no_data'){
        reason=(checkpointStop?checkPoint.summary:'')+noRows;
-       if(reportBudget){reportBudget.unmatched=true;reportGap=reason;}
+       if(reportBudget){
+        reportBudget.unmatched=true;reportGap=reason;
+        reportBudget.finishedEmpty=!page.blocked&&(!!pageEnd||!!page.monitor?.atEnd||noTargets||checkpointStop);
+       }
        break;
       }
       if(decision.action==='blocked'){

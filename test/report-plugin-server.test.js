@@ -252,6 +252,44 @@ test('a guided DMP handoff preserves the exact Chrome problem through the task v
  assert.deepEqual(resumes,[{site,target}]);
 });
 
+test('原弹窗交还保留取证授权版本，另开页面或重新登录后更新版本',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'same-page-handoff-'));
+ const service=createBrowserService({computer:{pollMs:500,timeoutMs:2000}});
+ t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
+ const ws=service.forWorkspace(root),site='sycm';
+ const node={id:randomUUID(),capability:'browser.investigate'};
+ const goal={id:randomUUID(),version:1,mode:'flow',flow:{nodes:[node],calls:1,policy:{maxCalls:24}}};
+ const resumed=[];
+ const ask=(action,params={})=>ws.exchange({action,...params},{
+  owner:'operator',getGoal:()=>goal,resume:async(site,target)=>resumed.push({site,target})
+ });
+ const {plan,revision}=await ask('computerInfo');
+ const {link}=await ask('computerJoin',{device:randomUUID(),key:plan.key,revision,extension:true,
+  sites:[{site,supervised:true,monitored:true,savedAt:new Date().toISOString()}]});
+ const current=()=>ws.reports().sites().find(r=>r.id==='agent-browser-sycm').revision;
+ const reply=async(op,result)=>{
+  const {command}=await ask('computerNext',{link});
+  assert.equal(command.op,op);
+  await ask('computerReply',{link,id:command.id,result});
+ };
+ for(const [condition,samePopup,retain] of [['popup',true,true],['popup',false,false],['login',true,false]]){
+  const before=current();
+  Object.assign(node,{runId:randomUUID(),status:'running'});
+  const run=ws.run(goal,node,()=>runBrowserAgent({goal:'在生意参谋核对花洒商品交易榜',browserSiteId:'agent-browser-sycm'},
+   {...ws.reports(),model:{},modelCall:async()=>assert.fail('不得分析被遮挡的表格')}));
+  await reply('observe',{condition});
+  Object.assign(node,await run);
+  assert.equal(node.browserHandoffIssue,condition);
+  const target={goalId:goal.id,version:goal.version,nodeId:node.id,runId:node.runId};
+  const {sessionId}=await ask('start',{site,link,...target});
+  const finish=ask('finish',{site,sessionId,receipt:randomUUID()});
+  await reply('confirm',{savedAt:new Date().toISOString(),samePopup});
+  assert.equal((await finish).resumed,true);
+  assert.deepEqual(resumed.at(-1),{site,target});
+  assert.equal(current()===before,retain,condition+' / '+samePopup);
+ }
+});
+
 test('Chrome can resume after reload and restart, but cannot displace another tab or undo a deliberate disconnect',async t=>{
  const base=await mkdtemp(join(tmpdir(),'report-rejoin-'));
  t.after(()=>rm(base,{recursive:true,force:true}));

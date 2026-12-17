@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {crc32,deflateSync} from 'node:zlib';
+import {openStoredSample} from './helpers/muyaju-workbench.js';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createWorkspaceManager,ensureMuyajuWorkspace} from '../src/workspaces.js';
@@ -14,7 +16,21 @@ import {selectionDocument} from '../public/selection-report.js';
 
 // Use the real workspace, scheduler, review and file store. Only the model
 // transports are local replays. The physical product photo path is never used.
-async function fixture(t,{formal=false,uncertain=false,structured=false,vision}={}){
+// A tiny, deterministic vertical PNG exercises the actual framing and file
+// transport. The test does not send a real photo to a provider.
+function portrait(){
+ const chunk=(name,data)=>{
+  const out=Buffer.alloc(12+data.length);
+  out.writeUInt32BE(data.length);out.write(name,4);data.copy(out,8);
+  out.writeUInt32BE(crc32(out.subarray(4,-4)),out.length-4);return out;
+ };
+ const header=Buffer.alloc(13);
+ header.writeUInt32BE(128);header.writeUInt32BE(192,4);header[8]=8;header[9]=2;
+ const lines=Array.from({length:192},(_,i)=>Buffer.concat([Buffer.of(0),Buffer.alloc(384,60+Math.floor(i/64)*70)]));
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(Buffer.concat(lines))),
+  chunk('IEND',Buffer.alloc(0))]).toString('base64');
+}
+async function fixture(t,{formal=false,uncertain=false,structured=false,vision,failDetail=false,extra=''}={}){
  const root=await mkdtemp(join(tmpdir(),'selection-example-'));
  const secretEnv='MODEL_SECRET_SELECTION_EXAMPLE_TEST',saved=process.env[secretEnv];
  process.env[secretEnv]='local-replay';
@@ -57,7 +73,7 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,vision}=
  const modelCall=async(config,messages,...args)=>{
   if(!Array.isArray(messages[1]?.content))return replay(config,messages,...args);
   checks.push({model:config.model,messages,tools:args[0]});
-  return {message:{content:JSON.stringify(vision)}};
+  return {message:{content:JSON.stringify(Array.isArray(vision)?vision[checks.length-1]:vision)}};
  };
  const offline=async()=>{throw Error('The selection replay is offline');};
  const factory=(dir,context)=>createPlatform(dir,{...context,modelCall,imageReady:()=>true,
@@ -68,7 +84,7 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,vision}=
     if(uncertain)throw Error('The image service disconnected without an answer');
     throw Object.assign(Error('Test service rejected this request'),{outcome:'failed'});
    }
-   return {base64:png};
+   return {base64:request.upload&&!(failDetail&&renders.length===2)?portrait():png};
   }});
  manager=await createWorkspaceManager(root,{factory});
  const space=await ensureMuyajuWorkspace(manager);
@@ -79,7 +95,7 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,vision}=
  await p.flows.saveSettings({...p.flows.view().settings,modelId:model.id});
  await p.images.save({revision:0,enabled:true,name:'本地图片回放',model:'example-local',provider:'openai',
   secretEnv:'IMAGE_SECRET_EXAMPLE',endpoint:'https://demo.invalid/v1'});
- const text=formal?sampleBrief:sampleBrief.replace('，产品资料确认后再做产品策划。','。');
+ const text=(formal?sampleBrief:sampleBrief.replace('，产品资料确认后再做产品策划。','。'))+extra;
  const {id}=await p.create({text,executionMode:'flow',requestId:randomUUID(),attachments:asUploads(caseFiles())});
  const goal=()=>p.goals().find(g=>g.id===id);
  async function run(){
@@ -96,10 +112,29 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,vision}=
   p=await manager.get(space.id);
   await p.pump();
  }
- return {goal,run,restart,calls,renders,checks,png,get platform(){return p;},pumpImages:()=>manager.pumpImages()};
+ return {goal,run,restart,calls,renders,checks,png,
+  async openStored(){
+   const sample={space,goal:goal()};
+   await manager.close();manager=null;
+   return openStoredSample(t,root,sample);
+  },
+  get platform(){return p;},pumpImages:()=>manager.pumpImages()};
 }
 
-test('a qualitative report finishes before rendering and embeds exactly one generated example across restarts',async t=>{
+test('明确要求选品报告配主图和三屏详情页图时仍先取证，输出成对图片且不转成单独设计任务',async t=>{
+ const f=await fixture(t,{extra:'给首选款生成商品主图和三屏详情页图，插入选品报告并分别交付 PNG。'});
+ const g=await f.run();
+ assert.ok(g.flow.nodes.some(n=>n.capability==='analysis.opportunity'&&n.status==='succeeded'),
+  JSON.stringify(g.flow.nodes.map(n=>[n.capability,n.status])));
+ assert.equal(g.stage,'review');
+ assert.ok(!g.flow.nodes.some(n=>n.capability.startsWith('image.')));
+ assert.equal(g.flow.selectionExample?.kind,'main');
+ await f.pumpImages();await f.pumpImages();
+ assert.deepEqual(f.goal().artifacts.filter(a=>a.selectionExample).map(a=>a.outputKind),['main','detail']);
+ assert.equal(f.renders.length,2);
+});
+
+test('主图生成后才用它作参考生成三屏长图，跨重启只产生两份独立图片交付',async t=>{
  const f=await fixture(t);
  const g=await f.run(),example=g.flow.selectionExample;
  assert.equal(g.stage,'review');
@@ -122,25 +157,109 @@ test('a qualitative report finishes before rendering and embeds exactly one gene
  assert.equal(image.status,'succeeded');
  assert.equal(image.jobId,example.jobId);
  assert.equal(f.calls.length,calls);
- assert.equal(f.renders.length,1);
+ assert.equal(f.renders.length,2);
+ assert.equal(done.flow.selectionDetail.status,'succeeded',done.flow.selectionDetail.message);
+ const detail=done.flow.selectionDetail;
+ assert.equal(detail.mainJobId,image.jobId);
+ assert.notEqual(detail.jobId,image.jobId);
+ assert.equal(detail.width/detail.height,9/16);
+ assert.equal(f.renders[0].request.size,'1024x1024');
+ assert.equal(f.renders[1].request.size,'1024x1536');
+ assert.equal(f.renders[1].request.aspectRatio,'9:16');
+ assert.match(f.renders[1].request.prompt,/三屏长图/);
+ assert.equal(f.renders[1].request.upload.buffer.toString('base64'),f.png);
  const {model,request}=f.renders[0];
  assert.equal(model,'example-local');
  assert.match(request.prompt,/花洒|面盖/);
  assert.ok(!request.upload&&!request.referenceUrl);
  const files=done.artifacts.filter(a=>a.selectionExample);
- assert.equal(files.length,1);
- assert.equal(files[0].requiredForAcceptance,false);
+ assert.deepEqual(files.map(file=>file.title),['商品主图','商品详情页图']);
+ assert.deepEqual(files.map(file=>file.imageJobId),[image.jobId,detail.jobId]);
+ assert.ok(files.every(file=>file.requiredForAcceptance===false));
  const downloads=[];
  const {html,missingExample}=await selectionDocument(done,{api:async path=>{
   downloads.push(path);
-  return f.platform.images.image(image.jobId);
+  return f.platform.images.image(path.split('/')[2]);
  }});
- assert.deepEqual(downloads,['images/jobs/'+image.jobId+'/image']);
+ assert.deepEqual(downloads,[image,detail].map(j=>'images/jobs/'+j.jobId+'/image'));
  assert.equal(missingExample,false);
  const pos=html.indexOf('data:image/png;base64,'+f.png);
  assert.ok(pos>html.indexOf('形成内容方案')&&pos<html.indexOf('待核实清单',pos));
- assert.equal(html.match(/<img\b/g)?.length,1);
+ assert.equal(html.match(/<img\b/g)?.length,2);
+ assert.ok(html.includes((await f.platform.images.image(detail.jobId)).base64));
+ await f.restart();await f.pumpImages();
+ assert.equal(f.renders.length,2);
  assert.deepEqual(done.flow.evidenceChain,g.flow.evidenceChain);
+});
+
+test('讨论直接打开带两张本轮图片的三页报告，PDF 和两个独立 PNG 均可下载',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in Chromium');
+ const f=await fixture(t,{structured:true,vision:{sameProduct:true,dominant:true,clear:true}});
+ await f.run();await f.pumpImages();await f.pumpImages();
+ const g=f.goal(),files=g.artifacts.filter(a=>a.selectionExample);
+ assert.equal(files.length,2);
+ assert.equal(f.checks.length,2);
+ const images=await Promise.all(files.map(a=>f.platform.images.image(a.imageJobId)));
+ const detailCheck=f.checks[1].messages[1].content;
+ assert.equal(detailCheck[1].image_url.url,'data:image/png;base64,'+images[1].base64);
+ assert.equal(detailCheck[2].image_url.url,'data:image/png;base64,'+images[0].base64);
+ assert.match(f.checks[1].messages[0].content,/分别对照主图核对/);
+ const {page}=await f.openStored();
+ const capture=process.env.BROWSER_TEST_CAPTURE_DIR;
+ const download=async selector=>{
+  const [item]=await Promise.all([page.waitForEvent('download'),page.locator(selector).click()]);
+  return {name:item.suggestedFilename(),bytes:await readFile(await item.path())};
+ };
+ const route=page.url();
+ await page.locator('.chat-outcome [data-read-selection]').click();
+ const dialog=page.locator('dialog.selection-reader[open]');
+ const pages=dialog.locator('canvas');
+ await pages.nth(2).waitFor();
+ assert.equal(page.url(),route);
+ assert.equal(await pages.count(),3);
+ for(const [i,label] of ['选品结论与依据','采购与证据','三屏长图'].entries())
+  assert.ok((await pages.nth(i).getAttribute('aria-label')).includes(label));
+ // The reference fixture for the detail has three distinct grey panels.
+ // Verify real pixels on the painted page, not just its text labels.
+ const panels=await pages.nth(2).evaluate(c=>[249,388,512].map(y=>c.getContext('2d').getImageData(344*4,y*4,1,1).data[0]));
+ assert.deepEqual(panels,[60,130,200]);
+ const pdf=await download('[data-reader-pdf]');
+ assert.equal(pdf.bytes.toString('latin1').match(/\/Type \/Page\b/g)?.length,3);
+ if(capture)await writeFile(join(capture,'generated-pair.pdf'),pdf.bytes);
+ await dialog.locator('[data-sheet=text]').click();
+ const figures=dialog.locator('.reader-text .artwork img');
+ assert.equal(await figures.count(),2);
+ for(const [i,image] of images.entries())assert.ok((await figures.nth(i).getAttribute('src')).endsWith(image.base64));
+ await page.keyboard.press('Escape');
+ assert.equal(page.url(),route);
+ await page.locator('#task-tab-artifacts').click();
+ assert.deepEqual(await page.locator('.delivery-rows .delivery-file-info h3 a').allTextContents().then(a=>a.slice(1,3)),['商品主图','商品详情页图']);
+ for(const [i,f] of files.entries()){
+  await page.locator('.selection-lead [data-image-view="'+f.imageJobId+'"]').click();
+  const png=await download('#image-result-dialog[open] .image-download');
+  assert.ok(png.name.startsWith(f.title));
+  assert.ok(png.bytes.equals(Buffer.from(images[i].base64,'base64')));
+  await page.keyboard.press('Escape');
+ }
+});
+
+test('详情服务原样返回主图时不混用，重试只生成详情图且必须绑定原主图',async t=>{
+ const f=await fixture(t,{failDetail:true});
+ await f.run();await f.pumpImages();await f.pumpImages();await f.restart();await f.pumpImages();
+ const g=f.goal(),main=g.flow.selectionExample,failed=g.flow.selectionDetail;
+ assert.equal(main.status,'succeeded');
+ assert.equal(failed.status,'failed');
+ assert.deepEqual(g.artifacts.filter(a=>a.selectionExample).map(a=>a.imageJobId),[main.jobId]);
+ assert.equal(f.renders.length,2);
+ const ask={goalId:g.id,version:g.version,confirmed:true,kind:'detail',cardId:failed.cardId,
+  briefId:failed.briefId,reviewId:failed.reviewId,mainJobId:main.jobId,previousJobId:failed.jobId};
+ await assert.rejects(f.platform.images.requestSelectionExample({...ask,mainJobId:'stale'}),/主图/);
+ await f.platform.images.requestSelectionExample(ask);
+ await assert.rejects(f.platform.images.requestSelectionExample(ask),/更新/);
+ await f.pumpImages();
+ assert.equal(f.renders.length,3);
+ assert.equal(f.goal().flow.selectionExample.jobId,main.jobId);
+ assert.equal(f.goal().flow.selectionDetail.status,'succeeded');
 });
 
 test('a confirmed product plan never retries a failed render during restart and can retry only the illustration',async t=>{
@@ -243,6 +362,28 @@ test('复用规划时锁定的看图模型，只校验品名和图片，主角�
  assert.equal(f.checks.length,1);
 });
 
+test('看图模型发现三屏详情与主图不同款时只保留主图，重新阅读不会自动补图',async t=>{
+ const f=await fixture(t,{structured:true,vision:[
+  {sameProduct:true,dominant:true,clear:true},{sameProduct:false,dominant:true,clear:true}
+ ]});
+ await f.run();await f.pumpImages();await f.pumpImages();
+ const g=f.goal();
+ assert.equal(g.flow.selectionExample.status,'succeeded');
+ assert.equal(g.flow.selectionDetail.status,'failed');
+ assert.equal(g.flow.selectionDetail.visualReview,'mismatch');
+ assert.deepEqual(g.artifacts.filter(a=>a.selectionExample).map(a=>a.title),['商品主图']);
+ const reads=[];
+ const {html}=await selectionDocument(g,{reading:true,api:path=>{
+  reads.push(path);
+  return f.platform.images.image(path.split('/')[2]);
+ }});
+ assert.deepEqual(reads,['images/jobs/'+g.flow.selectionExample.jobId+'/image']);
+ assert.equal(html.match(/<img\b/g)?.length,1);
+ assert.match(html,/画面主角与所选商品不符/);
+ await f.restart();await f.pumpImages();
+ assert.equal(f.renders.length,2);
+});
+
 test('旧任务的无范围图片和默认品类未复核图片不进入客户版，排错可区分原建议与图片主体',async t=>{
  const f=await fixture(t,{structured:true});
  await f.run();
@@ -258,7 +399,7 @@ test('旧任务的无范围图片和默认品类未复核图片不进入客户�
  const log=decisionMarkdown(g);
  assert.match(log,/选品范围.*卫浴五金.*岗位默认经营品类/);
  assert.match(log,/选品结果.*实物主体 手持花洒/);
- assert.match(log,/内容方案示例图.*画面主体 手持花洒.*未启用看图复核/);
+ assert.match(log,/商品主图.*画面主体 手持花洒.*未启用看图复核/);
  assert.doesNotMatch(log,/PRIVATE_IMAGE_PROMPT/);
  const draft=await selectionDocument(g,{api});
  assert.doesNotMatch(draft.html,/<img\b/);

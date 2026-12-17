@@ -95,6 +95,7 @@ export function navigationLabel(label){
  if(typeof label!=='string'||label.length>28||!/^[\u4e00-\u9fffA-Za-z0-9 ·（）()/\-]+$/.test(label)||
    unsafeNavigationText.test(label))return false;
  if(/^(?:第一页|[第共][1-9]\d{0,3}页)$/.test(label))return true;
+ if(/^营销明星榜?$/.test(label))return true;
  if(/^(?:家具建材|家居建材|厨房卫浴|卫浴五金|五金卫浴)$/.test(label))return true;
  if(/^(?:近[1-9]\d{0,2}[天日]|昨天|昨日|前天|日期|统计日期|选择日期|日期筛选|时间范围|本月|上月|下一屏|下页)$/.test(label))return true;
  if(/\d{4}[-年]\d/.test(label)){

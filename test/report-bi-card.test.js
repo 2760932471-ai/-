@@ -91,6 +91,13 @@ test('BI guided reader revalidates the whole tile, clicks its owner once and rea
  const see=()=>page.evaluate(e=>globalThis.muyajuObserve('bi',e,'bi-test','默认报表'),entry);
  const click=ref=>page.evaluate(([e,r])=>globalThis.muyajuInteract('bi',e,'bi-test',r),[entry,ref]);
 
+ await show('<div style="height:1200px">竞争分析</div><div class="application-module" id="tile">'+card+'</div>');
+ await page.evaluate(()=>document.querySelector('#tile').addEventListener('click',()=>document.body.dataset.entered='true'));
+ const below=await see();
+ assert.deepEqual(below.controls.map(c=>c.label),[title]);
+ assert.equal(await click(below.controls[0].ref),'acted');
+ assert.equal(await page.evaluate(()=>scrollY>0&&document.body.dataset.entered==='true'),true);
+
  await show('<div style="cursor:pointer" id="card">'+card+'</div>');
  await page.evaluate(table=>{
   const node=document.getElementById('card');
@@ -133,4 +140,40 @@ test('BI guided reader revalidates the whole tile, clicks its owner once and rea
  assert.equal(page.context().pages().length,1);
  await page.addScriptTag({content:source});
  assert.deepEqual((await see()).tables,result.tables);
+});
+
+test('边界 BI 切店后等待商品区实际更新，延迟期间不转记旧店商品或已售',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
+ const browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox']});
+ t.after(()=>browser.close());
+ const page=await browser.newPage();
+ const body='<style>img{width:120px;height:120px}a{display:inline-block}</style><h2>上新监控</h2>'+
+  '<button class="active">示例甲旗舰店 (52)<small>添加时间：2025/02/10 未分组</small></button>'+
+  '<button>示例乙官方旗舰店 (42)<small>添加时间：2023/02/03 未分组</small></button>'+
+  '<section><h3>2026年12月16日 （上新数 15）</h3><a href="https://detail.tmall.com/item.htm?id=3000001">'+
+  '<img alt="商品主图"></a></section>';
+ await page.route('**/*',route=>route.fulfill({contentType:'text/html;charset=utf-8',body}));
+ await page.goto(entry);
+ await page.addScriptTag({content:await readFile(new URL('../browser-connector/report-reader.js',import.meta.url),'utf8')});
+ await page.evaluate(()=>{
+  const [a,b]=document.querySelectorAll('button');
+  b.onclick=()=>{a.className='';b.className='active';document.querySelector('h3').textContent='2026年12月15日 （上新数 8）';};
+ });
+ const see=()=>page.evaluate(e=>globalThis.muyajuObserve('bi',e,'shop-test','默认报表',true,'bi:卫浴五金'),entry);
+ const first=await see();
+ assert.deepEqual(first.tables[0]?.[1]?.slice(0,5),['示例甲旗舰店','','2026年12月16日','','3000001'],JSON.stringify(first));
+ const next=first.controls.find(c=>c.label.includes('监控店铺（2）'));
+ assert.equal(await page.evaluate(([e,r])=>globalThis.muyajuInteract('bi',e,'shop-test',r),[entry,next.ref]),'acted');
+ for(let i=0;i<2;i++){
+  const stale=await see();
+  assert.ok(stale.stale);
+  assert.deepEqual(stale.tables,[]);
+  assert.equal(stale.controls.some(c=>c.label.startsWith('上新商品已售')),false);
+ }
+ await page.evaluate(()=>{document.querySelector('a').href='https://detail.tmall.com/item.htm?id=4000002';});
+ const fresh=await see();
+ assert.equal(fresh.stale,false);
+ assert.deepEqual(fresh.tables[0][1].slice(0,5),['示例乙官方旗舰店','','2026年12月15日','','4000002']);
+ assert.ok(fresh.controls.some(c=>c.label.startsWith('上新商品已售')));
 });

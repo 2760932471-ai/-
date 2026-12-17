@@ -285,5 +285,6 @@ export function reportLink({base,profiles,revisions=()=>({}),clock=Date.now,poll
     fail('本机登录尚未确认。');
    }
    markSaved(site,reply.savedAt);
+   return {samePopup:target.extension&&reply.samePopup===true};
   }};
 }

@@ -45,9 +45,10 @@ export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId
   // a rating count or a sales figure in a shop header is never a substitute.
   const apart='aside,nav,footer,form,[hidden],[aria-hidden=true],[class*="recommend" i],[class*="related" i],[class*="review" i],[class*="comment" i],[class*="suggest" i],[class*="shopHeader" i]';
   const primary=el=>visible(el)&&!el.closest(apart);
-  const titleSelector='h1,[data-item-title],[class*="mainTitle" i],[class*="itemTitle" i],[class*="ItemHeader--" i] [class*="title" i]';
+  const titleSelector='h1,[data-item-title],[class*="mainTitle" i],[class*="itemTitle" i],[class*="ItemHeader--" i] [class*="title" i],[class*="ItemTitle--" i] [class*="title" i]';
   const titles=[...document.querySelectorAll(titleSelector)].filter(primary)
-   .filter(el=>!el.parentElement?.closest(titleSelector)&&el.innerText.trim().length>=2&&el.innerText.length<=160);
+   .filter(el=>![...el.querySelectorAll(titleSelector)].some(child=>primary(child)&&child.innerText.trim().length>=2)&&
+    el.innerText.trim().length>=2&&el.innerText.length<=160&&!/已售|可开发票/.test(el.innerText));
   if(titles.length!==1)return {};
   const title=titles[0],name=clean(title.innerText,105);
   if(!name||name.includes('[已隐藏]')||/验证码|访问受限|登录|请求失败|找不到|已下架|不存在|宝贝失效/.test(name))return {};
@@ -59,7 +60,9 @@ export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId
    const values=[];
    for(const el of root.querySelectorAll('span,b,em,strong,div,p')){
     if(!primary(el)||el.innerText.length>30||el.closest('[data-item-id],[data-product-id]')!==nearby)continue;
-    const match=el.innerText.trim().match(/^已售\s*[:：]?\s*(\d{1,8}(?:,\d{3})*(?:\.\d{1,2})?\s*[万千]?\s*\+?)(?:件|笔)?$/);
+    if(!(title.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING))continue;
+    if(el.closest('[class*="shopInfo" i],[class*="shopName" i],aside')||el.querySelector(apart))continue;
+    const match=el.innerText.trim().match(/^已售\s*[:：]?\s*(\d{1,8}(?:,\d{3})*(?:\.\d{1,2})?\s*[万千]?\s*\+?)(?:件|笔)?(?:\s*[|·]?\s*可开发票)?$/);
     if(match&&!values.some(old=>old.el.contains(el)))values.push({el,value:match[1].replace(/\s/g,'')});
    }
    if(values.length>1)return {};
@@ -77,11 +80,22 @@ export async function readTmallPage({entryUrl,action,snapshotId,ref,value,nextId
   const labels=selector=>offer?[...offer.querySelectorAll(selector)]
    .filter(el=>primary(el)&&el.closest('[data-item-id],[data-product-id]')===nearby):[];
   const prices=labels('[data-offer-price],[class*="price" i]').map(el=>el.innerText?.replace(/\s/g,''))
-   .filter(v=>/^(?:平台补贴后|券后|优惠前|到手价|活动价|售价)?[¥￥]\d{1,6}(?:\.\d{1,2})?起?$/.test(v));
-  const price=new Set(prices).size===1&&prices[0];
+   .filter(v=>/^(?:平台补贴后|店铺优惠后|券后|优惠前|到手价|活动价|售价)?[¥￥]\d{1,6}(?:\.\d{1,2})?起?$/.test(v));
+  const offered=prices.filter(v=>/^(平台补贴后|店铺优惠后|券后|到手价)/.test(v));
+  const current=offered.length?offered:prices;
+  const price=new Set(current).size===1&&current[0];
+  // The seller's own header is a legitimate source for the shop name,
+  // but is deliberately excluded above when matching the sold badge.
+  const shopSelector='[data-shop-name],[class*="shopName" i],[class*="shop-name" i],[class*="shopTitle" i],'+
+   '[class*="shopHeader" i] a,[class*="shopInfo" i] a,[class*="StoreHeader" i] [class*="name" i]';
+  const shopNames=[...document.querySelectorAll(shopSelector)].filter(el=>visible(el)&&
+   !el.closest('aside,footer,nav,form,[hidden],[aria-hidden=true],[class*="recommend" i],[class*="related" i],[class*="suggest" i]'))
+   .map(el=>el.innerText.replace(/\s|[›»>]/g,'').replace(/^(?:天猫|淘宝)/,''))
+   .filter(v=>/^[\u4e00-\u9fffA-Za-z0-9·_-]{1,40}店$/.test(v));
+  if(new Set(shopNames).size>1)return {mismatch:true};
   const main=labels('img[data-main-image][alt],[class*="mainImage" i] img[alt],[class*="mainPic" i] img[alt]');
   const alt=main.length===1&&clean(main[0].alt,90);
-  return {title:name,...(count?{sold:count}:{titleOnly:true}),variants:[...new Set(variants)].slice(0,3).join('、'),
+  return {title:name,...(count?{sold:count}:{titleOnly:true}),...(new Set(shopNames).size===1?{shop:shopNames[0]}:{}),variants:[...new Set(variants)].slice(0,3).join('、'),
    ...(price?{price}:{}),...(alt&&!/已隐藏|https?|[<>@:=：]|\d{9}/i.test(alt)&&alt!==name?{alt}:{})};
  }
  const blockedResult=blocked=>({blocked,text:'',controls:[],tables:[]});

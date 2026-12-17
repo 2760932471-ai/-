@@ -301,20 +301,23 @@ async function recommend(g,{goal,evidence,reports,refs,shared,advise,reserveCall
  // Legacy one-line advice remains readable. An invalid structured answer may
  // never downgrade itself to a blanket approval with a different set of ids.
  const structured=qualitative&&raw?.candidates!==undefined;
- let answer=structured?readOwnerDecisions(raw,refs,process):raw;
+ let excluded=[];
+ let answer=structured?readOwnerDecisions(raw,refs,process,excluded):raw;
  if(structured&&!answer){
   // A single repair under the original task budget, with the same rows.
   // Never let malformed advice trigger re-collection or a free-form rewrite.
-  const repaired=await ask(model,advise,instruction,{...request,repair:
+  const repaired=await ask(model,advise,instruction,{...request,validation:excluded,repair:
    '逐款记录未能核实。name 必须包含所引原始商品的具体品名和改法，商品须属于 brief.category 或 brief.stationCategories 明确允许的本站范围。请只保留有本轮编号支持的候选，按给定结构补齐字段，核准数字，明确简便替代、反例和不同的继续与停止动作。没有本款证据时不能断言我方持有。'},
    reserveCall,check,4000);
-  answer=readOwnerDecisions(repaired,refs,process);
-  if(!answer)return {unverifiedDecision:true};
+  const checked=[];
+  answer=readOwnerDecisions(repaired,refs,process,checked);
+  if(Array.isArray(repaired?.candidates)&&repaired.candidates.length)excluded=checked;
+  if(!answer)return {unverifiedDecision:true,excluded};
  }
  const direction=researchText(answer?.direction),reason=researchText(answer?.reason,360),pending=researchText(answer?.check,280);
  if(!direction||!reason||!pending||!Array.isArray(answer.refs)||!answer.refs.length||!answer.refs.every(id=>refs.has(id)))return;
  return {direction,reason,check:pending,objection:researchText(answer.objection),
-  ...(qualitative&&answer.candidates?{candidates:answer.candidates}:{}),refs:unique(answer.refs).map(id=>{
+  ...(qualitative&&answer.candidates?{candidates:answer.candidates}:{}),...(excluded.length?{excluded}:{}),refs:unique(answer.refs).map(id=>{
   const {artifactId,id:record,location}=refs.get(id);
   return {id,artifactId,record,location};
  })};
@@ -388,7 +391,7 @@ export async function assessGoal(g,{goal,sites,review,replan,advise,challenge,re
   issues:unique(issues),responses,
   citations:ids.map(id=>({id,record:refs.get(id).id,location:refs.get(id).location,
    ...(qualitative?{artifactId:refs.get(id).artifactId,citationIndex:refs.get(id).citationIndex}:{})})),
-  ...(proposal?.unverifiedDecision?{unverifiedDecision:true}:{}),
+  ...(proposal?.unverifiedDecision?{unverifiedDecision:true,excluded:proposal.excluded}:{}),
   ...(advice?{advice,adviceReview}:{}),...(decisions?{decisions,
    // Map every original owner reference, including an unapproved item,
    // to its exact current receipt. This is not a list of approvals.

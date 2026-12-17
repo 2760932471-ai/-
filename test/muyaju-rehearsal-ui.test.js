@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {once} from 'node:events';
+import {open,openStoredSample} from './helpers/muyaju-workbench.js';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createInterface} from 'node:readline';
 import {simulateGrowth} from '../scripts/fixtures/muyaju/growth.mjs';
 import {simulateSelection} from '../scripts/fixtures/muyaju/run.mjs';
 import {scenarios,verifyDemo} from '../scripts/fixtures/muyaju/verify.mjs';
@@ -19,17 +17,6 @@ const fits=async page=>assert(await page.evaluate(()=>document.documentElement.s
 async function download(page,button){
  const [file]=await Promise.all([page.waitForEvent('download'),page.locator(button).click()]);
  return readFile(await file.path());
-}
-async function open(t){
- const {chromium}=await import(process.env.BROWSER_TEST_PLAYWRIGHT);
- const browser=await chromium.launch({executablePath:process.env.BROWSER_TEST_EXECUTABLE||'/usr/bin/chromium',args:['--no-sandbox','--disable-extensions']});
- const page=await browser.newPage({viewport:desktop});
- page.setDefaultTimeout(6000);
- const errors=[];
- page.on('pageerror',e=>errors.push(e.message));
- page.on('console',m=>{if(m.type()==='error'&&/Content Security Policy|Refused to/.test(m.text()))errors.push(m.text().slice(0,160));});
- t.after(async()=>{await browser.close();assert.deepEqual(errors,[]);});
- return page;
 }
 test('offline selection report is self-contained, traceable and interactive on desktop and mobile',async t=>{
  if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify report UI');
@@ -155,21 +142,7 @@ async function openSample(t,options){
  const root=await mkdtemp(join(tmpdir(),'muyaju-rehearsal-ui-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
  const sample=options.growth?await simulateGrowth(root):await simulateSelection(root,options);
- const child=spawn(process.execPath,['src/server.js','--no-agent-browser'],{
-  cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','inherit'],
-  env:{PATH:process.env.PATH,HOME:process.env.HOME,DATA_DIR:root,IMAGE_SECRET_EXAMPLE:'demo-local-test',...(options.growth?{MODEL_SECRET_MUYAJU_GROWTH_FIXTURE:'test-stand-in'}:{}),PORT:'0',CODESPACES:'false',NODE_ENV:'test',WORKSPACE_ACCESS:''}
- });
- t.after(async()=>{if(child.exitCode===null){child.kill();await once(child,'exit');}});
- let base;
- for await(const line of createInterface({input:child.stdout})){
-  const port=line.match(/port (\d+)/);
-  if(port){base='http://127.0.0.1:'+port[1];break;}
- }
- assert(base);
- const page=await open(t);
- await page.addInitScript(id=>sessionStorage.setItem('workspaceId',id),sample.space.id);
- await page.goto(base+'/#overview/goal/'+sample.goal.id);
- return {sample,page,base};
+ return openStoredSample(t,root,sample,options);
 }
 
 test('production workbench reopens the selection, shows source-filtered evidence and links its separate demonstration',async t=>{
@@ -284,11 +257,29 @@ test('production workbench reopens the selection, shows source-filtered evidence
 test('qualitative workbench opens the current report, retains evidence and exports a standalone review',async t=>{
  if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT to verify in the workbench');
  const {page}=await openSample(t,{decisionOnly:true});
- await page.locator('.analysis-bar a[data-stage-report-action]').waitFor();
+ await page.locator('.analysis-bar [data-read-selection]').waitFor();
  assert.match(await page.locator('.chat-outcome').innerText(),/可拆面盖/);
  await page.locator('[data-analysis-jump]').click();
  await page.locator('.analysis-summary .selection-plan').waitFor();
- await page.locator('.analysis-bar a[data-stage-report-action]').click();
+ const route=page.url();
+ const reader=page.locator('.selection-reader[open]');
+ await page.locator('.chat-outcome [data-read-selection]').click();
+ await reader.locator('.reader-text #sources').waitFor({state:'attached'});
+ assert.equal(page.url(),route);
+ if(await reader.locator('[data-sheet=text]').isVisible())await reader.locator('[data-sheet=text]').click();
+ await reader.locator('.reader-text #directions').waitFor();
+ await reader.locator('.reader-text a.ref').first().click();
+ assert.equal(page.url(),route);
+ assert.match(await reader.locator('#sources').innerText(),/面盖打不开/);
+ await screenshot(page,'reader-sources');
+ await page.keyboard.press('Escape');
+ await reader.waitFor({state:'detached'});
+ assert.equal(page.url(),route);
+ await page.locator('.analysis-bar [data-read-selection]').click();
+ await reader.locator('.reader-text #directions').waitFor({state:'attached'});
+ await reader.getByRole('button',{name:'关闭报告'}).click();
+ await page.locator('#task-tab-artifacts').click();
+ await page.locator('.delivery-row .delivery-file-info h3 a').first().click();
  await page.locator('.delivery-body').waitFor();
  assert.equal(await page.locator('.delivery-body h3').count(),5);
  assert.deepEqual(await page.locator('.delivery-body h4').allTextContents(),['选品与采购交接单','内容策划提案 · 待实物核验']);
@@ -302,7 +293,10 @@ test('qualitative workbench opens the current report, retains evidence and expor
  const html=await download(page,'.selection-lead [data-selection-export]');
  assert.match(html.toString('utf8'),/定性选品报告[\s\S]*5\. 依据与判断边界[\s\S]*面盖打不开/);
  await report.locator('.selection-open').click();
- await page.locator('.delivery-body').waitFor();
+ await reader.locator('.reader-text #directions').waitFor();
+ assert.ok(await reader.locator('.reader-text').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await screenshot(page,'reader-mobile');
+ await page.keyboard.press('Escape');
  await fits(page);
 });
 

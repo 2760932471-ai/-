@@ -10,6 +10,8 @@ import {createAgentReports} from '../src/browser/agent-reports.js';
 import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 import {reportRoles} from '../src/workforce/report-routing.js';
 import {withMuyajuGuidance} from '../src/workforce/muyaju-process.js';
+import {automaticSelectionExample} from '../public/selection-example.js';
+import {scopeReviewProposal} from '../src/workforce/research-plan.js';
 
 const reply=data=>({message:{content:JSON.stringify(data)}});
 const sites=reportRoles.map(({site,name,domain})=>({id:'agent-browser-'+site,name,endpoint:'https://'+domain+'/',
@@ -42,6 +44,46 @@ async function planSelection({bound=true,directory=sites,text='帮我选品，�
 
 const monitored=sites.map(s=>({...s,executorId:s.id,monitored:true}));
 
+const illustrated='近期有哪些卫浴五金值得打样？分站看达摩盘宝贝热销新品、生意参谋商品交易榜、边界 BI 每家监控店近 3 天上新和对应天猫已售。列出最值得验证的一款、原始依据、反例和放弃条件。给首选款生成商品主图和三屏详情页图，插入选品报告并分别交付 PNG。';
+test('README 开工句明确点名三站，修补和主办各只提出一站时仍有三个必查问题，配图留到选品完成后',async()=>{
+ for(const text of [illustrated,'只要文字，不生图。分析近期卫浴五金有哪些方向值得打样。分站核对达摩盘、生意参谋和边界 BI，查看近 5 天上新。']){
+  const {plan}=await planSelection({directory:monitored,text});
+  const process=plan.dispatch.muyajuProcess;
+  assert.equal(process.qualitative,true);
+  assert.equal(process.research.sweep,true);
+  assert.equal(process.unverifiedPlan,undefined);
+  const {sources}=process.research;
+  assert.deepEqual(sources.map(s=>s.id),['agent-browser-dmp','agent-browser-sycm','agent-browser-bi']);
+  assert.ok(sources.every(s=>s.required&&s.sweep&&s.signals.length&&s.enoughWhen));
+  assert.match(sources[0].question,/宝贝.*热销新品/);
+  assert.match(sources[1].question,/交易总量.*逐页/);
+  assert.match(sources[2].question,text===illustrated?/上新监控.*逐家.*近3天/:/上新监控.*逐家.*近5天/);
+  assert.equal(plan.nodes.some(n=>n.capability==='analysis.opportunity'),true);
+  assert.equal(plan.nodes.some(n=>n.capability.startsWith('image.')),false);
+  assert.equal(automaticSelectionExample({text,flow:{plan,nodes:plan.nodes}}),text===illustrated);
+ }
+});
+
+test('未绑定、授权失效、特定商品或严格计量时，岗位指引不能填补模型缺失的必查条件',async()=>{
+ for(const change of [{bound:false},{directory:sites},
+  {directory:monitored.map(s=>s.id==='agent-browser-bi'?{...s,loginRequired:true}:s)},
+  {text:illustrated.replace('卫浴五金','手持花洒')},{text:illustrated+'要求逐日计算增长率。'}]){
+  const {plan}=await planSelection({directory:monitored,text:illustrated,...change});
+  assert.equal(plan.dispatch.muyajuProcess.unverifiedPlan,true);
+  assert.equal(plan.dispatch.muyajuProcess.research,undefined);
+ }
+});
+
+test('岗位补齐不能替换重复、未知、空白、严格核算或只答疑的来源计划',()=>{
+ const {sources:[dmp]}=study('dmp','成交件数');
+ const inventory={skipTmall:true,requiredChecks:[dmp,...study('bi','上架日期').sources,...study('sycm','单价').sources]};
+ for(const change of [{sources:[]},{sources:[dmp,dmp]},{sources:[{id:'foreign'}]},{outcome:'answer'},{evidenceStandard:'strict'}]){
+  const research={...study('dmp','成交件数'),...change},before=structuredClone(research);
+  scopeReviewProposal({research},inventory);
+  assert.deepEqual(research,before);
+ }
+});
+
 test('卫浴五金宽泛选品在主办只选一站后仍逐站核对，单站有数据即可支持有限判断',async()=>{
  const {plan}=await planSelection({directory:monitored,text:'分析一下，近期有哪些产品方向值得打样啊'});
  const {research,category}=JSON.parse(JSON.stringify(plan.dispatch.muyajuProcess));
@@ -57,6 +99,13 @@ test('卫浴五金宽泛选品在主办只选一站后仍逐站核对，单站�
  assert.match(questions['agent-browser-bi'],/逐家.*近3天.*商品详情/);
  assert.match(questions['agent-browser-chanmama'],/商品榜.*家居建材.*五金卫浴/);
  assert.deepEqual(plan.supervision.sources,[]);
+});
+
+test('边界 BI 计划按委托的上新日期显示，不能套用市场对照周期',async()=>{
+ const {plan}=await planSelection({directory:monitored,text:'分析近30天市场，边界 BI 看过去五天上新。卫浴五金哪些方向值得打样？'});
+ const bi=plan.dispatch.muyajuProcess.research.sources.find(s=>s.id==='agent-browser-bi');
+ assert.match(bi.question,/近5天上新/);
+ assert.match(bi.enoughWhen,/已售不当作近5天销量/);
 });
 
 test('排除来源不访问，蝉妈妈未授权时可见原因并继续剩余站点',async()=>{

@@ -89,11 +89,14 @@ export function customerBrief({o,scope,items,cardId,partial,reviewed}){
    ['进一步核实','同款规格与版本','到手价和适用条件',test]],
   returnTitle:held?'先复核分歧，\n暂不打样或发布':cautious?'先把对照核实，\n再决定是否找样':'采购先回样，\n策划再写产品承诺',
   action:held?start:pick(d?.owner&&d.owner+' · '+test,test),
-  procurement:[['货物与规格',request],['商务条件',check],['验证记录',test]],
+  procurement:[['实物与规格',request],['报价与供货',check],['验收与转策划',[test,start].join('　')]],
   plan:[['定位与购买理由',position],['形成内容方案',held?'暂停制作，复核证据后再安排。':'逐屏策划、主图、SKU、视频分镜、答疑与待核实清单。'+pick(content.main)]],
   index,sourceCount:sources.length,pass:start,stop,
   footer:held?'暂缓推进。未发起采购或发布。':'仅对所引样本做判断，不外推市场规模。规格、成本和效果以回样验证为准。',
-  headline:name,boundary:'适用范围待实物核验'
+  headline:name,position,sellingPoint:held?stop:pick(strategy.value,request,premise),
+  boundary:pick((reviewed||o.concept)?.pending,'适用范围待实物核验，未经验证的规格和效果不写进商品页。'),
+  mainCopy:held?'':pick(content.main,request),detailCopy:held?'':pick(content.detail,scene),
+  publishCheck:held?stop:'核对实际 SKU、配件和画面文字，确认图片使用授权。实物和效果未验证前不发布。'
  };
 }
 

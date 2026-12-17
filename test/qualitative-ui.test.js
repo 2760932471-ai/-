@@ -40,7 +40,8 @@ test('selection lead takes priority over stage reports while keeping citations a
  for(const html of [files,steps,chat]){
   assert.match(html,/先验证握持稳定性 &lt;script&gt;/);
   assert.match(html,/data-selection-export/);
-  assert.match(html,/#overview\/goal\/g\/artifacts\/report/);
+  assert.match(html,/data-read-selection="g" data-version="1" data-card="report" aria-haspopup="dialog"/);
+  assert.doesNotMatch(html,/data-stage-report-action href=/);
   assert.doesNotMatch(html,/待补证|查看阶段报告|<script>/);
  }
  assert.match(steps,/总控分工与取证计划/);
@@ -57,6 +58,31 @@ test('selection lead takes priority over stage reports while keeping citations a
  g.artifacts[1].status='superseded';
  assert.doesNotMatch(reviews.listing(g),/阅读完整报告/);
 });
+test('没有合格方向也能直接读本轮各站记录、缺口和原因，严格导出仍要求有效引文',async t=>{
+ const g=reviewGoal(),{reviews}=setup(t,g);
+ g.flow.evidenceChain.items=[];
+ g.flow.supervision.verdict={state:'partial',issues:['本款缺少对照'],responses:[]};
+ Object.assign(g.artifacts[1].opportunity,{decision:'hold',directions:[],briefing:'暂缓打样'});
+ const n={id:'collect',capability:'browser.investigate',runId:'current',status:'succeeded',artifactIds:['a','b','c'],
+  reportGaps:['达摩盘尚未核实叶子类目'],reportResearch:{runId:'current',sites:[
+   {name:'边界 BI',rows:2,resumed:true,summary:'上新记录仅涵盖已读店铺。'}
+  ]}};
+ const file=(id,runId,item)=>({id,runId,taskId:n.id,status:'draft',version:1,goalId:'g',
+  browserObservation:{siteName:'边界 BI',supervised:true,citations:[{table:1,row:1}],
+   quotes:[item+'\t0\tprivate-name'],tables:[[['商品标题','已售','账号名称'],[item,'0','private-name']]]}});
+ g.flow.nodes.unshift(n);
+ g.artifacts.push(file('a','current','手持花洒 <script>'),file('b','old','旧商品'));
+ const edited=file('c','current','已被改写');
+ edited.browserObservation.quotes[0]='其他引文';g.artifacts.push(edited);
+ assert.match(reviews.selectionOutcome(g,g.messages[0]),/data-read-selection/);
+ await assert.rejects(selectionDocument(g),/证据链/);
+ const {body}=await selectionDocument(g,{reading:true,api:()=>assert.fail('无方向不得读取或生成图片')});
+ assert.match(body,/本款缺少对照/);
+ assert.match(body,/达摩盘尚未核实叶子类目/);
+ assert.match(body,/边界 BI[\s\S]*已读 2 行[\s\S]*手持花洒 &lt;script&gt;[\s\S]*已售 0/);
+ assert.doesNotMatch(body,/private-name|账号名称|旧商品|已被改写|<img|<script>/);
+});
+
 test('a final decision can link its own saved observation, never an unrelated run or superseded draft',t=>{
  const g=reviewGoal(),{reviews,flow}=setup(t,g);
  const source={id:'observed',version:1,reportStage:true,partial:true,runId:'collect1',

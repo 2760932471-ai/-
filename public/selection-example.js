@@ -27,23 +27,41 @@ export function selectionExampleTarget(goal,chain=goal?.flow?.evidenceChain){
 }
 
 export function sameSelectionExample(a,b){
- return !!a&&!!b&&a.cardId===b.cardId&&a.briefId===b.briefId&&a.reviewId===b.reviewId;
+ return !!a&&!!b&&a.cardId===b.cardId&&a.briefId===b.briefId&&a.reviewId===b.reviewId&&
+  (a.kind||'main')===(b.kind||'main');
 }
 
-export function selectionExampleState(goal){
- const target=selectionExampleTarget(goal);
- if(!target)return;
- const state=goal.flow.selectionExample;
- if(!sameSelectionExample(state,target))return {...target,status:'idle'};
+export function selectionExampleState(goal,kind='main'){
+ const base=selectionExampleTarget(goal);
+ if(!base||!['main','detail'].includes(kind))return;
+ const detail=kind==='detail',target=detail?{...base,kind,mainJobId:goal.flow.selectionExample?.jobId}:base;
+ const state=detail?goal.flow.selectionDetail:goal.flow.selectionExample;
+ if(detail){
+  const main=selectionExampleState(goal);
+  if(!main||main.kind!=='main'||main.status==='idle'||state&&state.mainJobId!==main.jobId)return;
+  if(main.status!=='succeeded')return {...target,mainJobId:main.jobId,
+   status:['queued','running'].includes(main.status)?'waiting':'blocked'};
+ }
+ if(!sameSelectionExample(state,target))return {...target,kind,status:'idle'};
+ // A paired illustration belongs to a specific product and task version.
+ // Earlier unpaired illustrations retain their original historical label.
+ if(state.kind){
+  const subject=target.reviewId?goal.skillData?.copyBrief?.productName:
+   goal.artifacts.find(a=>a.id===target.cardId)?.opportunity?.subject;
+  if(state.subject&&subject&&state.subject!==subject)return;
+  if(detail&&state.subject!==goal.flow.selectionExample.subject&&state.status!=='unavailable')return;
+  if(['uncertain','mismatch'].includes(state.visualReview)&&state.status==='succeeded')return;
+ }
  if(state.status==='succeeded'&&!goal.artifacts.some(a=>a.version===goal.version&&a.goalId===goal.id&&
-   a.imageJobId===state.jobId&&sameSelectionExample(a.selectionExample,target)&&!a.partial&&['draft','accepted'].includes(a.status)))return;
+   state.jobId&&a.imageJobId===state.jobId&&sameSelectionExample(a.selectionExample,target)&&
+   (!state.kind||a.selectionExample.kind===kind&&a.outputKind===kind)&&!a.partial&&['draft','accepted'].includes(a.status)))return;
  return state;
 }
 
 export function automaticSelectionExample(goal){
  if(legacyOpenSelection(goal))return false;
  const {excluded}=requestParts(goal.text);
- return !/(?:生图|制图|配图|出图|图片|示例图|主图|插图|图像|付费|扣费|调用.*模型)/.test(excluded)&&
+ return !/(?:生图|制图|配图|出图|图片|示例图|主图|详情页图|详情图|插图|图像|付费|扣费|调用.*模型)/.test(excluded)&&
   !/(?:只|仅|纯)(?:要|用|做|输出|交付|需要|给出|保留)?(?:文[字本]|文案|提示词)|(?:不|别|免|禁止)(?:要|用|再|自动|直接|需要|生成|提供|调用|制作|附带|画|给|加|配|出|生|带)*(?:图|示例图|主图|图片|生图模型)|不外发|离线|text[- ]only|no (?:images?|illustrations?)\b/i.test(goal.text)&&
   !goal.flow.nodes.some(n=>n.capability?.startsWith('image.'));
 }

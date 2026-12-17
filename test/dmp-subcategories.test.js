@@ -54,6 +54,17 @@ test('达摩盘从厨房切到卫浴五金，复核每个叶子的榜单并保�
  assert.ok(!departmentRow('厨房','过滤器'));
 });
 
+test('接管后只重新找尚未核对的叶子，不重复统计已完成类目',()=>{
+ const first=market(),here=root+'地漏';
+ click(first,screen(here,[picker]),picker,true);
+ const next=market();
+ next.restore(JSON.parse(JSON.stringify(first.position())));
+ click(next,screen(here,[picker]),picker);
+ click(next,screen(here,[picker,child('地漏'),child('洗衣机龙头')]),child('洗衣机龙头'));
+ assert.equal(next.coverage().visited,1);
+ assert.equal(next.coverage().pending,1);
+});
+
 test('从已选中的子类出发，重开菜单后滚到未显示的右侧叶子',()=>{
  const target=market(),first=root+'地漏',second=root+'洗衣机龙头',last=root+'新卫浴配件';
  click(target,screen(first,[picker]),picker,true);

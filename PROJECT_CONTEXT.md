@@ -1,5 +1,16 @@
 # 项目交接：AI数字员工协作工作台
 
+## V0.57.8 分站续跑和图文选品报告
+
+- 明确点名多站的定性调研若只返回部分指定站点，`selection-dispatch.js` 仅从当次授权且完整匹配的岗位任务生成 `requiredChecks`。`scopeReviewProposal` 补齐缺少的问题，原有字段仍须验证。保留原始行、清晰的终止条件与可解释的缺口。
+- 工作台 0.57.8 配套 Chrome 插件 1.14.5。[在原空间的副本升级](README.md#保留原任务升级)，[真实店铺验收与回退](docs/慕雅居选品验收-0.57.8.md)。打包用 `npm run pack`，发布前核对两个 ZIP 和校验文件。不得提交真实工作空间、排错记录、客户样例、密钥或账户信息。
+- `src/browser/dmp-filters.js` 核对榜单分组、可操作的子项和实际选中状态。`report-access.js` 与 `report-screen.js` 区分低风险公告和授权阻挡。修改读取器源文件后用 `python3 scripts/pack-browser.py` 重新生成插件。
+- `report-checkpoints.js` 关联任务、来源、执行范围和授权，分别保存站点回执、已核实行和站内位置。`report-market.js`、`selection-guide.js`、`selection-paging.js` 与 `report-bi-sweep.js` 通过新观察重新定位，无需复用旧点击引用。完成且没有匹配商品的站点也要记下缺口。不同授权或店铺不能共用旧断点。
+- 边界 BI 先打开上新监控，再处理店铺和商品两个滚动区。插件 `report-explore.js` 只对双站授权的单件商品取天猫详情。无直接链接的图片卡需确认唯一新开的天猫子页、同店、相同图卡和日期。`tmall-page.js` 从主商品标题附近取已售值。保留原始 0、加号和缺失，不以店铺上新数填补。
+- `selection-decisions.js` 逐款核实主办人引用，剔除缺少原始依据或验证条件的方向。`public/selection-reader.js` 在讨论页内打开阅读器，复用同一份报告和三页排版。待补证可查看已核范围，客户版和内部评审版分开处理。
+- `src/images.js` 将 `flow.selectionExample` 主图和 `flow.selectionDetail` 详情页图关联到本轮卡片、策划和图片任务。主图生成落盘后，使用相同图片连接及主图 PNG 提交详情页。失败和未知结果等待人工确认，阅读和下载不得排队。升级旧任务不得将历史示例图当作新主图，不自动重新计费。
+- 回归重点包括 `test/report-resume-integration.test.js`、`test/bi-listing.test.js`、`test/report-bi-card.test.js`、`test/selection-example-integration.test.js` 与 `test/muyaju-copy.test.js`。原生 Chrome 和真实模型需单独验收。
+
 ## V0.57.7 慕雅居选品总控
 
 - 基于 V0.57.6，配套 Chrome 插件 1.14.4。[隔离安装、分站验收、诊断和回退](docs/慕雅居选品验收-0.57.7.md)。

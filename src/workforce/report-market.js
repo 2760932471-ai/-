@@ -140,6 +140,17 @@ function hardwareTour(tabs,allowSink){
  let fallback='',fallbackCause='',fallbackSample=false,fallbackPair=false;
  const known=new Set(),visited=new Set(),sampled=new Set(),paired=new Set();
  const missed=new Map(),tried=new Set();
+ const restored=new Set();
+ function restore(position){
+  if(position?.site!=='dmp'||!Array.isArray(position.visited))return;
+  for(const name of position.visited.slice(0,300)){
+   if(typeof name!=='string'||!/^[\u4e00-\u9fffA-Za-z0-9·\/、_-]{1,32}$/.test(name))continue;
+   known.add(name);visited.add(name);restored.add(name);
+   if(position.sampled?.includes(name))sampled.add(name);
+   if(position.paired?.includes(name))paired.add(name);
+  }
+ }
+ const position=()=>visited.size?{site:'dmp',visited:[...visited],sampled:[...sampled],paired:[...paired]}:undefined;
  let started=false,opened=false,expanded=false,end=false,requested='',issue='';
  const done=name=>visited.has(name)||missed.has(name);
  const remaining=()=>[...known].filter(name=>!done(name));
@@ -295,6 +306,7 @@ function hardwareTour(tabs,allowSink){
    return once(item)||fail('未能打开分析类目并确认卫浴五金。');
   }
   discover(here);
+  if(restored.has(here)){hide();return next();}
   if(!here&&!opened&&picker){hide();return next();}
   if(!/^(?:宝贝|商品)$/.test(page.market.subject)){
    hide();
@@ -319,7 +331,7 @@ function hardwareTour(tabs,allowSink){
   }
   return next();
  }
- return {inspect,coverage};
+ return {inspect,coverage,position,restore};
 }
 
 // Resolve only unambiguous read-only choices supported by the current
@@ -581,5 +593,5 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   }
   return nextDay(page);
  }
- return {inspect,nextDay,gap:()=>gap,coverage:()=>tour?.coverage()};
+ return {inspect,nextDay,gap:()=>gap,coverage:()=>tour?.coverage(),position:()=>tour?.position(),restore:p=>tour?.restore(p)};
 }

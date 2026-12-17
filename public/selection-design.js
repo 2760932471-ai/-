@@ -6,6 +6,15 @@ export const availableSelectionFile=(goal,kind)=>{
   a.version===goal.version&&!a.partial&&['draft','accepted'].includes(a.status)&&
   (!kind.startsWith('planning.')||a.planning?.kind===kind));
 };
+// A decision can legitimately record a hold with no accepted products.
+// Reading it must not confer the stronger permissions used for publishing.
+export function readableSelection(goal){
+ if(!['review','completed'].includes(goal?.stage)||goal.flow?.refreshNodes?.length||
+    !goal.flow?.nodes||!goal.flow.plan?.dispatch?.muyajuProcess)return;
+ const card=availableSelectionFile(goal,'analysis.opportunity');
+ if(card?.opportunity?.qualitative===true)return card;
+}
+
 export function planningProduct(brief,fallbackSku){
  return {product:brief.productName,sku:brief.sku||fallbackSku,facts:brief.facts,source:brief.source,channel:brief.channel,audience:brief.audience};
 }

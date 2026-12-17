@@ -478,6 +478,9 @@ function qualitativeReport(result,references,reports,process,reviewed){
 // first supported product. It cannot re-order candidates or grant approval.
 function reviewedDecisions(verdict,reports){
  const refs=new Map(),directions=[],withheld=[];
+ for(const item of verdict.excluded||verdict.advice?.excluded||[]){
+  if(item?.name&&item.reason)withheld.push({name:claimText(item.name),reason:claimText(item.reason)});
+ }
  for(const item of verdict.decisionSources||[]){
   const file=reports.find(a=>a.id===item.artifactId);
   const ref=file?.citations?.[item.citationIndex];

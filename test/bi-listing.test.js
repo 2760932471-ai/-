@@ -23,6 +23,13 @@ test('只在双站授权的上新核对中使用商品编号，保留已售口�
  assert.deepEqual(cells,[...row.slice(0,3),'100+',...row.slice(4),'天猫商品页已售',facts.title,facts.variants]);
  assert.equal(fields[6],'数据口径');
  for(const change of [{shop:'其他店'},{id:'1111111'},{day:'2025年12月15日'}])assert.equal(joinListing(source(),{...pick,...change},facts),false);
+ assert.equal(joinListing(source(),pick,{...facts,shop:'别的旗舰店'}),false);
+ const token='p'.repeat(24);
+ const picture=()=>({tables:[[[...head,'上新图标识'],[...row.slice(0,3),'','',row[5],token]]]});
+ const tile={...pick,key:token,number:row[5]};
+ assert.equal(joinListing(picture(),tile,facts),false);
+ assert.equal(joinListing(picture(),tile,{...facts,shop:'其他店'}),false);
+ assert.ok(joinListing(picture(),tile,{...facts,shop:row[0]}));
  const partial=source();partial.tables[0][1][1]='';
  assert.ok(joinListing(partial,pick,{title:'手持花洒',titleOnly:true,variants:'单头'}));
  assert.equal(partial.tables[0][1][3],'');
@@ -59,11 +66,12 @@ test('BI 读取器和插件在独立商品标签核对同一件上新，验证�
  let approval='grant-a',goal='task1';
  const saved=globalThis.chrome;
  t.after(()=>{globalThis.chrome=saved;});
- const tabInfo=id=>({id,windowId:1,url:tabs.get(id).url(),active:id===2,status:'complete'});
+ const children=new Set();
+ const tabInfo=id=>({id,windowId:1,url:tabs.get(id).url(),active:id===2,status:'complete',...(children.has(id)?{openerTabId:2}:{})});
  let next=2;
  globalThis.chrome={
   storage:{local:{get:async key=>({[key]:approval})}},permissions:{contains:async()=>true},
-  tabs:{get:async id=>tabInfo(id),query:async()=>[tabInfo(2)],
+  tabs:{get:async id=>tabInfo(id),query:async()=>[...tabs.keys()].map(tabInfo),
    create:async({url,active})=>{
     urls.push(url);if(url!==entry)assert.equal(active,false);
     const tab=await context.newPage();
@@ -141,6 +149,98 @@ test('BI 读取器和插件在独立商品标签核对同一件上新，验证�
  const read=await call('interact',{ref:choose(imageOnly).ref});
  assert.equal(read.tables[0][1][1],facts.title);
  assert.equal(read.tables[0][1][3],facts.sold);
+ // Product image only, delegated JS listener, independent QR control.
+ const source=tabs.get(2);
+ await context.route('https://img.alicdn.com/**',route=>route.fulfill({contentType:'image/svg+xml',
+  body:'<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220"><rect width="220" height="220"/></svg>'}));
+ await context.route('https://detail.tmall.com/item.htm?id=788999**',route=>route.fulfill({contentType:'text/html;charset=utf-8',
+  body:'<div class="ShopHeader--seller"><a class="shopName">厨卫旗舰店 ›</a><span>已售 7777</span></div><main><div class="ItemTitle--V2"><h1>三档手持花洒</h1>'+
+  '<div><span>已售 </span><b>0</b> 可开发票</div></div><div class="price">店铺优惠后 ￥12 起</div>'+
+  '<div class="price">优惠前 ￥22 起</div><aside>已售 888+</aside></main>'}));
+ source.on('popup',page=>{const id=next++;tabs.set(id,page);children.add(id);});
+ await source.evaluate(()=>{
+  document.body.innerHTML='<style>.shop-card,.goodsItem_2{cursor:pointer;width:200px}.activeLook{border:1px solid #4268ff;background:#eef1fe}</style>'+
+   '<h2>上新监控</h2><button>添加监控</button><div class="shop-card activeLook">厨卫旗舰店 (52) <p>添加时间：2025/03/15 未分组</p></div>'+
+   '<div class="shop-card">其他旗舰店 (42) <p>添加时间：2025/01/02 未分组</p></div>'+
+   '<section><div><div><strong>2025年12月16日</strong> （上新数 15）</div></div><div><div class="goodsItem_2">'+
+   '<img src="https://img.alicdn.com/product.jpg?private=abc"><div class="qrcode"><img alt="二维码"></div></div></div></section>';
+  document.querySelector('.goodsItem_2').addEventListener('click',e=>{
+   if(e.target.matches('.goodsItem_2 > img'))window.open('https://detail.tmall.com/item.htm?id=7889991&spm=private');
+  });
+ });
+ const picture=await call('observe');
+ assert.ok(picture.section.includes('监控店铺（1）'),JSON.stringify(picture));
+ assert.equal(picture.controls.filter(c=>c.label.startsWith('上新商品已售')).length,1,JSON.stringify(picture));
+ assert.doesNotMatch(JSON.stringify(picture),/alicdn|private|二维码/);
+ const cardRef=choose(picture)?.ref;
+ assert.ok(cardRef);
+ approval='grant-c';
+ assert.equal((await call('interact',{ref:cardRef})).condition,'changed');
+ assert.equal(children.size,0);
+ const detail=await call('interact',{ref:choose(await call('observe')).ref});
+ const [[headers,cells]]=reportTables(detail.tables,null,true,false);
+ assert.deepEqual(cells.slice(0,6),[row[0],facts.title,row[2],'0','7889991','1'],JSON.stringify(detail));
+ assert.equal(cells[headers.indexOf('详情展示价')],'店铺优惠后￥12起');
+ assert.equal(cells[headers.indexOf('店铺旁计数')],'52');
+ assert.equal(cells[headers.indexOf('当日上新数')],'15');
+ assert.equal(tabs.size,1);
+ await t.test('从竞争分析进入上新监控，连续切换两店，逐个读取真实子窗口中的已售并返回监控',async()=>{
+  const tracked=[];
+  await context.route('https://detail.tmall.com/item.htm?id=7091**',route=>{
+   const id=new URL(route.request().url()).searchParams.get('id');
+   tracked.push(id);
+   const shop=id==='7091001'?'厨卫旗舰店':'其他旗舰店';
+   const sold=({'7091001':'0','7091002':'200+','7091003':'1.2万+'})[id];
+   return route.fulfill({contentType:'text/html;charset=utf-8',body:'<div class="shopName">'+shop+'</div>'+
+    '<main><h1>不锈钢手持花洒</h1><div>已售 '+sold+' 可开发票</div><aside>已售 9999</aside></main>'});
+  });
+  await source.evaluate(()=>{
+   document.body.innerHTML='<h2>竞争分析</h2><div class="app-card" style="cursor:pointer;width:320px"><h3>上新监控</h3>'+
+    '<p>实时追踪新品市场表现，快速调整营销与生产策略以适应市场反馈。</p></div>';
+   document.querySelector('.app-card').addEventListener('click',()=>{
+    document.body.innerHTML='<style>.shop-card,.goodsItem_2{cursor:pointer;width:210px;display:inline-block}'+
+     '.goodsItem_2>img{display:block;width:180px;height:180px} .selectedShop{border:1px solid #4268ff;background:#eef1fe}</style>'+
+     '<h2>上新监控</h2><button>添加监控</button><div class="shop-card selectedShop">厨卫旗舰店 (52)<p>添加时间：2025/03/15 未分组</p></div>'+
+     '<div class="shop-card">其他旗舰店 (42)<p>添加时间：2025/01/02 未分组</p></div>'+
+     '<section><h3>2025年12月16日 （上新数 15）</h3><div class="grid"></div></section>';
+    const grid=document.querySelector('.grid');
+    const fill=ids=>{
+     grid.replaceChildren();
+     for(const id of ids){
+      const el=document.createElement('div');
+      el.className='goodsItem_2';
+      el.innerHTML='<img alt="商品主图" src="https://img.alicdn.com/source-'+id+'.jpg?private=abc"><div class="qrcode"><img alt="二维码"></div>';
+      el.firstChild.addEventListener('click',()=>window.open('https://detail.tmall.com/item.htm?id='+id));
+      grid.append(el);
+     }
+    };
+    fill(['7091001']);
+    const [one,two]=document.querySelectorAll('.shop-card');
+    two.addEventListener('click',()=>{
+     one.className='shop-card';two.className='shop-card selectedShop';
+     setTimeout(()=>fill(['7091002','7091003']),2050);
+    });
+   });
+  });
+  const sweep=createSelectionGuide('bi',{channelGuide:'muyaju',category:'手持花洒'},{subject:'product',sweep:true});
+  let page=await call('observe');
+  const seen=[],actions=[];
+  for(let i=0;i<8;i++){
+   assert.equal(page.condition,'ok',JSON.stringify(page));
+   assert.doesNotMatch(JSON.stringify(page),/alicdn|private|二维码/);
+   const current={...page,observedAt:'2025-12-16T00:00:00Z',tables:reportTables(page.tables,null,true,false)};
+   const next=sweep.inspect(current);
+   for(const table of current.tables)for(const line of table.slice(1))seen.push([line[0],line[4],line[3]]);
+   if(!next)break;
+   actions.push(next.label);
+   page=await call('interact',{ref:next.ref});
+  }
+  assert.equal(actions[0],'上新监控',JSON.stringify(actions));
+  assert.deepEqual(tracked,['7091001','7091002','7091003'],JSON.stringify([actions,sweep.finish(),page]));
+  assert.deepEqual(seen,[['厨卫旗舰店','7091001','0'],['其他旗舰店','7091002','200+'],['其他旗舰店','7091003','1.2万+']]);
+  assert.match(sweep.finish(),/已核对 2 \/ 2 家店.*已读到 3 款已售.*其中 2 款已售非零/);
+  assert.equal(tabs.size,1);
+ });
  await tabs.get(2).reload();
  challenge=true;
  const held=await call('interact',{ref:choose(await call('observe')).ref});

@@ -208,6 +208,39 @@ test('read-time receipts retain raw coordinates across overlapping windows and a
  assert.doesNotMatch(JSON.stringify(reading),/not for storage|private/);
 });
 
+test('接管前各页仅保留本题原始行，和恢复页面重叠的行只引用一次',async()=>{
+ const site={id:ids[0],name:'生意参谋',revision:1,monitored:true,supervised:true,endpoint:reportEntries.sycm};
+ const input={goal:brief,muyajuProcess:{...process,category:'手持花洒'}};
+ const receipts=[];
+ const check=entry=>reportCheckpoint(site,0,mission(site.id),'study',input,{
+  reportScope:scope,saveReportCheckpoint:r=>receipts.push(r),reportCheckpoints:{[site.id]:entry}});
+ const page=(snapshotId,rows)=>({url:site.endpoint,title:site.name,snapshotId,observedAt:new Date().toISOString(),
+  tables:[[['商品名称','成交量'],...rows]]});
+ const first=check();
+ const a=['低压手持花洒','98'],b=['轻便手持花洒','104'],c=['单头手持花洒','140'];
+ const position={site:'sycm',finished:['0-100'],page:{number:2}};
+ await first.observe(page('start',[['厨房水槽','900'],a,b]),{rows:3},position);
+ const resumed=check(receipts[0]);
+ assert.equal(resumed.read(),undefined);
+ assert.deepEqual(resumed.position(),position);
+ await check().observe(page('after',[b,c]),{rows:2});
+ const fresh={status:'succeeded',artifacts:receipts[1].artifacts};
+ const combined=resumed.combine(fresh);
+ assert.equal(combined.limitedEvidence,true);
+ assert.deepEqual(combined.artifacts.flatMap(f=>f.browserObservation.quotes),[b,c,a].map(r=>r.join('\t')));
+ const kept=combined.artifacts[1].browserObservation;
+ assert.equal(kept.citations[0].sourceRow,2);
+ assert.equal(kept.snapshotId,'start');
+ assert.ok(kept.sync.resumed&&kept.sync.clueOnly&&!kept.sync.complete);
+ assert.doesNotMatch(JSON.stringify(combined),/厨房水槽/);
+ assert.equal(resumed.combine({status:'needs_input'}).artifacts,undefined);
+ const forged=structuredClone(receipts[0]);forged.cursor.page.number++;
+ const other=check(forged);
+ assert.equal(other.read(),undefined);
+ assert.equal(other.position(),undefined);
+ assert.equal(other.combine(fresh),fresh);
+});
+
 test('an in-scope projected clue retains its original row after filtering and never certifies a full export',async()=>{
  const site={id:ids[0],name:'生意参谋',revision:1,monitored:true,supervised:true,endpoint:reportEntries.sycm};
  const input={goal:brief,muyajuProcess:{...process,category:'手持花洒'}};

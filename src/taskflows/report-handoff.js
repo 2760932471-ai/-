@@ -11,7 +11,7 @@ export function monitoredNode(g,n){
 
 // Follow explicit retries only. A refresh or a different commission must start
 // a new chain, even if a previous run happened to visit the same sites.
-export function reportOptions(d,g,n,runId){
+export function reportOptions(d,g,n,runId,preview=false){
  const retrying=!!runId;
  const grants=g.execution?.grants;
  const reportScope={goalId:g.id,version:g.version,nodeId:n.id,...(grants?{binding:[
@@ -35,7 +35,10 @@ export function reportOptions(d,g,n,runId){
   if(!run||!eligible(run))break;
   seen.add(runId);
   previous??=run;
-  for(const [site,entry] of Object.entries(run.reportCheckpoints||{}))reportCheckpoints[site]??=entry;
+  for(const [site,entry] of Object.entries(run.reportCheckpoints||{})){
+   const raw=preview&&entry.finishedEmpty&&run.reportReadings?.[site];
+   reportCheckpoints[site]??=raw||entry;
+  }
   if(!receipt&&run.result?.artifacts?.some(a=>a.browserObservation))receipt=run;
   runId=run.reportParentRunId;
  }
@@ -78,7 +81,7 @@ export async function stageReport(d,g,n,sites){
  if(!monitoredNode(g,n)||!g.flow.plan.dispatch.muyajuProcess||n.supplementalSite)return;
  const {reportSites,muyajuProcess}=g.flow.plan.dispatch;
  const result=await runBrowserAgent({goal:businessBrief(g).split('；使用场景：')[0],muyajuProcess},
-  {...reportOptions(d,g,n,n.runId),stageOnly:true,guidedReports:true,watchReportProgress:true,
+  {...reportOptions(d,g,n,n.runId,true),stageOnly:true,guidedReports:true,watchReportProgress:true,
    reviewMode:'report',reportSites,sites});
  if(result.stageOnly){
   const exhausted=n.reportRetryable&&n.reportResearch?.mode==='study';
@@ -92,19 +95,23 @@ export function saveStation(d,g,n,entry){
  if(run?.status!=='running'||!monitoredNode(g,n)||!dispatch.reportSites.some(s=>s.id===entry.siteId))
   throw Error('报表步骤或来源已变化，停止保存本轮记录。');
  const old=run.reportCheckpoints?.[entry.siteId]||(
-  entry.artifacts.some(file=>file.browserObservation.sync.clueOnly)&&run.reportParentRunId?
-   reportOptions(d,g,n,run.reportParentRunId).reportCheckpoints[entry.siteId]:null);
+  (entry.finishedEmpty||entry.artifacts.some(file=>file.browserObservation.sync.clueOnly))&&run.reportParentRunId?
+   reportOptions(d,g,n,run.reportParentRunId,true).reportCheckpoints[entry.siteId]:null);
  if(old?.inProgress&&!entry.inProgress){
   // Final citations may cover only some of the observed rows. Preserve
   // the original projection separately, never as additional evidence.
   (run.reportReadings??={})[entry.siteId]=old;
  }
  (run.reportCheckpoints??={})[entry.siteId]=entry;
- const saved=dispatch.reportSites.flatMap(s=>run.reportCheckpoints[s.id]?[run.reportCheckpoints[s.id]]:[]);
+ const saved=dispatch.reportSites.flatMap(s=>{
+  const entry=run.reportCheckpoints[s.id];
+  const reading=entry?.finishedEmpty?run.reportReadings?.[s.id]:entry;
+  return reading?.artifacts?.length?[reading]:[];
+ });
  n.reportSaved=saved.map(e=>e.artifacts[0].browserObservation.siteName);
  n.reportSavedRows=Object.fromEntries(saved.map((e,i)=>[n.reportSaved[i],
   (run.reportReadings?.[e.siteId]||e).artifacts.reduce((total,file)=>total+file.browserObservation.citations.length,0)]));
- if(!dispatch.muyajuProcess||n.supplementalSite||n.reportResearch?.mode!=='study')return;
+ if(!saved.length||!dispatch.muyajuProcess||n.supplementalSite||n.reportResearch?.mode!=='study')return;
  publish(g,n,saved.flatMap(e=>e.artifacts),saved.flatMap((e,i)=>e.reportGap?[n.reportSaved[i]+' '+e.reportGap]:[]));
 }
 

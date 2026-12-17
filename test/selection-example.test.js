@@ -30,7 +30,7 @@ function harness({models=[model],outcome,reviewExample}={}){
  return {d,g,card,images,queue,manual,calls};
 }
 
-test('one current example uses the enabled creative route or the existing delivery model and only sends visual fields',async()=>{
+test('选品主图优先用当前工作空间的商品图模型，提示词只传构图字段',async()=>{
  for(const creative of [null,{...model,id:'creative',model:imageRoles.creative.model}]){
   const {queue,images,d,g,calls}=harness({models:[model,creative].filter(Boolean)});
   queue();queue();
@@ -39,7 +39,11 @@ test('one current example uses the enabled creative route or the existing delive
   assert.match(prompt,/旅行收纳夹[\s\S]*手指拉开夹子/);
   assert.doesNotMatch(prompt,/TEST_|https?:|api_key/);
   await images.pump();
-  assert.deepEqual(calls,[{model:(creative||model).model,prompt}]);
+  assert.deepEqual(calls,[{model:model.model,prompt}]);
+  assert.equal(d.imageJobs.length,2);
+  assert.equal(d.imageJobs[0].outputKind,'detail');
+  assert.equal(d.imageJobs[0].mainJobId,jobId);
+  assert.doesNotMatch(d.imageJobs[0].prompt,/TEST_|https?:|api_key/);
   assert.equal(selectionExampleState(g).status,'succeeded');
   assert.equal((await images.image(jobId)).base64,png);
   g.artifacts[0].status='superseded';
@@ -48,12 +52,30 @@ test('one current example uses the enabled creative route or the existing delive
  }
 });
 
+test('排队后切换默认服务不会把主图自动传给另一图片服务',async()=>{
+ const creative={...model,id:'creative',model:imageRoles.creative.model};
+ const {queue,d,images}=harness({models:[creative]});
+ queue();
+ d.imageModels.unshift(model);
+ await images.pump();
+ assert.equal(d.imageJobs.length,2);
+ assert.equal(d.imageJobs[0].config.id,creative.id);
+ assert.equal(d.imageJobs[0].mainJobId,d.imageJobs[1].id);
+});
+
 test('no automatic charge for text only, an existing drawing step, unbound employee, opt out, stale or scheduled tasks',()=>{
  for(const change of [g=>g.text='分析后只要文字',g=>g.text='不要生成示例图',g=>g.text='先不出图',
   g=>g.text='No images please',g=>g.initiative={},g=>g.paused=true,g=>g.flow.nodes.push({capability:'image.main'}),
   g=>g.flow.plan.dispatch.muyajuProcess={},g=>g.flow.evidenceChain.version=1,g=>g.artifacts[0].partial=true]){
   const {g,queue,d}=harness();change(g);queue();assert.equal(d.imageJobs.length,0,String(change));
  }
+});
+
+test('只要文字时不显示等待主图的缺图提示',()=>{
+ const {queue,g,d}=harness();g.text='选品只要文字，不要图片';queue();
+ assert.equal(d.imageJobs.length,0);
+ assert.equal(selectionExampleState(g).status,'idle');
+ assert.equal(selectionExampleState(g,'detail'),undefined);
 });
 
 test('legacy reports allow a manually confirmed illustration with no arbitrary prompt, and stale jobs cannot run',async()=>{

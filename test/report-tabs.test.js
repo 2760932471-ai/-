@@ -166,9 +166,25 @@ async function guidedTab(t){
  f.scroll=()=>run('interact',{scroll:'down'});
  f.cursor=()=>Object.values(f.state)[0].explore;
  f.observe=()=>run('observe');
+ f.check=()=>run('signInCheck',{session:randomUUID()});
  f.advance=ms=>{clock+=ms;};
  return f;
 }
+
+test('人工关弹窗后只为原标签、原文档返回一次交接标记，页面刷新后不复用',async t=>{
+ const f=await guidedTab(t);
+ const popup=()=>{f.project=screen=>screen.condition='popup';};
+ popup();
+ assert.equal((await f.observe()).condition,'popup');
+ f.project=null;
+ assert.deepEqual(await f.check(),{condition:'ok',samePopup:true});
+ assert.deepEqual(await f.check(),{condition:'ok'});
+ popup();
+ assert.equal((await f.observe()).condition,'popup');
+ f.project=null;
+ f.opener.doc=randomUUID();
+ assert.deepEqual(await f.check(),{condition:'ok'});
+});
 
 test('an interrupted click follows the authorized SYCM daily ranking child and waits outside transient URLs',async t=>{
  const f=await guidedTab(t),openerTabId=f.opener.id;

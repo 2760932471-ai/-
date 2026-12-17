@@ -67,7 +67,8 @@ export function createProviderRuntime({getData,storage,leases,scheduleResource,i
    if(row?.status!=='running')throw Error('图像任务已撤回');
    const meta=context({kind:'image',goalId:job.goalId,version:job.goalVersion??goal?.version,
     nodeId:goal?.flow?.nodes.find(n=>n.imageJobId===job.id)?.id,role:'image',need:'image',callId:job.id,
-    phase:job.selectionExample?'内容方案示例图':job.trial?'试生成':'生成图片',check},job.config);
+    phase:job.selectionExample?.kind==='detail'?'选品详情页图':job.selectionExample?.kind==='main'?'选品主图':
+     job.selectionExample?'内容方案示例图':job.trial?'试生成':'生成图片',check},job.config);
    validate(meta,job.config);
    return leases.run('image/'+job.id,'billable',async lease=>{
     let id,response;

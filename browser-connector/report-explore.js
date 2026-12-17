@@ -80,14 +80,21 @@ async function execute(tabId,documentId,func,args,until=Infinity){
 export function joinListing(screen,listing,details){
  const partial=details?.titleOnly===true&&!details.sold;
  if(screen.stale||!details?.title||!partial&&!/^\d[\d,.]{0,12}[万千]?\+?$/.test(details.sold||''))return false;
+ // On picture-only cards the product ID is first disclosed by the child
+ // tab. Its visible shop name must independently match the monitor.
+ if((listing.key||details.shop)&&details.shop!==listing.shop)return false;
+ if(listing.key&&(!/^[a-p]{24}$/.test(listing.key)||!/^\d{5,22}$/.test(listing.id)))return false;
  const matches=[];
  for(const table of screen.tables){
   const [headers,...rows]=table;
   if(headers.slice(0,6).join('|')!=='店铺名称|商品名称|上新日期|已售|天猫商品ID|上新序号')continue;
-  for(const row of rows)if(row[0]===listing.shop&&row[2]===listing.day&&row[4]===listing.id&&row[5]&&!row[3])matches.push({table,row});
+  for(const row of rows)if(row[0]===listing.shop&&row[2]===listing.day&&row[5]&&!row[3]&&
+    (listing.key?!row[4]&&row[headers.indexOf('上新图标识')]===listing.key:row[4]===listing.id))matches.push({table,row});
  }
  if(matches.length!==1)return false;
  const {table,row}=matches[0];
+ if(listing.key&&row[5]!==listing.number)return false;
+ row[4]=listing.id;
  const title=row[1];
  row[1]||=details.title;
  row[3]=details.sold||'';
@@ -104,6 +111,40 @@ export function joinListing(screen,listing,details){
  table.splice(table.indexOf(row),1);
  table.splice(1,0,row);
  return true;
+}
+
+// Only an unambiguous, newly opened child of the exact monitor is eligible.
+// Never infer an item ID from image filenames or follow a redirect yourself.
+async function pictureChild(ctx,prior,before,goal,allowed,authorize){
+ const until=Date.now()+3400;
+ let child;
+ const children=async()=>(await chrome.tabs.query({windowId:ctx.windowId})).filter(t=>
+  local(ctx,t)&&t.openerTabId===prior.id&&!before.has(t.id));
+ while(Date.now()<until){
+  await wait(160);
+  const opened=await children();
+  if(opened.length>1||child&&opened[0]?.id!==child.id)return;
+  if(!opened.length)continue;
+  child=opened[0];
+  if(child.pendingUrl||child.url==='about:blank'||!child.url&&child.status==='loading')continue;
+  if(!child.url)return;
+  const url=new URL(child.url),ids=url.searchParams.getAll('id');
+  if(url.origin!=='https://detail.tmall.com'||url.pathname!=='/item.htm'||url.username||url.password||
+     ids.length!==1||!/^\d{5,22}$/.test(ids[0])||/^1[3-9]\d{9}$/.test(ids[0]))return;
+  const details=await readListedProduct(ctx.workbench,goal,allowed,ids[0],authorize,child);
+  const after=await children(),opener=await get(prior.id);
+  if(after.length!==1||after[0].id!==child.id||after[0].url!==child.url||after[0].pendingUrl||
+     access(ctx,opener)||opener.pendingUrl||navigationUrl(ctx.entry,opener.url)!==prior.url)return;
+  if(details&&!details.restricted){
+   await authorize();
+   if(await listingApproval(ctx.workbench,goal,allowed)!==allowed)return;
+   if(after[0].active&&prior.wasActive)await chrome.tabs.update(prior.id,{active:true});
+   const done=await get(child.id);
+   if(local(ctx,done)&&done.openerTabId===prior.id&&!done.active&&!done.pendingUrl&&done.url===child.url)
+    await chrome.tabs.remove(child.id).catch(()=>{});
+  }
+  return {details,id:ids[0]};
+ }
 }
 
 // Open only the exact, already rechecked BI card in a separate inactive
@@ -222,15 +263,26 @@ export async function explore(ctx,state,cmd,authorize){
   await authorize();
   const live=await get(id);
   if(access(ctx,live)||live.pendingUrl||sleeping(live)||live.url!==tab.url||Date.now()>=prior.until)return {condition:'changed'};
-  const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll,ctx.site==='bi'&&!!ranking],prior.until);
+  const mayOpen=listingAccess&&prior.listingApproval===allowed&&prior.listingGoal===goal&&ranking&&ref&&
+   await listingApproval(ctx.workbench,goal,allowed).catch(()=>null)===allowed;
+  const before=mayOpen&&new Set((await chrome.tabs.query({windowId:ctx.windowId})).map(t=>t.id));
+  const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll,
+   mayOpen?'biListing':ctx.site==='bi'&&!!ranking],prior.until);
   if(result===stalled)return {condition:'loading'};
-  if(result?.listing){
+  if(result==='popup')state.popup={id,doc:prior.doc};
+  if(result?.listing||result?.picture){
    if(!listingAccess||prior.listingApproval!==allowed||prior.listingGoal!==goal)return {condition:'changed'};
-   listing=result.listing;
-   details=await readListedProduct(ctx.workbench,goal,allowed,listing.id,authorize).catch(()=>null);
-   // Stop the optional detail lookup on a login page or timeout, retaining
-   // the already captured BI records and leaving a challenge for its owner.
-   if(!details||details.restricted)state.detailStop={goal,until:Date.now()+300000};
+   if(result.picture){
+    if(!mayOpen)return {condition:'changed'};
+    const match=await pictureChild(ctx,{...prior,wasActive:live.active},before,goal,allowed,authorize).catch(()=>null);
+    listing={...result.picture,id:match?.id};
+    details=match?.details;
+   }else{
+    listing=result.listing;
+    details=await readListedProduct(ctx.workbench,goal,allowed,listing.id,authorize).catch(()=>null);
+   }
+   // One missing product must not stop the rest of this shop or other shops.
+   if(details?.restricted)state.detailStop={goal,until:Date.now()+300000};
    previous=null;
   }else if(result?.biLocal&&ctx.site==='bi'&&ranking){
    biCard=result.biLocal;
@@ -312,7 +364,11 @@ export async function explore(ctx,state,cmd,authorize){
   // Only observations can be retried. A rejected interaction stops above.
   if(screen.condition==='changed'){timeout='changed';stable='';continue;}
   if(screen.condition==='loading'||screen.condition==='ok'&&loadingRows){stable='';continue;}
-  if(screen.condition!=='ok')return {condition:issueFor(screen.condition)};
+  if(screen.condition!=='ok'){
+   if(guided&&screen.condition==='popup')state.popup={id,doc};
+   else if(screen.condition!=='popup')delete state.popup;
+   return {condition:issueFor(screen.condition)};
+  }
   if(screen.stale)screen.tables=[];
   const key=JSON.stringify([tab.url,screen.url,screen.scopeHash,screen.section,screen.scroll,screen.stale,tableShell,screen.controls.map(row=>row.label),screen.tables]);
   if(key!==stable){stable=key;since=Date.now();continue;}
@@ -332,8 +388,11 @@ export async function explore(ctx,state,cmd,authorize){
   await authorize();
   if(op==='signInCheck'){
    if(screen.portal&&!screen.controls.length)return {condition:'portal'};
-   return {condition:screen.controls.length||screen.tables.length?'ok':'empty'};
+   const samePopup=state.popup?.id===id&&state.popup.doc===doc;
+   delete state.popup;
+   return {condition:screen.controls.length||screen.tables.length?'ok':'empty',...(samePopup?{samePopup:true}:{})};
   }
+  delete state.popup;
   await execute(id,doc,feedback,[session,false]);
   if(listingAccess&&await listingApproval(ctx.workbench,goal,allowed).catch(()=>null)!==allowed){
    listingAccess=false;
@@ -347,9 +406,9 @@ export async function explore(ctx,state,cmd,authorize){
   if(listing||paused||!listingAccess){
    // Each returned handle is new. Keep untouched siblings available for
    // the next interaction, never across a revocation or a login challenge.
-   const number=listing&&screen.tables.flatMap(t=>t.slice(1)).find(r=>
+   const number=listing?.number||listing&&screen.tables.flatMap(t=>t.slice(1)).find(r=>
     r[0]===listing.shop&&r[2]===listing.day&&r[4]===listing.id)?.[5];
-   if(!listingAccess||paused||!details||details.restricted)
+   if(!listingAccess||paused||details?.restricted)
     screen.controls=screen.controls.filter(c=>!c.label.startsWith('上新商品已售（'));
    else if(number)screen.controls=screen.controls.filter(c=>c.label!=='上新商品已售（'+number+'）');
    if(listing||paused){

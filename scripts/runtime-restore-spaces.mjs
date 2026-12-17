@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
 const source=resolve(process.argv[2]||'.');
 const version=JSON.parse(await readFile(join(source,'package.json'),'utf8')).version;
-assert.equal(version,'0.57.7');
+assert.equal(version,'0.57.8');
 let network=0;
 globalThis.fetch=async()=>{network++;throw Error('No network allowed for the offline rehearsal');};
 const {createWorkspaceManager}=await import(pathToFileURL(join(source,'src/workspaces.js')));

@@ -60,6 +60,16 @@ export function scopeReviewProposal(raw,inventory){
  if(!raw||!inventory.skipTmall)return raw;
  const research=raw.research||raw;
  if(Array.isArray(research.sources))research.sources=research.sources.filter(s=>s?.id!=='tmall');
+ // Complete only omissions from an explicit set of mandatory reports.
+ // Keep provided entries untouched for normal validation. Missing plans,
+ // foreign IDs, duplicates and strict measurements never get a rewrite.
+ const checks=inventory.requiredChecks;
+ if(checks&&research.evidenceStandard==='qualitative'&&research.outcome==='recommend'&&
+    Array.isArray(research.sources)&&research.sources.length&&research.sources.length<checks.length){
+  const ids=new Set(research.sources.map(s=>s?.id));
+  if(ids.size===research.sources.length&&research.sources.every(s=>checks.some(c=>c.id===s?.id)))
+   research.sources.push(...checks.filter(c=>!ids.has(c.id)));
+ }
  if(inventory.skipFeedback&&Array.isArray(raw.skills))raw.skills=raw.skills.filter(s=>(s?.id||s)!=='analysis.customer_feedback');
  return raw;
 }
