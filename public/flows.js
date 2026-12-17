@@ -4,7 +4,7 @@ import {imagePlan} from './image-routing.js';
 import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
-import {currentSelection,selectionDocument} from './selection-report.js';
+import {currentSelection,selectionDocument,customerSelection,customerDownload} from './selection-report.js';
 import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
@@ -913,8 +913,39 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   finally{stageRequests.delete(runId);button.disabled=false;}
  });
  function selectionExport(g){
-  return currentSelection(g)?'<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载本轮选品报告，含引文和可读取的主图与示例图，仅供内部评审">导出选品报告</button>':'';
+  if(!currentSelection(g))return '';
+  const customer=customerSelection(g);
+  const button=(format,text)=>'<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(format==='main'?customer.jobId:'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
+  return (customer?button('pdf','下载客户版 PDF')+(customer.jobId?button('main','下载概念主图'):''):'')+
+   '<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载含原始引文、员工汇报和分析过程的内部评审版">导出选品报告'+(customer?'（内部版）':'')+'</button>';
  }
+ document.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-customer-copy]');
+  if(!button||button.disabled)return;
+  const ws=currentWorkspace(),data=button.dataset,pdf=data.copyType==='pdf';
+  const current=()=>state.goals.find(g=>g.id===state.goal&&g.id===data.customerCopy);
+  const goal=current(),time=goal?.updatedAt;
+  const fresh=()=>{
+   const g=current(),view=g&&customerSelection(g);
+   return ws===currentWorkspace()&&view&&view.cardId===data.copyCard&&String(g.version)===data.copyVersion&&
+    g.updatedAt===time&&(pdf||view.jobId===data.copyJob);
+  };
+  if(!fresh())return toast('任务或交付物已更新，请刷新后重新导出。');
+  button.disabled=true;
+  try{
+   const blob=await customerDownload(goal,data.copyType,api);
+   if(!fresh())throw Error('工作空间或本轮结果已变化，请重新导出。');
+   const url=URL.createObjectURL(blob);
+   try{
+    const link=document.createElement('a');
+    link.href=url;
+    link.download='慕雅居-'+(pdf?'选品决策报告':'概念主图')+'-v'+goal.version+(pdf?'.pdf':'.png');
+    document.body.append(link);link.click();link.remove();
+   }finally{setTimeout(()=>URL.revokeObjectURL(url),30000);}
+   toast(pdf?'已导出三页选品报告，请在分享前核对。':'已导出方形概念主图，请在使用前核对实物。');
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+ });
  const exampleRequests=new Set();
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-selection-example]');

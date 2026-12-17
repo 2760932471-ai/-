@@ -1,3 +1,7 @@
+import {customerBrief} from './selection-customer.js';
+import {reportCanvases} from './selection-layout.js';
+import {canvasPdf} from './selection-pdf.js';
+import {selectionVisuals} from './selection-visuals.js';
 import {selectionExampleState,legacyOpenSelection,draftSelectionExample} from './selection-example.js';
 import {selectionBriefSections,reviewedSelectionPlan} from './selection-brief.js';
 import {researchProgress} from './research-progress.js';
@@ -220,3 +224,38 @@ article+article{border-top:1px solid #f0f1f3}article:target{background:#eef6ff;o
 @media(max-width:720px){main{padding:16px 20px;margin:0}.decision{display:block}figure{max-width:320px;width:100%;margin:16px auto 0}h1{font-size:24px}}
 @media print{.plan article{display:block;break-inside:auto}.plan li{break-inside:avoid}body{background:white}main{padding:0;margin:0}nav,main>a{display:none}h2,h3{break-after:avoid}article,figure,li{break-inside:avoid}.decision{display:flex}.decision figure{width:30%}article:target{background:transparent;outline:0}}
 `;
+
+// A customer copy is built from one frozen decision and its own sources.
+// It never recollects data, dispatches a model or generates a paid image.
+export function customerSelection(goal){
+ const card=currentSelection(goal),o=card?.opportunity;
+ if(!o||goal.paused||goal.runtimeAttention||legacyOpenSelection(goal)||!['review','completed'].includes(goal.stage)||
+    !['draft','accepted'].includes(card.status)||o.qualitative&&!o.directions?.length)return;
+ const facts=evidenceFindings(goal);
+ if(/模拟数据|演示数据|仅供演示/.test(goal.text)||facts.some(f=>f.sources.some(s=>/（模拟）|模拟采购回执|模拟数据|仅供演示/.test(s.title+s.location+s.quote))))return;
+ const items=new Map(facts.map(f=>[f.id,f]));
+ const scope=goal.flow.plan.dispatch.muyajuProcess;
+ const reviewed=reviewedSelectionPlan(goal,card,items);
+ const partial=goal.flow.supervision?.verdict?.state==='partial';
+ try{
+  const report=customerBrief({o,scope,items,cardId:card.id,partial,reviewed});
+  const example=selectionExampleState(goal);
+  const canIllustrate=!report.held&&!partial&&example?.status==='succeeded'&&example.visualReview==='passed'&&
+   !!example.jobId&&!draftSelectionExample(goal,example)&&(!example.subject||example.subject===report.subject);
+  return {report,cardId:card.id,jobId:canIllustrate?example.jobId:null};
+ }catch{return;}
+}
+
+export async function customerDownload(goal,format,api){
+ const data=customerSelection(goal);
+ if(!data)throw Error('本轮首选方向、类目或引文尚未核实。请先查看内部评审报告。');
+ const {report,jobId}=data;
+ if(format==='pdf'){
+  const {pages,textPages}=reportCanvases(report);
+  return canvasPdf(pages,textPages);
+ }
+ if(format!=='main'||!jobId)throw Error('本轮没有通过商品主体复核的概念图。');
+ const picture=await authorizedPicture({imageJobId:jobId},api);
+ const {main}=await selectionVisuals({picture,subject:report.subject,headline:report.name,boundary:report.boundary});
+ return main;
+}
