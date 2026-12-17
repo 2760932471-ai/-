@@ -33,7 +33,7 @@ export function createTmallBrowser({state,api,esc,currentWorkspace,act,toast=()=
    }catch{clearTimeout(timer);resolve(null);}
   });
  }
- const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.14.2.zip">下载 Chrome 插件</a>';
+ const download='<a class="text-button" href="/cloud-browser.zip" download="chrome-connector-1.14.3.zip">下载 Chrome 插件</a>';
  function option(mode='settings'){
   if(!active()||dedicated())return '';
   const task=mode==='task',on=ready&&(preferred||!state.agentBrowser);

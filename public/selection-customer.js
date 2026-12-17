@@ -90,9 +90,60 @@ export function customerBrief({o,scope,items,cardId,partial,reviewed}){
   returnTitle:held?'先复核分歧，\n暂不打样或发布':cautious?'先把对照核实，\n再决定是否找样':'采购先回样，\n策划再写产品承诺',
   action:held?start:pick(d?.owner&&d.owner+' · '+test,test),
   procurement:[['货物与规格',request],['商务条件',check],['验证记录',test]],
-  plan:[['定位与购买理由',position],['给设计执行的物料方案',held?'暂停制作，复核证据后再安排。':pick(content.main,'根据实物核对主图、详情页、SKU 区分与视频分镜。')]],
+  plan:[['定位与购买理由',position],['形成内容方案',held?'暂停制作，复核证据后再安排。':'逐屏策划、主图、SKU、视频分镜、答疑与待核实清单。'+pick(content.main)]],
   index,sourceCount:sources.length,pass:start,stop,
   footer:held?'暂缓推进。未发起采购或发布。':'仅对所引样本做判断，不外推市场规模。规格、成本和效果以回样验证为准。',
   headline:name,boundary:'适用范围待实物核验'
+ };
+}
+
+// Keep production copy separate from preliminary ideas. A reviewed brief can
+// deliberately omit an asset. In that case never backfill a rejected draft.
+export function customerPlan({o,report,reviewed,partial,planning}){
+ if(report.held||planning&&!reviewed)return;
+ const d=o.qualitative?o.directions[0]:null;
+ if(d?.subject&&o.subject&&d.subject!==o.subject)return;
+ const strategy=reviewed?.strategy||o.concept||{};
+ const content=reviewed?.content||o.concept?.content||{};
+ const all=v=>[...new Set(list(v).map(clean).filter(s=>s&&s!=='（已省略）'))];
+ const scene=pick(report.scene,report.name);
+ const subject=report.subject;
+ const change=pick(d?.requirement,o.requirements,report.name);
+ const test=pick(d?.test,'在同一使用条件下，分别拍摄现有做法和「'+report.name+'」的完整操作。');
+ const plan=(key,defaults)=>{
+  const rows=all(content[key]);
+  if(!reviewed&&rows.length<defaults.length)rows.push(...defaults.slice(rows.length));
+  return rows;
+ };
+ const detail=plan('detail',[
+  '从「'+scene+'」切入。拍清使用者遇到困难的瞬间，首屏只提出要解决的问题。',
+  '特写「'+change+'」涉及的部位，左右对照现有做法与样品。按下述方法保留验证素材。'+test,
+  '拍摄「'+subject+'」的选款参照物和随箱清单。标记需测量的位置、适配条件与未覆盖情形。'
+ ]);
+ const main=plan('main',['方形构图。将「'+subject+'」放在画面中心，局部放大「'+change+'」对应的操作。标题用疑问句，实测前不写效果。']);
+ const sku=plan('sku',['先核对「'+subject+'」的实际款号和供货清单。选项名依次写规格、套内数量和随附配件，另列需要单购的物品。']);
+ const video=plan('video',[
+  '还原「'+scene+'」的起始动作。近景停在用户需要做选择的地方。',
+  '固定机位，连续拍摄操作。'+test,
+  '定格「'+subject+'」的关键部位，字幕指向对应规格与购买前要核对的条件。'
+ ]);
+ const faq=plan('faq',[
+  '在「'+scene+'」时怎么选？先对照实物规格和使用限制，未经验证的组合暂不推荐。',
+  '「'+subject+'」到手包含哪些东西？按所选 SKU 的装箱清单核对，场景道具和选配件单列。'
+ ]);
+ const pending=all((reviewed||o.concept)?.pending);
+ if(!reviewed){
+  pending.push('产品部 · '+test,'采购 · '+pick(d?.supplyQuestion,o.supplyChecks,'回传「'+subject+'」的款号、规格、装箱清单及交期。'));
+ }
+ pending.push('设计与运营 · 逐一对照所选 SKU 的实物、配件、适用限制与画面文字，删去缺少证据的承诺。');
+ return {
+  status:partial?'样本待补证 · 仅供讨论':reviewed?'基于本轮已确认的产品资料':'内容提案 · 待实物核验',
+  summary:[
+   ['整理输入',pick(strategy.inputs,subject+' · '+scene)],
+   ['消费者与竞品',[pick(strategy.consumer,d?.hypothesis,scene),pick(strategy.competition,d?.tradeoff,'同场景替代方案待核实。')].join('　')],
+   ['核心定位',pick(strategy.position,report.name)],
+   ['特点与价值',pick(strategy.value,d?.hypothesis,change)]
+  ],
+  detail,main,sku,video,faq,pending:[...new Set(pending)],draft:!reviewed
  };
 }

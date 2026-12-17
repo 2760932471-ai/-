@@ -45,8 +45,11 @@ test('单页未读完先滚动，再翻唯一的下一页。无进展、重复�
  const reader=guide();
  assert.equal(next(reader,board(1,'花洒',{labels:[],scroll:{down:true}})),'向下滚动');
  assert.equal(next(reader,board(1,'毛巾架',{scroll:{up:true,position:600}})),'下一页');
- assert.equal(next(reader,board(2,'地漏')),undefined);
- assert.match(reader.finish(),/跨页/);
+ assert.equal(next(reader,board(2,'地漏')),'下一页');
+ assert.equal(next(reader,board(3,'角阀')),'下一页');
+ assert.equal(next(reader,board(4,'浴巾架')),undefined);
+ assert.match(reader.finish(),/末页/);
+ assert.match(reader.progress(),/已读 4 页.*4\/4 页/);
  for(const unchanged of [board(1,'花洒'),board(2,'花洒'),board(3,'花洒')]){
   const scan=guide();
   assert.equal(next(scan,board(1,'花洒')),'下一页');
@@ -60,14 +63,16 @@ test('单页未读完先滚动，再翻唯一的下一页。无进展、重复�
 
 test('跨价格带分别翻页，保留当前档的行再进入下一档',()=>{
  const reader=guide({...role,priceBand:'99–199 元'});
- const frame=(n,band)=>board(n,n===1?'花洒':'地漏',{band,labels:['价格带 · 45-145','价格带 · 145-360','下一页']});
+ const frame=(n,band)=>board(n,'手持花洒'+n,{band,labels:['价格带 · 45-145','价格带 · 145-360',...(n<4?['下一页']:[])]});
  assert.equal(next(reader,frame(1,'不限')),'价格带 · 45-145');
- assert.equal(next(reader,frame(1,'45-145')),'下一页');
- const second=frame(2,'45-145');
- assert.equal(next(reader,second),'价格带 · 145-360');
- assert.equal(second.tables.length,1);
- assert.equal(next(reader,frame(1,'145-360')),'下一页');
- assert.equal(next(reader,frame(2,'145-360')),undefined);
+ for(const band of ['45-145','145-360']){
+  for(let n=1;n<=4;n++){
+   const page=frame(n,band);
+   assert.equal(next(reader,page),n<4?'下一页':band==='45-145'?'价格带 · 145-360':undefined);
+   assert.equal(page.tables.length,1);
+   assert.ok(reader.progress().includes('价格带'+band));
+  }
+ }
 });
 
 test('从中间页启动可回到第一页，已在续读或没有唯一首页控件时不倒退',()=>{
@@ -103,14 +108,15 @@ test('上级榜单连续多页没有可引用的商品时，换页换商品不�
 });
 
 test('生意参谋取数先翻页再交给模型，逐批保存，跨页引用保留原始位置',async()=>{
- const frames=[board(1,'手持花洒'),board(2,'毛巾架')];
+ const products=['手持花洒','毛巾架','防臭地漏','角阀'];
+ const frames=products.map((name,i)=>board(i+1,name));
  const actions=[],checkpoints=[],decisions=[];
  const api=createAgentReports({enabled:id=>id==='sycm',supervised:()=>true,monitored:()=>true,openSession:async()=>({
   async open(){},async close(){},async handoff(){},async blocked(){return false;},
   async localSnapshot({ref,scroll}){
    if(ref||scroll){
-    assert.equal(ref,frames[0].controls[0].ref);
-    assert.equal(checkpoints.length,1);
+    assert.equal(ref,frames[actions.length].controls[0].ref);
+    assert.equal(checkpoints.length,actions.length+1);
     actions.push(ref);
    }
    return structuredClone(frames[actions.length]);
@@ -127,14 +133,64 @@ test('生意参谋取数先翻页再交给模型，逐批保存，跨页引用�
    return {message:{content:JSON.stringify({action:'finish',evidence})}};
   }});
  assert.equal(result.status,'succeeded',result.summary);
- assert.equal(actions.length,1);
+ assert.deepEqual(actions,frames.slice(0,-1).map(frame=>frame.controls[0].ref));
  assert.equal(decisions.length,1);
- assert.equal(decisions[0].page.monitor.pageNo,2);
+ assert.equal(decisions[0].page.monitor.pageNo,4);
  assert.equal(decisions[0].page.monitor.totalPages,4);
- assert.equal(checkpoints.filter(c=>c.inProgress).length,2);
+ assert.equal(checkpoints.filter(c=>c.inProgress).length,4);
  assert.equal(result.artifacts.length,1);
  const o=result.artifacts[0].browserObservation;
- assert.deepEqual(o.citations.map(c=>c.sourcePage),[1,2]);
- assert.deepEqual(o.tables[0].slice(1).map(row=>row[1]),['手持花洒','毛巾架']);
- assert.equal(o.sync.complete,false);
+ assert.deepEqual(o.citations.map(c=>c.sourcePage),[1,2,3,4]);
+ assert.deepEqual(o.tables[0].slice(1).map(row=>row[1]),products);
+});
+
+test('选两款也逐页检查 18 页，切到五金后排除五金店的清洁剂和非商品记录',()=>{
+ const reader=guide(role,'翻页比较，选出2款');
+ const wrong=board(1,'除醛片',{path:'甲醛清除剂',labels:['分析类目','下一页']});
+ assert.equal(next(reader,wrong),'分析类目');
+ assert.deepEqual(wrong.tables,[]);
+ const menu=board(1,'除醛片',{path:'甲醛清除剂',labels:['类目 · 家装主材','类目 · 卫浴五金','下一页']});
+ assert.equal(next(reader,menu),'类目 · 卫浴五金');
+ assert.deepEqual(menu.tables,[]);
+ const actions=[];
+ for(let i=1;i<=18;i++){
+  const page=board(i,i===4?'封边机清洁剂':'手持花洒'+i,{total:18,labels:i<18?['下一页']:[]});
+  const action=reader.inspect(page);
+  if(i<18){
+   assert.equal(action.ref,page.controls[0].ref);
+   actions.push(action.label);
+  }else assert.equal(action,undefined);
+  if(i===4)assert.equal(page.tables.length,0);
+ }
+ assert.deepEqual(actions,Array(17).fill('下一页'));
+ assert.match(reader.progress(),/交易总量.*已读 18 页.*18\/18 页.*17 款.*末页/);
+});
+
+test('指定只看前两页、切价带时的旧过滤和翻页时范围突变都不能扩大取证口径',()=>{
+ const narrow=guide(role,'只看前2页');
+ assert.equal(next(narrow,board(1,'手持花洒')),'下一页');
+ assert.equal(next(narrow,board(2,'防臭地漏')),undefined);
+ assert.match(narrow.finish(),/指定页数/);
+ const reader=guide();
+ assert.equal(next(reader,board(1,'角阀',{band:'45-145',labels:['下一页','价格带 · 不限']})),'价格带 · 不限');
+ assert.equal(next(reader,board(1,'角阀')),'下一页');
+ const changed=board(2,'手持花洒');
+ changed.scopeHash='0'.repeat(64);
+ assert.equal(next(reader,changed),undefined);
+ assert.deepEqual(changed.tables,[]);
+ assert.match(reader.finish(),/口径/);
+});
+
+test('全渠道五金任务未指定目标价格时逐档查看可见预设，保留各档末页',()=>{
+ const reader=createSelectionGuide('sycm',role,{...mission,sweep:true},'近期哪些产品值得打样');
+ const labels=['价格带 · 0-45.0','价格带 · 45.0-145.0','价格带 · 145.0以上','价格带 · 自定义'];
+ const page=(band,number=1)=>board(number,'防臭地漏'+number,{band,total:2,labels:number===1?[...labels,'下一页']:labels});
+ assert.equal(next(reader,page('不限')),labels[0]);
+ for(let i=0;i<3;i++){
+  const band=labels[i].split(' · ')[1];
+  assert.equal(next(reader,page(band)),'下一页');
+  const last=page(band,2);
+  assert.equal(next(reader,last),i<2?labels[i+1]:undefined);
+  assert.equal(last.tables.length,1);
+ }
 });

@@ -302,6 +302,10 @@ async function readReports(input,options,reports){
  let planned=reports.map(s=>s.name);
  const missionAt=i=>research?.sources.find(s=>s.id===reports[i].id);
  const requestedMode=researchMode(query,!!research);
+ // A planned station is an instruction to visit it, never evidence of access.
+ // Do not let a good sample from a different site retire the other stations.
+ const sweep=research?.sweep===true&&input.muyajuProcess?.channelGuide==='muyaju';
+ if(sweep)for(const gap of research.sweepGaps||[])if(typeof gap==='string')reportGaps.push(gap);
  const explicitFive=/(?:近|最近|过去)\s*(?:5|五)\s*[天日]/.test(query);
  const daily=watched&&(explicitFive||
   (/初始化/.test(query)||requestedMode==='daily'&&/最近|近期/.test(query))&&!/(?:[一二三四五六七八九十两\d]+\s*[天日周月]|昨日|昨天|今天|本月|本周|上月|上周|\d{4}-\d)/.test(input.goal));
@@ -368,10 +372,10 @@ async function readReports(input,options,reports){
   }
   const checkpoint=monitored&&reportCheckpoint(ref,i,mission,mode,input,options);
   const completed=checkpoint&&checkpoint.read();
-  const recovered=!completed&&(savedStudyOnly||adaptive&&options.recoverStudyGaps)&&checkpoint&&checkpoint.clues();
+  const recovered=!completed&&(savedStudyOnly||adaptive&&!mission?.sweep&&options.recoverStudyGaps)&&checkpoint&&checkpoint.clues();
   const saved=completed||(recovered?.artifacts?.length?recovered:null)||
    (!savedOnly&&adaptive&&input.muyajuProcess?.qualitative===true&&research?.qualitative===true&&
-    !mission.required&&checkpoint?.related?.());
+    !mission.required&&!mission.sweep&&checkpoint?.related?.());
   if(monitored&&!saved&&!savedOnly&&options.reserveInvestigation){
    const permission=await options.reserveInvestigation({siteId:site.id,name:site.name,mode,
     category:input.muyajuProcess?.category,price:input.muyajuProcess?.priceBand,
@@ -431,7 +435,7 @@ async function readReports(input,options,reports){
   }
   if(gap)reportGaps.push(site.name+' '+gap);
   if(result.status==='succeeded')artifacts.push(...files);
-  if(savedOnly||!adaptive||!queue.length)continue;
+  if(savedOnly||!adaptive||!queue.length||queue.some(j=>missionAt(j)?.sweep))continue;
   const qualitative=input.muyajuProcess?.qualitative===true&&research.qualitative===true;
   const observed=researchRows(files,site.id,qualitative).map(row=>({...row,source:site.id,ref:'s'+(i+1)+'-'+row.ref}));
   evidence.push(...observed);
@@ -465,7 +469,7 @@ async function readReports(input,options,reports){
    // questions on the remaining approved sites.
    if(!qualitative&&!artifacts.some(f=>!f.browserObservation?.sync?.clueOnly))continue;
    for(const j of [...queue]){
-    if(missionAt(j).required)continue;
+    if(missionAt(j).required||missionAt(j).sweep)continue;
     queue.splice(queue.indexOf(j),1);
     skipped.push(reports[j].id);
     await reportProgress(j,{status:'skipped',question:missionAt(j).question,summary:review.reason});
@@ -481,7 +485,7 @@ async function readReports(input,options,reports){
   await reportProgress(i,{review:review.reason+(nextSite?' 下一步核对「'+nextSite+'」。':' 转入分析。')});
  }
  if(!artifacts.length)return stop({...analysisBlocked(reportGaps.join(' ')||'未取得可用报表。'),
-  ...(!savedStudyOnly&&watched&&reportGaps.length===reports.length?{reportRetryable:true}:{})});
+  ...(!savedStudyOnly&&watched&&reportGaps.length>=reports.length?{reportRetryable:true}:{})});
  return {status:'succeeded',...(stageOnly?{stageOnly:true}:{}),summary:(stageOnly?'阶段取证，仅使用已有断点。':savedStudyOnly?'仅使用原任务已保存的记录，未重新访问网页。':'')+'已读取'+artifacts.map(s=>s.title).join('、')+'。'+reportGaps.join(' '),missing:[],trace,
   artifacts,reportGaps,...(reviews.length?{researchReviews:reviews}:{}),metrics:{pages:artifacts.length}};
 }
@@ -562,9 +566,11 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   const aim=input.muyajuProcess?.research;
   const qualitative=study&&input.muyajuProcess?.qualitative===true&&aim?.qualitative===true;
   const sync=monitor&&createReportSync(reportStore,site,requested,category,days,resumeTrace,reportBudget?.optionalDays,study?mission:null,!!selectionHint,qualitative);
+  const sweep=study&&!!selectionHint&&mission?.sweep===true;
   const guide=study&&selectionHint?createSelectionGuide(builtin.site,input.muyajuProcess,mission,requested):null;
-  const ranking=study&&selectionHint&&mission?.subject!=='keyword'&&mission?.subject!=='shop'?
+  const ranking=study&&selectionHint&&mission?.subject!=='keyword'&&(mission?.subject!=='shop'||builtin.site==='bi'&&guide)?
    rankingContext(builtin.site,input.goal,input.muyajuProcess?.priceBand,category):undefined;
+  const scopeProgress=()=>sync?.market?.coverage?.()?.summary||(builtin?.site==='sycm'&&guide?.progress?.())||guide?.finish?.()||guide?.progress?.()||'';
   const listingGoal=guide&&builtin.site==='bi'&&goalId&&allowListingDetail(input.goal)?goalId:undefined;
   const clause=monitor&&!mission&&requested.split(/[、，,；。]|(?:和|与|以及|及)(?=达摩盘|生意参谋|边界\s*BI|蝉妈妈)/i).find(s=>builtin.named.test(s)&&namedReports(s).length===1);
   const research=monitor&&createResearchCheck({mode:reportBudget.mode,site:builtin.site,goal:requested,category,days,strictDays:requiredDays,mission,clause,qualitative});
@@ -629,9 +635,11 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     // Suppress incompatible rows before the monitor, model and evidence
     // history see them. Only use handles from this observation.
     if(monitor){
+     // Only verified transitions in the local navigator may break the stall counter.
+     delete page.rankingAdvanced;
      filterChoice=sync.market?.inspect(page)??guide?.inspect(page,reportBudget.checkpoint?.resuming());
      if(guide?.note())page.selectionNote=guide.note();
-     if(sync.market&&page.market&&page.tables.length&&page.scroll?.report&&marketStart!==scanId&&!page.blocked){
+     if(sync.market&&!sync.market.coverage?.()&&page.market&&page.tables.length&&page.scroll?.report&&marketStart!==scanId&&!page.blocked){
       marketStart=scanId;
       if(page.scroll.up&&!filterChoice&&!reread){
        // A retained tab may be at the bottom of a previous session. Its
@@ -652,7 +660,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     if(monitor){
      page.scanId=scanId;
      if(interruptedScan===scanId)page.scanInterrupted=true;
-     const prior=sync.unchanged(page);
+     const prior=!sweep&&sync.unchanged(page);
      if(prior){
       verified.set(page.snapshotId,prior);
       page.scroll={...page.scroll,down:false};
@@ -670,10 +678,12 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       reportBudget.progress.summary='市场排行第 '+pageNo+' 页'+(totalPages?'，共 '+totalPages+' 页':'')+'。'+
        (filterChoice?.label==='下一页'?'已核对本页，继续翻页寻找同类商品。':guide?.finish()||reportBudget.progress.summary);
      }
+     const verifiedProgress=scopeProgress();
+     if(verifiedProgress)reportBudget.progress.summary=verifiedProgress;
      entry.research={index:reportBudget.index,progress:reportBudget.progress};
      // Persist projected, traceable rows before announcing progress or asking
      // the model for another action. A crash here cannot lose an earlier site.
-     if(reportBudget.checkpoint&&(!filterChoice||guide&&page.tables.length)&&!page.blocked&&!page.monitor.filterGap){
+     if(reportBudget.checkpoint&&(!filterChoice||(guide||sync.market?.coverage?.())&&page.tables.length)&&!page.blocked&&!page.monitor.filterGap){
       await reportBudget.checkpoint.observe(page,reportBudget.progress);
      }
     }
@@ -701,7 +711,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
     const rows=artifacts.flatMap(a=>a.browserObservation.tables).reduce((n,t)=>n+t.length-1,0);
     reportBudget.progress={...research.progress(),rows};
    }
-   const researchSummary=(sampleReason||'')+(studyNote||'')||[...limits].join('')||
+   const researchSummary=scopeProgress()+(sampleReason||'')+(studyNote||'')||[...limits].join('')||
     (coverage.days?.length&&!coverage.gap?coverage.summary:'已核对本次报表的可读范围，进入后续分析。');
    return {status:'succeeded',researchSummary,limitedEvidence,summary:coverage.summary||'总控已在'+site.name+'查到可核对的报表数据。',trace,missing:[],
     artifacts,reportGap:[...limits].join(''),metrics:{pages:pages.length,actions:moves.length}};
@@ -768,7 +778,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        reportBudget.unmatched=true;
        break;
       }
-      const pageEnd=!filterChoice&&guide?.finish();
+      const coverage=sync?.market?.coverage?.();
+      const pageEnd=!filterChoice&&(guide?.finish()||coverage?.summary);
+      const completedSweep=sweep&&!filterChoice&&!!(pageEnd||questionMet||guide?.gap()||stop||noTargets);
       if(pageEnd&&!hasRows&&!page.blocked){
        reportGap=pageEnd+'未找到匹配品类的商品记录。';
        reportBudget.unmatched=true;
@@ -812,7 +824,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        if(!await reserveCall())throw Error('本轮浏览器调用预算已用完');
        if(reportBudget)reportBudget.left--;
        const verify=reviewOnly||hasRows&&!reportBudget.left;
-       if(qualitative)feedback={...feedback,message:(feedback?.message||'')+'本次仅做定性初筛。找到能说明场景、需求或反例的相关原始行就引用并结束本站，保留未核实的指标和范围。'};
+       if(qualitative&&!sweep)feedback={...feedback,message:(feedback?.message||'')+'本次仅做定性初筛。找到能说明场景、需求或反例的相关原始行就引用并结束本站，保留未核实的指标和范围。'};
        if(verify)feedback={...feedback,message:(feedback?.message||'')+'本站最后一次核对。仅检查当前和历史表格，引用匹配的真实数据行，证据不足时说明缺口。不要继续点击或滚动。'};
        if(supervised)view??=reportDecisionView(builtin.site,page,pages,decisionHistory(pages,true),monitor?moves.slice(-15):moves);
        const history=supervised?view.history:decisionHistory(pages,false).map(row=>({
@@ -842,11 +854,20 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       // A table batch can advance while the physical scroll offset is unchanged.
       // No model call is needed to expose the next verified, read-only batch.
       const focus=monitor&&!verifyOnly&&(filterChoice||sync.focusDay(page));
+      // A 49-store visit can exceed the model's history window. Preserve
+      // matched source rows across all verified views, with original refs.
+      // These are observations, not the independent analyst's conclusions.
+      const observed=completedSweep&&!page.blocked&&hasRows&&mission&&research.sample();
+      const captured=observed?.size?{action:'finish',used:observed,structured:true}:null;
       const scan=monitor&&!(study&&mission)&&!verifyOnly&&!focus&&!sync.market?.gap()&&page.scroll?.report&&page.scroll.down&&!checkPoint.ready;
       const replay=monitor&&!verifyOnly&&!scan&&sync.next(page,focus);
-      let decision=scan?{action:'scroll',value:'down',label:scrollLabel('down')}:focus||replay||
+      let decision=scan?{action:'scroll',value:'down',label:scrollLabel('down')}:focus||captured||replay||
        (supervised?await guideReport(page,attempted,decide,moves,pages,!!reportBudget,reviewOnly,recover,
         builtin?.site==='bi'&&(mission?.question||requested)):await decide());
+      if(supervised&&decision.action==='gap'&&(sweep||coverage)&&!page.blocked&&mission&&research.sample().size){
+       limits.add(decision.reason);
+       decision={action:'finish',used:research.sample(),structured:true};
+      }
       if(supervised&&decision.action==='gap'){
        reason=decision.reason;
        if(reportBudget)reportGap=reason;
@@ -861,8 +882,18 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       }
       if(product&&decision.action==='finish'){reason='仅看到了商品页面，尚未取得真实评价，请核对登录或评论区配置，或导入评论表。';break;}
       if(supervised&&decision.action==='finish'){
-        const {used}=decision;
+        let {used}=decision;
         if(monitor){
+         if(coverage&&!coverage.complete)limits.add(coverage.summary);
+         if((coverage||sweep||guide?.progress?.())&&mission&&!decision.structured&&research.sample().size){
+          const cited=used;
+          used=new Map();
+          for(const p of pages){
+           const refs=new Map();
+           for(const r of [...(cited.get(p)||[]),...(research.sample().get(p)||[])])refs.set(r.table+'-'+r.row,r);
+           if(refs.size)used.set(p,[...refs.values()]);
+          }
+         }
          checkTarget();
          const unfinished=page.monitor.atEnd!==true&&page.scroll?.report;
          if(study){
@@ -870,13 +901,13 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
           limitedEvidence=!!decision.observedOnly||!!outOfScope||!checkPoint.ready||!research.supports(used);
           if(decision.observedOnly)studyNote='仅留存字段匹配的原始样本，尚未完成引用复核。'+(research.supported()?'':checkPoint.limitation);
           else if(outOfScope)studyNote='所引商品记录未完全核实目标类目和售价范围，仅作线索。';
-          else if(mission)studyNote=limitedEvidence?checkPoint.limitation:'已核对引用行，下一步检查这些证据能否回答本题。';
+          else if(mission)studyNote=limitedEvidence?checkPoint.limitation:decision.structured?'按同一行的商品与指标保留取数原文，交由专项分析复核。':'已核对引用行，下一步检查这些证据能否回答本题。';
           else if(!checkPoint.ready)studyNote=checkPoint.limitation;
           else if(limitedEvidence)studyNote='已读到可比对象，但引用未覆盖完整对照。仅保留线索，不能据此下结论。';
           else studyNote='已核对初筛所需的对照行，结论仍需结合来源和统计口径。';
          }
          if(study&&(unfinished||decision.observedOnly)&&!stop){
-          if(pageEnd)sampleReason=pageEnd;
+          if(pageEnd)sampleReason=scopeProgress()?'本次仅核实所列范围。':pageEnd;
           else if(checkpointStop)sampleReason='连续两批未补到新的判断依据，结束抽样。';
           else if(checkPoint.ready||mission)sampleReason='总控已结束本站抽样。';
           if(sampleReason)sampleReason+='只分析已读样本，未核实整表。';
@@ -893,8 +924,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
           }
          }
          if(guide?.gap())limits.add(guide.gap());
+         if(sweep&&pageEnd&&/未能核实|部分商品|未核实监控|未计入|已停止|未读完|未确认下一页/.test(pageEnd))limits.add(pageEnd);
          const {artifacts,readGap}=collectReportArtifacts({pages,used,sessionId,site,stop:stop||sampleReason});
-         if(studyNote)for(const artifact of artifacts)artifact.scope+=studyNote;
+         if(studyNote||scopeProgress())for(const artifact of artifacts)artifact.scope+=scopeProgress()+(studyNote||'');
          sync.expand(artifacts,verified);
          const update=sync.commit(artifacts,!readGap);
          if(readGap&&!(study&&mission&&sampleReason&&!stop&&!limitedEvidence&&!page.scroll?.truncated&&!page.scanInterrupted))limits.add(readGap);

@@ -105,7 +105,7 @@ test('BI 读取器和插件在独立商品标签核对同一件上新，验证�
  await local.close();
  const state={};
  const call=(op,options={})=>explore(ctx,state,{op,session:'case',ranking:'bi:手持花洒',listingGoal:'task1',selector:'默认报表',...options},async()=>{});
- const choose=page=>createSelectionGuide('bi',{channelGuide:'muyaju',category:'手持花洒'},{subject:'product'}).inspect(page);
+ const choose=page=>createSelectionGuide('bi',{channelGuide:'muyaju',category:'手持花洒'},{subject:'product'}).inspect({...page,observedAt:'2025-12-16T00:00:00Z'});
  const page=await call('observe');
  assert.equal(page.condition,'ok',JSON.stringify(page));
  assert.ok(!page.controls.some(c=>/商品明细|商品详情/.test(c.label)));
@@ -155,7 +155,7 @@ test('优先同品类已监控店铺，销量只看对应商品，名称和价�
  const process={channelGuide:'muyaju',category:'手持花洒',priceBand:'99-199'};
  const guide=createSelectionGuide('bi',process,{subject:'product'});
  assert.equal(rankingContext('bi','',null,process.category),'bi:手持花洒');
- const page=(labels,section=[],tables=[])=>({controls:labels.map((label,i)=>({label,ref:String(i),actions:['click']})),section,tables});
+ const page=(labels,section=[],tables=[])=>({observedAt:'2025-12-16T00:00:00Z',controls:labels.map((label,i)=>({label,ref:String(i),actions:['click']})),section,tables});
  const names=['监控店铺（1）','相关监控店铺（2）','同类监控店铺（3）'];
  assert.equal(guide.inspect(page(names)).label,names[2]);
  const controls=['上新商品已售（1）','上新商品已售（2）','上新商品已售（3）'];

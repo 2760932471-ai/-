@@ -371,6 +371,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.watchReportProgress=true;
    delete policy.maxCalls;
+   if(dispatch?.muyajuProcess?.research?.sweep)return '按授权来源逐站核对。生意参谋翻页，达摩盘逐个查看卫浴五金子类，边界 BI 逐店核对近三天新品和已售，蝉妈妈单列各渠道预估。不可用或未读完的范围单独说明。';
    return '调用、点击和滚动不设固定次数。总控按目标核对证据与反例。没有新增判断依据就停止扩读，报告已读范围和缺口。逐日入库和全量采集另行核实日期与表尾。';
   }
   if(bindings.length!==reports.length)return;
@@ -378,7 +379,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.2。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.3。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(g,reason,resume){
   const previous=g.flow;
@@ -398,7 +399,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.2，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.3，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){

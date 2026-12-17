@@ -12,7 +12,8 @@ function clickTarget(label){
  return /^(?:\d{4}(?:-\d{2}-\d{2}|年\d{1,2}月\d{1,2}日)|近\d+[天日])$/.test(text)?text:stableLabel(text);
 }
 
-export const marketSampleScope=sample=>'仅在上级类目「'+sample.category+'」按商品名称筛选「'+sample.target+'」样本，排名和指标保留原榜口径，未核实该子类整榜。';
+export const marketSampleScope=sample=>sample.channel==='chanmama'?
+ '蝉妈妈多选类目仅保留名称可核对的卫浴五金商品，站外预估不代表站内成交。':(sample.category===sample.target?'仅在榜单类目「':'仅在上级类目「')+sample.category+'」按商品名称筛选「'+sample.target+'」样本，排名和指标保留原榜口径，未核实该子类整榜。';
 
 function incompleteReason(page,labels,visible,truncated,stop){
  if(page.blocked)return '当前页面访问受限，未核实表格末尾。';

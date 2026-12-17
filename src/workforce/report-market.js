@@ -1,4 +1,4 @@
-import {bathroomParent,parentOf,titleLead,bathroomScope,departmentBranch,departmentPriority,departmentCategory,departmentRow,departmentProduct} from './selection-subject.js';
+import {bathroomParent,parentOf,titleLead,bathroomScope,departmentCategory,departmentRow,departmentProduct} from './selection-subject.js';
 export {parentOf};
 import {reportRowDay} from './report-store.js';
 import {reportView} from '../browser/report-sites.js';
@@ -89,6 +89,156 @@ export function projectMarketRows(page,tables){
  }
 }
 
+
+// Use the applied breadcrumb to qualify a ranking. A slash can also be
+// part of one leaf, e.g. 面盆龙头/台盆龙头/浴室柜龙头.
+function hardwareLeaf(path){
+ const match=/^(?:家装主材\/)?(?:卫浴五金|五金卫浴)(?:配件)?(?:\/(.+))?$/.exec(path);
+ return !match?null:!match[1]||whole.test(match[1])?'':match[1];
+}
+function hasLaunchAndSales([header,...rows]){
+ const columns=header.map(compact);
+ const age=columns.findIndex(h=>/^(?:已)?上(?:架|新)(?:天数|时长|日期|时间)(?:\(天\))?$/.test(h));
+ const sales=columns.findIndex(h=>/^(?:近\d+[日天])?(?:成交件数|成交量|支付件数|销量|销售件数|成交人数|支付买家数|交易金额|成交金额)(?:\([件人元]\))?$/.test(h));
+ return rows.some(row=>/\d/.test(row[age])&&/\d/.test(row[sales]));
+}
+
+// Each visit uses freshly observed controls. Store the leaf names, never
+// handles across snapshots. A department aggregate is not a child visit.
+function hardwareTour(tabs){
+ const known=new Set(),visited=new Set(),sampled=new Set(),paired=new Set();
+ const missed=new Map(),tried=new Set();
+ let started=false,opened=false,expanded=false,end=false,requested='',issue='';
+ const done=name=>visited.has(name)||missed.has(name);
+ const remaining=()=>[...known].filter(name=>!done(name));
+ function coverage(){
+  if(!started)return;
+  const total=known.size,pending=total-visited.size;
+  const complete=!!total&&end&&!pending;
+  const summary='卫浴五金已核对 '+visited.size+' 个子类，已发现 '+total+' 个。'+
+   (end?'':'尚未确认类目菜单末尾。')+'其中 '+sampled.size+' 个有可读商品，'+paired.size+' 个可同款对照上架时间与成交。'+
+   (pending?'待核对 '+pending+' 个，包括'+[...known].filter(k=>!visited.has(k)).slice(0,5).join('、')+'。':'')+
+   (issue||[...missed.values()][0]||'');
+  return {total,visited:visited.size,sampled:sampled.size,paired:paired.size,pending,complete,summary};
+ }
+ function inspect(page,controls,boards){
+  started=true;issue='';
+  const current=page.market?.category||'';
+  const here=hardwareLeaf(current);
+  const options=controls.filter(c=>c.label.startsWith('类目 · '));
+  const menu=!!options.length||page.scroll?.filter==='category';
+  const picker=unique(controls,s=>s==='分析类目');
+  const option=test=>unique(options,label=>test(categoryName(label)));
+  const hide=()=>projectMarketRows(page,[]);
+  const fail=reason=>{issue=reason;return {action:'gap',reason};};
+  const once=step=>{
+   if(!step)return;
+   const key=JSON.stringify([current,menu,step.label,visited.size,missed.size,
+    step.action==='scroll'?[page.scroll.position,options.map(c=>c.label)]:null]);
+   if(tried.has(key))return;
+   tried.add(key);
+   return step;
+  };
+  const discover=name=>{
+   if(!name||known.has(name))return;
+   known.add(name);end=false;page.rankingAdvanced=true;
+  };
+  function next(){
+   if(end&&!remaining().length)return;
+   const open=once(picker);
+   if(open){opened=true;return open;}
+   if(!page.tables.length)return fail('无法继续打开分析类目，尚未核实其余卫浴五金子类。');
+  }
+  function skip(name,reason){
+   hide();
+   if(!name)return fail(reason);
+   missed.set(name,reason);
+   return next()||fail(reason);
+  }
+  if(menu){
+   hide();opened=true;
+   const names=options.map(c=>categoryName(c.label));
+   const marked=(page.section||[]).filter(s=>s.startsWith('类目 · ')).map(categoryName);
+   const entries=[...names,...marked];
+   const linked=entries.some(s=>!!hardwareLeaf(s));
+   const inside=linked||marked.some(s=>hardwareLeaf(s)!==null)||expanded||here!==null;
+   // New readers attach the actual parent of every hardware child.
+   // On legacy readers accept only recognizable names beneath this branch.
+   const child=s=>hardwareLeaf(s)||(inside&&!linked&&!kitchenChoice(s)&&
+    hardwareLeaf(s)===null&&!whole.test(leaf(s))&&(departmentCategory(s)||s==='过滤器/净水器')?s:'');
+   const leaves=entries.map(child).filter(Boolean);
+   if(!leaves.length&&!expanded&&!marked.some(s=>bathroomScope(leaf(s)))){
+    const hardware=once(option(s=>hardwareLeaf(s)===''&&bathroomScope(leaf(s))));
+    if(hardware){expanded=true;return hardware;}
+    const root=once(option(s=>s==='家装主材'));
+    if(root)return root;
+   }
+   for(const name of leaves)discover(name);
+   const scroll=page.scroll?.filter==='category'&&page.scroll;
+   if(leaves.length&&!scroll?.up&&!scroll?.down&&controls.length<60)end=true;
+   if(requested&&here!==requested){
+    missed.set(requested,'未确认类目切换，未采用旧榜。');requested='';
+   }
+   // Close an overlay only when its already selected child still needs a
+   // verified sample. Ignore rows under the open menu.
+   if(here&&!done(here)||here===''&&!linked&&!visited.size&&picker){
+    const close=once(picker);
+    if(close)return close;
+   }
+   const all=!linked&&here===null&&option(name=>hardwareLeaf(name)===''&&whole.test(leaf(name)));
+   if(all&&once(all))return all;
+   for(const name of remaining()){
+    const action=once(option(s=>child(s)===name));
+    if(action){requested=name;return action;}
+   }
+   if(scroll&&(scroll.down||scroll.up)){
+    const step=once({action:'scroll',value:scroll.down?'down':'up',label:scroll.down?'向下滚动':'向上滚动'});
+    if(step)return step;
+   }
+   if(end&&!remaining().length)return once(picker);
+   return fail('当前类目菜单未能选中可核实的卫浴五金子类。');
+  }
+  expanded=false;
+  if(requested&&here!==requested){
+   const stale=requested;requested='';
+   return skip(stale,'未确认切换到「'+stale+'」，未采用上一类目商品。');
+  }
+  requested='';
+  const item=unique(controls,label=>/^榜单主体 · (?:宝贝|商品)$/.test(label));
+  if(here===null){
+   hide();
+   const open=once(picker);
+   if(open){opened=true;return open;}
+   return once(item)||fail('未能打开分析类目并确认卫浴五金。');
+  }
+  discover(here);
+  if(!here&&!opened&&picker){hide();return next();}
+  if(!/^(?:宝贝|商品)$/.test(page.market.subject)){
+   hide();
+   return once(item)||skip(here,'未能确认榜单主体为「宝贝」。');
+  }
+  if(!boards.length||!boards.every(name=>tabs.includes(name))){
+   hide();
+   const name=tabs.find(tab=>controls.some(c=>c.label===tab));
+   return once(unique(controls,label=>label===name))||skip(here,'未能确认已切换到「'+tabs[0]+'」。');
+  }
+  const tables=page.tables.filter(([header,...rows])=>{
+   const scope=header.findIndex(h=>/^(?:品类|类目|类目名称|商品类目)$/.test(compact(h)));
+   return rows.length&&rows.every(row=>row.some((v,i)=>v&&product.test(header[i]))&&
+    (scope<0||!row[scope]||row[scope]===current||row[scope]===here||here&&hardwareLeaf(row[scope])===here));
+  });
+  if(tables.length!==page.tables.length)projectMarketRows(page,tables);
+  if(here){
+   if(!visited.has(here))page.rankingAdvanced=true;
+   visited.add(here);missed.delete(here);
+   if(tables.length)sampled.add(here);
+   if(tables.some(hasLaunchAndSales))paired.add(here);
+  }
+  return next();
+ }
+ return {inspect,coverage};
+}
+
 // Resolve only unambiguous read-only choices supported by the current
 // filter panel. Free exploration remains with the supervisor. In particular,
 // the selected store in a DMP ranking is unrelated to the signed-in shop.
@@ -102,6 +252,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
  const requested=selection&&reportView('dmp',goal,true);
  const preferred=selection&&(requested?.explicit?requested:reportView('dmp',muyaju.question||'热销新品',true));
  const tabs=preferred?.tabs?.includes('热销新品')?reportView('dmp','热销新品').tabs:preferred?.tabs||[];
+ const tour=selection&&bathroomScope(target)?hardwareTour(requested?.explicit?tabs:reportView('dmp','热销新品').tabs):null;
  const visited=new Set();
  let preferenceMet=false;
  const attempts=new Set();
@@ -170,10 +321,14 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   const byShop=([header])=>header.some(h=>shop.test(h))&&!header.some(h=>product.test(h));
   const itemTable=([header,...rows])=>rows.length>0&&rows.every(row=>row.some((value,i)=>value&&product.test(header[i])));
   const selected=selectedCategory(current);
-  const department=selection&&!wantsDay&&bathroomScope(target);
-  const bathroom=department||selection&&!wantsDay&&!!departmentProduct(target,'卫浴五金');
-  const wrongCategory=target&&selected!==target&&!(department&&!kitchenChoice(current)&&departmentCategory(selected));
-  const parentStudy=study&&!wantsDay&&itemGoal&&wrongCategory&&(department?departmentBranch(selected):parentOf(selected,target));
+  if(tour&&!wantsDay){
+   const step=tour.inspect(page,controls,active);
+   gap=step?.action==='gap'?step.reason:'';
+   return step;
+  }
+  const bathroom=selection&&!wantsDay&&!!departmentProduct(target,'卫浴五金');
+  const wrongCategory=target&&selected!==target;
+  const parentStudy=study&&!wantsDay&&itemGoal&&wrongCategory&&parentOf(selected,target);
   // Hovering a parent expands the next column without committing a new
   // filter. Only the applied breadcrumb can unlock the board behind it.
   if(bathroom&&menuOpen&&!wrongCategory){
@@ -252,8 +407,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    if(!expanded.has(page.url))expanded.set(page.url,new Set());
    const tried=expanded.get(page.url);
    const option=match=>unique(choices,label=>match(categoryName(label)));
-   const all=option(name=>whole.test(leaf(name))&&(selectedCategory(name)===target||
-    department&&bathroomScope(selectedCategory(name))));
+   const all=option(name=>whole.test(leaf(name))&&selectedCategory(name)===target);
    const picked=enter(tried,all)||enter(tried,option(name=>leaf(name)===target));
    if(picked)return picked;
    const inHardware=bathroom&&(current?.split('/').some(bathroomScope)||
@@ -264,20 +418,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
     const hardware=enter(tried,option(name=>bathroomScope(leaf(name))));
     if(hardware)return hardware;
    }
-   if(department){
-    // Only use a leaf exposed by this site's current selector. Never
-    // broaden a single-product request or mark a child as full coverage.
-    const groups=[...new Set(choices.map(c=>categoryName(c.label)).filter(path=>!kitchenChoice(path)).map(leaf))];
-    const rank=departmentPriority;
-    for(const name of groups.sort((a,b)=>rank(b)-rank(a))){
-     const currentRank=kitchenChoice(current)?0:rank(selected);
-     if(!rank(name)||rank(name)<=currentRank&&name!=='家装主材')continue;
-     if(inHardware&&(rank(name)<5||bathroomScope(name)))continue;
-     const step=enter(tried,option(s=>leaf(s)===name));
-     if(step)return step;
-    }
-   }
-   const parents=department?[]:choices.map(c=>leaf(categoryName(c.label)))
+   const parents=choices.map(c=>leaf(categoryName(c.label)))
     .filter(name=>parentOf(name,target)&&target.endsWith(name)).sort((a,b)=>b.length-a.length);
    const nearest=parents[0];
    if(nearest&&(!parentStudy||!target.endsWith(selected)||nearest.length>selected.length)){
@@ -292,7 +433,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    const step=once(page,scan('category'));
    if(step)return step;
    if(study&&itemGoal&&!wantsDay){
-    const wider=!department&&enter(tried,option(name=>whole.test(leaf(name))&&parentOf(selectedCategory(name),target)&&
+    const wider=enter(tried,option(name=>whole.test(leaf(name))&&parentOf(selectedCategory(name),target)&&
      (!parentStudy||!target.endsWith(selected)&&target.endsWith(selectedCategory(name)))));
     if(wider)return wider;
     if(parentStudy){
@@ -321,7 +462,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
    }
    // Some views mount the category picker only after the product tab.
    // The intermediate table is still excluded above until scope matches.
-   if(selection&&(!current||department)&&!menuOpen){
+   if(selection&&!current&&!menuOpen){
     if(wrongSubject)return chooseSubject();
     if(wrongBoard)return chooseBoard();
    }
@@ -336,5 +477,5 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   }
   return nextDay(page);
  }
- return {inspect,nextDay,gap:()=>gap};
+ return {inspect,nextDay,gap:()=>gap,coverage:()=>tour?.coverage()};
 }

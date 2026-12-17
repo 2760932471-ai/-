@@ -1,4 +1,4 @@
-import {customerBrief} from './selection-customer.js';
+import {customerBrief,customerPlan} from './selection-customer.js';
 import {reportCanvases} from './selection-layout.js';
 import {canvasPdf} from './selection-pdf.js';
 import {selectionVisuals} from './selection-visuals.js';
@@ -35,15 +35,18 @@ function heroFor(g){
 // A single, newly authorized generated main image may accompany a report.
 // Never embed the reference, prior versions, third-party URLs or a cached
 // preview after the operator revoked access to its material.
-async function authorizedPicture(file,api){
- if(!file)return '';
- const result=await api('images/jobs/'+encodeURIComponent(file.imageJobId)+'/image',{responseType:'image'});
- if(result.blob?.type==='image/png'&&result.blob.size<=24*1024*1024)return new Promise((ok,fail)=>{
+function pngUrl(blob){
+ return new Promise((ok,fail)=>{
   const reader=new FileReader();
   reader.onload=()=>ok(reader.result);
   reader.onerror=fail;
-  reader.readAsDataURL(result.blob);
+  reader.readAsDataURL(blob);
  });
+}
+async function authorizedPicture(file,api){
+ if(!file)return '';
+ const result=await api('images/jobs/'+encodeURIComponent(file.imageJobId)+'/image',{responseType:'image'});
+ if(result.blob?.type==='image/png'&&result.blob.size<=24*1024*1024)return pngUrl(result.blob);
  if(result.mime==='image/png'&&result.base64?.length<=32*1024*1024)return 'data:image/png;base64,'+result.base64;
  return '';
 }
@@ -242,8 +245,56 @@ export function customerSelection(goal){
   const example=selectionExampleState(goal);
   const canIllustrate=!report.held&&!partial&&example?.status==='succeeded'&&example.visualReview==='passed'&&
    !!example.jobId&&!draftSelectionExample(goal,example)&&(!example.subject||example.subject===report.subject);
-  return {report,cardId:card.id,jobId:canIllustrate?example.jobId:null};
+  const plan=customerPlan({o,report,reviewed,partial,planning:goal.flow.plan.dispatch.planning});
+  return {report,plan,cardId:card.id,jobId:canIllustrate?example.jobId:null};
  }catch{return;}
+}
+
+
+// One printable, offline companion to the three-page decision PDF. Text is
+// always escaped, and only the approved PNG can be embedded as a data URL.
+function contentDocument({report:b,plan:p},picture){
+ const {draft}=p;
+ const rows=(items,label,notes=[])=>items.length?items.map((s,i)=>
+  '<div class="row"><b>'+esc(label(i))+'</b><div>'+esc(s)+(notes[i]?'<small>'+esc(notes[i])+'</small>':'')+'</div></div>'
+ ).join(''):'<p class="empty">本轮没有已复核的此项内容，暂不制作。</p>';
+ const block=(n,title,body)=>'<section><h2><span>0'+n+'</span>'+title+'</h2>'+body+'</section>';
+ const detailNotes=draft&&p.detail.length===3?['首屏只讲一个购买问题，主体与实际选款一致。','标出拍摄条件，保留前后两段原始素材。','放大选项差别，给出不适用情况。']:[];
+ const shotNotes=draft&&p.video.length===3&&!p.video.some(t=>/\d\s*(?:秒|s\b|:\d\d)/i.test(t))?['建议 0–3 秒 · 用场景提问，字幕点出操作难点。','建议 3–11 秒 · 同步讲解动作，注明测试条件，不剪掉失败片段。','建议 11–15 秒 · 以实物规格和适用限制收尾。']:[];
+ const image=picture?'<figure><img alt="方形概念主图" src="'+picture+'"><figcaption>概念样图 · 非实物，发布前以同款实拍替换。</figcaption></figure>':'';
+ const body=[
+  block(1,'详情页逐屏策划',rows(p.detail,i=>'第 '+(i+1)+' 屏',detailNotes)),
+  block(2,'主图',image+rows(p.main,i=>'构图 '+(i+1))),
+  block(3,'SKU 选择',rows(p.sku,i=>'选款 '+(i+1),draft?['逐项核对规格、配件、适配范围和实际售价。未确认的组合不作为在售款。']:[])),
+  block(4,'视频分镜',rows(p.video,i=>'镜头 '+(i+1),shotNotes)),
+  block(5,'消费者答疑',rows(p.faq,i=>'问答 '+(i+1))),
+  block(6,'待核实清单',rows(p.pending,i=>'□　'+(i+1)))
+ ].join('');
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none'">
+<title>${esc(b.subject)} · 形成内容方案</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f2;color:#153643;font:15px/1.75 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:920px;margin:24px auto;padding:42px 50px;overflow-wrap:anywhere;background:#fff}
+header,.row{display:flex;gap:14px}header{justify-content:space-between;color:#096c69;font-weight:600;flex-wrap:wrap}
+h1,h2,p,figure{margin:0}h1{font-size:30px;line-height:1.4;margin:4px 0 10px}
+aside{background:#113241;color:white;padding:24px 28px;margin:18px 0;border-radius:10px}
+aside p{color:#bdece4}section{margin-top:30px;display:flow-root}h2{font-size:20px;padding-bottom:7px;border-bottom:2px solid #143b49}
+h2 span{color:#087b74;padding-right:14px}b{flex:0 0 8em;color:#106863}.row,.empty{padding:12px 0;border-bottom:1px solid #dfe8e6}
+small,figcaption,footer{display:block;color:#4b686d;font-size:13px;margin-top:6px}
+figure{float:right;width:34%;margin:15px 0 0 20px}img{display:block;width:100%}footer{background:#e8f5f1;padding:12px 16px;margin-top:24px}
+@media(max-width:620px){main{margin:0;padding:20px}.row{display:block}figure{float:none;margin:12px auto;width:90%}h1{font-size:23px}}
+@page{size:A4;margin:16mm}@media print{body{font-size:10.5pt;background:white}main{margin:0;padding:0}h2{break-after:avoid}.row,figure,aside{break-inside:avoid}aside{border:1px solid #113241}aside,aside p{background:white;color:#113241}}
+</style></head><body><main><header><span>慕雅居　/　形成内容方案</span><span>${esc(p.status)}</span></header>
+<aside><p>${esc(b.subject)}　·　${esc(b.route)}</p><h1>${esc(b.name)}</h1>${draft?'以下是供回样和拍摄讨论的设想。实物、规格与效果尚待核实，请勿直接发布。':'按本轮确认的产品资料编排。发布前须复核适用条件和待核事项。'}</aside>
+${rows(p.summary.map(r=>r[1]),i=>p.summary[i][0])}${body}
+<footer>与同轮选品决策报告配套使用。竞品表现仅供对照，不能用来证明我方产品的功能或效果。</footer></main></body></html>`;
+}
+
+async function squareGraphic(report,jobId,api){
+ const picture=await authorizedPicture({imageJobId:jobId},api);
+ const {main}=await selectionVisuals({picture,subject:report.subject,headline:report.name,boundary:report.boundary});
+ return main;
 }
 
 export async function customerDownload(goal,format,api){
@@ -254,8 +305,17 @@ export async function customerDownload(goal,format,api){
   const {pages,textPages}=reportCanvases(report);
   return canvasPdf(pages,textPages);
  }
+ if(format==='plan'){
+  if(!data.plan)throw Error('本轮暂缓推进或内容策划尚未通过复核。');
+  let picture='';
+  if(jobId&&data.plan.main.length&&api){
+   try{
+    const url=await pngUrl(await squareGraphic(report,jobId,api));
+    if(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(url))picture=url;
+   }catch{/* Revoked, missing or undecodable art must not block the written plan. */}
+  }
+  return new Blob([contentDocument(data,picture)],{type:'text/html;charset=utf-8'});
+ }
  if(format!=='main'||!jobId)throw Error('本轮没有通过商品主体复核的概念图。');
- const picture=await authorizedPicture({imageJobId:jobId},api);
- const {main}=await selectionVisuals({picture,subject:report.subject,headline:report.name,boundary:report.boundary});
- return main;
+ return squareGraphic(report,jobId,api);
 }

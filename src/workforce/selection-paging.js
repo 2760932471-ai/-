@@ -19,13 +19,27 @@ export function rankingPosition(page){
 export function createRankingScan(category,goal,band){
  const restricted=/仅(?:看|查|读)|只(?:看|查|读|用)|不要翻页|不翻页|禁止翻页/;
  const single=/不(?:要)?翻页|禁止翻页/.test(goal)||restricted.test(goal)&&/(?:第[一二三四五六七八九十\d]+页|首页|首屏|当前页)/.test(goal);
- const want=Math.max(2,Number(goal.match(/(?:推荐|挑出|找出|选出|筛出)\s*(\d+)\s*(?:款|种|个)/)?.[1])||0);
+ // The number of recommendations is not a browsing limit. Only an
+ // explicit page restriction may cut a valid product ranking short.
+ const limit=Number(compact(goal).match(/(?:只|仅|最多)(?:看|查|读|浏览|采集|翻)?前?([1-9]\d{0,3})页/)?.[1]);
  let scope,state;
- return function inspect(page,raw,selected){
-  if(single||!category||!raw.report||raw.tables.length!==1||page.scroll?.filter)return;
+ function inspect(page,raw,selected){
+  if(single||!category||page.scroll?.filter)return;
+  const finish=reason=>{state.done=reason;return {reason};};
+  const stop=reason=>{
+   page.scanInterrupted=true;
+   return {...finish(reason),discard:true};
+  };
+  if(!raw.report||raw.tables.length!==1){
+   if(state?.pending)return stop('翻页后未取得可核实的商品表，保留已读范围。');
+   return;
+  }
   const [header,...rows]=raw.tables[0],names=header.map(compact);
   const title=names.findIndex(s=>nameField.test(s));
-  if(title<0||!rows.length)return;
+  if(title<0||!rows.length){
+   if(state?.pending)return stop('翻页后的表格缺少商品记录，保留已读范围。');
+   return;
+  }
   const {pageNo,totalPages}=rankingPosition(page);
   const unique=re=>{
    const controls=page.controls.filter(c=>re.test(c.label)&&c.actions.includes('click'));
@@ -34,28 +48,30 @@ export function createRankingScan(category,goal,band){
   const forward=unique(/^(?:下一页|下页)$/);
   const key=JSON.stringify([page.url,page.scopeHash,selected,header]);
   if(key!==scope){
-   if(!pageNo&&!forward&&!page.scroll.more)return;
+   if(state?.pending)return stop('翻页时榜单筛选或表头发生变化，未合并不同口径的商品。');
+   if(!pageNo&&!forward&&!page.scroll.more){scope=state=undefined;return;}
    scope=key;
-   state={seen:new Set(),products:new Set(),grids:new Set(),turned:0};
+   state={seen:new Set(),products:new Set(),grids:new Set(),turned:0,pages:new Set(),selected};
   }
   if(state.partial)page.scanInterrupted=true;
-  const finish=reason=>{state.done=reason;return {reason};};
   if(state.done)return finish(state.done);
+  if(totalPages)state.total=totalPages;
+  const total=state.total;
   const ids=names.findIndex(s=>/^(?:宝贝|商品|产品)(?:id|编号)$/i.test(s));
-  const itemId=row=>compact(row[ids])||compact(row[title]);
+  const shop=names.findIndex(s=>/^(?:所属)?店铺(?:名称|名)?$/.test(s));
+  const itemId=row=>compact(row[ids])||(compact(row[title])&&JSON.stringify([compact(row[title]),compact(row[shop])]));
   const grid=JSON.stringify(rows.map(itemId));
   const scroll=value=>({action:'scroll',value,label:value==='down'?'向下滚动':'向上滚动'});
   if(state.pending){
    if(state.pending!==true&&pageNo!==state.pending||state.grids.has(grid)){
-    page.scanInterrupted=true;
-    return {...finish('翻页后未确认新的一页商品，已停止重复点击。'),discard:true};
+    return stop('翻页后未确认新的一页商品，已停止重复点击。');
    }
    if(state.pending===1)state.grids.clear();
    else{
     state.turned++;
     // Distinct products on the next confirmed page are navigation
     // progress even if none can be quoted for this narrower category.
-    if(pageNo&&rows.some(row=>itemId(row)&&!state.seen.has(itemId(row))))page.rankingAdvanced=true;
+    if(rows.some(row=>itemId(row)&&!state.seen.has(itemId(row))))page.rankingAdvanced=true;
    }
    state.pending=null;
    state.added=false;
@@ -72,14 +88,16 @@ export function createRankingScan(category,goal,band){
    }
   }
   if(!state.turned&&pageNo>1)state.partial=page.scanInterrupted=true;
-  if(!forward&&totalPages>pageNo)page.scanInterrupted=true;
+  if(!forward&&total>pageNo)page.scanInterrupted=true;
+  state.current=pageNo;
   // Drain each visible portion of the table before following its pager.
   // Some dashboards retain the bottom offset when a page is changed.
   const {up,down,position}=page.scroll;
-  if(up&&!state.up&&state.offset===undefined){
-   state.up=true;
+  if(up&&state.offset===undefined&&state.up!==(position??0)){
+   state.up=position??0;
    return {move:scroll('up')};
   }
+  state.pages.add(pageNo||state.turned+1);
   const path=names.findIndex(s=>/^(?:类目|商品类目|品类|类目名称)$/.test(s));
   const price=names.findIndex(s=>/^(?:商品)?(?:价格|售价|单价|零售价|到手价)$/.test(s));
   const measures=names.flatMap((s,i)=>transaction.test(s)?[i]:[]);
@@ -101,11 +119,24 @@ export function createRankingScan(category,goal,band){
   }
   if(down)return finish('表格滚动未取得新内容，保留已读范围。');
   if(!state.added&&state.turned)return finish('翻页后商品重复，已停止扩读。');
-  if(state.turned&&state.products.size>=want)return finish('已跨页核对同类商品，按样本分析。');
-  if(!forward||pageNo&&pageNo===totalPages)return finish(forward||page.scroll.more||totalPages>pageNo?'未确认下一页入口，按已读范围分析。':'已到当前排行末页。');
+  if(!forward||pageNo&&pageNo===total){
+   const last=pageNo&&pageNo===total;
+   if(!forward&&(last||!page.scroll.more&&!(total>pageNo)))
+    return finish(state.partial?'已到当前排行末页，前面页码未全部核实。':'已到当前排行末页。');
+   page.scanInterrupted=true;
+   return finish('未确认下一页入口，按已读范围分析。');
+  }
+  if(state.pages.size>=limit)return finish('已按委托核对指定页数。');
   if(state.grids.has(grid))return finish('商品页重复，已停止扩读。');
   state.grids.add(grid);
   state.pending=pageNo?pageNo+1:true;
   return {move:forward};
+ }
+ inspect.progress=()=>{
+  if(!state)return '';
+  const filters=state.selected.filter(Boolean).join(' · ').replace('价格带·','价格带');
+  const position=state.current?'，第 '+state.current+(state.total?'/'+state.total:'')+' 页':'';
+  return filters+'，已读 '+state.pages.size+' 页'+position+'，有交易字段的同类商品 '+state.products.size+' 款。'+(state.done||'');
  };
+ return inspect;
 }

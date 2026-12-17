@@ -6,7 +6,8 @@ const categoryPath=/^[\u4e00-\u9fff]{2,12}(?:\/[\u4e00-\u9fff]{2,12}){0,4}$/;
 const periodName=/^(?:近[1-9]\d{0,2}[天日]|单日|按日|按天|日|天|昨日|昨天|本周|上周|本月|上月|自定义)$/;
 export function marketFilters(value){
  const fields={};
- if(typeof value?.category==='string'&&categoryPath.test(value.category)&&navigationLabel('分析类目 · '+value.category))fields.category=value.category;
+ if(typeof value?.category==='string'&&categoryPath.test(value.category)&&
+    navigationLabel('分析类目 · '+value.category.replace(/^家装主材\/(?=卫浴五金\/|五金卫浴\/)/,'')))fields.category=value.category;
  if(['店铺','宝贝','商品'].includes(value?.subject))fields.subject=value.subject;
  if(typeof value?.period==='string'&&periodName.test(value.period))fields.period=value.period;
  if(Object.keys(fields).length)return fields;
@@ -134,6 +135,17 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
  const groupNames=new Set(sycm?['切换类目','商品类目','分析类目','类目','榜单类型','价格带']:['分析类目','分析周期','榜单主体','榜单类型']);
  const canonical=name=>sycm&&/类目$/.test(name)?'分析类目':name;
  const categoryPopups=new Set();
+ // Some dashboards display a clipped final level but keep its full
+ // breadcrumb in the control's title. Require an exact visible prefix.
+ const filterPath=(node,text)=>{
+  const raw=categoryText(text.replace(/^(?:分析类目|切换类目)[:：]?/,''));
+  if(!sycm&&/(?:…|\.{3})$/.test(raw)){
+   const prefix=raw.replace(/(?:…|\.{3})+$/,'');
+   const full=categoryText((node.getAttribute('title')||'').replace(/\s/g,''));
+   return prefix&&full.startsWith(prefix)&&marketFilters({category:full})?full:'';
+  }
+  return raw.replace(/^.*(?:…|\.{3})/,'');
+ };
  const set=(key,value)=>{
   if(fields[key]&&fields[key]!==value)conflicts.add(key);
   else fields[key]=value;
@@ -170,7 +182,7 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   const text=label(node),caption=text.match(rangePattern);
   if((sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
      (node.matches(option+',[role=combobox],[aria-haspopup]')||getComputedStyle(node).cursor==='pointer')&&eligible(node)){
-   const path=categoryText(text.slice(4).replace(/^[:：]/,'').replace(/^.*(?:…|\.{3})/,''));
+   const path=filterPath(node,text);
    if(!path||marketFilters({category:path})){
     if(path)set('category',path);
     add(node,'分析类目');
@@ -236,7 +248,11 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
     }
     if(node.matches('a,button,[role=button],[role=link],[onclick],[mx-click],[data-action]')&&!eligible(node))continue;
     if(name==='分析类目'){
-     const path=categoryText(text.replace(/^(?:分析类目|切换类目)[:：]?/,'').replace(/^.*(?:…|\.{3})/,''));
+     const path=filterPath(node,text);
+     if(!sycm&&!path&&/(?:…|\.{3})$/.test(text)){
+      if(![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
+      continue;
+     }
      if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择|切换类目)/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
      set('category',path);
@@ -262,7 +278,8 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
  }
  for(const key of conflicts)delete fields[key];
  const market=sycm?undefined:marketFilters(fields);
- if(!sycm&&(!market||!groups.has('分析类目')&&!groups.has('榜单主体')))return {targets:new Map()};
+ if(!sycm&&(!market&&![...targets.values()].some(t=>t.label==='分析类目')||
+  !groups.has('分析类目')&&!groups.has('榜单主体')))return {targets:new Map()};
  if(sycm&&!groups.size)return {targets:new Map()};
  // A generic "全部" is only a whole category when its own expanded
  // parent is identifiable. Never use a sibling department's "全部".
@@ -312,8 +329,13 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    if(node.querySelector('[role=group],[role=tree],ul,ol')||node.closest('[data-url],[data-href],[type=submit],[popovertarget],[command]'))continue;
    if(node.matches('[role=treeitem] > span,[role=treeitem] > div')&&!node.matches(option)&&
       (rowName(node.parentElement)!==text||targets.has(node.parentElement)))continue;
-   const owner=/^(全部|不限|全部类目)$/.test(text)?ownerName(node,tree):null;
-   const name=owner?owner+'/'+text:path;
+   // Distinguish the real right-hand column from currently applied
+   // kitchen options when hovering a different parent. This also keeps
+   // slash-separated compound names intact for category traversal.
+   const owner=ownerName(node,tree);
+   const scoped=owner&&(/^(全部|不限|全部类目)$/.test(text)||
+    !sycm&&/^(?:卫浴五金|五金卫浴)(?:配件)?$/.test(owner)&&!path.startsWith(owner+'/'));
+   const name=scoped?owner+'/'+path:path;
    if(!categoryPath.test(name))continue;
    const expanded=node.matches('[aria-expanded=true]')||node.parentElement.matches('[role=treeitem][aria-expanded=true]');
    add(node,'类目 · '+name,selected(node)||expanded);

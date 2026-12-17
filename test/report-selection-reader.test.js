@@ -149,6 +149,22 @@ test('guided reader follows visible selection filters and same-origin commercial
   await tab.evaluate(()=>document.querySelector('#right input').checked=true);
   assert.ok((await see()).section.includes('多类目'));
  });
+ await t.test('Chanmama uses only applied category breadcrumbs and separates nested estimate figures',async()=>{
+  await show('chanmama','<h2>卫浴五金</h2><ul><li class="active" aria-checked="false" role="menuitemcheckbox">卫浴五金</li></ul>'+
+   '<div>展示数据为所选周期内蝉妈妈的预估数据，仅供参考</div>'+
+   '<table><tr><th>商品</th><th>昨日销量</th><th>直播销量</th><th>视频销量</th><th>商品卡销量</th></tr>'+
+   '<tr><td>手持花洒</td><td><div><span>1w~2.5w</span><small>5,148</small></div></td>'+
+   '<td><div><span>1w~2.5w</span><small>5,125</small></div></td><td>0</td><td>0~250</td></tr></table>',
+   '默认报表','/product/rank');
+  assert.ok(!(await see()).section.includes('卫浴五金'));
+  await tab.evaluate(()=>{
+   document.querySelector('ul').remove();
+   document.body.insertAdjacentHTML('afterbegin','<div aria-label="已选类目">家具建材 / 厨房卫浴 / 卫浴五金</div>');
+  });
+  const applied=await see();
+  assert.ok(applied.section.includes('卫浴五金'));
+  assert.deepEqual(applied.tables[0][1],['手持花洒','1万~2.5万','1万~2.5万','0','0~250','蝉妈妈预估']);
+ });
  await t.test('unrelated inputs, form submissions and external shop cards cannot become report actions',async()=>{
   await show('chanmama','<button id="delete">删除</button><label for="delete">卫浴五金</label>'+
    '<form><input type="checkbox"><label>厨房卫浴</label></form><a href="https://example.org/"><span>家具建材</span></a>');

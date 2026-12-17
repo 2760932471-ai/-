@@ -156,7 +156,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
   if(!options.saveReportCheckpoint||!page.tables.length||page.blocked||page.monitor?.filterGap||
      options.stageOnly||navigationUrl(site.endpoint,page.url)!==page.url)return;
   const target=input.muyajuProcess?.category;
-  const sample=mode==='study'&&['agent-browser-dmp','agent-browser-sycm'].includes(site.id)&&target&&page.marketSample?.target===target?page.marketSample:null;
+  const sample=mode==='study'&&['agent-browser-dmp','agent-browser-sycm','agent-browser-chanmama'].includes(site.id)&&target&&page.marketSample?.target===target?page.marketSample:null;
   const tables=[],citations=[],quotes=[],positions=new Map();
   // The authorized reader has already projected these tables through
   // reportTables on the server. Keep the observed values independent of
@@ -165,7 +165,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
    if(!header?.length||header.some(h=>/手机|电话|密码|用户ID|买家昵称|身份证|收货|邮箱|地址|账号|订单号|密钥|cookie|token/i.test(h)))continue;
    const path=header.findIndex(h=>/^(?:类目|品类|类目名称)$/.test(h));
    for(const [j,row] of rows.entries()){
-    const category=row[path]||page.market?.category;
+    const category=row[path]||page.market?.category||sample?.category;
     if(mode==='study'&&bathroomScope(target)){
      const item=header.findIndex(h=>/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$|^(?:搜索词|关键词|搜索关键词|热搜词)$/.test(h));
      if(!departmentRow(category,row[item]))continue;
@@ -190,7 +190,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
    }
   }
   if(!citations.length)return;
-  const marketScope=sample?'在上级类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
+  const marketScope=sample?.channel==='chanmama'?'蝉妈妈仅按名称筛选同类商品，销量为站外预估。':sample?'在榜单类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
   const note=marketScope+'已保存当前读到的原始行，本站仍待核对。未确认读完或通过独立复核。';
   const file={title:page.title,evidence:page.url,body:note,scope:note,browserObservation:{
    sessionId:page.sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,supervised:true,

@@ -166,9 +166,20 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
  function externalCount(cell){
   const count=/^\d[\d,.]*[wW万]?(?:[~～至—-]\d[\d,.]*[wW万]?)?\+?$/;
   if(cell.querySelector('[data-username],[data-nickname],button'))return '';
-  const parts=[...cell.children].filter(visible).map(el=>el.innerText?.replace(/\s+/g,'')).filter(Boolean);
-  const separate=parts.length===2&&parts.every(part=>count.test(part))&&cell.innerText.replace(/\s+/g,'')===parts.join('');
-  const first=separate?parts[0]:cell.innerText.trim().split(/\n/)[0].replace(/\s+/g,'');
+  const clean=value=>value.normalize('NFKC').replace(/\s+/g,'').replace(/[–—]/g,'~');
+  const total=clean(cell.innerText);
+  let node=cell;
+  // A cell may wrap the primary interval and the smaller reference figure
+  // in one container. Do not append the second number to the upper bound.
+  for(let depth=0;depth<5;depth++){
+   const visibleParts=[...node.children].filter(el=>visible(el)&&clean(el.innerText||''));
+   const parts=visibleParts.map(el=>clean(el.innerText));
+   if(parts.join('')!==total)break;
+   if(parts.length===1){node=visibleParts[0];continue;}
+   if(parts.length===2&&parts.every(part=>count.test(part)))return parts[0].replace(/[wW]/g,'万');
+   break;
+  }
+  const first=clean(cell.innerText.trim().split(/\n/)[0]);
   if(!count.test(first))return '';
   return first.replace(/[wW]/g,'万');
  }
@@ -244,7 +255,8 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
     if(!custom&&safe&&/^(?:天猫)?(?:产品|商品|宝贝|竞品)(?:名称|标题|信息|名|链接|详情)?$/.test(header)){
      collectItems(cell,ids);
     }
-    if(safe&&external&&/^(?:(?:昨日|今日|商品卡|直播|视频)?销量|关联达人|关联视频)$/.test(header))
+    if(safe&&external&&/^(?:(?:昨日|今日)?(?:商品卡|直播|视频)?销量|关联达人|关联视频)$/.test(
+      header?.replace(/^[\ue000-\uf8ff▲▼△▽⇅↕↑↓]+|[\ue000-\uf8ff▲▼△▽⇅↕↑↓]+$/gu,'').replace(/[（(](?:件|人|次)[）)]$/,'')))
      values.push(externalCount(cell));
     else values.push(safe?text(cell,!rows.length):'');
    }

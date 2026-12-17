@@ -84,6 +84,74 @@ export function joinListing(screen,listing,details){
  return true;
 }
 
+// Open only the exact, already rechecked BI card in a separate inactive
+// task tab. Never lose the monitor's current shop or its two scroll offsets.
+async function readBiCard(ctx,card,session,selector,authorize){
+ const {href,title}=card;
+ if(!title||!navigationUrl(ctx.entry,href))return;
+ const route=new URL(href);
+ if(!/\/(?:goods|product|item)(?:detail)?\/?$/i.test(route.pathname+route.hash.split('?')[0]))return;
+ await authorize();
+ const {id}=await chrome.tabs.create({windowId:ctx.windowId,url:href,active:false});
+ let doc,last,keep=false;
+ try{
+  const until=Date.now()+7500;
+  while(Date.now()<until){
+   await wait(230);
+   const tab=await get(id);
+   if(!local(ctx,tab))return;
+   if(tab.pendingUrl||tab.url==='about:blank')continue;
+   if(tab.url!==href||access(ctx,tab))return;
+   await authorize();
+   if(!doc){
+    const [result]=await chrome.scripting.executeScript({target:{tabId:id},files:['report-reader.js'],injectImmediately:true});
+    doc=result?.documentId;
+    if(!doc)return;
+   }
+   const page=await execute(id,doc,observe,['bi',ctx.entry,session,selector,false,false]);
+   if(!page||page.condition==='loading')continue;
+   if(page.condition!=='ok'){keep=true;return;}
+   if(page.url!==navigationUrl(ctx.entry,href)||page.stale)return;
+   const matches=(page.tables||[]).flatMap(([h,...rows])=>rows.filter(row=>
+    row[h.indexOf('商品名称')]===title&&(!row[h.indexOf('店铺名称')]||row[h.indexOf('店铺名称')]===card.shop))
+    .map(row=>row[h.indexOf('已售')])).filter(Boolean);
+   const value=matches.length===1&&matches[0];
+   if(value&&value===last){
+    const live=await get(id);
+    await authorize();
+    if(local(ctx,live)&&!live.pendingUrl&&live.url===href)return value;
+    return;
+   }
+   last=value;
+  }
+ }finally{
+  const tab=await get(id);
+  if(!keep&&local(ctx,tab)&&!tab.active&&!tab.pendingUrl&&tab.url===href)await chrome.tabs.remove(id).catch(()=>{});
+ }
+}
+
+// The monitor may replace a tile while its background tab is loading.
+// Revalidate the exact same-site link against the latest isolated refs.
+function cardStillVisible(session,card){
+ const state=globalThis.muyajuScreen;
+ if(state?.session!==session||state.href!==location.href)return false;
+ return [...state.refs.values()].filter(item=>item.biLocal&&item.node.isConnected&&
+  item.biLocal.shop===card.shop&&item.biLocal.day===card.day&&item.biLocal.title===card.title&&
+  item.biLocal.number===card.number&&item.href===card.href&&item.link?.href===card.href).length===1;
+}
+
+export function joinBiCard(screen,card,sold){
+ if(screen.stale||!card.title||!/^\d[\d,.]{0,12}[万千]?\+?$/.test(sold||''))return false;
+ const matches=[];
+ for(const [header,...rows] of screen.tables){
+  if(header.slice(0,6).join('|')!=='店铺名称|商品名称|上新日期|已售|天猫商品ID|上新序号')continue;
+  for(const row of rows)if(row[0]===card.shop&&row[1]===card.title&&row[2]===card.day&&!row[3]&&!row[4])matches.push(row);
+ }
+ if(matches.length!==1||matches[0][5]!==card.number)return false;
+ matches[0][3]=sold;
+ return true;
+}
+
 // The plugin transports one observation or one action. The workbench alone
 // decides which current control to use. No URLs, selectors or task text arrive.
 export async function explore(ctx,state,cmd,authorize){
@@ -92,7 +160,7 @@ export async function explore(ctx,state,cmd,authorize){
  const acting=op==='interact';
  const scrolling=scroll!==undefined;
  const open=op==='signIn';
- let id,previous,lost=false,grace=0,listing,details;
+ let id,previous,lost=false,grace=0,listing,details,biCard,biSold;
  const guided=['observe','interact'].includes(op);
  const ranking=guided&&ctx.site==='bi'&&typeof cmd.ranking==='string'&&/^bi:[\u4e00-\u9fff]{2,18}$/.test(cmd.ranking)?cmd.ranking:
   guided&&cmd.ranking&&['sycm','dmp','chanmama'].includes(ctx.site)?
@@ -118,14 +186,18 @@ export async function explore(ctx,state,cmd,authorize){
   if(tab.pendingUrl||navigationUrl(entry,tab.url)!==prior.url)return {condition:'changed'};
   if(ref)previous=new Set((await tabs(ctx)).map(t=>t.id));
   await authorize();
-  const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll]);
+  const result=await execute(id,prior.doc,interact,[ctx.site,ctx.entry,session,ref,scroll,ctx.site==='bi'&&!!ranking]);
   if(result?.listing){
    if(!listingAccess||prior.listingApproval!==allowed||prior.listingGoal!==goal)return {condition:'changed'};
    listing=result.listing;
    details=await readListedProduct(ctx.workbench,goal,allowed,listing.id,authorize).catch(()=>null);
    // Stop the optional detail lookup on a login page or timeout, retaining
    // the already captured BI records and leaving a challenge for its owner.
-   if(!details?.sold)state.detailStop={goal,until:Date.now()+300000};
+   if(!details||details.restricted)state.detailStop={goal,until:Date.now()+300000};
+   previous=null;
+  }else if(result?.biLocal&&ctx.site==='bi'&&ranking){
+   biCard=result.biLocal;
+   biSold=await readBiCard(ctx,biCard,session,selector,authorize).catch(()=>null);
    previous=null;
   }else if(result&&result!=='acted')return {condition:issueFor(result)};
   // A navigation can destroy the script context before Chrome delivers
@@ -221,8 +293,19 @@ export async function explore(ctx,state,cmd,authorize){
    listingAccess=false;
    details=null;
   }
+  if(biCard){
+   const attached=biSold&&await execute(id,doc,cardStillVisible,[session,biCard])&&joinBiCard(screen,biCard,biSold);
+   screen.section.unshift(attached?'上新商品站内已售':'上新商品详情未核实');
+   screen.controls=screen.controls.filter(c=>c.label!=='近期上新商品（'+biCard.number+'）');
+  }
   if(listing||paused||!listingAccess){
-   screen.controls=screen.controls.filter(c=>!c.label.startsWith('上新商品已售（'));
+   // Each returned handle is new. Keep untouched siblings available for
+   // the next interaction, never across a revocation or a login challenge.
+   const number=listing&&screen.tables.flatMap(t=>t.slice(1)).find(r=>
+    r[0]===listing.shop&&r[2]===listing.day&&r[4]===listing.id)?.[5];
+   if(!listingAccess||paused||!details||details.restricted)
+    screen.controls=screen.controls.filter(c=>!c.label.startsWith('上新商品已售（'));
+   else if(number)screen.controls=screen.controls.filter(c=>c.label!=='上新商品已售（'+number+'）');
    if(listing||paused){
     const attached=listingAccess&&listing&&joinListing(screen,listing,details);
     screen.section.unshift(attached&&details?.sold?'上新商品已核对已售':details?.restricted?'商品详情受限':'上新商品已售未核实');

@@ -21,12 +21,12 @@ function study(site,field){
    why:'区分供给与市场反应',signals:[field],enoughWhen:'有具体样本或明确缺口'}]};
 }
 
-async function planSelection({bound=true,text='帮我选品，近期哪些产品方向值得打样'}={}){
+async function planSelection({bound=true,directory=sites,text='帮我选品，近期哪些产品方向值得打样'}={}){
  const scope={id:'sample',employeeBindings:bound?[selectionOwnerId]:[],bindingRevision:1};
  const goal={text,messages:[],flow:{model:{id:'model',revision:1},policy:{...flowDefaults(),autoPublish:false}}};
  const calls={};
  const tmall={...sites[0],id:'chrome-tmall',name:'天猫商品页',endpoint:'https://detail.tmall.com/'};
- const plan=await proposeSelection(goal,{scope,data:{},sites:[...sites,tmall],modelCall:async(_,messages)=>{
+ const plan=await proposeSelection(goal,{scope,data:{},sites:[...directory,tmall],modelCall:async(_,messages)=>{
   const input=JSON.parse(messages[1].content);
   calls[input.phase]={...input,system:messages[0].content};
   if(input.phase==='selection_dispatch')return reply({domain:'selection',fit:'high',reason:'查证新品',skills,research:{},
@@ -39,6 +39,61 @@ async function planSelection({bound=true,text='帮我选品，近期哪些产品
  validateFlow(plan,goal.flow.policy);
  return {plan,calls};
 }
+
+const monitored=sites.map(s=>({...s,executorId:s.id,monitored:true}));
+
+test('卫浴五金宽泛选品在主办只选一站后仍逐站核对，单站有数据即可支持有限判断',async()=>{
+ const {plan}=await planSelection({directory:monitored,text:'分析一下，近期有哪些产品方向值得打样啊'});
+ const {research,category}=JSON.parse(JSON.stringify(plan.dispatch.muyajuProcess));
+ assert.equal(category,'卫浴五金');
+ assert.equal(research.sweep,true);
+ assert.equal(research.qualitative,true);
+ assert.deepEqual(research.sweepGaps,[]);
+ assert.deepEqual(plan.dispatch.reportSites.map(s=>s.id),monitored.map(s=>s.id));
+ assert(research.sources.every(s=>s.sweep&&!s.required&&!s.ifNeeded&&s.subject==='product'));
+ const questions=Object.fromEntries(research.sources.map(s=>[s.id,s.question]));
+ assert.match(questions['agent-browser-dmp'],/分析类目.*家装主材.*卫浴五金.*逐个子类.*宝贝.*热销新品/);
+ assert.match(questions['agent-browser-sycm'],/市场排行.*商品.*交易总量.*价格带.*逐页/);
+ assert.match(questions['agent-browser-bi'],/逐家.*近3天.*商品详情/);
+ assert.match(questions['agent-browser-chanmama'],/商品榜.*家居建材.*五金卫浴/);
+ assert.deepEqual(plan.supervision.sources,[]);
+});
+
+test('排除来源不访问，蝉妈妈未授权时可见原因并继续剩余站点',async()=>{
+ const directory=monitored.map(s=>s.id==='agent-browser-chanmama'?{...s,loginRequired:true}:s);
+ const {plan}=await planSelection({directory,text:'帮我选品，近期哪些方向值得试样，跳过生意参谋'});
+ const {research,gaps}=plan.dispatch.muyajuProcess;
+ assert.deepEqual(plan.dispatch.reportSites.map(s=>s.id),['agent-browser-dmp','agent-browser-bi']);
+ assert.equal(research.sweepGaps.length,1);
+ assert.match(research.sweepGaps[0],/蝉妈妈.*授权/);
+ assert(gaps.includes(research.sweepGaps[0]));
+ assert(plan.dispatch.reason.includes(research.sweepGaps[0]));
+});
+
+test('点名多站时有一个缺失，保留其余指定核对和未完成原因',async()=>{
+ const directory=monitored.filter(s=>s.id!=='agent-browser-chanmama');
+ const {plan}=await planSelection({directory,text:'只看达摩盘和蝉妈妈，帮我选品，近期哪些方向值得打样'});
+ assert.equal(plan.dispatch.reportIssue,undefined);
+ assert.deepEqual(plan.dispatch.reportSites.map(s=>s.id),['agent-browser-dmp']);
+ const {research}=plan.dispatch.muyajuProcess;
+ assert.equal(research.sources[0].required,true);
+ assert.match(research.sweepGaps[0],/蝉妈妈.*未完成指定核对/);
+});
+
+test('明确限定单站或具体商品时不扩展到四站，其他岗位不自动切换流程',async()=>{
+ const directory=monitored;
+ const single=await planSelection({directory,text:'只看达摩盘，帮我选品，看五金类目下的所有子分类，哪些产品方向值得打样'});
+ assert.deepEqual(single.plan.dispatch.reportSites.map(s=>s.id),['agent-browser-dmp']);
+ assert.equal(single.plan.dispatch.muyajuProcess.research.sources[0].required,true);
+ assert.equal(single.plan.dispatch.muyajuProcess.research.sweep,true);
+ const narrow=await planSelection({directory,text:'帮我选品，99–199 元手持花洒哪些值得打样'});
+ assert.equal(narrow.plan.dispatch.muyajuProcess.research.sweep,undefined);
+ assert.deepEqual(narrow.plan.dispatch.reportSites.map(s=>s.id),['agent-browser-dmp']);
+ // 未绑定岗位时没有主办提案，保留总控在调研修补阶段选择的边界 BI。
+ const unbound=await planSelection({directory,bound:false});
+ assert.equal(unbound.plan.dispatch.muyajuProcess.research.sweep,undefined);
+ assert.deepEqual(unbound.plan.dispatch.reportSites.map(s=>s.id),['agent-browser-bi']);
+});
 
 test('慕雅居的可用渠道建议经过总控、修补、主办和裁决，最终仅采用所选问题和字段',async()=>{
  const {plan,calls}=await planSelection();

@@ -82,6 +82,13 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const label=computer.extension(site)?computer.granted(site)?'检查网站':'授权插件':!state.agentBrowser?'连接插件':row?.state==='saved'?'重新登录':'登录';
   return '<button type="button" class="text-button" data-browser-start="'+site+'" data-report-login="'+site+'" aria-label="'+label+name+'">'+label+'</button>';
  }
+ function selectionShortcut(){
+  // This opens a draft only. Require all four independent sessions before
+  // offering a four-site request. Keep the original three-site sync intact.
+  if(failed||!state.flows?.modelReady||!Object.keys(reports).every(id=>enabled(id)&&records.get(id)?.state==='saved'&&
+     (computer.extension(id)?computer.supervised(id):state.agentBrowser)))return '';
+  return '<button type="button" class="text-button" data-site-selection data-seed="请慕雅居选品负责人结合达摩盘、生意参谋、边界 BI 和蝉妈妈，分析近期卫浴五金里有哪些产品方向值得打样，并给出验证依据和内容方案。">四站卫浴五金选品 →</button>';
+ }
  function presetRows(){
   const model=(state.agentBrowser||Object.keys(reports).some(computer.extension))&&state.flows?.modelReady;
   const rows=Object.keys(reports).filter(enabled).map(site=>{
@@ -100,7 +107,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    return '<div class="browser-report-row" data-browser-catalog-item="'+site+'"><div><strong>'+esc(row.name)+'</strong><small>'+esc(row.description)+'</small><span class="site-url" dir="ltr">'+esc(row.endpoint)+'</span></div>'+
     '<div class="bookmark-actions">'+bookmarks.management(site)+'</div></div>';
   }).join('');
-  return (rows?'<section data-site-group><h3>预设报表</h3><div class="browser-report-tools">'+rows+(model&&['dmp','sycm','bi'].every(enabled)?
+  return (rows?'<section data-site-group><h3>预设报表</h3><div class="browser-report-tools">'+rows+selectionShortcut()+(model&&['dmp','sycm','bi'].every(enabled)?
    '<button type="button" class="text-button" data-site-joint data-seed="结合达摩盘、生意参谋和边界 BI，分析花洒市场趋势、关键词需求和市场竞争">三站联合分析 →</button>'+
    '<button type="button" class="text-button" data-site-initial data-seed="'+esc(initialReportGoal)+'">同步近 5 天数据 →</button>':'')+'</div></section>':'')+
    (shops?'<section data-site-group><h3>商品与评价入口</h3>'+shops+'</section>':'');
@@ -114,7 +121,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    const items=keys.filter(enabled).map(card).join('');
    return items?'<section data-site-group><div class="browser-section-label"><h3>'+title+'</h3><p>'+hint+'</p></div><div class="browser-card-group">'+items+'</div></section>':'';
   }
-  return group('分析网站授权','总控按任务安排取数。可在此分别登录并保存会话，授权本空间读取可见报表。',Object.keys(reports))+
+  return group('分析网站授权','总控按任务安排取数。可在此分别登录并保存会话，授权本空间读取可见报表。',Object.keys(reports))+selectionShortcut()+
    group('商品与评价','公开页面可直接访问，遇到验证时可在任务中接管浏览器。',['1688','tmall']);
  }
  function cards(){
@@ -127,7 +134,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   if(site==='tmall'&&skipSelectionTmall(g.flow?.plan?.dispatch))return '';
   const native=site==='tmall'&&g.tmallBrowser==='chrome'&&tmallBrowser;
   if(!canOpen(site)&&!native)return '';
-  if(!enabled(site))return '<a href="#ai-config/connectors">网站已删除，去恢复入口 →</a>';
+  if(!enabled(site))return '<a href="#ai-config/connectors">'+(site==='chanmama'?'添加或恢复蝉妈妈并授权总控浏览':'网站已删除，去恢复入口')+' →</a>';
   if(site==='1688'&&g.supplyBrowser==='chrome'&&n.capability==='sourcing.1688'&&supplyBrowser?.search(g))return supplyBrowser.option('retry');
   if(native)return '<button type="button" class="primary" data-tmall-action="continue" data-tmall-goal="'+esc(g.id)+'" data-tmall-node="'+esc(n.id)+'" data-tmall-run="'+esc(n.runId)+'">'+(tmallBrowser.waiting?.(g,n)?'检查原天猫标签页':'用本机 Chrome 继续')+'</button>';
   return '<button type="button" class="primary" data-browser-start="'+site+'" data-browser-goal="'+esc(g.id)+'" data-browser-node="'+esc(n.id)+'" data-browser-version="'+esc(String(g.version))+'" data-browser-run="'+esc(n.runId||'')+'">接管浏览器</button>';

@@ -91,12 +91,34 @@ export function analysisEvidence(input,sourceLines,receipts) {
   }
   const tables=input.table?.files|| (input.table?[input.table]:[]);
   for(const table of tables)add(table.source,table.csv,table.source,'table');
+  if(input.muyajuProcess?.research?.sweep&&entries.length>20){
+    // Keep the same model context limit. Give every channel a turn even
+    // when the first one produced dozens of leaf rankings or shop cards.
+    const groups=new Map();
+    for(const item of entries){
+      const key=item.siteId||'materials';
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(item);
+    }
+    const sizes=new Map([...groups.keys()].map(k=>[k,0]));
+    let left=20;
+    while(left)for(const [key,rows] of groups){
+      if(!left||sizes.get(key)>=rows.length)continue;
+      sizes.set(key,sizes.get(key)+1);left--;
+    }
+    // Span the original sequence rather than discarding late listings.
+    return [...groups].flatMap(([key,rows])=>{
+      const count=sizes.get(key);
+      if(count===rows.length)return rows;
+      return Array.from({length:count},(_,i)=>({...rows[Math.round(i*(rows.length-1)/Math.max(1,count-1))],truncated:true}));
+    });
+  }
   return entries.slice(0,20);
 }
 
 const processMethods={
- 'analysis.market_trend':'按目标类目和实际价带看生意参谋商品排行，分清交易总量、交易增速和支付买家数。达摩盘按宝贝对照热销新品的上架天数与统计期内的成交件数，不能相除推日销。搜索热门、销量明星按需对照，营销榜仅作补充。分别说明搜索新品和单榜增长。筛选默认值仅用于找候选，禁止把案例和排名当作统一淘汰规则。',
- 'analysis.market_competition':'从边界 BI 对标店铺近期上新落到具体商品，核对上新日期、已售原文、SKU、价格、款式与配件。蝉妈妈按商品区分直播、视频、商品卡渠道的预估表现。核对本店有没有同款和可衍生的基础款。未取得链接、商品页或主图时明确待查，不能推测页面表现或我方已经在售。',
+ 'analysis.market_trend':'按目标类目和实际价带看生意参谋商品排行，分清交易总量、交易增速和支付买家数。达摩盘逐子类对照热销新品同一商品的上架天数与统计期内的成交件数，保留原始区间。优先说明哪些链接较新且已有市场反应，给出同类较老或低成交的反例，不把新品当作必然增长，不能相除推日销。搜索热门、销量明星按需对照，营销榜仅作补充。分别说明搜索新品和单榜增长。筛选默认值仅用于找候选，禁止把案例和排名当作统一淘汰规则。',
+ 'analysis.market_competition':'边界 BI 逐店核对近三天上新日期、商品、已售原文、SKU、价格、款式与配件。分开列出同口径有增量、新上架已有成交、尚未见已售的商品。只有同一商品可比期间的增量或明确成交增速可支持起量，单次已售、店铺上新数或排名上升都不能作增量。蝉妈妈按商品区分直播、视频、商品卡渠道的预估表现。核对本店有没有同款和可衍生的基础款。未取得链接、商品页或主图时明确待查，不能推测页面表现或我方已经在售。',
  'analysis.keyword_demand':'核对站内对应品类的搜索原词和数据口径。解释人群、使用场景和功能诉求。站外讨论、推品、搜索排名只能提供线索，需有授权报表中的交易或已提供的使用反馈支持购买意愿。',
  'analysis.product_styles':'按场景、功能、款式、规格、配件、价格带对照具体商品。区分我方已售 SKU、竞品和供应商推品。说明重复布局、可换配件的基础款和缺口，缺少我方资料时只提待核假设。',
  'analysis.customer_feedback':'分商品和 SKU 分析天猫真实体验与购前顾虑，分别说明重复问题、样本数量和反例。核实反馈属于我方还是竞品，未明确归属时不能当作自有爆品升级的依据。'
@@ -281,7 +303,9 @@ function reference(row,quote,tables){
     location.push('摘录第 '+row.text.slice(0,row.text.indexOf(quote)).split('\n').length+' 行');
   }
   if(record)location.unshift('取数表第 '+record.from+(record.to===record.from?'':'–'+record.to)+' 行');
-  const {sourceTable,sourceRow}=record?.cited||{};
+  const {sourceTable,sourceRow,sourcePage}=record?.cited||{};
+  if(Number.isSafeInteger(sourcePage)&&sourcePage>0)
+    location.unshift('第 '+sourcePage+' 页'+(sourceRow?' · 数据行 '+sourceRow:''));
   if(row.clueOnly&&Number.isSafeInteger(sourceTable)&&sourceTable>0&&Number.isSafeInteger(sourceRow)&&sourceRow>0)
     location.unshift('原表 '+sourceTable+' · 数据行 '+sourceRow);
   const title=row.materialTitle||row.title;

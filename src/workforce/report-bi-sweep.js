@@ -1,0 +1,204 @@
+import {bathroomScope,departmentRow,titleLead} from './selection-subject.js';
+import {projectMarketRows} from './report-market.js';
+
+const norm=value=>String(value||'').normalize('NFKC').replace(/\s/g,'');
+const shopId=value=>/^(?:同类|相关)?监控店铺\(([1-9]\d{0,3})\)$/.exec(value)?.[1];
+const rank=value=>value.startsWith('同类')?2:value.startsWith('相关')?1:0;
+const millis=86400000;
+function listingDay(value){
+ const m=/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:[ T]\d\d?:\d\d(?::\d\d)?)?$/.exec(value?.trim());
+ if(!m)return;
+ const time=Date.UTC(+m[1],+m[2]-1,+m[3]),d=new Date(time);
+ if(d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3])return time/millis;
+}
+
+// Anonymous monitor IDs are stable within the reader's current document.
+// Each transition consumes only a unique ref from the newest snapshot.
+export function createBiSweep(process,mission,goal=''){
+ const target=norm(process.category).split('/').at(-1);
+ const band=norm(process.priceBand).replace(/[¥￥元块]/g,'').match(/(\d+(?:\.\d+)?)[-至到~–—](\d+(?:\.\d+)?)/);
+ const request=goal+' '+(mission?.question||'');
+ const priceOnly=/标价|售价|价格/.test(request)&&!/上新|上架|新品|已售|销量|竞店/.test(request);
+ const duration=norm(goal).match(/(?:近|过去)([1-9]\d?)[天日]/);
+ const days=duration?Number(duration[1]):3;
+ const opened=new Set(),visited=new Set(),shops=new Set(),details=new Set(),received=new Map();
+ const moves=new Set(),seenStores=new Set(),panePositions=new Set();
+ let day,expected=0,gap='',note='',finish='',pending,expectedShop='',detailPaused=false,missingDate=false,entry=false;
+ let unverified=false,restricted=false,unknown=false,missingShop=false,unlinked=false;
+ function progress(){
+  const values=[...received.values()],sold=values.filter(Boolean).length;
+  const positive=values.filter(v=>Number.parseFloat(norm(v).replace(/^(?:已售|销量)[:：]?/,'').replace(/,/g,''))>0).length;
+  const count=expected||shops.size;
+  return '上新监控已核对 '+visited.size+(count?' / '+count:'')+' 家店，近 '+days+' 个北京时间自然日内有 '+values.length+
+   ' 款同类上新，已读到 '+sold+' 款已售。'+(sold?'其中 '+positive+' 款已售非零，可作为市场反应线索，不能作为近 '+days+' 天销量或增长证据。':'');
+ }
+ function inspect(page){
+  note=finish=gap='';
+  if(page.blocked)return;
+  if(day===undefined){
+   const at=Date.parse(page.observedAt);
+   day=Math.floor(((Number.isFinite(at)?at:Date.now())+8*3600000)/millis);
+  }
+  const section=(page.section||[]).map(norm);
+  const controls=page.controls.filter(c=>c.actions.includes('click'));
+  const current=section.filter(shopId),store=current.length===1?shopId(current[0]):'';
+  const buttons=controls.map(c=>norm(c.label));
+  const pane=section.filter(s=>/^上新商品第\d{1,4}[屏批]$/.test(s));
+  if(store&&pane.length){
+   const key=[store,...pane].join('|');
+   if(!panePositions.has(key))page.rankingAdvanced=true;
+   panePositions.add(key);
+  }
+  const pick=label=>{
+   const choices=controls.filter(c=>norm(c.label)===label);
+   if(choices.length!==1)return;
+   const {ref,label:raw}=choices[0];
+   return {action:'click',ref,label:raw};
+  };
+  const total=section.find(s=>/^监控店铺共\d{1,4}家$/.test(s));
+  if(total)expected=Number(total.match(/\d+/)[0]);
+  const names=buttons.filter(shopId);
+  for(const label of names)shops.add(shopId(label));
+  const selecting=names.length||current.length||total;
+  const detail=pending;
+  pending=undefined;
+  if(!selecting&&!detail&&!page.tables.length&&!entry){
+   const menus=buttons.filter(s=>/^(?:竞店上新监控|上新监控|竞店上新|店铺上新)$/.test(s));
+   if(menus.length===1){entry=true;return pick(menus[0]);}
+  }
+  if(priceOnly&&!selecting)return;
+  if(expectedShop&&expectedShop!==store)missingShop=true;
+  expectedShop='';
+  if(store){
+   if(!visited.has(store))page.rankingAdvanced=true;
+   visited.add(store);shops.add(store);opened.add(store);
+  }
+  if(section.includes('上新商品详情未核实'))unverified=true;
+  if(section.includes('商品详情受限')){
+   detailPaused=restricted=true;
+   note='天猫商品页需要登录或验证。保留边界 BI 上新记录，后续只读站内可见信息。';
+  }else if(section.includes('上新商品已售未核实')){
+   unverified=true;
+   note='未能核对同一商品的已售，保留可核实的上新记录。';
+  }else if(section.includes('上新商品已核对已售')){
+   note='同一商品的已售来自天猫商品详情，保留原值，不代表上新周期内销量。';
+  }
+  if(section.includes('上新商品需跨站')||section.includes('商品详情链接未明')){
+   unlinked=true;
+   note+='未核实的详情链接不打开，店铺上新数不能当作销量。';
+  }
+  const skip=()=>projectMarketRows(page,[]);
+  const move=(name,phase)=>{
+   if(!buttons.includes(name))return;
+   const key=JSON.stringify([store,phase,name,section,buttons.filter(shopId),page.scroll?.position,
+    page.tables.map(t=>t.slice(1).map(r=>r.slice(0,6)))]);
+   const choice=pick(name);
+   if(!choice)return;
+   if(moves.has(key)){unverified=true;return;}
+   moves.add(key);
+   return choice;
+  };
+  // A workbench can reopen with either independent scrollbar in the middle.
+  if(!seenStores.has('shops')){
+   seenStores.add('shops');
+   const action=move('监控店铺列表顶部','shops');
+   if(action){skip();return action;}
+  }
+  if(store&&!seenStores.has(store)){
+   seenStores.add(store);
+   const action=move('上新商品列表顶部','products');
+   if(action){skip();return action;}
+  }
+  const valid=[],leads=[];
+  const localButtons=buttons.filter(s=>/^近期上新商品\(\d+\)$/.test(s)).sort((a,b)=>parseInt(a.match(/\d+/)[0])-parseInt(b.match(/\d+/)[0]));
+  const localDetail=detail?.local&&!selecting&&section.includes('商品详情');
+  const inScope=title=>!target||title.includes(target)||titleLead(title,target);
+  let inRange=false,old=false;
+  for(const [header,...rows] of page.tables){
+   const table=[header],fields=header.map(norm);
+   for(const cells of rows){
+    const value=re=>cells[fields.findIndex(h=>re.test(h))]||'';
+    const get=re=>norm(value(re));
+    const title=get(/^(?:商品|宝贝|产品)(?:名称|标题|名|信息)?$/);
+    const shop=get(/^(?:所属)?店铺(?:名称|名)?$/);
+    const sold=get(/^(?:已售|已售件数|销量|销售件数)$/);
+    const count=/\d/.test(sold)?sold:'';
+    if(localDetail){
+     // Older same-site readers navigate in the task tab. Only keep the
+     // exact previously selected product. Do not invent a date on this row.
+     if(title&&title===detail.title&&(!shop||shop===detail.shop)&&count){
+      table.push(cells);received.set(detail.key,count);
+     }else unverified=true;
+     continue;
+    }
+    const date=listingDay(value(/^上(?:新|架)(?:日期|时间)$/));
+    if(date===undefined){missingDate=true;continue;}
+    if(date>day||date<day-days+1){if(date<day-days+1)old=true;continue;}
+    inRange=true;
+    if(!shop||current.length>1||selecting&&!store){missingShop=true;continue;}
+    const id=get(/^天猫商品ID$/),n=Number(get(/^上新序号$/));
+    const local=!id;
+    const label=n?(local?'近期上新商品':'上新商品已售')+'('+n+')':
+     rows.length===1&&!fields.includes('上新序号')?localButtons[0]:'';
+    const key=JSON.stringify([shop,date,id||title]);
+    const relevant=title&&(bathroomScope(target)?departmentRow(get(/^(?:类目|品类)$/),title):inScope(title));
+    if(title&&!relevant)continue;
+    if(!title&&!id)continue;
+    const action=label&&pick(label);
+    if(!count&&action&&!details.has(key)&&!(id&&detailPaused)){
+     const price=Number(value(/^(?:价格|售价|零售价|标价)$/).replace(/[¥￥元]/g,''));
+     const fit=band&&price>0&&price>=Number(band[1])&&price<=Number(band[2]);
+     leads.push({action,key,title,local,shop,date,n,score:(title?2:0)+(fit?1:0)});
+     continue;
+    }
+    if(!title){unknown=true;continue;}
+    if(received.has(key)&&(!count||received.get(key)))continue;
+    table.push(cells);
+    received.set(key,count);
+   }
+   if(table.length>1)valid.push(table);
+  }
+  if(JSON.stringify(page.tables)!==JSON.stringify(valid))projectMarketRows(page,valid);
+  if(leads.length){
+   pending=leads.sort((a,b)=>b.date-a.date||b.score-a.score||a.n-b.n)[0];
+   details.add(pending.key);
+   return pending.action;
+  }
+  if(store){
+   // Consume all cards of the current viewport before scrolling.
+   const batch=move('上新商品下一批','cards');
+   if(batch)return batch;
+   if(!old||inRange){
+    const next=move('上新商品下一屏','products');
+    if(next)return next;
+   }
+  }
+  // A missing count or a challenge in an optional detail cannot prevent
+  // the remaining authorized BI shops being inspected.
+  const unvisited=names.filter(s=>!opened.has(shopId(s))).sort((a,b)=>rank(b)-rank(a)||Number(shopId(a))-Number(shopId(b)));
+  for(const label of unvisited){
+   const action=pick(label);
+   if(!action){missingShop=true;continue;}
+   expectedShop=shopId(label);opened.add(expectedShop);
+   return action;
+  }
+  const more=move('监控店铺下一屏','shops');
+  if(more)return more;
+  if(!total&&page.scroll?.down&&(!old||inRange)){
+   const key=JSON.stringify([store,page.scroll.position,buttons,section]);
+   if(!moves.has(key)){
+    moves.add(key);return {action:'scroll',value:'down',label:'向下滚动'};
+   }
+  }
+  if(selecting||detail||entry||missingDate||old||received.size){
+   finish=progress()+
+    (expected>visited.size||missingShop?'有店铺未能核实，不能视为全店覆盖。':'')+
+    (!expected?'未核实监控店铺总数。':'')+
+    (missingDate?'无明确上新日期的行未计入近期新品。':'')+
+    (restricted?'商品详情需要登录或验证，已停止跨站核查。':'')+
+    (unknown||unlinked||unverified?'部分商品详情或已售未核实。':'');
+   if(!received.size)gap=finish;
+  }
+ }
+ return {inspect,progress,gap:()=>gap,note:()=>note,finish:()=>finish};
+}

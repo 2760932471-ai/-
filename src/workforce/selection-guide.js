@@ -1,5 +1,6 @@
+import {createBiSweep} from './report-bi-sweep.js';
 import {requestParts,workspaceSourcesOnly} from '../../public/goal-language.js';
-import {titleLead,bathroomScope,departmentCategory,departmentBranch,departmentPriority,departmentRow} from './selection-subject.js';
+import {bathroomScope,departmentCategory,departmentBranch,departmentPriority} from './selection-subject.js';
 import {parentOf,productSample,projectMarketRows} from './report-market.js';
 import {createRankingScan} from './selection-paging.js';
 
@@ -58,14 +59,17 @@ export function allowListingDetail(goal){
 
 export function createSelectionGuide(site,process,mission,goal=''){
  if(process?.channelGuide!=='muyaju'||!['sycm','bi','chanmama'].includes(site))return;
- if(['shop','keyword'].includes(mission?.subject))return;
+ if(site==='bi'&&mission?.subject!=='keyword'&&(mission?.subject!=='shop'||/上新|上架|新品|新款/.test((mission.question||'')+goal)))
+  return createBiSweep(process,mission,goal);
+ if(site==='bi'||['shop','keyword'].includes(mission?.subject))return;
  const question=mission?.question||goal;
  if(site==='sycm'&&(/搜索排行|搜索词排行|关键词排行/.test(goal)&&!/交易(?:增速|总量)|市场排[名行]/.test(goal)||
     /搜索词|搜索需求|关键词/.test(question)&&!/商品|成交|交易/.test(question)))return;
  const category=normalize(process.category),target=interval(process.priceBand);
  const department=bathroomScope(category);
- const order=/交易增速/.test(goal)?'交易增速':/交易总量/.test(goal)?'交易总量':
-  /交易增速|起量|增长较快|增速排行/.test(question)?'交易增速':'交易总量';
+ const growth=/交易增速|起量|增长较快|增速排行/;
+ const order=/交易增速|交易总量/.test(goal)?(/交易增速/.test(goal)?'交易增速':'交易总量'):
+  growth.test(goal)||growth.test(question)?'交易增速':'交易总量';
  const attempted=new Set(),seenBands=new Set();
  const scan=site==='sycm'&&createRankingScan(category,goal,target);
  let gap='',note='',finish='';
@@ -91,84 +95,82 @@ export function createSelectionGuide(site,process,mission,goal=''){
    suppressed(page);
    gap=message;
   }
-  if(site==='bi'){
-   if(current.has('商品详情受限')||current.has('上新商品已售未核实')){
-    note=(current.has('商品详情受限')?'天猫商品页需要登录或验证。':'未能核对同一商品的已售。')+
-     '已保留边界 BI 上新记录，继续分析其他证据，不将上新数当作销量。';
+  if(site==='chanmama'){
+   delete page.marketSample;
+   const boards=['商品榜','商品榜单','商品排行榜','商品排行','商品销量榜','热销商品榜'];
+   const roots=['家居建材','家具建材'];
+   const leaves=['五金卫浴','卫浴五金'];
+   const activeLeaf=leaves.find(s=>current.has(s));
+   const itemHeader=/^(?:商品|产品|宝贝)(?:名称|标题|名|款式|信息)?$/;
+   const fields=['昨日销量','直播销量','视频销量','商品卡销量'];
+   const field=s=>normalize(s).replace(/\((件|人|次)\)$/,'').replace(/^昨日(?=直播|视频|商品卡)/,'');
+   const onBoard=boards.some(s=>current.has(s))||page.tables.some(([headers])=>
+    headers.some(h=>itemHeader.test(normalize(h)))&&headers.some(h=>fields.includes(field(h))));
+   // 商品 in the global navigation can reveal 商品榜 on hover. Re-read
+   // that menu before choosing a category on a different ranking.
+   if(!onBoard&&boards.some(s=>options.has(s))){
+    for(const board of boards){
+     const action=pick(board);
+     if(action)return action;
+    }
+    return reject('尚未确认蝉妈妈商品榜，未引用其他榜单。');
+   }
+   if(!activeLeaf){
+    const group=[...roots,'厨房卫浴'];
+    const chooseBranch=(!current.has('厨房卫浴')&&!roots.some(s=>current.has(s))&&pick(...roots))||
+     (!current.has('厨房卫浴')&&pick('厨房卫浴'))||pick(...leaves);
+    if(chooseBranch)return chooseBranch;
+    if(![...group,...leaves].some(s=>available.has(s))){
+     const action=(!onBoard&&!current.has('商品')&&pick('商品'))||
+      pick('商品类目','商品分类','类目筛选','类目选择','行业分类','类目');
+     if(action)return action;
+    }
+    if([...available].some(s=>leaves.includes(s)||group.includes(s))||page.tables.length)
+     reject('未确认蝉妈妈卫浴五金筛选已生效，未采用其他类目的预估销量。');
     return;
    }
-   if(current.has('上新商品已核对已售')){
-    note='同一商品的已售来自天猫商品详情，保留原值，不代表上新周期内销量。';
-    return;
+
+   const multi=current.has('多类目')||leaves.every(s=>current.has(s));
+   if(multi)note='页面同时选中多个类目，仅引用可核对的目标商品，不能推断卫浴五金类目整体销量。';
+   if(!page.tables.some(([headers])=>headers.some(h=>field(h)==='昨日销量'))){
+    const yesterday=pick('昨日','昨天','昨日销量');
+    if(yesterday)return yesterday;
    }
-   const shops=/^(同类|相关)?监控店铺\((\d+)\)$/,items=/^近期上新商品\((\d+)\)$/;
-   const selectedShop=[...current].find(s=>shops.test(s));
-   const rank=s=>s?.startsWith('同类')?2:s?.startsWith('相关')?1:0;
-   if(selectedShop)attempted.add(selectedShop);
-   const shop=[...options].filter(s=>shops.test(s)&&!attempted.has(s))
-    .sort((a,b)=>rank(b)-rank(a)||Number(a.match(shops)[2])-Number(b.match(shops)[2]))[0];
-   const item=[...options].filter(s=>items.test(s)).sort((a,b)=>Number(a.match(items)[1])-Number(b.match(items)[1]))[0];
-   if(!shop&&!item&&!page.tables.length&&!current.has('上新监控')){
-    const action=pick('上新监控','竞店上新监控','竞店上新');
-    if(action)return action;
-   }
-   const matches=[],wanted=category.split('/').at(-1);
-   let comparable=false,hasSales=false,named=false,numbered=false;
-   for(const [fields,...rows] of page.tables){
-    const col=key=>fields.indexOf(key);
-    for(const row of rows){
-     const n=Number(row[col('上新序号')]);
-     const title=normalize(row[fields.findIndex(h=>/^(?:商品|宝贝|产品)(?:名称|标题|名|信息)?$/.test(normalize(h)))]);
-     if(n)numbered=true;
-     if(title)named=true;
-     if(title&&wanted&&(department?!departmentRow(row[col('类目')],title):!title.includes(wanted)&&!titleLead(title,wanted)))continue;
-     if(title)comparable=true;
-     const sold=row[fields.findIndex(h=>/^(?:已售|销量|已售件数|销售件数)$/.test(normalize(h)))];
-     if(/\d/.test(sold)){hasSales=true;continue;}
-     if(!n)continue;
-     const label=(row[col('天猫商品ID')]?'上新商品已售':'近期上新商品')+'('+n+')';
-     if(!options.has(label))continue;
-     const price=Number(String(row[fields.findIndex(h=>/^(?:价格|售价|零售价|标价)$/.test(h))]||'').replace(/[¥￥元]/g,''));
-     const fit=target&&price>0&&price>=target[0]&&price<=target[1];
-     matches.push({label,n,score:(title?2:0)+(fit?1:0)});
+   // A checked parent can include kitchen, ceramics and furniture. Never
+   // assign the whole grid to one leaf. Retain original row coordinates.
+   const scroll=page.scroll;
+   const sampled=productSample(page,category||'卫浴五金',activeLeaf,process?.qualitative===true);
+   const tables=[],source=[],missing=new Set();
+   for(const [i,[headers,...rows]] of sampled.entries()){
+    const cols=fields.map(name=>headers.findIndex(h=>field(h)===name));
+    const positions=[],kept=[];
+    const title=headers.findIndex(h=>itemHeader.test(normalize(h)));
+    for(const [j,row] of rows.entries()){
+     const measured=cols.map(index=>index>=0&&/\d/.test(row[index]));
+     if(!normalize(row[title])||!measured.some(Boolean))continue;
+     for(const [k,found] of measured.entries())if(!found)missing.add(fields[k]);
+     kept.push(row);
+     positions.push(page.marketSample.source[i].rows[j]);
+    }
+    if(kept.length){
+     tables.push([headers,...kept]);
+     source.push({table:page.marketSample.source[i].table,rows:positions});
     }
    }
-   // Stay with an actual comparable product over any shop-name hint.
-   // Check only a bounded number of already monitored shops.
-   if(!comparable&&!hasSales&&shop&&!attempted.has('detail')&&
-      [...attempted].filter(s=>shops.test(s)).length<3&&
-      (!selectedShop&&!hasProduct(page)||rank(shop)>rank(selectedShop)||named&&!matches.length)){
-    const action=pick(shop);
-    if(action)return action;
+   if(!tables.length){
+    delete page.marketSample;
+    const key=JSON.stringify(['商品榜',activeLeaf,scroll?.position,page.tables]);
+    if(scroll?.report&&scroll.down&&!attempted.has(key)){
+     attempted.add(key);
+     suppressed(page);
+     return {action:'scroll',value:'down',label:'向下滚动'};
+    }
+    return reject('蝉妈妈已选「'+activeLeaf+'」，未读到同一商品的目标销量字段。');
    }
-   const best=matches.sort((a,b)=>b.score-a.score||a.n-b.n)[0];
-   const candidate=best?.label||(!numbered&&(!named||comparable)&&!hasSales&&item);
-   if(candidate&&!attempted.has('detail')){
-    const action=choose(s=>s===candidate,{retain:hasProduct(page)});
-    if(action){attempted.add('detail');return action;}
-   }
-   if(named&&!comparable&&!matches.length&&wanted){
-    return reject('当前已监控店铺的可见上新未能对应目标品类。建议从同场景、同价带的市场排行商品找对标店并说明理由。没有新增关注。');
-   }
-   if(!hasSales&&(current.has('上新商品需跨站')||current.has('商品详情链接未明'))){
-    note='上新商品详情需跨站或地址未核实，未打开外链。请在当前任务确认已授权本机 Chrome 的边界 BI 与天猫。本站未显示已售，店铺上新数不能当作销量。';
-    if(!page.tables.length)gap=note;
-   }
-   return;
-  }
-  if(site==='chanmama'){
-   const leaf=s=>/^(?:卫浴五金|五金卫浴)$/.test(s);
-   if([...current].some(leaf)){
-    if(current.has('多类目'))note='页面同时选中多个类目，仅引用可核对的目标商品，不能推断卫浴五金类目整体销量。';
-    return;
-   }
-   const group=s=>/^(?:家具建材|家居建材|厨房卫浴)$/.test(s);
-   const action=choose(leaf)||(!current.has('厨房卫浴')&&pick('厨房卫浴'))||
-    (![...current].some(group)&&pick('家具建材','家居建材'))||
-    (![...available].some(s=>leaf(s)||group(s))&&!current.has('商品榜')&&!current.has('商品榜单')&&(pick('商品榜','商品榜单')||(!current.has('商品')&&pick('商品'))));
-   if(action)return action;
-   if([...available].some(s=>leaf(s)||group(s))||page.tables.length)
-    reject('未确认蝉妈妈卫浴五金筛选已生效，未采用其他类目的预估销量。');
+   page.marketSample.source=source;
+   page.marketSample.channel='chanmama';
+   if(missing.size)note+='部分商品缺少'+[...missing].join('、')+'，留空项不计作零销量。';
+   projectMarketRows(page,tables);
    return;
   }
 
@@ -179,7 +181,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
   const hasPicker=[...options].some(s=>s.startsWith('类目·')||s==='分析类目');
   const ranked=[...current].some(s=>/^市场排[行名]$/.test(s))||[...available].some(s=>/^交易(?:总量|增速)$/.test(s));
   if(!ranked){
-   const action=pick('市场排行','市场排名')||(!hasProduct(page)&&!current.has('市场')&&pick('市场'));
+   const action=pick('市场排行','市场排名')||pick('市场洞察')||(!hasProduct(page)&&!current.has('市场')&&pick('市场'));
    if(action)return action;
   }
   const matches=active===category||department&&departmentCategory(active)&&!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(path);
@@ -225,11 +227,21 @@ export function createSelectionGuide(site,process,mission,goal=''){
    if(page.tables.length)projectMarketRows(page,productSample(page,category,active,process?.qualitative===true&&process.research?.qualitative===true));
    note='仅核实了上级类目，按商品名判断关联性，不代表目标细分类目整体。';
   }
+  // A correct category heading alone does not make each product relevant.
+  // Keep the original grid for pagination and only expose matching products.
+  if(department&&(matches||!path)&&page.tables.length){
+   const relevant=productSample(page,category,active||'未知',process.qualitative);
+   if(relevant.length!==page.tables.length||relevant.some((table,i)=>table.length!==page.tables[i].length)){
+    projectMarketRows(page,relevant);
+    note='按同一行商品名与类目核对卫浴五金，未用店名或相邻行判定产品。';
+   }else delete page.marketSample;
+  }
   if(!current.has('商品')&&options.has('商品')&&ranked){
    const action=pick('商品');
    if(action)return action;
    if(!hasProduct(page))return reject('未确认市场排行已切换到商品。');
   }
+  if(ranked&&current.has('店铺')&&!current.has('商品'))return reject('未确认切到商品，店铺排名不作为同款的交易依据。');
   const metric=[...current].find(s=>/^交易(?:总量|增速)$/.test(s));
   if(metric!==order&&options.has(order)){
    const action=pick(order);
@@ -249,24 +261,36 @@ export function createSelectionGuide(site,process,mission,goal=''){
    finish=step?.reason||'';
    return step?.move;
   }
-  if(!target)return pageTurn();
+  // A broad supervised assignment covers the visible native buckets. Only
+  // a user-supplied numeric range can authorize filling a custom filter.
+  const allBands=!target&&mission?.sweep&&ranked&&!/当前价(?:格)?带|原价(?:格)?带|价格?带不限|不限价(?:格)?带|不(?:用|要)?筛(?:选)?价/.test(goal)&&
+   [...available].some(s=>s.startsWith(priceLabel)&&interval(s));
+  if(!target&&!allBands){
+   // Do not inherit a narrow bucket left by the prior operator.
+   if(ranked&&options.has(priceLabel+'不限')&&!current.has(priceLabel+'不限')&&
+      [...current].some(s=>s.startsWith(priceLabel))&&!/当前价(?:格)?带|原价(?:格)?带/.test(goal)){
+    const clear=pick(priceLabel+'不限');
+    if(clear)return clear;
+    note+='未能恢复不限价带，结果只覆盖实际选中档。';
+   }
+   return pageTurn();
+  }
   if(![...available].some(s=>s.startsWith(priceLabel))){
    if(hasProduct(page)&&!page.tables.some(([header])=>header.some(h=>/^(?:商品)?(?:价格|售价|单价|价格带|价格区间)$/.test(h))))
     note+='未见价格带筛选或单品售价，无法确认目标价位。';
    return pageTurn();
   }
-  const exact=priceLabel+target.join('-');
-  if(!available.has(exact)){
+  if(target&&!available.has(priceLabel+target.join('-'))){
    const custom=pick('价格带·自定义')||pick('价格带·应用指定范围');
    if(custom)return custom;
   }
-  const choices=bands(available,target);
+  const choices=bands(available,target||[0,Infinity]);
   const selectedBand=choices.find(({label})=>current.has(label));
   if(selectedBand){
    // Even an empty bucket is a completed observation. Move on to the
    // next overlapping bucket and preserve the empty one as a limitation.
    seenBands.add(selectedBand.label);
-   if(selectedBand.range.some((value,i)=>value!==target[i]))
+   if(target&&selectedBand.range.some((value,i)=>value!==target[i]))
     note+='所选平台价带与目标价带仅部分匹配，按行核对售价，未核实目标价带整体成交。';
    const turn=pageTurn();
    if(turn)return turn;
@@ -278,6 +302,8 @@ export function createSelectionGuide(site,process,mission,goal=''){
     if(action)return action;
    }
   }
+  if(choices.some(({label})=>!seenBands.has(label))&&selectedBand)
+   note+='有价格档未能选中，仅使用已核实的价格档。';
   if(!selectedBand){
    if(!choices.length&&current.has('价格带·不限')){
     note+='平台未提供相交预设，按行核对可见商品售价，缺价仅作线索。';
@@ -286,7 +312,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
    return reject('未确认目标价格带或重叠区间，未引用当前价格榜。');
   }
  }
- return {inspect,gap:()=>gap,note:()=>note,finish:()=>finish};
+ return {inspect,gap:()=>gap,note:()=>note,finish:()=>finish,progress:()=>scan?scan.progress():''};
 }
 
 

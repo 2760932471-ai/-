@@ -64,8 +64,16 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
  function list(){
   if(!records.size&&failed)return '<p role="status">暂时无法获取网站列表，正在重试。</p>';
   const entries=[...removed.values()];
-  const optional=entries.filter(r=>r.optional).map(r=>'<div class="bookmark-removed" data-browser-catalog-item="'+esc(r.site)+'"><span>可选报表 · '+esc(r.name)+'（需单独授权）</span><button class="text-button" type="button" data-bookmark-restore="'+esc(r.site)+'">添加'+esc(r.name)+'</button></div>').join('');
-  const deleted=entries.filter(r=>!r.optional);
+  // Keep a disabled optional source visible and individually actionable.
+  // Neither restoring it nor adding it can reuse another site's grant.
+  const optional=entries.filter(r=>r.optional||r.site==='chanmama').map(r=>{
+   const action=r.optional?'添加':'恢复';
+   const hint=r.site==='chanmama'?'商品榜 → 家居建材 → 五金卫浴。查看昨日预估销量及直播、视频、商品卡分布。':'';
+   return '<div class="browser-report-row" data-browser-catalog-item="'+esc(r.site)+'"><div><strong>'+esc(r.name)+' · '+(r.optional?'待添加':'已移除')+'</strong>'+
+    '<small>'+hint+'添加后需单独授权总控浏览。</small></div><div class="bookmark-actions">'+
+    '<button class="secondary" type="button" data-bookmark-restore="'+esc(r.site)+'"'+(removing||failed?' disabled':'')+'>'+action+esc(r.name)+'</button></div></div>';
+  }).join('');
+  const deleted=entries.filter(r=>!r.optional&&r.site!=='chanmama');
   const gone=deleted.map(r=>'<div class="bookmark-removed"><span>'+esc(r.name)+'</span><button class="text-button" type="button" data-bookmark-restore="'+esc(r.site)+'">恢复网站</button></div>').join('');
   return optional+(gone?'<details class="bookmark-trash"><summary>已删除的预设网站（'+deleted.length+'）</summary>'+gone+'</details>':'')+
    [...records.values()].filter(site=>site.custom).map(row).join('');
@@ -101,7 +109,7 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
   }
   for(const el of document.querySelectorAll?.('[data-bookmark-empty]')||[])el.hidden=!word||!!count;
   for(const el of document.querySelectorAll?.('[data-site-group]')||[])el.hidden=!el.querySelector('[data-browser-catalog-item]:not([hidden])');
-  for(const el of document.querySelectorAll?.('[data-site-joint],[data-site-initial]')||[])el.hidden=!!word;
+  for(const el of document.querySelectorAll?.('[data-site-joint],[data-site-initial],[data-site-selection]')||[])el.hidden=!!word;
  }
  function paint(rows,error=false,pending='',deleted=[]){
   if(!active())return;
@@ -126,7 +134,8 @@ export function createBrowserBookmarks({state,request,esc,open,toast,update,acti
    await request(restore?'restoreSite':'removeSite',version(site));
    if(!active())return;
    if(!restore)records.delete(id);
-   toast((site.optional?'已添加':restore?'已恢复':'已删除')+'「'+site.name+'」。');
+   toast((site.optional?'已添加':restore?'已恢复':'已删除')+'「'+site.name+'」。'+
+    (restore&&site.site==='chanmama'?'请在 Chrome 插件单独勾选蝉妈妈并允许总控浏览，或在工作台浏览器登录。':''));
   }catch(error){
    if(active())toast(error.message);
   }finally{

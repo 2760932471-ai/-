@@ -915,20 +915,20 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  function selectionExport(g){
   if(!currentSelection(g))return '';
   const customer=customerSelection(g);
-  const button=(format,text)=>'<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(format==='main'?customer.jobId:'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
-  return (customer?button('pdf','下载客户版 PDF')+(customer.jobId?button('main','下载概念主图'):''):'')+
+  const button=(format,text)=>'<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(format==='pdf'?'':customer.jobId||'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
+  return (customer?button('pdf','下载客户版 PDF')+(customer.plan?button('plan','下载内容方案'):'')+(customer.jobId?button('main','下载概念主图'):''):'')+
    '<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载含原始引文、员工汇报和分析过程的内部评审版">导出选品报告'+(customer?'（内部版）':'')+'</button>';
  }
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-customer-copy]');
   if(!button||button.disabled)return;
-  const ws=currentWorkspace(),data=button.dataset,pdf=data.copyType==='pdf';
+  const ws=currentWorkspace(),data=button.dataset,pdf=data.copyType==='pdf',plan=data.copyType==='plan';
   const current=()=>state.goals.find(g=>g.id===state.goal&&g.id===data.customerCopy);
   const goal=current(),time=goal?.updatedAt;
   const fresh=()=>{
    const g=current(),view=g&&customerSelection(g);
    return ws===currentWorkspace()&&view&&view.cardId===data.copyCard&&String(g.version)===data.copyVersion&&
-    g.updatedAt===time&&(pdf||view.jobId===data.copyJob);
+    g.updatedAt===time&&(pdf||((plan?view.plan:view.jobId)&&(view.jobId||'')===data.copyJob));
   };
   if(!fresh())return toast('任务或交付物已更新，请刷新后重新导出。');
   button.disabled=true;
@@ -939,10 +939,10 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    try{
     const link=document.createElement('a');
     link.href=url;
-    link.download='慕雅居-'+(pdf?'选品决策报告':'概念主图')+'-v'+goal.version+(pdf?'.pdf':'.png');
+    link.download='慕雅居-'+(pdf?'选品决策报告':plan?'形成内容方案':'概念主图')+'-v'+goal.version+(pdf?'.pdf':plan?'.html':'.png');
     document.body.append(link);link.click();link.remove();
    }finally{setTimeout(()=>URL.revokeObjectURL(url),30000);}
-   toast(pdf?'已导出三页选品报告，请在分享前核对。':'已导出方形概念主图，请在使用前核对实物。');
+   toast(pdf?'已导出三页选品报告，请在分享前核对。':plan?'已导出内容方案。用浏览器打开可查看或打印。':'已导出方形概念主图，请在使用前核对实物。');
   }catch(error){toast(error.message);}
   finally{button.disabled=false;}
  });

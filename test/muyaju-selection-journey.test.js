@@ -7,6 +7,7 @@ import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 import {createSelectionGuide,selectionScopeNote} from '../src/workforce/selection-guide.js';
 
 const product='手持花洒';
+const listingDate=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
 const role={channelGuide:'muyaju',qualitative:true,category:product};
 const table=[[['商品名称','支付买家数'],[product,'50~100']]];
 const wrong=[[['商品名称','支付买家数'],['厨房水槽','100~250']]];
@@ -94,7 +95,7 @@ test('边界 BI 仅操作监控列表，点最近一件商品并保留已售下�
  const {result,clicked}=await read('bi',[
   screen(['上新监控']),
   screen([shop,'监控店铺（2）'],['上新监控']),
-  screen(['近期上新商品（2）',item],[shop],[[['店铺名称','商品名称','上新日期'],['在监控的卫浴店',product,'2026-01-18']]]),
+  screen(['近期上新商品（2）',item],[shop],[[['店铺名称','商品名称','上新日期'],['在监控的卫浴店',product,listingDate]]]),
   screen([],['商品详情'],[[['商品名称','已售'],[product,'100+']]])
  ],['已售'],'在上新监控查竞店上新商品已售');
  assert.deepEqual(clicked,['上新监控',shop,item]);
@@ -111,7 +112,7 @@ test('边界 BI 仅核实标价时，未显示销量只作说明，不阻断已�
 
 test('边界 BI 只有跨站卡片时保留上新记录，明确缺口且不发起天猫请求',async()=>{
  const {result,clicked}=await read('bi',[screen(['监控店铺（1）'],['监控店铺（1）','上新商品需跨站'],
-  [[['店铺名称','商品名称','上新日期'],['在监控的卫浴店',product,'2026-01-18']]])],['上新日期'],'查竞店上新商品销量');
+  [[['店铺名称','商品名称','上新日期'],['在监控的卫浴店',product,listingDate]]])],['上新日期'],'查竞店上新商品销量');
  assert.deepEqual(clicked,[]);
  assert.match(JSON.stringify(result.artifacts),/上新数不能当作销量/);
  assert.doesNotMatch(JSON.stringify(result.artifacts),/tmall\.com/);

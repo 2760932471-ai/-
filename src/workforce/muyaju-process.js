@@ -1,5 +1,5 @@
-import {defaultSelectionCategory} from './selection-subject.js';
-import {reportRole,builtinReport} from './report-routing.js';
+import {defaultSelectionCategory,bathroomScope} from './selection-subject.js';
+import {reportRole,builtinReport,reportRoles} from './report-routing.js';
 
 // Operational policy of the workspace-bound role. A source describes a
 // question to investigate. It cannot grant access to a website or an account.
@@ -33,8 +33,14 @@ const operations={
  bi:'按同场景、品类、价格选已监控竞店。没有可比店时根据已有同价带竞品列出建议观察的店铺和依据，不擅自新增监控。保留“已售”的原值，店铺数字与当日上新数另计。',
  chanmama:'若直播渠道集中，先检验去掉主播、补贴和演示后需求是否成立。再对照站内同类表现和已有目录，缺目录只保留市场判断。'
 };
+const sweepHints={
+ sycm:'卫浴五金找方向时，筛价带后逐页查看至末页，只采纳相关商品。',
+ dmp:'卫浴五金找方向时，打开分析类目 → 家装主材 → 卫浴五金，按实际菜单逐个子类查宝贝热销新品，不能停在店铺榜。',
+ bi:'卫浴五金找方向时，在已监控的店铺逐家查看近3天上新，逐件核对已售。',
+ chanmama:'将站外新形态带回天猫同类报表核对替代品、价格和使用场景。'
+};
 const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>
- [id,(channelMethods[id]||'')+advice+(operations[id]||'')]));
+ [id,(channelMethods[id]||'')+advice+(operations[id]||'')+(sweepHints[id]||'')]));
 const previousBI=channelAdvice.bi.replace('。仅在当前任务和双重授权有效时，核对上新卡片对应的天猫商品已售。','，不跳转外部商品页。');
 const previousBIMethod=channelMethods.bi.replace('授权缺失、页面验证或商品编号不符时保留已读记录，继续分析。','仅有外链时记录缺口。');
 const defaultRules=()=>Object.entries(channelHints).map(([id,focus])=>({id,focus,condition:'问题与该来源提供的证据对应时',counterexample:'口径不明或对象不匹配时，列出限制。'}));
@@ -45,7 +51,8 @@ function currentRules(rules){
  return defaultRules().map(rule=>{
   const saved=rules.find(r=>r.id===rule.id);
   if(!saved)return rule;
-  const prior=[channelAdvice[rule.id],(channelMethods[rule.id]||'')+channelAdvice[rule.id]];
+  const previous=(channelMethods[rule.id]||'')+channelAdvice[rule.id];
+  const prior=[channelAdvice[rule.id],previous,previous+(operations[rule.id]||'')];
   if(rule.id==='bi')prior.push(previousBI,previousBIMethod+previousBI);
   return prior.includes(saved.focus)?{...saved,focus:rule.focus}:saved;
  });
@@ -109,15 +116,68 @@ export function withMuyajuGuidance(inventory,guide){
   return selectionHint?{...source,selectionHint}:source;
  });
  const defaultCategory=guide?.defaultCategory||defaultSelectionCategory;
- return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，各站核实同一范围，不能顺着网站默认榜单改选其他品类。前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。可选其他已授权来源，不照抄清单。'};
+ return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，各站核实同一范围，不能顺着网站默认榜单改选其他品类。前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。在卫浴五金全类目找打样方向时，按岗位约定逐站核对已授权的达摩盘、生意参谋、边界 BI 和蝉妈妈，用户限定范围优先。一站未取到数据，仍要查其他站，不以四站都有数据作为建议前提。'};
 }
+// Build operations only after validating the planner's proposal. Neither a
+// model-supplied flag nor a familiar site name can grant browser access.
+export function planHardwareSweep(research,inventory,{category,priceBand,requested,excluded,roles}){
+ if(!bathroomScope(category))return research;
+ const metric=/交易增速|起量|增长/.test(requested)&&!/交易总量/.test(requested)?'交易增速':'交易总量';
+ const missions={
+  dmp:{
+   question:'市场分析 → 市场榜单 → 分析类目 → 家装主材 → 卫浴五金，逐个子类选择宝贝 → 热销新品。哪些新链接已出现成交？',
+   why:'对照上架天数、统计期与成交件数，不用付费点击或排名代替成交。',
+   signals:['商品ID|宝贝ID','所属店铺|店铺','上架天数|上架日期','成交件数|成交量'],
+   enoughWhen:'各子类记录具体商品或未读原因，单期成交不推算日销。'
+  },
+  sycm:{
+   question:'市场洞察 → 卫浴五金 → 市场排行 → 商品 → '+metric+'，筛选'+(priceBand||'可见价格带')+'，逐页查看到末页。哪些五金商品值得跟进？',
+   why:'核对榜单口径、价格带和统计期，按商品与店铺关联原值。',
+   signals:['商品|商品名称','店铺',metric+'|支付买家数|支付金额|交易指数','价格带|价格'],
+   enoughWhen:'记录已查范围和未读页，区间保留原值，跨档需另核具体规格。'
+  },
+  bi:{
+   question:'上新监控 → 逐家已监控店铺 → 近3天上新 → 对应商品详情。哪些卫浴五金新品出现销售线索？',
+   why:'逐件核对主图、规格、展示价和已售原文，区分上新数与销量。',
+   signals:['店铺','上新日期|上架日期','商品|商品名称','已售|销量','规格|SKU','展示价|价格'],
+   enoughWhen:'逐店记录新品、无上新或未读原因。未标周期的已售不当作近3天销量。'
+  },
+  chanmama:{
+   question:'商品榜 → 家居建材 → 五金卫浴，兼容家具建材 → 厨房卫浴 → 卫浴五金。哪些形态值得回站内验证？',
+   why:'区分直播集中带货和日常购买线索。',
+   signals:['昨日销量','直播销量','视频销量','商品卡销量','关联达人','关联视频'],
+   enoughWhen:'核对实际选中类目和统计日，分渠道保留预估区间，不外推站内成交。'
+  }
+ };
+ const sweep=[],sweepGaps=[];
+ for(const role of roles.length?roles:reportRoles){
+  if(!missions[role.site]||role.alias.test(excluded)||role.site==='chanmama'&&/站外|抖音/.test(excluded))continue;
+  const source=inventory.sources.find(s=>s.site===role.site&&builtinReport(s.id)===role);
+  const grant=source&&inventory.reports.find(r=>r.id===source.id);
+  if(!grant||grant.custom||!grant.ready||grant.loginRequired||grant.scope!=='website.read'||grant.executorId!==grant.id||!grant.supervised||!grant.monitored){
+   sweepGaps.push(role.name+(roles.length?' 未完成指定核对。':' ')+
+    '缺少可用的浏览授权，请核对常用网站入口、登录状态和插件授权。');
+   continue;
+  }
+  sweep.push({id:source.id,name:source.name,required:!!source.required||roles.includes(role),sweep:true,subject:'product',comparison:'single',...missions[role.site]});
+ }
+ const gaps=[...new Set([...sweepGaps,...research.gaps])];
+ if(!sweep.length)return {...research,gaps,sweepGaps};
+ // Keep local evidence. Do not mix legacy one-shot bindings into a monitored
+ // browser run, which would disable guided navigation for all four sites.
+ const local=research.sources.filter(s=>s.id==='workspace');
+ const bookmarks=research.sources.filter(s=>inventory.reports.some(r=>r.id===s.id&&r.custom));
+ if(research.sources.some(s=>s.required&&!roles.includes(builtinReport(s.id))))return {...research,gaps,sweepGaps};
+ return {...research,sweep:true,sources:[...local,...sweep,...bookmarks],gaps,sweepGaps};
+}
+
 export const opportunityCriteria='对每个候选方向按证据判断机会类型。已有基础款的衍生要指明我方款号、可复用结构和配件或适配变化。自有爆品升级要核对本款表现、重复的使用问题和改进方法。竞品或站外机会切入要说明参考商品或场景、已有解法和差异假设。内部推品只是线索。不能确认时标明缺哪项依据、怎么核实，不必凑齐三类。';
 export const muyajuDuties=[
  '可独立承接选品目标。你负责逐款比较并取舍。找出谁在什么条件下做什么动作、现有解法的代价，判断问题出在产品、配件、选购表达还是流量与促销。分清目标零售价、竞品对应规格的可见价、我方可做价格和供应成本。',
  '本店资料可选。没有本店款号、成本或反馈时，用可见竞品或原有使用方法作对照，给出具体的市场机会和可逆试验。不能断言本店有货、缺款、畅销或盈利。不为等待店铺资料中断方向判断。只在用户明确要求核实本店事实时保留该项未决。',
  '把最有力的替代解释和最省投入的办法分开比较。写清为什么先试这一款，什么结果使另一种办法反超，谁用什么动作验证。允许只改表达、验证配件或暂缓。',
  '选品期间暂不打开天猫页面采集评价或问大家。仅在边界 BI 与天猫均已授权且任务允许时，通过本机 Chrome 核对上新卡片对应商品的已售及规格。可参考已提供的评价原文。缺少评价时说明影响，继续用可核实的资料完成分析和报告，不等待登录或补采。',
- '按证据价值选入口。生意参谋市场排行看类目和价带内的交易总量或增速。达摩盘宝贝热销新品看上架天数和成交。边界 BI 上新监控看竞店近期商品的已售原文。蝉妈妈看卫浴五金站外预估销量与渠道。未接入渠道列待补，不虚构查过。',
+ '按用户范围选入口。在卫浴五金全类目找方向时，逐站核对可用的四个渠道。生意参谋市场排行筛价带后翻页看交易总量或增速。达摩盘逐个子类查宝贝热销新品的上架天数和成交。边界 BI 逐店查近3天上新商品的已售原文。蝉妈妈看卫浴五金站外预估销量与渠道。未接入渠道列待补，不虚构查过。',
  opportunityCriteria,
  '从榜单或店铺落到具体商品、主图、SKU，对照本店同款和相近款，判断是补空白、补弱项还是重复。解释可能起量的原因与反例，单期名次不推增长。分别核实消费者在意什么、竞品没满足或没讲清什么、我方能否兑现。缺一项就标明差异化假设和验证办法。示例、排名和筛选阈值都不能代替判断。',
  '按场景和需求、功能或款式、目标价带说明继续、补证或暂缓的原因。交付产品方向、参考竞品、机会依据、产品要求、供给待核实项。先给内部策划提案，以我方已核实的产品事实定稿。仅在新证据会影响取舍时补查。'
@@ -164,6 +224,13 @@ export function selectionContext(requested,choice){
 export function ownerContext(requested,choice,defaultCategory){
  const context=selectionContext(requested,choice);
  if(!defaultCategory)return context;
+ // The bound department is the 卫浴五金 branch of 家装主材. The adjacent
+ // 五金/工具 branch is a different market, even if a planner shortened both.
+ const tools=requested.match(/五金\s*[\/／]\s*工具|五金工具/)?.[0];
+ if(tools&&(!context.category||context.category==='五金'))return {...context,category:'五金工具',scopeSource:'request'};
+ if(bathroomScope(defaultCategory)&&!tools&&
+    /^(?:五金|五金类目|五金品类)(?:下的?(?:所有|全部)?子(?:分类|类目))?$/.test(context.category))
+  return {...context,category:defaultCategory,scopeSource:'employee'};
  if(context.category&&!/^(?:近期|最近|哪些|什么|值得|适合|产品|商品|方向|新品|新款|打样|选品|机会|推荐|品类|类目|款式|调研|开发|潜力|优先|本店|店铺|配件|升级|衍生)+$/.test(context.category))
   return {...context,scopeSource:'request'};
  return {category:defaultCategory,scopeSource:'employee',path:context.path,priceBand:context.priceBand};

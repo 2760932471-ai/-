@@ -6,6 +6,9 @@ import {cleanCell,conflictingProduct} from './selection-measures.js';
 // selection brief needs a reason to inspect another page of the same table.
 export function researchMode(request,planned=false){
  if(/逐日|按天|每日|每天|日报|初始化|补齐日期|逐天/.test(request))return 'daily';
+ // A visit to every monitored shop or hardware leaf is still a product
+ // study. Preserve explicit daily/whole-table requirements elsewhere.
+ if(planned)request=request.replace(/(?:遍历|读完)?(?:全部|所有|每个|各个|每家|逐个|逐家)?(?:已监控的?|监控的?|五金(?:类目)?下的?|卫浴五金(?:类目)?下的?)?(?:子分类|子类目|子类|细分类目|店铺|竞店|对标店)/g,'');
  if(/全量|全部|所有|全表|整表|全榜|逐条|逐行|遍历|读完|完整(?:采集|读取|报表|榜单|数据)|前\s*[一二三四五六七八九十百\d]+|top\s*\d|同步|增量入库|重新采集/i.test(request))return 'full';
  return planned||/选品|调研|推荐|值得|跟进|新品机会|新款机会|潜力款|初筛|抽样|趋势分析|分析.{0,8}趋势|(?:看看|有哪些|有什么|找出?).{0,16}(?:新品|新款)/.test(request)?'study':'full';
 }
@@ -96,6 +99,11 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
     if(mission.subject&&mission.subject!=='any'&&!id||scope&&!path&&!label)continue;
     visible=true;
     const fields=matches.map(indices=>indices.find(i=>informative(cells[i])));
+    // Signals selected by the planner can omit a useful station field. A
+    // directly visible sale, launch or estimate can still be cited as such.
+    const direct=mission.sweep&&qualitative&&item&&names.findIndex((name,i)=>
+     /^(?:支付买家数|支付件数|交易增速|成交件数|成交人数|昨日销量|昨日预估销量|已售|已售件数|销量|上新日期|上架日期)$/.test(name)&&informative(cells[i]));
+    const stationField=Number.isInteger(direct)&&direct>=0;
     const board=get(/^(?:来源)?榜单(?:名称|类型)?$/);
     const valid=fields.map(i=>i!==undefined);
     const key=JSON.stringify([path,page.marketSample?.category,header,cells,window]);
@@ -104,10 +112,10 @@ function questionCheck({mission,category,goal,days=[],site,qualitative=false}){
      // Unrecognized columns still go to the model. This cheap check never
      // treats the fact that a table exists as validation of a hypothesis.
      facts.add('visible');
-     if(!fields.length||valid.some(Boolean)){
+     if(stationField||!fields.length||valid.some(Boolean)){
       contributed=true;
       const lead=qualitative?directionalLead(mission.subject==='product'?item:mission.subject==='any'?label||owner||path:id,
-       names,cells,fields,scope):mission.comparison&&id&&valid.some(Boolean);
+       names,cells,stationField?[...fields,direct]:fields,scope):mission.comparison&&id&&valid.some(Boolean);
       if(lead&&!page.blocked&&!page.monitor.filterGap&&page.snapshotId){
        if(!observed.has(page))observed.set(page,[]);
        observed.get(page).push({table:table+1,row:row+1,quote:cells.join('\t')});
