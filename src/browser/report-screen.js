@@ -244,7 +244,11 @@ function screenScroll(scan){
   // Before any product rows are visible, a persistent navigation tree
   // otherwise outweighs the report. Follow the ranking controls' own
   // scrolling pane. Do not read the table until it enters the viewport.
-  for(let parent=scan.dmpAnchor.parentElement;parent&&parent!==root;parent=parent.parentElement){
+  // A fixed filter row need not share a scroll parent with the ranking.
+  // Prefer the sole product table over a tall sidebar. Its data is read
+  // on the next observation only after the rows enter the visible pane.
+  const [grid]=scan.dmpGrids?.size===1?scan.dmpGrids:[];
+  for(let parent=grid||scan.dmpAnchor.parentElement;parent&&parent!==root;parent=parent.parentElement){
    if(parent.clientHeight>=60&&parent.scrollHeight>parent.clientHeight+1&&
       /^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)&&
       screenVisible(parent)&&viewport(parent)){node=parent;break;}
@@ -294,8 +298,25 @@ function biWorkCards(entry,groups){
  const headings='h1,h2,h3,h4,h5,h6,div,span,p,strong,b,[role=heading]';
  const candidates=surfaceTargets+',section,article,li,'+headings;
  const tileClass='[class*="card" i],[class*="tile" i]',itemClass='[class*="item" i]';
- const appLabel=text=>biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,''));
+ const appLabel=text=>biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,'')
+  .replace(/(?:→|➜|NEW!)$/i,'').replace(/\.(?=(?:NEW)?$)/i,'。'));
  const competition=/竞争分析/.test(document.body.innerText);
+ // Workbench layout groups can have their own focus, active class,
+ // accessible name or pointer policy. Those belong to the group, not
+ // its child app. Only skip a group whose accessible text is innocuous.
+ const layout=el=>['aria-label','title'].every(key=>
+  /^(?:工作台|竞争分析|应用列表|竞争分析应用|上新监控)?$/.test((el.getAttribute(key)||'').trim()));
+ const safeGroup=(node,owner)=>{
+  for(let el=owner.parentElement;el&&node.contains(el);el=el.parentElement){
+   if(!layout(el)||el.matches('[aria-current=page],[aria-pressed=true],[aria-selected=true],[data-active=true]'))return false;
+  }
+  return true;
+ };
+ const sibling=el=>{
+  const name=screenLabel(el);
+  return name==='工作台'||/^AI助手[\u4e00-\u9fff，。、！!]{0,80}$/.test(name)||
+   el.matches(tileClass+','+itemClass)&&appLabel(name);
+ };
  for(const node of document.querySelectorAll(candidates)){
   if(node.textContent.trim().length>240||cards.some(card=>card.contains(node))||
      !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
@@ -313,9 +334,8 @@ function biWorkCards(entry,groups){
       !(delegated&&[...node.querySelectorAll(headings)].some(c=>screenVisible(c)&&screenLabel(c)===label)))continue;
    // A grid with several app tiles is not one malformed report. Only
    // descend through an inert grid of independently labelled applications.
-   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&
-      !node.matches('[aria-label],[title],[data-href],[data-url]')&&
-      [...node.children].every(el=>screenLabel(el)==='AI助手'||el.matches(tileClass+','+itemClass)&&appLabel(screenLabel(el)))&&
+   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&layout(node)&&
+      !node.matches('[data-href],[data-url]')&&[...node.children].every(sibling)&&
       [...node.children].map(screenLabel).join('')===text)continue;
    // A framework event registered on a child never sees a click directed
    // to the enclosing layout. Prefer a complete visible card over a layout
@@ -329,16 +349,23 @@ function biWorkCards(entry,groups){
     // Focusable custom cards often sit under an inert .item or .module.
     // Bind the complete card itself, not the surrounding focus container.
     const focus=surfaces.filter(el=>el.matches('[tabindex="0"],[tabindex="-1"]'));
-    owner=(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
-     surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||node;
+    // Match the old reader's independent .item/.card or pointer target
+    // before falling back to the newer module/application heuristics.
+    // A focusable module is often only a keyboard layout wrapper.
+    const child=delegated&&!pointer&&!node.matches(tileClass+','+itemClass)&&surfaces.slice(1).find(el=>
+     pointing(el)||el.matches(tileClass+','+itemClass));
+    owner=child||(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
+     surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||
+     (delegated&&!pointer?surfaces.at(-1):node);
    }
   }
   cards.push(node);
-  if(!label||!navigationLabel(label)||[node,owner].some(el=>getComputedStyle(el).pointerEvents==='none')||
+  if(!label||!navigationLabel(label)||getComputedStyle(owner).pointerEvents==='none'||
      owner.closest('label,summary,'+unsafeCard)||
      node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[data-href],[data-url]')||
      [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner)||
-     [node,owner].some(el=>['aria-label','title'].some(name=>el.hasAttribute(name)&&el.getAttribute(name).trim()!==label)))continue;
+     node!==owner&&!safeGroup(node,owner)||
+     ['aria-label','title'].some(name=>owner.getAttribute(name)?.trim()&&owner.getAttribute(name).trim()!==label))continue;
   const link=node.closest('a[href]');
   if(link&&(link.hasAttribute('ping')||!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
   // Some BI builds delegate to the title inside the white app card. Only
@@ -354,7 +381,11 @@ function biWorkCards(entry,groups){
     biTitle=heading;
   }
   const list=groups.get(label)||[];
-  list.push({node:owner,label,link,href:link?.href,selected:marked(node)||marked(owner),cardText:text,biEntry:true,biTitle});
+  // "active" on a descriptive launcher may indicate a highlighted app.
+  // A selected tab / current route remains non-actionable.
+  const launcher=label==='上新监控'&&competition&&text.length>15&&!owner.matches(surfaceTargets)&&
+   !owner.closest('[role=tab],[aria-selected=true],[aria-pressed=true],[aria-current=page],[data-active=true]');
+  list.push({node:owner,label,link,href:link?.href,selected:!launcher&&marked(owner),cardText:text,biEntry:true,biTitle});
   groups.set(label,list);
  }
  return cards;

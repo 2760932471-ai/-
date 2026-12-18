@@ -1,8 +1,9 @@
 import {exampleReviewLabel} from '../public/deliberation.js';
 import {productFrame} from './workforce/selection-opportunity.js';
+import {tableRow} from './workforce/selection-measures.js';
 import {candidateSubject} from './workforce/selection-decisions.js';
 import {requiresProductSubject} from './workforce/selection-subject.js';
-import {draftSelectionExample,legacyOpenSelection,automaticSelectionExample,sameSelectionExample,selectionExampleTarget} from '../public/selection-example.js';
+import {proposalCitations,draftSelectionExample,legacyOpenSelection,automaticSelectionExample,sameSelectionExample,selectionExampleTarget} from '../public/selection-example.js';
 import {availableSelectionFile,currentMainPlan,imagePlanReference,planningProduct,referencesPlan} from '../public/selection-design.js';
 import {imageRoles,imageRole,imageIntent} from '../public/image-routing.js';
 import {editedCampaignText,publicImageBrief} from './taskflows/review.js';
@@ -22,6 +23,17 @@ const imageDigest=base64=>createHash('sha256').update(Buffer.from(base64,'base64
 const exampleNotice='AI 生成的选品概念图，非商品实拍。外观、规格与适用条件以核验后的实物为准。';
 const exampleSlot=target=>target?.kind==='detail'?'selectionDetail':'selectionExample';
 const exampleTitle=target=>target.kind==='detail'?'商品详情页图':target.kind==='main'?'商品主图':'内容方案示例图';
+// Keep a sink's visible form consistent across the two illustrations.
+// Only pass predefined shape names common to the first direction and a
+// matching product title, never the merchant's complete text.
+function sinkFrame(subject,focus){
+ if(!/^水槽(?:单品|套餐)$/.test(subject))return '';
+ const titles=(focus.citations||[]).map(ref=>tableRow(ref)?.field(/^(?:天猫)?(?:商品|宝贝|产品|竞品)(?:名称|标题|名|信息|款式)?$|^品名$/)).filter(Boolean);
+ const shapes=['大单槽','小单槽','双槽','三槽'].filter(name=>focus.name?.includes(name)&&titles.some(t=>t.includes(name)));
+ const form=shapes.length===1?'，采用'+shapes[0]+'构型':'';
+ return '厨房水槽'+form+'。斜俯视呈现槽体、边缘和台面衔接。'+
+  (subject==='水槽单品'?'只展示槽体，不附赠或摆放套装配件。':'不自行添加或暗示套餐内未确认的配件。');
+}
 export function selectionExamplePrompt(g,target){
  const card=g.artifacts.find(a=>a.id===target.cardId).opportunity;
  // Forward only the visual direction. Do not attach research notes, pricing,
@@ -48,7 +60,7 @@ export function selectionExamplePrompt(g,target){
   '以随附的同款主图为外观参考，生成一张完整的商品详情页三屏长图。竖版 9:16，三段上下衔接，保持商品的外形、用色、结构和配件一致。不得原样返回、拉伸或重复拼贴主图。左右各留 10% 安全边距，关键信息在中央 80% 以内。':
   '生成一张正方形 1:1 电商商品主图，适合手机端列表缩略图。主体完整，轮廓与背景有清晰对比，四边留出安全间距。';
  return [framing,
-  name&&'主体为'+name,situation&&'使用情境为'+situation,scene&&'画面构思为'+scene,
+  name&&'主体为'+name,situation&&'使用情境为'+situation,scene&&'画面构思为'+scene,bound&&sinkFrame(subject,focus),
   '唯一主角是「'+name+'」。以商品为视觉中心，细节清晰，只保留必要的环境参照。手如入镜只能直接操作该商品，不得遮挡主体。',
   detail?'第一屏展示整体和使用环境。第二屏切换至侧前方特写，展示使用动作与接触位置。第三屏近拍同一商品可见的结构细节。三屏景别不同，使用统一的自然侧光、色彩和简洁背景。':
    '只画一个完整场景。商品居中占据画面大部分，突出关键使用部位。自然侧光，清晰材质，简洁背景。',
@@ -288,8 +300,18 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
  // a required flow node, consumes a new research round, or authorizes a retry.
  function exampleTarget(d,g,kind='main'){
   if(!g?.flow?.plan?.dispatch?.muyajuProcess)return;
-  const base=selectionExampleTarget(g,selectionEvidence(g,d));
-  if(base&&['main','detail'].includes(kind))return {...base,kind};
+  const chain=selectionEvidence(g,d);
+  const base=selectionExampleTarget(g,chain);
+  if(!base||!['main','detail'].includes(kind))return;
+  const process=g.flow.plan.dispatch.muyajuProcess;
+  if(!base.reviewId&&process.scopeSource&&g.flow.supervision?.verdict?.state==='partial'){
+   const card=g.artifacts.find(a=>a.id===base.cardId),o=card.opportunity;
+   // Re-derive the subject from just the verified rows at dispatch and
+   // again at delivery. An unrelated secondary quote cannot authorize it.
+   if((process.scopeSource==='employee'||o.qualitative)&&
+      candidateSubject(process,o.directions[0],proposalCitations(card,chain))!==o.subject)return;
+  }
+  return {...base,kind};
  }
  function checkExample(d,job){
   if(!job.selectionExample)return;
@@ -617,7 +639,8 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
     }
    }
    const subjectNotice=j.exampleSubject?'示例主体为「'+j.exampleSubject+'」。'+exampleReviewLabel[visualReview]+'。':'';
-   const imageReport=j.selectionExample?subjectNotice+exampleNotice:j.composition?mainImageReport(j.composition,dimensions,j.mode,!!framed):'';
+   const provisional=j.selectionExample&&goal.flow?.supervision?.verdict?.state==='partial';
+   const imageReport=j.selectionExample?subjectNotice+exampleNotice+(provisional?'本轮选品仍待补证，图片仅供内部讨论。':''):j.composition?mainImageReport(j.composition,dimensions,j.mode,!!framed):'';
    await files.save(j.id,base64);
    await transaction(d=>{
     current(j);
@@ -636,7 +659,7 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
       ...(kind?{outputKind:kind,width:dimensions.width,height:dimensions.height}:{}),
       origin:'reference',requiredForAcceptance:false,status:'draft'};
      g.artifacts.push(art);
-     const notice=draftSelectionExample(g,g.flow[exampleSlot(j.selectionExample)])?name+'已生成，尚待复核。':name+'已加入选品报告。';
+     const notice=provisional||draftSelectionExample(g,g.flow[exampleSlot(j.selectionExample)])?name+'已生成，尚待复核。':name+'已加入选品报告。';
      g.messages.push({id:randomUUID(),role:'agent',author:'图片制作',at:now(),text:notice+imageReport,artifactIds:[art.id]});
      // The second job is committed atomically with the first deliverable.
      // No view, page refresh or restart can initiate an extra paid call.

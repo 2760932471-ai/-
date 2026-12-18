@@ -21,7 +21,12 @@ const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-men
 const categoryOption='[role=option],[role=treeitem],[role=menuitem],li,.next-menu-item,.ant-select-item-option,[class*="cascader-menu-item" i]';
 const optionName=/^[\u4e00-\u9fff]{2,12}$/;
 const categoryCaption=/^(?:分析|商品|行业|切换|请选择)?(?:类目|品类)(?:筛选|选择)?$/;
-const categoryText=text=>text.replace(/\s+/g,'').replace(/[＞›>／/]+/g,'/');
+function categoryText(text){
+ const path=text.replace(/\s+/g,'').replace(/[＞›>／/]+/g,'/');
+ // Normalize only a complete kitchen breadcrumb. A dash in a product
+ // name, a range or a menu option is not evidence of a parent category.
+ return /^家装主材[\/→—-]厨房[\/→—-]水槽(?:套餐|单品)$/.test(path)?path.replace(/[→—-]/g,'/'):path;
+}
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
@@ -108,22 +113,35 @@ function dmpSegments(name,roots,visible,label,marked){
  const found=new Map();
  for(const root of roots){
   if(!visible(root)||root.closest('nav,aside,[role=menu],table,[role=grid],form,fieldset,footer'))continue;
-  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,[role=tab],[role=radio]')]){
+  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,label,strong,i,small,p,[role=tab],[role=radio]')]){
    if(el.textContent.length>35||!visible(el)||!allowed.test(label(el)))continue;
    const text=label(el);
+   // A board can mix text segments with a native, labelled radio.
+   // Handling only text segments used to hide the checked option before
+   // the generic filter reader could inspect it. Never follow label[for]
+   // to an outside input, or infer checked from the surrounding colour.
+   if(el.matches('label')&&el.querySelector('input[type=radio]')){
+    if(filterChoice(el,visible,label,marked)!==undefined&&!el.closest('button,a,[role=button],[role=link]'))
+     found.set(el,{node:el,click:el,text,active:el.control.checked});
+    continue;
+   }
    let node=el;
    while(node!==root&&node.parentElement&&label(node.parentElement)===text)node=node.parentElement;
    if(found.has(node))continue;
    const link=node.closest('a[href]')||node.querySelector('a[href]');
-   const invalid=excluded.replace('a[href],','')+',[data-url],[data-href],[type=submit],[command],[popovertarget],[ping],label';
+   const invalid=excluded.replace('a[href],','')+',[data-url],[data-href],[type=submit],[command],[popovertarget],[ping],label[for],label:has(input,button,select,textarea,a)';
    if(node.closest(invalid)||node.querySelector(invalid)||
       node.querySelectorAll('button,a,[role=button]').length>1||
       link&&(!dmpButtonLink(link)||link.target||label(link)!==text)||
       ['title','aria-label'].some(key=>node.hasAttribute(key)&&node.getAttribute(key).trim()!==text))continue;
    const owner=node.parentElement?.closest('a,button,[role=button],[onclick],[data-action],[mx-click]');
    if(owner&&label(owner)!==text)continue;
-   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button')].filter(n=>visible(n)&&label(n)===text);
-   const active=parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-selected=true]')||
+   // Restore the selected state on nested captions, including the actual
+   // <strong> or <i> inside the Magix segment. A selected icon alone or a
+   // conflicting accessible state cannot establish a board.
+   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button,strong,i,small,p,label')].filter(n=>visible(n)&&label(n)===text);
+   const denied=parts.some(n=>n.matches('[aria-selected=false],[aria-checked=false],[aria-pressed=false],[data-selected=false],[data-active=false]'));
+   const active=!denied&&parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-state=checked],[data-selected=true]')||
     /(?:Item|Option|Tab|Pill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
    // Magix may paint the white pill on the wrapper and set the blue
    // foreground on the text child. Require both on this exact segment.
@@ -131,7 +149,7 @@ function dmpSegments(name,roots,visible,label,marked){
     const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
     return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
-   const whitePill=style=>style.backgroundColor==='rgb(255, 255, 255)'&&
+   const whitePill=style=>/^rgba?\(255, 255, 255(?:, 0\.9\d*)?\)$/.test(style.backgroundColor)&&
     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
    // A sliding background can be a separate decorative sibling. Match
    // only a stationary-looking pill aligned to this exact blue segment.
@@ -165,7 +183,7 @@ function dmpSegments(name,roots,visible,label,marked){
       [s.left,s.right,s.top,s.bottom].every(v=>parseFloat(v)>=0&&parseFloat(v)<=6);
     });
    };
-   const raised=ink&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'))&&
+   const raised=!denied&&ink&&!parts.some(n=>n.matches(':hover'))&&
     (parts.some(n=>whitePill(getComputedStyle(n))||insetPill(n))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.

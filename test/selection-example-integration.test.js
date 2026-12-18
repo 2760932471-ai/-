@@ -30,7 +30,7 @@ function portrait(){
  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(Buffer.concat(lines))),
   chunk('IEND',Buffer.alloc(0))]).toString('base64');
 }
-async function fixture(t,{formal=false,uncertain=false,structured=false,vision,failDetail=false,extra=''}={}){
+async function fixture(t,{formal=false,uncertain=false,structured=false,partial=false,vision,failDetail=false,extra=''}={}){
  const root=await mkdtemp(join(tmpdir(),'selection-example-'));
  const secretEnv='MODEL_SECRET_SELECTION_EXAMPLE_TEST',saved=process.env[secretEnv];
  process.env[secretEnv]='local-replay';
@@ -61,6 +61,7 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,vision,f
   }
   if(c.phase==='goal_review'){
    const saved=JSON.parse((await fallback(config,messages)).message.content);
+   if(partial)Object.assign(saved,{state:'missing',reason:'已有明确商品方向，仍缺跨站成交对照。',focus:'补查同款成交'});
    return reply({...saved,candidateReviews:c.advice?.candidates?.map(r=>({id:r.id,decision:'support',refs:r.refs,reason:'可做清洁对照。'}))});
   }
   if(c.phase==='analysis.opportunity'){
@@ -413,4 +414,32 @@ test('旧任务的无范围图片和默认品类未复核图片不进入客户�
  assert.match(old.html,/原计划未限定经营品类/);
  assert.doesNotMatch(old.html,/<img\b/);
  assert.equal(reads,1);
+});
+
+
+test('证据仍待补齐时，仅给逐款复核支持的具体首选制作两份概念图，重启不重新计费',async t=>{
+ const f=await fixture(t,{structured:true,partial:true});
+ const g=await f.run();
+ assert.equal(g.stage,'review');
+ assert.equal(g.flow.supervision.verdict.state,'partial');
+ const card=g.artifacts.find(a=>a.opportunity);
+ assert.equal(card.opportunity.decision,'verify');
+ assert.equal(g.flow.selectionExample?.cardId,card.id);
+ assert.equal(g.flow.selectionExample?.status,'queued');
+ await f.pumpImages();
+ await f.restart();
+ await f.pumpImages();
+ await f.pumpImages();
+ const result=f.goal();
+ assert.equal(result.flow.supervision.verdict.state,'partial');
+ assert.equal(result.flow.selectionExample.subject,'手持花洒');
+ assert.equal(result.flow.selectionDetail.subject,'手持花洒');
+ assert.equal(result.flow.selectionDetail.mainJobId,result.flow.selectionExample.jobId);
+ assert.equal(f.renders.length,2);
+ const files=result.artifacts.filter(a=>a.selectionExample);
+ assert.deepEqual(files.map(a=>a.title),['商品主图','商品详情页图']);
+ assert.ok(files.every(a=>a.selectionExample.cardId===card.id&&a.body.includes('选品仍待补证')&&a.body.includes('非商品实拍')));
+ const {html}=await selectionDocument(result,{reading:true,api:path=>f.platform.images.image(path.split('/')[2])});
+ for(const file of files)assert.ok(html.includes((await f.platform.images.image(file.imageJobId)).base64));
+ assert.equal(f.renders.length,2);
 });

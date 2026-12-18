@@ -29,6 +29,12 @@ export function selectionAction(goal,esc,compact=false){
  const node=reassessNode(goal);
  return node?`<button type="button" class="${compact?'text-button':'primary'}" data-stage-report-action data-reassess-selection="${esc(goal.id)}" data-version="${esc(goal.version)}" data-node="${esc(node.id)}" data-run="${esc(node.runId)}">用现有证据出定性报告</button>`:'';
 }
+export function selectionImageAction(goal,example,esc,preview){
+  const {status,jobId,cardId,briefId,reviewId,kind,mainJobId}=example;
+  const action=kind==='main'?'生成主图和详情页图':kind==='detail'?'生成详情页图':'生成示例图';
+  const retry=!preview&&!legacyOpenSelection(goal)&&!goal.paused&&['review','completed'].includes(goal.stage)&&['idle','unavailable','failed','unknown'].includes(status);
+  return retry?`<button type="button" class="secondary" data-selection-example="${esc(goal.id)}" data-version="${esc(goal.version)}" data-card="${esc(cardId)}" data-brief="${esc(briefId||'')}" data-review="${esc(reviewId||'')}" data-job="${esc(jobId||'')}" data-status="${esc(status)}" data-kind="${esc(kind||'')}" data-main-job="${esc(mainJobId||'')}">${jobId?'重新':''}${action}</button>`:'';
+}
 function blockerList(blockers,esc,compact){
  if(!blockers?.length)return '';
  const messages=blockers.map(item=>typeof item==='string'?item:item.message||item.reason||'有待处理事项');
@@ -156,11 +162,9 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   return detail?'<div class="selection-pair">'+first+picturePanel(goal,detail)+'</div>':first;
  }
  function picturePanel(goal,example){
-  const {status,model,prompt,jobId,cardId,briefId,reviewId,kind,mainJobId}=example;
+  const {status,model,prompt,jobId,kind}=example;
   const name=kind==='main'?'商品主图 · 1:1':kind==='detail'?'商品详情页图 · 三屏长图':'内容方案示例图';
-  const action=kind==='main'?'生成主图和详情页图':kind==='detail'?'生成详情页图':'生成示例图';
   const preview=state.images?.previewOnly;
-  const retry=!preview&&!legacyOpenSelection(goal)&&!goal.paused&&['review','completed'].includes(goal.stage)&&['idle','unavailable','failed','unknown'].includes(status);
   const label=kind==='main'?'主图':kind==='detail'?'详情页图':'示例图';
   const messages={
    waiting:'主图生成后将以它为参考出图。',blocked:'需先取得本轮主图。',
@@ -173,7 +177,7 @@ export function createArtifactReviews({state,esc,act,toast,refresh,agentName,thu
   const media=status==='succeeded'?`<button type="button" class="example-zoom" data-image-view="${esc(jobId)}" aria-label="放大查看${name}">${thumbnail?.(jobId)||'查看大图'}</button>
    <button type="button" class="text-button" data-image-view="${esc(jobId)}">查看原图与下载 PNG</button>`:
    `<p role="status">${esc(notice)}</p>${example.message&&example.message!==notice?'<small>'+esc(example.message)+'</small>':''}
-   ${retry?`<button type="button" class="secondary" data-selection-example="${esc(goal.id)}" data-version="${esc(goal.version)}" data-card="${esc(cardId)}" data-brief="${esc(briefId||'')}" data-review="${esc(reviewId||'')}" data-job="${esc(jobId||'')}" data-status="${esc(status)}" data-kind="${esc(kind||'')}" data-main-job="${esc(mainJobId||'')}">${jobId?'重新':''}${action}</button>`:''}
+   ${selectionImageAction(goal,example,esc,preview)}
    ${!preview&&status==='unavailable'?'<button type="button" data-view="ai-config/models" class="text-button">检查图片模型</button>':''}`;
   return `<figure class="selection-example"><figcaption><strong>${name}</strong><small>AI 概念示意 · 非商品实拍</small></figcaption>
    ${legacyOpenSelection(goal)||draftSelectionExample(goal,example)?'<small>仅供内部核对，导出的选品报告不附此图。</small>':''}

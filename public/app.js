@@ -1180,6 +1180,6 @@ const workforceUI=createWorkforceUI({currentWorkspace:browserWorkspace,browserSe
 
 const pickBrowser=createPickBrowser({state,act,esc,render,supplyBrowser,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
 createRuntimePanel({api,esc,state,refresh,act,toast});
-const flowsUI=createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
+const flowsUI=createFlowsUI({thumbnail:imagesUI.thumbnail,browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
 const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);

@@ -116,3 +116,61 @@ test('只看到工作台时不点击当前页，不把空壳算作店铺已核�
  assert.match(guide.gap(),/工作台.*上新监控/);
  assert.equal(guide.finish(),'');
 });
+
+test('工作台模块不能吞掉内部上新监控，识别后实际进入已监控店铺并取得上新商品',async t=>{
+ if(!process.env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
+ const {page}=await fixture(t);
+ const caption='实时追踪新品市场表现，快速调整营销与生产策略以适应市场反馈。';
+ const app='<div class="app-item" id="target" style="cursor:pointer;pointer-events:auto">'+
+  '<div><div>上新监控</div><p>'+caption+'</p></div><span>NEW</span></div>';
+ const wrap=(attrs='',card=app)=>'<div class="module" '+attrs+'>'+card+'</div>';
+ const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
+ let seq=0;
+ const show=async html=>{
+  seq++;
+  await page.evaluate(([body,day])=>{
+   document.body.innerHTML=body;
+   window.clicks=0;
+   document.querySelector('#target').addEventListener('click',()=>{
+    window.clicks++;
+    document.body.innerHTML='<h2>上新监控</h2><div class="shop-card active">示例卫浴旗舰店 (52)<p>添加时间：2025/03/15 未分组</p></div>'+
+     '<div class="shop-card">样品官方店 (11)<p>添加时间：2025/04/20 未分组</p></div>'+
+     '<section><h3>'+day+' （上新数 15）</h3>'+
+      '<a style="display:inline-block" href="https://detail.tmall.com/item.htm?id=3000001">'+
+       '<img width="120" height="120" alt="手持花洒"></a></section>';
+   });
+  },[shell.replace('<main></main>','<main>'+html+'</main>'),day]);
+ };
+ const see=()=>page.evaluate(([e,s])=>globalThis.muyajuObserve('bi',e,s,'默认报表',true,'bi:卫浴五金'),[entry,String(seq)]);
+ const click=ref=>page.evaluate(([e,s,r])=>globalThis.muyajuInteract('bi',e,s,r),[entry,String(seq),ref]);
+ for(const html of [wrap('title="竞争分析"'),wrap('aria-label="应用列表"'),wrap('tabindex="0"'),
+    wrap('style="pointer-events:none"'),wrap().replace('class="module"','class="module active"'),
+    wrap('',app.replace('app-item','app-item active')),wrap('',app+'<div>AI助手帮助您进行数据分析</div>'),
+    wrap('',app.replace('反馈。','反馈.')),wrap('',app.replace('NEW','→')),
+    wrap('',app.replace('style="cursor:pointer;pointer-events:auto"','').replace('app-item','custom'))]){
+  await show(html);
+  const guide=sweep(),first=await see();
+  assert.deepEqual(first.controls.map(c=>c.label),['上新监控','工作台'],html);
+  const action=guide.inspect(first);
+  assert.equal(action?.label,'上新监控');
+  assert.equal(await click(action.ref),'acted');
+  assert.equal(await page.evaluate(()=>window.clicks),1,html);
+  const monitor=await see();
+  assert.ok(monitor.section.some(s=>s.includes('监控店铺（1）')),JSON.stringify(monitor));
+  assert.ok(monitor.controls.some(c=>c.label.includes('监控店铺（2）')));
+  assert.equal(monitor.tables[0][1][4],'3000001');
+  assert.equal(guide.inspect(monitor)?.label,'上新商品已售（1）');
+ }
+ for(const html of [wrap('title="开通权限"'),wrap('aria-label="开通"'),wrap('aria-current="page"'),
+    wrap('',app.replace('app-item','app-item" aria-pressed="true')),
+    wrap('',app.replace('cursor:pointer;pointer-events:auto','cursor:pointer;pointer-events:none')),
+    wrap('',app+'<div>立即购买</div>'),wrap('data-url="/purchase"')]){
+  await show(html);
+  assert.ok(!(await see()).controls.some(c=>c.label.includes('上新监控')),html);
+ }
+ await show(wrap('title="竞争分析"'));
+ const saved=sweep().inspect(await see());
+ await page.evaluate(()=>document.querySelector('.module').title='开通');
+ assert.equal(await click(saved.ref),'changed');
+ assert.equal(await page.evaluate(()=>window.clicks),0);
+});

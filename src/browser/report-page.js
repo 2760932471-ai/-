@@ -227,9 +227,9 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
  // DMP places the ID and listing age in the title cell. Split only
  // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
  function dmpTitle(value){
-  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间[:：]?)?\s*(\d{1,5})\s*天\s*$/);
+  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间)?\s*[:：]?\s*(\d{1,5})\s*天\s*$/);
   const beforeAge=age?value.slice(0,age.index):value;
-  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID\s*[:：]\s*(\d{1,22})\s*$/i);
+  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID(?:\s*[:：]\s*|\s+)(\d{1,22})\s*$/i);
   return {title:(id?beforeAge.slice(0,id.index):beforeAge).trim(),id:id?.[1],age:age?.[1]};
  }
  function appendProductFields(rows,header){
@@ -247,6 +247,20 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
    if(ages.some(Boolean)&&!header.includes('上架天数'))rows.forEach((row,i)=>row.push(i?ages[i]||'':'上架天数'));
    if(ids.some(Boolean)&&!header.some(h=>/(?:商品|宝贝)(?:编号|ID)$/i.test(h)))rows.forEach((row,i)=>row.push(i?ids[i]||'':'商品ID'));
   }
+ }
+ // The ranking may be in a separate scrolling pane below a fixed
+ // toolbar. Find it by rendered product column headings, even if the
+ // first row still lies below the pane's fold. No off-screen values
+ // are returned. Keep candidates in the original document only.
+ function dmpPane(table,header){
+  if(!scan?.dmpAnchor?.isConnected||scan.ranking!=='dmp'||!header||
+     table.matches(tableSelector)&&!table.querySelector('td,[role=cell],[role=gridcell]')||
+     !(scan.dmpAnchor.compareDocumentPosition(table)&Node.DOCUMENT_POSITION_FOLLOWING)||
+     table.closest('nav,aside,footer,form,dialog,[role=dialog],[role=menu],[inert],[aria-busy=true]'))return;
+  const names=header.map(name=>name.replace(/[\s\ue000-\uf8ff▲▼△▽⇅↕↑↓]/g,''));
+  if(!names.some(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h))||
+     !names.some(h=>/^(?:成交件数|成交金额|支付买家数|销量|付费点击量)(?:[（(][件人元][）)])?$/.test(h)))return;
+  (scan.dmpGrids??=new Set()).add(table);
  }
  // Some market rankings use a flat CSS grid or a fixed header and a
  // separate body. Read one unambiguous, adjacent column layout only.
@@ -278,6 +292,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   while(first.childElementCount===1)first=first.firstElementChild;
   if(first.childElementCount>1&&direct(first.firstElementChild))first=first.firstElementChild;
   if(!direct(first)||first.closest(blocked)||!visible(first))return;
+  dmpPane(first.closest(tableSelector)||first.parentElement,header);
   const rows=[header],operations=header.at(-1)==='操作';
   for(let row=first;row;row=row.nextElementSibling){
    if(!visible(row)||!scan.inView(row))continue;
@@ -346,7 +361,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   const header=rows[0]?.map(name=>name.replace(/\s+/g,''));
   if(!header)return [];
-  if(dmp)appendProductFields(rows,header);
+  if(dmp){dmpPane(table,header);appendProductFields(rows,header);}
   if(estimate&&!header.includes('数据口径')&&header.some(h=>/销量$/.test(h)))
    rows.forEach((row,i)=>row.push(i?'蝉妈妈预估':'数据口径'));
   if(products.some(Boolean)&&!header.some(h=>/^天猫(?:商品|宝贝)(?:编号|ID)$/i.test(h)))
@@ -418,7 +433,14 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   const raw=[];
   for(const table of root.querySelectorAll('table,[role=table],[role=grid]')){
-   if(!visible(table)||scan&&!scan.inView(table))continue;
+   if(!visible(table))continue;
+   if(scan&&!scan.inView(table)){
+    if(dmp&&scan.dmpAnchor){
+     const first=headerSource(table).querySelector('tr,[role=row]');
+     if(first&&visible(first))dmpPane(table,[...first.querySelectorAll('th,[role=columnheader]')].filter(safeCell).map(c=>text(c,true)));
+    }
+    continue;
+   }
    if(table.closest('[aria-busy=true],.ant-spin-blur')||table.querySelector('tbody[aria-busy=true]')){
     if(scan)scan.pending=true;
     continue;

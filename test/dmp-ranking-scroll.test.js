@@ -92,10 +92,12 @@ test('滚动区域停滞时已读行留存，当前子类不能写成已查完�
 
 test('达摩盘分站取数在热销新品首屏无行时继续滚动，跨屏保存经核实的水槽套餐',async()=>{
  const labels=[picker,parent,'类目 · 厨房龙头'];
- const frames=[screen(),screen({labels}),screen({labels}),screen(),screen({labels:[picker,hot]}),
+ const frames=[screen(),screen({labels:[picker,hot]}),
   screen({labels:[picker,hot],down:true}),screen({position:330,down:true,board:hot,name:'厨房水槽套餐',id:'123450'}),
   screen({position:660,down:true,board:hot,name:'不锈钢水槽套餐',id:'123451'}),
-  screen({position:920,board:hot,name:'水槽清洁剂',id:'123452'})];
+  screen({position:920,board:hot,name:'水槽清洁剂',id:'123452'}),
+  screen({labels}),screen({labels:[picker,parent,shower]}),
+  screen({category:path,board:hot,name:'增压花洒套装',id:'123453'})];
  const actions=[],saved=[];
  const api=createAgentReports({enabled:id=>id==='dmp',supervised:()=>true,monitored:()=>true,
   openSession:async()=>({async open(){},async close(){},async blocked(){return false;},async handoff(){},
@@ -113,12 +115,94 @@ test('达摩盘分站取数在热销新品首屏无行时继续滚动，跨屏�
   reportScope:{goalId:'seek-board',version:1,nodeId:'gather'},saveReportCheckpoint:async c=>saved.push(c),
   modelCall:async()=>({message:{content:'{"choice":0}'}})
  });
- assert.deepEqual(actions,[picker,parent,picker,item,hot,'down','down','down'],result.summary);
+ assert.deepEqual(actions,[item,hot,'down','down','down',picker,parent,shower],result.summary);
  assert.equal(result.status,'succeeded',result.summary);
  for(const collection of [result.artifacts,saved.at(-1).artifacts]){
   const rows=JSON.stringify(collection.map(c=>c.browserObservation.tables));
   assert.match(rows,/123450/);
   assert.match(rows,/123451/);
   assert.doesNotMatch(rows,/123452/);
+  assert.match(rows,/123453/);
+  assert.match(rows,/水槽套餐.*增压花洒套装/);
+  assert.match(collection[0].browserObservation.sync.marketScope,/起始类目/);
+ }
+});
+
+const sweep=(goal='分析一下近期有哪些产品值得打样')=>
+ createMarketTarget(goal,'卫浴五金',()=>[],()=>{},'product',true,
+  {sweep:true,question:'读取当前水槽榜，再核查热销新品',fallbackCategory:'水槽'},true);
+
+test('开放式任务先单列已选中的水槽商品榜，再读热销新品，断点只跳过已核实的起始类目',()=>{
+ const target=sweep();
+ const landing=screen({board:'销量明星',name:'厨房水槽套餐',id:'100001'});
+ assert.equal(target.inspect(landing).label,hot);
+ assert.equal(landing.marketSample.board,'销量明星');
+ assert.equal(landing.tables[0][1][1],'100001');
+ assert.equal(target.position(),undefined);
+ const list=screen({board:hot,name:'拉丝水槽套餐',id:'100002',down:true});
+ assert.equal(target.inspect(list).value,'down');
+ assert.equal(list.marketSample.board,hot);
+ assert.equal(target.position(),undefined);
+ const last=screen({board:hot,name:'大单槽水槽套餐',id:'100003',labels:[],position:350});
+ assert.equal(target.inspect(last).value,'up');
+ assert.equal(last.tables[0][1][1],'100003');
+ const position=target.position();
+ assert.deepEqual(position.initialSink,{category:sink,paired:true});
+ assert.deepEqual(position.visited,[]);
+ for(const resume of [target,sweep()]){
+  if(resume!==target)resume.restore(structuredClone(position));
+  expectStep(resume,screen({board:hot,name:'拉丝水槽套餐',id:'100002'}),picker);
+  expectStep(resume,screen({labels:[picker,parent,shower]}),shower);
+  const leaf=screen({category:path,board:hot,name:'普通花洒套装',id:'100004'});
+  assert.equal(resume.inspect(leaf),undefined);
+  assert.equal(leaf.tables[0][1][1],'100004');
+  assert.equal(resume.coverage().paired,1);
+  assert.match(resume.coverage().summary,/先查.*厨房.*卫浴五金已查看 1 个子类/);
+ }
+});
+
+test('起始类目选项滞留、冲突榜名、未选商品均不采用旧行，继续寻找卫浴五金',()=>{
+ for(const initial of [
+  screen({subject:'店铺',board:hot,name:'厨房水槽套餐',labels:[picker]}),
+  screen({board:hot,name:'厨房水槽套餐',labels:[picker],category:'其他业务/厨房/水槽套餐'}),
+  screen({board:hot,name:'厨房水槽清洁剂',labels:[picker]}),
+  screen({board:hot,name:'厨房水槽套餐',labels:[picker,parent]}),
+  screen({board:hot,name:'厨房水槽套餐',labels:[picker]})
+ ]){
+  initial.tables[0][0].push('榜单');
+  initial.tables[0][1].push('销量明星');
+  const target=sweep();
+  assert([parent,picker].includes(target.inspect(initial)?.label));
+  assert.deepEqual(initial.tables,[]);
+  assert.equal(target.position(),undefined);
+ }
+});
+
+test('唯一热销新品点击后商品全换且上架和成交均有原值时，仅存未核榜名的普通商品行',()=>{
+ const before=()=>screen({category:path,board:'销量明星',name:'旧花洒套装',id:'111111'});
+ const after=()=>screen({category:path,name:'新花洒套装',id:'222222',labels:[picker]});
+ for(const change of [null,'same','noAge','noId','old','shop','period','explicit','multiple']){
+  const target=change==='explicit'?sweep('只查达摩盘热销新品'):sweep();
+  const old=before(),fresh=after();
+  if(change==='multiple')old.controls.push({...old.controls.at(-1),ref:randomUUID()});
+  if(change==='same')fresh.tables[0][1][1]='111111';
+  if(change==='noAge')fresh.tables[0][1][3]='-';
+  if(change==='noId')fresh.tables[0][1][1]='';
+  if(change==='old')fresh.section=['销量明星'];
+  if(change==='shop')fresh.market.subject='店铺';
+  if(change==='period')fresh.market.period='近30天';
+  const action=target.inspect(old);
+  assert.deepEqual(old.tables,[]);
+  if(change==='multiple'){assert.notEqual(action?.label,hot);continue;}
+  assert.equal(action.label,hot);
+  target.inspect(fresh);
+  if(change)assert.deepEqual(fresh.tables,[],change);
+  else{
+   assert.equal(fresh.tables[0][1][1],'222222');
+   assert.equal(fresh.marketSample.channel,'dmp-observation');
+   assert.match(target.coverage().summary,/榜名未标明/);
+   assert.equal(target.coverage().sampled,0);
+  }
+  assert.equal(target.position(),undefined);
  }
 });

@@ -78,7 +78,7 @@ export function stationCategories(process){
  const dmp=sinkScopeFor(process,'agent-browser-dmp');
  if(!sycm&&!dmp)return;
  return {...(sycm?{'agent-browser-sycm':'仅核实水槽单品，剔除套餐和配件。'}:{}),
-  ...(dmp?{'agent-browser-dmp':'优先卫浴五金，切换失败时只允许引用已核实类目的厨房水槽。单品和套餐分别判断，不能作为花洒的依据。'}:{})};
+  ...(dmp?{'agent-browser-dmp':'先读已确认的厨房水槽入口榜，再查卫浴五金。水槽套餐与水槽单品分别判断，不能作为花洒的依据。'}:{})};
 }
 export function kitchenSinkPath(path){
  const value=normalize(path).replace(/[>›]+/g,'/');

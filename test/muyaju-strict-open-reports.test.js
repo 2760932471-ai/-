@@ -97,3 +97,14 @@ test('0.57.9 原任务零行重试恢复三站操作，不改来源和任务版�
   assert.equal(p.research.sources.length,3);
  }
 });
+
+test('开放选品不依赖规划模型写出兜底词，但达摩盘指定排除的类目仍跳过',async()=>{
+ for(const [constraint,expected] of [['核实商品标识与成交件数。','水槽'],['仅查卫浴五金。',''],['排除厨房水槽套餐。','']]){
+  const {goal,plan}=await setup(),process=oldPlan(plan);
+  const mission=process.research.sources[0];
+  mission.enoughWhen=constraint;
+  assert.equal(bindOpenProductReports(goal,plan.dispatch,sites),true);
+  assert.equal(sinkScopeFor(process,mission.id),expected);
+  assert.equal(mission.enoughWhen,constraint);
+ }
+});

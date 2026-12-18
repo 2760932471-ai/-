@@ -1,7 +1,24 @@
+import {safeEvidenceText} from './deliberation.js';
 import {selectionOwnerId} from './employee-categories.js';
 import {requestParts} from './goal-language.js';
 import {availableSelectionFile} from './selection-design.js';
 import {reviewedSelectionPlan} from './selection-brief.js';
+
+// A provisional recommendation is allowed to illustrate only the first
+// direction's actual evidence. Match the same public projection used by
+// the evidence chain, including its redactions and field length limits.
+export function proposalCitations(card,chain){
+ const sources=chain?.items?.find(item=>item.id===card.id+'-1')?.sources;
+ const refs=card?.opportunity?.directions?.[0]?.citations;
+ if(!Array.isArray(refs)||!Array.isArray(sources))return [];
+ function projected(value,length){
+  const text=safeEvidenceText(value);
+  return text.length>length?text.slice(0,length)+'…':text;
+ }
+ return refs.filter(ref=>ref?.quote&&ref.location&&(ref.title||ref.source)&&sources.some(s=>s?.quote&&
+  s.quote!=='（已省略）'&&s.quote===projected(ref.quote,1100)&&s.location===projected(ref.location,400)&&
+  s.title===projected(ref.title||ref.source,200)));
+}
 
 // The proposal and the reviewed product plan have different visual briefs.
 // Bind an illustration to immutable output IDs, never to the task title.
@@ -13,11 +30,19 @@ export function selectionExampleTarget(goal,chain=goal?.flow?.evidenceChain){
     chain?.version!==goal.version||!Array.isArray(chain.items))return;
  const card=availableSelectionFile(goal,'analysis.opportunity');
  if(!card?.opportunity?.concept?.content||!['advance','verify'].includes(card.opportunity.decision))return;
- // An exploratory recommendation can be illustrated once there is a
- // specific product. A hold, a missing product or a refused review cannot.
- if(!dispatch.planning&&policy.scopeSource&&
-    (policy.scopeSource==='employee'||card.opportunity.qualitative)&&
-    (!card.opportunity.subject||!card.opportunity.directions?.[0]?.subject||goal.flow.supervision?.verdict?.state==='partial'))return;
+ const o=card.opportunity,focus=o.directions?.[0],verdict=flow.supervision?.verdict;
+ if(!dispatch.planning&&policy.scopeSource&&(policy.scopeSource==='employee'||o.qualitative)){
+  if(!o.subject||focus?.subject!==o.subject)return;
+  // Missing channels can prevent a sampling decision without invalidating
+  // a cited product. A rejected direction or conflicting evidence cannot
+  // be rescued by the illustration. Never change the review verdict.
+  if(verdict?.state==='partial'){
+   if(o.decision!=='verify'||!o.qualitative||!focus.name||focus.name!==o.direction||
+     !['优先验证','备选'].includes(focus.priority)||o.crossChecks?.some(c=>c.verdict==='conflict')||
+     !proposalCitations(card,chain).length)return;
+   if(o.reviewedDecisions&&!verdict.decisions?.some(r=>focus.candidateId&&r.id===focus.candidateId&&r.decision==='support'))return;
+  }
+ }
  const items=new Map(chain.items.map(item=>[item.id,item]));
  if(!items.get(card.id+'-1')?.sources?.some(s=>s.quote&&s.title))return;
  const target={cardId:card.id,briefId:null,reviewId:null};

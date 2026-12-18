@@ -207,8 +207,12 @@ export function bindOpenProductReports(goal,dispatch,sites){
      !/不(?:看|查|用)|排除水槽单品|不含水槽单品|搜索词排行/.test(question))
    changes.push([mission,{sweep:true,subject:'product',category:'水槽单品'}]);
   if(role.site==='dmp'&&/热销新品/.test(question)&&/卫浴五金|花洒/.test(question)){
-   const fallback=/回退|兜底|切换失败|无法切换/.test(mission.enoughWhen+' '+question)&&/水槽/.test(mission.enoughWhen+' '+question);
-   changes.push([mission,{sweep:true,subject:'product',...(fallback?{fallbackCategory:'水槽'}:{})}]);
+   // This is already a verified open commission in the employee's scope.
+   // Read a confirmed sink landing board even if the planner omitted its
+   // former fallback wording. Keep explicit restrictions on that station.
+   const restriction=question+' '+(mission.enoughWhen||'');
+   const omitSink=/(?:仅|只)(?:看|查|核对|限|分析|采集|读)?(?:卫浴|花洒)|(?:排除|跳过|不看|不查|不读|不含|禁止)(?:厨房|水槽|厨盆|洗菜盆)/.test(restriction);
+   changes.push([mission,{sweep:true,subject:'product',...(omitSink?{}:{fallbackCategory:'水槽'})}]);
   }
   if(role.site==='bi'&&/上新监控|已监控店铺|逐店.*上新/.test(question))
    changes.push([mission,{sweep:true}]);

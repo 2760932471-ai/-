@@ -239,7 +239,7 @@ test('only current monitored selection work offers a stage report and checks the
   writes.push(args);
   if(writes.length===1)throw Error('尚无可引用的原始记录');
  }});
- const view=()=>ui.discussion(goal,null,()=>null);
+ const view=()=>ui.panel(goal);
  assert.doesNotMatch(view(),/先出阶段报告/);
  goal.flow.policy.watchReportProgress=true;
  for(const status of ['running','needs_input','failed']){
@@ -292,7 +292,9 @@ test('a monitored study can finish from checkpoints without reopening a legacy T
  delete node.reportSaved;
  node.stageArtifactId='stage';
  goal.artifacts=[{reportStage:true,id:'stage',version:goal.version}];
- assert.match(view(),/查看阶段报告.*用已有数据出报告/);
+ assert.match(view(),/用已有数据出报告/);
+ assert.doesNotMatch(view(),/查看阶段报告/);
+ assert.match(ui.panel(goal),/查看阶段报告/);
  const button={dataset:{finishResearch:goal.id,stageNode:node.id,stageRun:'r1',stageVersion:'2'}};
  const click=()=>Promise.all(clicks.map(fn=>fn({target:{closest:selector=>selector==='[data-finish-research]'?button:null}})));
  for(const [target,field,value] of [[node,'status','succeeded'],[node,'supplementalSite','bi'],[node.reportResearch,'mode','daily'],
@@ -324,8 +326,8 @@ test('station progress and diagnostics distinguish saved records from reused rec
   {site:'边界 BI',label:'上新监控 · 标题',origin:'guide',status:'observed'},
   {site:'生意参谋',label:'价格带 · 机密档位',origin:'guide',status:'blocked'},
   {site:'边界 BI',label:'敏感店铺名称',origin:'replay',url:'https://secret.example',status:'observed'}]};
- const md=decisionMarkdown(goal,{pluginVersion:'1.14.9'});
- assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.9/);
+ const md=decisionMarkdown(goal,{pluginVersion:'1.14.10'});
+ assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.10/);
  assert.match(md,/边界 BI · 流程规则 · 上新监控 · 标题 · 已读取更新/);
  assert.match(md,/边界 BI · 流程规则 · 竞店上新 · 页面未变 · 后续可用入口 2 个 · 筛选后可见 0 行/);
  assert.doesNotMatch(decisionMarkdown(goal,{pluginVersion:'secret.example'}),/secret.example/);

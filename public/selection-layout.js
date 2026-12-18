@@ -89,7 +89,10 @@ export function selectionLayout(b,measure,art={}){
  type(b.category+'  /  '+b.route,40,74,width,14,8.9,true,teal);
  type(b.name,40,94,width,58,21,true,navy,'left',1.32);
  type(b.intro||b.scene,40,155,418,37,9.2,false,body,'left',1.36);
- if(hero)photo('main',390,79,68,68);
+ if(hero){
+  photo('main',390,75,68,68);
+  type('AI 概念图',390,144,68,9,7.4,false,body,'right');
+ }
  box(40,199,418,40,mint,4);
  type('本轮建议  /  '+b.status,50,212,116,14,9.3,true,teal);
  type(b.advice,167,206,280,28,8.7,true,ink);
@@ -128,8 +131,9 @@ export function selectionLayout(b,measure,art={}){
   illustrated?'AI 生成的概念图，非商品实拍。画面与规格须以实物核验。':'未附商品图片。未下单，未发布。');
  type('内容方案',40,73,200,14,8.8,true,teal);
  type(b.held?'复核通过后再确定内容方向':b.position,40,91,418,50,19.3,true,navy,'left',1.22);
- type(illustrated?'以下画面用于讨论定位和卖点。对外使用前请核对真实 SKU、素材授权和测试结果。':
-  b.held?b.advice:'本页保留文字方案。尚无可附的已核对图片，画面与文案需按实物复核。',40,147,418,34,8.9);
+ type(b.artNotice|| (illustrated?(b.internal?'画面用于讨论构图与定位。仅供内部评审，请在发布前逐项核对商品主体、真实规格和测试结果。':
+  '以下画面用于讨论定位和卖点。对外使用前请核对真实 SKU、素材授权和测试结果。'):
+  b.held?b.advice:'本页保留文字方案。尚无可附的已核对图片，画面与文案需按实物复核。'),40,147,418,34,8.9);
  if(illustrated){
   type('主图  ·  1:1',40,188,195,15,10,true,ink);
   type('商品详情页  ·  三屏长图',263,188,195,15,10,true,ink);

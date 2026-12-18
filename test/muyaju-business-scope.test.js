@@ -75,3 +75,15 @@ test('实际商品只从同一条原始商品记录取得，店名、建议、�
  assert.equal(pick('卫浴五金,手持花洒多档,旗舰店','小片幅适配'),'');
  assert.equal(pick('卫浴五金,卫浴五金手持花洒多档,旗舰店','花洒单手切换'),'手持花洒');
 });
+
+test('更新旧达摩盘默认指引，保留岗位自行编辑的内容和历史',()=>{
+ const current=selectionGuide({}).rules.find(r=>r.id==='dmp');
+ assert.match(current.focus,/开放打样任务进入市场榜单时/);
+ const old=current.focus.replace(/开放打样任务进入市场榜单时.*$/,'开放打样任务优先查花洒等卫浴五金。分析类目无法切换时可核对当前已确认的厨房水槽单品或水槽套餐，分别记录，标明未查到的花洒类目。');
+ for(const focus of [old,old+' 本组另看恒温款。']){
+  const entry={...current,focus};
+  const guide=selectionGuide({selectionGuides:[{revision:1,rules:[entry]}]});
+  assert.equal(guide.rules.find(r=>r.id==='dmp').focus,focus===old?current.focus:focus);
+  assert.equal(entry.focus,focus);
+ }
+});

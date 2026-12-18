@@ -1,4 +1,4 @@
-import {selectionDocument,readingPages} from './selection-report.js';
+import {selectionDocument,readingPages,currentSelection,selectionDelivery,deliveryDownload} from './selection-report.js';
 import {readableSelection} from './selection-design.js';
 import {canvasPdf} from './selection-pdf.js';
 
@@ -11,17 +11,19 @@ export function installSelectionReader({state,currentWorkspace,api,toast}){
   const button=event.target.closest('[data-read-selection]');
   if(!button||button.disabled||active)return;
   const {readSelection:id,card,version}=button.dataset;
-  const workspace=currentWorkspace();
+  const workspace=currentWorkspace(),plan=button.dataset.reportKind==='plan';
   const current=()=>{
    if(state.goal!==id||workspace!==currentWorkspace())return;
    const goal=state.goals.find(g=>g.id===id&&String(g.version)===version);
-   if(goal&&readableSelection(goal)?.id===card)return goal;
+   if(!goal||!['review','completed'].includes(goal.stage))return;
+   const report=readableSelection(goal)||currentSelection(goal);
+   if(report?.id===card&&['draft','accepted'].includes(report.status)&&(!plan||selectionDelivery(goal)?.plan))return goal;
   };
   if(!current())return toast('选品结果已变化，请打开当前版本。');
   const dialog=document.createElement('dialog');
   dialog.className='selection-reader';
   dialog.setAttribute('aria-labelledby','selection-reader-name');
-  dialog.innerHTML=`<header><h2 id="selection-reader-name">选品报告</h2>
+  dialog.innerHTML=`<header><h2 id="selection-reader-name">${plan?'形成内容方案':'选品决策报告'}</h2>
    <div class="reader-switch" hidden>
     <button type="button" data-sheet="pages">图文报告</button>
     <button type="button" data-sheet="text">完整分析与原文</button>
@@ -30,7 +32,7 @@ export function installSelectionReader({state,currentWorkspace,api,toast}){
    <button type="button" class="icon-btn" aria-label="关闭报告" autofocus>×</button></header>
    <div class="reader-status" role="status">正在读取本轮报告…</div>
    <div class="reader-pages" tabindex="0" aria-label="三页图文报告" hidden></div>
-   <div class="reader-text" tabindex="0" aria-label="完整选品分析" hidden></div>`;
+   <div class="reader-text" tabindex="0" aria-label="${plan?'完整内容方案':'完整选品分析'}" hidden></div>`;
   const one=selector=>dialog.querySelector(selector);
   const pages=one('.reader-pages'),paper=one('.reader-text'),status=one('.reader-status');
   const toggle=one('.reader-switch'),pdf=one('[data-reader-pdf]');
@@ -71,7 +73,20 @@ export function installSelectionReader({state,currentWorkspace,api,toast}){
    pdf.hidden=true;toggle.hidden=true;
    pages.replaceChildren();root.replaceChildren();
    try{
-    const result=await selectionDocument(g,{api,reading:true});
+    if(plan){
+     // Reuse exactly the escaped, self-contained export. Only its body and
+     // stylesheet enter the isolated reader; no nested browsing context.
+     const html=await (await deliveryDownload(g,'plan',api)).text();
+     if(!valid(token))return;
+     const doc=new DOMParser().parseFromString(html,'text/html');
+     const sheet=new CSSStyleSheet();
+     sheet.replaceSync(doc.querySelector('style').textContent.replace(/\bbody(?=\s*\{)/g,':host'));
+     root.adoptedStyleSheets=[sheet];
+     root.replaceChildren(doc.querySelector('main'));
+     status.hidden=true;show();paper.scrollTop=offset;
+     return;
+    }
+    const result=await selectionDocument(g,{api,reading:true,includeConcepts:true});
     if(!valid(token))return;
     const sheet=new CSSStyleSheet();
     sheet.replaceSync(result.css);

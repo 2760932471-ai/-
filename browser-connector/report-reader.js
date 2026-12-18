@@ -667,9 +667,9 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
  // DMP places the ID and listing age in the title cell. Split only
  // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
  function dmpTitle(value){
-  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间[:：]?)?\s*(\d{1,5})\s*天\s*$/);
+  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间)?\s*[:：]?\s*(\d{1,5})\s*天\s*$/);
   const beforeAge=age?value.slice(0,age.index):value;
-  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID\s*[:：]\s*(\d{1,22})\s*$/i);
+  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID(?:\s*[:：]\s*|\s+)(\d{1,22})\s*$/i);
   return {title:(id?beforeAge.slice(0,id.index):beforeAge).trim(),id:id?.[1],age:age?.[1]};
  }
  function appendProductFields(rows,header){
@@ -687,6 +687,20 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
    if(ages.some(Boolean)&&!header.includes('上架天数'))rows.forEach((row,i)=>row.push(i?ages[i]||'':'上架天数'));
    if(ids.some(Boolean)&&!header.some(h=>/(?:商品|宝贝)(?:编号|ID)$/i.test(h)))rows.forEach((row,i)=>row.push(i?ids[i]||'':'商品ID'));
   }
+ }
+ // The ranking may be in a separate scrolling pane below a fixed
+ // toolbar. Find it by rendered product column headings, even if the
+ // first row still lies below the pane's fold. No off-screen values
+ // are returned. Keep candidates in the original document only.
+ function dmpPane(table,header){
+  if(!scan?.dmpAnchor?.isConnected||scan.ranking!=='dmp'||!header||
+     table.matches(tableSelector)&&!table.querySelector('td,[role=cell],[role=gridcell]')||
+     !(scan.dmpAnchor.compareDocumentPosition(table)&Node.DOCUMENT_POSITION_FOLLOWING)||
+     table.closest('nav,aside,footer,form,dialog,[role=dialog],[role=menu],[inert],[aria-busy=true]'))return;
+  const names=header.map(name=>name.replace(/[\s\ue000-\uf8ff▲▼△▽⇅↕↑↓]/g,''));
+  if(!names.some(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h))||
+     !names.some(h=>/^(?:成交件数|成交金额|支付买家数|销量|付费点击量)(?:[（(][件人元][）)])?$/.test(h)))return;
+  (scan.dmpGrids??=new Set()).add(table);
  }
  // Some market rankings use a flat CSS grid or a fixed header and a
  // separate body. Read one unambiguous, adjacent column layout only.
@@ -718,6 +732,7 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   while(first.childElementCount===1)first=first.firstElementChild;
   if(first.childElementCount>1&&direct(first.firstElementChild))first=first.firstElementChild;
   if(!direct(first)||first.closest(blocked)||!visible(first))return;
+  dmpPane(first.closest(tableSelector)||first.parentElement,header);
   const rows=[header],operations=header.at(-1)==='操作';
   for(let row=first;row;row=row.nextElementSibling){
    if(!visible(row)||!scan.inView(row))continue;
@@ -786,7 +801,7 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   }
   const header=rows[0]?.map(name=>name.replace(/\s+/g,''));
   if(!header)return [];
-  if(dmp)appendProductFields(rows,header);
+  if(dmp){dmpPane(table,header);appendProductFields(rows,header);}
   if(estimate&&!header.includes('数据口径')&&header.some(h=>/销量$/.test(h)))
    rows.forEach((row,i)=>row.push(i?'蝉妈妈预估':'数据口径'));
   if(products.some(Boolean)&&!header.some(h=>/^天猫(?:商品|宝贝)(?:编号|ID)$/i.test(h)))
@@ -858,7 +873,14 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   }
   const raw=[];
   for(const table of root.querySelectorAll('table,[role=table],[role=grid]')){
-   if(!visible(table)||scan&&!scan.inView(table))continue;
+   if(!visible(table))continue;
+   if(scan&&!scan.inView(table)){
+    if(dmp&&scan.dmpAnchor){
+     const first=headerSource(table).querySelector('tr,[role=row]');
+     if(first&&visible(first))dmpPane(table,[...first.querySelectorAll('th,[role=columnheader]')].filter(safeCell).map(c=>text(c,true)));
+    }
+    continue;
+   }
    if(table.closest('[aria-busy=true],.ant-spin-blur')||table.querySelector('tbody[aria-busy=true]')){
     if(scan)scan.pending=true;
     continue;
@@ -1074,7 +1096,12 @@ const categoryMenu='[role=listbox],[role=tree],[role=menu],[class*="cascader-men
 const categoryOption='[role=option],[role=treeitem],[role=menuitem],li,.next-menu-item,.ant-select-item-option,[class*="cascader-menu-item" i]';
 const optionName=/^[\u4e00-\u9fff]{2,12}$/;
 const categoryCaption=/^(?:分析|商品|行业|切换|请选择)?(?:类目|品类)(?:筛选|选择)?$/;
-const categoryText=text=>text.replace(/\s+/g,'').replace(/[＞›>／/]+/g,'/');
+function categoryText(text){
+ const path=text.replace(/\s+/g,'').replace(/[＞›>／/]+/g,'/');
+ // Normalize only a complete kitchen breadcrumb. A dash in a product
+ // name, a range or a menu option is not evidence of a parent category.
+ return /^家装主材[\/→—-]厨房[\/→—-]水槽(?:套餐|单品)$/.test(path)?path.replace(/[→—-]/g,'/'):path;
+}
 const periodMenu='[role=listbox],[role=menu],.next-menu,.ant-select-dropdown,[class*="dropdown" i]';
 const option='[role=option],[role=treeitem],[role=menuitem],li,button,[role=button],[mx-click],[mx-mouseover],[mx-mouseenter],[data-action],[onclick]';
 const excluded='[data-username],[data-nickname],[data-account-id],[data-shop-id],a[href],[download],[form],[formaction],[type=reset],form,fieldset,[contenteditable],input,textarea,select,summary,[disabled],[aria-disabled=true],.disabled,[class$="-disabled"],[class*="-disabled "]';
@@ -1161,22 +1188,35 @@ function dmpSegments(name,roots,visible,label,marked){
  const found=new Map();
  for(const root of roots){
   if(!visible(root)||root.closest('nav,aside,[role=menu],table,[role=grid],form,fieldset,footer'))continue;
-  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,[role=tab],[role=radio]')]){
+  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,label,strong,i,small,p,[role=tab],[role=radio]')]){
    if(el.textContent.length>35||!visible(el)||!allowed.test(label(el)))continue;
    const text=label(el);
+   // A board can mix text segments with a native, labelled radio.
+   // Handling only text segments used to hide the checked option before
+   // the generic filter reader could inspect it. Never follow label[for]
+   // to an outside input, or infer checked from the surrounding colour.
+   if(el.matches('label')&&el.querySelector('input[type=radio]')){
+    if(filterChoice(el,visible,label,marked)!==undefined&&!el.closest('button,a,[role=button],[role=link]'))
+     found.set(el,{node:el,click:el,text,active:el.control.checked});
+    continue;
+   }
    let node=el;
    while(node!==root&&node.parentElement&&label(node.parentElement)===text)node=node.parentElement;
    if(found.has(node))continue;
    const link=node.closest('a[href]')||node.querySelector('a[href]');
-   const invalid=excluded.replace('a[href],','')+',[data-url],[data-href],[type=submit],[command],[popovertarget],[ping],label';
+   const invalid=excluded.replace('a[href],','')+',[data-url],[data-href],[type=submit],[command],[popovertarget],[ping],label[for],label:has(input,button,select,textarea,a)';
    if(node.closest(invalid)||node.querySelector(invalid)||
       node.querySelectorAll('button,a,[role=button]').length>1||
       link&&(!dmpButtonLink(link)||link.target||label(link)!==text)||
       ['title','aria-label'].some(key=>node.hasAttribute(key)&&node.getAttribute(key).trim()!==text))continue;
    const owner=node.parentElement?.closest('a,button,[role=button],[onclick],[data-action],[mx-click]');
    if(owner&&label(owner)!==text)continue;
-   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button')].filter(n=>visible(n)&&label(n)===text);
-   const active=parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-selected=true]')||
+   // Restore the selected state on nested captions, including the actual
+   // <strong> or <i> inside the Magix segment. A selected icon alone or a
+   // conflicting accessible state cannot establish a board.
+   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button,strong,i,small,p,label')].filter(n=>visible(n)&&label(n)===text);
+   const denied=parts.some(n=>n.matches('[aria-selected=false],[aria-checked=false],[aria-pressed=false],[data-selected=false],[data-active=false]'));
+   const active=!denied&&parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-state=checked],[data-selected=true]')||
     /(?:Item|Option|Tab|Pill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
    // Magix may paint the white pill on the wrapper and set the blue
    // foreground on the text child. Require both on this exact segment.
@@ -1184,7 +1224,7 @@ function dmpSegments(name,roots,visible,label,marked){
     const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
     return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
-   const whitePill=style=>style.backgroundColor==='rgb(255, 255, 255)'&&
+   const whitePill=style=>/^rgba?\(255, 255, 255(?:, 0\.9\d*)?\)$/.test(style.backgroundColor)&&
     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
    // A sliding background can be a separate decorative sibling. Match
    // only a stationary-looking pill aligned to this exact blue segment.
@@ -1218,7 +1258,7 @@ function dmpSegments(name,roots,visible,label,marked){
       [s.left,s.right,s.top,s.bottom].every(v=>parseFloat(v)>=0&&parseFloat(v)<=6);
     });
    };
-   const raised=ink&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'))&&
+   const raised=!denied&&ink&&!parts.some(n=>n.matches(':hover'))&&
     (parts.some(n=>whitePill(getComputedStyle(n))||insetPill(n))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.
@@ -1882,7 +1922,11 @@ function screenScroll(scan){
   // Before any product rows are visible, a persistent navigation tree
   // otherwise outweighs the report. Follow the ranking controls' own
   // scrolling pane. Do not read the table until it enters the viewport.
-  for(let parent=scan.dmpAnchor.parentElement;parent&&parent!==root;parent=parent.parentElement){
+  // A fixed filter row need not share a scroll parent with the ranking.
+  // Prefer the sole product table over a tall sidebar. Its data is read
+  // on the next observation only after the rows enter the visible pane.
+  const [grid]=scan.dmpGrids?.size===1?scan.dmpGrids:[];
+  for(let parent=grid||scan.dmpAnchor.parentElement;parent&&parent!==root;parent=parent.parentElement){
    if(parent.clientHeight>=60&&parent.scrollHeight>parent.clientHeight+1&&
       /^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)&&
       screenVisible(parent)&&viewport(parent)){node=parent;break;}
@@ -1932,8 +1976,25 @@ function biWorkCards(entry,groups){
  const headings='h1,h2,h3,h4,h5,h6,div,span,p,strong,b,[role=heading]';
  const candidates=surfaceTargets+',section,article,li,'+headings;
  const tileClass='[class*="card" i],[class*="tile" i]',itemClass='[class*="item" i]';
- const appLabel=text=>biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,''));
+ const appLabel=text=>biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,'')
+  .replace(/(?:→|➜|NEW!)$/i,'').replace(/\.(?=(?:NEW)?$)/i,'。'));
  const competition=/竞争分析/.test(document.body.innerText);
+ // Workbench layout groups can have their own focus, active class,
+ // accessible name or pointer policy. Those belong to the group, not
+ // its child app. Only skip a group whose accessible text is innocuous.
+ const layout=el=>['aria-label','title'].every(key=>
+  /^(?:工作台|竞争分析|应用列表|竞争分析应用|上新监控)?$/.test((el.getAttribute(key)||'').trim()));
+ const safeGroup=(node,owner)=>{
+  for(let el=owner.parentElement;el&&node.contains(el);el=el.parentElement){
+   if(!layout(el)||el.matches('[aria-current=page],[aria-pressed=true],[aria-selected=true],[data-active=true]'))return false;
+  }
+  return true;
+ };
+ const sibling=el=>{
+  const name=screenLabel(el);
+  return name==='工作台'||/^AI助手[\u4e00-\u9fff，。、！!]{0,80}$/.test(name)||
+   el.matches(tileClass+','+itemClass)&&appLabel(name);
+ };
  for(const node of document.querySelectorAll(candidates)){
   if(node.textContent.trim().length>240||cards.some(card=>card.contains(node))||
      !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
@@ -1951,9 +2012,8 @@ function biWorkCards(entry,groups){
       !(delegated&&[...node.querySelectorAll(headings)].some(c=>screenVisible(c)&&screenLabel(c)===label)))continue;
    // A grid with several app tiles is not one malformed report. Only
    // descend through an inert grid of independently labelled applications.
-   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&
-      !node.matches('[aria-label],[title],[data-href],[data-url]')&&
-      [...node.children].every(el=>screenLabel(el)==='AI助手'||el.matches(tileClass+','+itemClass)&&appLabel(screenLabel(el)))&&
+   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&layout(node)&&
+      !node.matches('[data-href],[data-url]')&&[...node.children].every(sibling)&&
       [...node.children].map(screenLabel).join('')===text)continue;
    // A framework event registered on a child never sees a click directed
    // to the enclosing layout. Prefer a complete visible card over a layout
@@ -1967,16 +2027,23 @@ function biWorkCards(entry,groups){
     // Focusable custom cards often sit under an inert .item or .module.
     // Bind the complete card itself, not the surrounding focus container.
     const focus=surfaces.filter(el=>el.matches('[tabindex="0"],[tabindex="-1"]'));
-    owner=(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
-     surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||node;
+    // Match the old reader's independent .item/.card or pointer target
+    // before falling back to the newer module/application heuristics.
+    // A focusable module is often only a keyboard layout wrapper.
+    const child=delegated&&!pointer&&!node.matches(tileClass+','+itemClass)&&surfaces.slice(1).find(el=>
+     pointing(el)||el.matches(tileClass+','+itemClass));
+    owner=child||(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
+     surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||
+     (delegated&&!pointer?surfaces.at(-1):node);
    }
   }
   cards.push(node);
-  if(!label||!navigationLabel(label)||[node,owner].some(el=>getComputedStyle(el).pointerEvents==='none')||
+  if(!label||!navigationLabel(label)||getComputedStyle(owner).pointerEvents==='none'||
      owner.closest('label,summary,'+unsafeCard)||
      node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[data-href],[data-url]')||
      [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner)||
-     [node,owner].some(el=>['aria-label','title'].some(name=>el.hasAttribute(name)&&el.getAttribute(name).trim()!==label)))continue;
+     node!==owner&&!safeGroup(node,owner)||
+     ['aria-label','title'].some(name=>owner.getAttribute(name)?.trim()&&owner.getAttribute(name).trim()!==label))continue;
   const link=node.closest('a[href]');
   if(link&&(link.hasAttribute('ping')||!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
   // Some BI builds delegate to the title inside the white app card. Only
@@ -1992,7 +2059,11 @@ function biWorkCards(entry,groups){
     biTitle=heading;
   }
   const list=groups.get(label)||[];
-  list.push({node:owner,label,link,href:link?.href,selected:marked(node)||marked(owner),cardText:text,biEntry:true,biTitle});
+  // "active" on a descriptive launcher may indicate a highlighted app.
+  // A selected tab / current route remains non-actionable.
+  const launcher=label==='上新监控'&&competition&&text.length>15&&!owner.matches(surfaceTargets)&&
+   !owner.closest('[role=tab],[aria-selected=true],[aria-pressed=true],[aria-current=page],[data-active=true]');
+  list.push({node:owner,label,link,href:link?.href,selected:!launcher&&marked(owner),cardText:text,biEntry:true,biTitle});
   groups.set(label,list);
  }
  return cards;

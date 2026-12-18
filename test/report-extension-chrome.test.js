@@ -1739,6 +1739,9 @@ test('a prototype decision entered as a normal task commissions the owner to cho
   assert(browser.reportSavedRows?.['生意参谋']>0);
   const stage=g.artifacts.find(a=>a.reportStage&&a.status!=='superseded');
   assert(stage?.partial&&!stage.requiredForAcceptance&&!browser.artifactIds.includes(stage.id));
+  await page.locator('.chat-log .selection-final [data-read-selection][data-report-kind="decision"]').waitFor();
+  assert.equal(await page.getByRole('button',{name:'查看阶段报告'}).count(),0);
+  await page.getByRole('tab',{name:'执行步骤'}).click();
   await page.getByRole('button',{name:'查看阶段报告'}).click();
   await page.locator('#artifact-dialog[open]').waitFor();
   assert.equal(await page.locator('#artifact-title').textContent(),'阶段选品报告');

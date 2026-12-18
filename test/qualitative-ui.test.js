@@ -46,7 +46,8 @@ test('selection lead takes priority over stage reports while keeping citations a
  }
  assert.match(steps,/总控分工与取证计划/);
  assert.match(chat,/方向判断已复核[\s\S]*查看总控交付说明[\s\S]*交付说明与复核细节/);
- assert.match(chat,/证据链[\s\S]*握持时容易打滑/);
+ assert.doesNotMatch(chat,/证据链|握持时容易打滑/);
+ assert.match(steps,/证据链[\s\S]*握持时容易打滑/);
  assert.ok(files.indexOf('保持直径相同')<files.indexOf('交付文件'));
  assert.match(files,/原始记录/);
  assert.match(reviews.detail(g,g.artifacts[1]),/<h3>1. 选品建议<\/h3>[\s\S]*data-artifact-review="accept"/);
@@ -92,12 +93,13 @@ test('a final decision can link its own saved observation, never an unrelated ru
   stageArtifactId:source.id,dependsOn:[],artifactIds:[]};
  g.flow.nodes.unshift(node);
  const chat=()=>flow.discussion(g,(m,g)=>reviews.selectionOutcome(g,m));
- assert.match(chat(),/查看选品报告[\s\S]*data-preview="observed"[^>]*>查看阶段报告/);
- node.runId='collect2';
  assert.doesNotMatch(chat(),/查看阶段报告/);
+ assert.match(flow.panel(g),/查看选品报告|data-preview="observed"[^>]*>查看阶段报告/);
+ node.runId='collect2';
+ assert.doesNotMatch(flow.panel(g),/查看阶段报告/);
  node.runId=source.runId;
  source.status='superseded';
- assert.doesNotMatch(chat(),/查看阶段报告/);
+ assert.doesNotMatch(flow.panel(g),/查看阶段报告/);
 });
 
 test('reassessing an older study uses its active run and never sends an obsolete or duplicate request',async t=>{

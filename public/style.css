@@ -1493,3 +1493,26 @@ dialog.planned-main-dialog {width:min(510px,calc(100vw - 28px));padding:24px;max
 @media(max-width:480px){
  dialog.planned-main-dialog {padding:16px}
 }
+
+/* Keep the current selection together in discussion across image updates. */
+.chat-log .selection-final {max-width:760px;margin:16px 0 12px 40px;padding:18px 20px;overflow-wrap:anywhere;border:1px solid #d2def5;border-radius:12px;background:#fff;box-shadow:0 3px 12px #1b479009}
+.selection-final header,.selection-final .selection-doc,.selection-final section>div:not(.image-thumbnail) {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
+.selection-final header {font-size:16px;justify-content:space-between;margin-bottom:10px}
+.selection-final p {white-space:pre-line;line-height:1.7;color:var(--ink)}
+.selection-final .selection-doc {padding:8px 0;border-top:1px solid var(--line);justify-content:space-between}
+.selection-final section strong {font-size:14px;font-weight:600}
+.selection-final .selection-pictures {display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin:8px 0}
+.selection-final .selection-picture {display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--canvas);border-radius:10px}
+.selection-final .selection-picture .image-thumbnail {height:180px;margin:0;padding:0;border:0;background:#fff}
+.selection-final .image-thumbnail :is(.chat-picture,img) {height:100%;max-width:100%;object-fit:contain}
+.selection-final .text-button {min-height:32px;padding:3px 0;font-size:13px}
+.selection-final>small {display:block;margin:6px 0 10px;font-weight:400;color:var(--muted)}
+.selection-history {margin:0 0 12px 40px;max-width:760px}
+.selection-history .analysis-summary {margin:8px 0 0}
+@media(max-width:640px){
+ .chat-log .selection-final,.selection-history {margin-left:0}
+ .chat-log .selection-final {padding:12px}
+ .selection-final .selection-pictures {gap:8px}
+ .selection-final .selection-picture {padding:8px}
+ .selection-final .selection-picture .image-thumbnail {height:132px}
+}

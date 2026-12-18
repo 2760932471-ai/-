@@ -1,13 +1,13 @@
 import {researchProgress as goalResearchProgress} from './research-progress.js';
-import {currentMainPlan} from './selection-design.js';
+import {currentMainPlan,readableSelection,referencesPlan} from './selection-design.js';
 import {imagePlan} from './image-routing.js';
 import {readAudienceRecords,readBusinessTable} from './business-csv.js';
 import {formatCdpConditions} from './cdp-conditions.js';
 import {evidencePanel,evidenceMarkdown,evidenceCount} from './evidence-chain.js';
-import {currentSelection,selectionDocument,customerSelection,customerDownload} from './selection-report.js';
+import {currentSelection,selectionDocument,selectionDelivery,deliveryDownload} from './selection-report.js';
 import {installSelectionReader} from './selection-reader.js';
 import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
-import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
+import {selectionAction,selectionImageAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
 import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,selectionModelBlock,skipSelectionTmall,needsTmallBrowser,selectionGapRetry,emptyStationRetry} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
@@ -139,7 +139,7 @@ export function createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWo
  return {panel,execute,evidence,auto,pairingAttributes};
 }
 
-export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
+export function createFlowsUI({thumbnail,browserSessions,tmallBrowser,expandedPanels,readQuotes,previewCdp,cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace=()=>'default'}){
  const cdp=createCdpPreviewControl({state,act,previewCdp,cdpReady,currentWorkspace,render,esc});
  const schedulePreview=()=>{
   const waiting=document.querySelector('[data-cdp-wait-until]');
@@ -425,6 +425,8 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   }).join('');
   return `<section class="flow-panel" aria-label="任务流执行"><header class="flow-overview"><h2>${esc(f.plan?.name||'任务执行')}</h2>${badge(status,true)}</header>
    ${current}
+   ${dispatch?.muyajuProcess?stageButton(g,true):''}
+   ${dispatch?.muyajuProcess&&evidenceCount(g)?'<details class="flow-policy" '+disclosure(g.id+'/'+g.version+'/tasks/evidence')+'><summary>核对取证记录</summary>'+evidencePanel(g,esc,disclosure)+'</details>':''}
    ${dispatch?selectionProcess(g,dispatchSummary(g),'tasks',lead):''}
    ${latestDecision}
    ${trials}
@@ -861,9 +863,76 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     ${pictures.length>2?detail('全部图片步骤',pictures.join('，')):''}
    </details></section>`;
  }
+ const proofKey=g=>g.id+'/'+g.version+'/chat/evidence';
+ // Filter the view only. Raw files and message IDs remain intact for the
+ // reviewer, the execution log, retries and explicit discussion requests.
+ function selectionMessage(g,m,final){
+  if(m.role==='human'||m.imageRequest||m.replyTo)return m;
+  if(m.reportStageFor||m.card==='flow-activity'||m.reportVersion&&(final||m.reportVersion!==g.version))return;
+  const ids=m.artifactIds||m.upstreamArtifactIds||[];
+  if(ids.length){
+   const files=ids.map(id=>g.artifacts.find(a=>a.id===id)).filter(Boolean);
+   const manual=files.filter(a=>a.origin==='discussion_skill'||a.imageJobId&&!a.selectionExample&&!a.selectionPlan&&!a.taskId);
+   if(manual.length)return {...m,artifactIds:manual.map(a=>a.id),upstreamArtifactIds:[]};
+   if(m.runId||files.some(a=>a.reportStage||a.selectionExample||a.selectionPlan))return;
+   // Keep an actionable error even if it was sent with every ready file.
+   if(!m.reportVersion&&!g.flow.nodes.some(n=>n.error&&m.text?.includes(n.error)))return;
+   return {...m,artifactIds:[],upstreamArtifactIds:[]};
+  }
+  if(m.runId&&g.flow.nodes.some(n=>n.runId===m.runId&&n.status==='succeeded'))return;
+  if(m.role==='coordinator'&&/^独立复核 · /.test(m.text))return;
+  return m;
+ }
+ function deliveryCard(g){
+  if(!['review','completed'].includes(g.stage)||g.flow.refreshNodes?.length)return '';
+  const card=readableSelection(g)||currentSelection(g);
+  if(!card||!['draft','accepted'].includes(card.status))return '';
+  const output=selectionDelivery(g),o=card.opportunity;
+  const verdict=g.flow.supervision?.verdict?.state;
+  const stateLabel=verdict==='partial'?'依据待补充':verdict==='enough'?'方向判断已复核':'';
+  const file=(name,actions)=>'<section class="selection-doc"><strong>'+name+'</strong><div>'+actions+'</div></section>';
+  const read=(kind,label)=>'<button class="text-button" type="button" data-read-selection="'+esc(g.id)+'" data-version="'+esc(g.version)+'" data-card="'+esc(card.id)+'" aria-haspopup="dialog" data-report-kind="'+kind+'">'+label+'</button>';
+  const download=(kind,label)=>copyButton(g,output,kind,label);
+  const decision=file('选品决策报告',read('decision','阅读完整报告')+(output?download('pdf','下载 PDF'):'')+(currentSelection(g)?internalExport(g,output):''));
+  const plan=output?.plan?file('形成内容方案',read('plan','在线阅读')+download('plan','下载 HTML')):'';
+  const main=selectionExampleState(g),detail=selectionExampleState(g,'detail');
+  const production=currentMainPlan(g);
+  const approved=production&&g.artifacts.findLast(a=>a.goalId===g.id&&a.version===g.version&&a.imageJobId&&!a.partial&&
+   ['draft','accepted'].includes(a.status)&&referencesPlan(a.selectionPlan,production));
+  const pending={waiting:'等待主图',blocked:'等待主图',idle:'尚未生成',running:'生成中',queued:'排队中',
+   unavailable:'图片模型暂不可用',failed:'生成失败',unknown:'生成结果待核对'};
+  const picture=(kind,label,item,job)=>{
+   const id=item?.status==='succeeded'?item.jobId:null;
+   const image=id?thumbnail?.(id)||'':'';
+   const view=id?'<button type="button" class="text-button" data-image-view="'+esc(id)+'">查看原图</button>':'';
+   const attachment=job&&job===id?download(kind,'下载 PNG'):'';
+   const status=id?(item.kind&&job!==id?'仅供内部核对，未附入报告':''):pending[item?.status]||'尚未生成';
+   return '<section class="selection-picture"><strong>'+label+'</strong>'+image+(status?'<small role="status">'+status+'</small>':'')+
+    '<div>'+view+attachment+'</div></section>';
+  };
+  const primary=main?.status==='succeeded'?main:approved?{status:'succeeded',jobId:approved.imageJobId}:main;
+  const pictures=primary||output?.plan?'<div class="selection-pictures">'+
+   picture('main',primary&&!primary.kind&&primary===main?'内容方案示例图':'商品主图',primary,output?.jobId)+
+   picture('detail','商品详情页图',detail,output?.detailJobId)+'</div>':'';
+  const retry=[main,detail].map(item=>item?selectionImageAction(g,item,esc,state.images?.previewOnly):'').join('');
+  const note=output?.conceptOnly?'内部概念图 · 待复核，图片仅用于讨论。':
+   output?.paired&&output.jobId?'AI 概念图，发布前请核对实物。':
+   !plan&&!primary?'本轮未形成可交付的内容方案和配图，请先核对决策报告中的依据与缺口。':
+   !main&&plan?'本轮尚无可配图的已核实商品，请核对选品依据。':'';
+  const message=g.messages.findLast(m=>m.reportVersion===g.version&&m.artifactIds?.includes(card.id));
+  const brief=o.briefing||output?.report?.name||o.direction;
+  const notes=message?.text&&message.text!==brief?'<details><summary>查看总控交付说明</summary>'+esc(message.text)+'</details>':'';
+  return '<section class="chat-outcome selection-final" aria-label="本轮选品交付">'+
+   '<header><b>本轮选品交付</b><small>'+esc(stateLabel)+'</small></header>'+
+   (brief?'<p>'+esc(brief)+'</p>':'')+decision+plan+pictures+(note?'<small>'+note+'</small>':'')+retry+notes+'</section>';
+ }
  function discussionMessages(g,messageView){
   const parts=[],entries=[];
-  const evidence=evidencePanel(g,esc,disclosure);
+  const selection=!!g.flow.plan?.dispatch?.muyajuProcess;
+  const final=selection&&deliveryCard(g);
+  // Process deliveries remain on the task. Evidence is available on
+  // request, without adding an expanding set of findings to the chat.
+  const evidence=!selection||expandedPanels.has(proofKey(g))?evidencePanel(g,esc,disclosure):'';
   const report=evidence&&g.messages.findLast(m=>m.reportVersion===g.version);
   const receipts=new Set(g.flow.nodes.flatMap(n=>(n.artifactIds||[]).map(id=>n.title+'：'+g.artifacts.find(a=>a.id===id)?.title)));
   function flush(){
@@ -874,17 +943,20 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    }
    entries.length=0;
   }
-  for(const m of g.messages){
+  for(const original of g.messages){
+   const m=selection?selectionMessage(g,original,final):original;
+   if(!m)continue;
    const receipt=m.role==='coordinator'&&!m.reportVersion&&!m.artifactIds?.length&&!m.links?.length&&!m.replyTo&&
     (m.card==='flow-activity'||receipts.has(m.text)||/^(基础组合器|总控模型)已(创建|选择)任务流/.test(m.text));
-   if(receipt)entries.push(m);
+   if(receipt){if(!selection)entries.push(m);}
    else{flush();parts.push(messageView(m,g));}
-   if(m===report)parts.push(evidence);
+   if(!selection&&m===report)parts.push(evidence);
   }
   flush();
-  if(evidence&&!report)parts.push(evidence);
+  if(final)parts.push(final);
+  if(evidence&&(selection||!report))parts.push(evidence);
   const summary=analysisSummary(g);
-  if(summary)parts.splice(1,0,summary);
+  if(summary)parts.splice(g.messages[0]?.role==='human'?1:0,0,final?'<details class="flow-policy selection-history" '+disclosure(g.id+'/'+g.version+'/chat/history')+'><summary>查看选品计划与分工</summary>'+summary+'</details>':summary);
   return parts.join('');
  }
  const stageRequests=new Set();
@@ -901,23 +973,21 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    g.flow.plan.contract?.decision?.sources!=='workspace'&&
    n.reportResearch?.mode==='study'&&(n.reportSaved?.length||n.stageArtifactId);
  }
- function stageButton(g){
+ function stageButton(g,steps=false){
   const action=selectionAction(g,esc,true);
   const artifact=stageArtifact(g),n=stageNode(g);
   const preview=artifact?`<button type="button" class="text-button" data-stage-report-action data-preview="${esc(artifact.id)}" data-parent="${esc(g.id)}">查看阶段报告</button>`:'';
-  if(action){
-   // Only the active collection run can provide a secondary source preview
-   // alongside the final decision. A legacy draft may share its version.
-   const current=artifact?.partial&&artifact.runId&&artifact.requiredForAcceptance===false&&
+  if(action||!n){
+   if(!steps)return action;
+   return artifact?.partial&&artifact.runId&&artifact.requiredForAcceptance===false&&
     g.flow.nodes.some(row=>row.capability==='browser.investigate'&&row.status==='succeeded'&&
-     row.runId===artifact.runId&&row.stageArtifactId===artifact.id);
-   return current?action+preview:action;
+     row.runId===artifact.runId&&row.stageArtifactId===artifact.id)?preview:'';
   }
-  if(!n)return preview;
   const attrs=`data-stage-node="${esc(n.id)}" data-stage-run="${esc(n.runId)}" data-stage-version="${esc(String(g.version))}"`;
   const stage=preview||`<button type="button" class="text-button" data-stage-report-action data-stage-report="${esc(g.id)}" ${attrs} title="用已保存的证据生成阶段报告，列出尚未核实的内容">先出阶段报告</button>`;
-  if(!canFinishResearch(g,n))return stage;
-  return stage+`<button type="button" class="primary" data-finish-research="${esc(g.id)}" ${attrs} title="本任务停止补采，跳过天猫评价。仅用已保存的证据分析，报告中列出缺口。">用已有数据出报告</button>`;
+  if(steps)return stage;
+  if(!canFinishResearch(g,n))return '';
+  return `<button type="button" class="primary" data-finish-research="${esc(g.id)}" ${attrs} title="本任务停止补采，跳过天猫评价。仅用已保存的证据分析，报告中列出缺口。">用已有数据出报告</button>`;
  }
  document.addEventListener('click',async event=>{
   const finish=event.target.closest('[data-finish-research]');
@@ -939,12 +1009,18 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   finally{stageRequests.delete(runId);button.disabled=false;}
  });
  const syncSelectionReader=installSelectionReader({state,currentWorkspace,api,toast});
+ function copyButton(g,customer,format,text){
+  return '<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(customer.jobId||'')+'" data-copy-detail="'+esc(customer.detailJobId||'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
+ }
+ function internalExport(g,customer){
+  return '<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载含原始引文、员工汇报和分析过程的内部评审版">导出选品报告'+(customer?'（内部版）':'')+'</button>';
+ }
  function selectionExport(g){
   if(!currentSelection(g))return '';
-  const customer=customerSelection(g);
-  const button=(format,text)=>'<button type="button" class="text-button" data-customer-copy="'+esc(g.id)+'" data-copy-type="'+format+'" data-copy-card="'+esc(customer.cardId)+'" data-copy-job="'+esc(customer.jobId||'')+'" data-copy-detail="'+esc(customer.detailJobId||'')+'" data-copy-version="'+g.version+'">'+text+'</button>';
-  return (customer?button('pdf','下载客户版 PDF')+(customer.plan?button('plan','下载内容方案'):'')+(customer.jobId?button('main','下载概念主图'):'')+(customer.detailJobId?button('detail','下载详情页图'):''):'')+
-   '<button type="button" class="text-button" data-selection-export="'+esc(g.id)+'" title="下载含原始引文、员工汇报和分析过程的内部评审版">导出选品报告'+(customer?'（内部版）':'')+'</button>';
+  const customer=selectionDelivery(g);
+  const button=(format,text)=>copyButton(g,customer,format,text);
+  return (customer?button('pdf',customer.conceptOnly?'下载概念版 PDF':'下载客户版 PDF')+(customer.plan?button('plan','下载内容方案'):'')+(customer.jobId?button('main','下载概念主图'):'')+(customer.detailJobId?button('detail','下载详情页图'):''):'')+
+   internalExport(g,customer);
  }
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-customer-copy]');
@@ -953,7 +1029,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const current=()=>state.goals.find(g=>g.id===state.goal&&g.id===data.customerCopy);
   const goal=current(),time=goal?.updatedAt;
   const fresh=()=>{
-   const g=current(),view=g&&customerSelection(g);
+   const g=current(),view=g&&selectionDelivery(g);
    return ws===currentWorkspace()&&view&&view.cardId===data.copyCard&&String(g.version)===data.copyVersion&&
     g.updatedAt===time&&(view.jobId||'')===data.copyJob&&(view.detailJobId||'')===data.copyDetail&&
     (pdf||(plan?view.plan:data.copyType==='detail'?view.detailJobId:view.jobId));
@@ -961,7 +1037,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!fresh())return toast('任务或交付物已更新，请刷新后重新导出。');
   button.disabled=true;
   try{
-   const blob=await customerDownload(goal,data.copyType,api);
+   const blob=await deliveryDownload(goal,data.copyType,api);
    if(!fresh())throw Error('工作空间或本轮结果已变化，请重新导出。');
    const url=URL.createObjectURL(blob);
    try{
@@ -1036,9 +1112,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const status=progress?progress.status:direct?'浏览器直接读取 · 无需分析模型':[analyst||reason||outcome,active?'正在'+active.phase:count,g.flow.modelIssue?'模型调用已暂停':'',sourceStatus,quote?quote+' 款报价':''].filter(Boolean).join(' · ');
   return `<div class="analysis-bar" role="group" aria-label="本轮分析与排错">
    <button type="button" class="text-button" data-analysis-jump="${esc(g.id)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>${g.flow.plan?.dispatch?.muyajuProcess?'选品计划':'深度分析'}</button>
-   ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">证据链</button>':''}
+   ${evidenceCount(g)?'<button type="button" class="text-button" data-evidence-jump="'+esc(g.id)+'">'+(g.flow.plan?.dispatch?.muyajuProcess?(expandedPanels.has(proofKey(g))?'收起依据':'核对依据'):'证据链')+'</button>':''}
    ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
-   ${selectionExport(g)}
    ${stageButton(g)}
    ${modelBlock?`<div role="status" class="decision-warning">${esc(modelBlockReason(modelBlock))}${modelChecks}</div>`:
     `<span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>`}
@@ -1055,7 +1130,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   if(!card)return;
   button.disabled=true;
   try{
-   const {html,missingPicture,missingExample}=await selectionDocument(goal,{api});
+   const {html,missingPicture,missingExample}=await selectionDocument(goal,{api,includeConcepts:true});
    const latest=find();
    if(workspace!==currentWorkspace()||currentSelection(latest)?.id!==card.id||latest.updatedAt!==goal.updatedAt)
     throw Error('工作空间或本轮结果已变化，请重新导出。');
@@ -1100,10 +1175,23 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const g=state.goals.find(row=>row.id===id&&row.id===state.goal&&row.mode==='flow');
   if(!g)return;
   if(analysisJump||evidenceJump){
-   const target=button.closest('.chat-area').querySelector(evidenceJump?'.evidence-chain':'.analysis-summary');
+   const area=button.closest('.chat-area');
+   if(evidenceJump&&g.flow.plan?.dispatch?.muyajuProcess){
+    const key=proofKey(g);
+    if(expandedPanels.has(key)){
+     expandedPanels.delete(key);area.querySelector('.evidence-chain')?.remove();
+     button.textContent='核对依据';return;
+    }
+    expandedPanels.add(key);
+    area.querySelector('.chat-log').insertAdjacentHTML('beforeend',evidencePanel(g,esc,disclosure));
+    button.textContent='收起依据';
+   }
+   const target=area.querySelector(evidenceJump?'.evidence-chain':'.analysis-summary');
    if(!target)return;
    if(evidenceJump&&!target.querySelector('details[open]'))target.querySelector('details').open=true;
    if(analysisJump){
+    const history=target.closest('details.selection-history');
+    if(history)history.open=true;
     const plan=target.querySelector('.selection-plan')?.closest('details');
     if(plan)plan.open=true;
    }
@@ -1122,7 +1210,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  });
  function discussion(g,messageView,legacyReport){
   const final=['review','completed'].includes(g.stage);
-  const old=final&&!g.messages.some(m=>m.reportVersion===g.version)?legacyReport(g):null;
+  const old=final&&!g.flow.plan?.dispatch?.muyajuProcess&&!g.messages.some(m=>m.reportVersion===g.version)?legacyReport?.(g):null;
   return `<div class="chat-area"${cdp.pairingAttributes(g)||pickBrowser?.pairingAttributes?.(g)||''}>${analysisBar(g)}<div class="chat-log" tabindex="0" aria-label="群聊消息记录">${discussionMessages(g,messageView)}${remakeAction(g)}${old?messageView({id:'report-'+g.version,derived:true,author:'目标总控',role:'coordinator',text:old.text,at:g.updatedAt,artifactIds:old.imageIds,links:[{title:'查看所选商品',url:old.source,snippet:''}]},g):''}</div><form id="chat-form" class="chat-composer flow-composer" novalidate data-goal="${g.id}">${discussionUI.composer(g)}<label class="sr-only" for="chat-input">目标讨论</label><textarea id="chat-input" aria-describedby="chat-error" rows="1" maxlength="2000" placeholder="${g.flow.status==='awaiting_context'?'在这里回复总控的问题…':'说说你的想法，或告诉总控下一步怎么做…'}">${esc(drafts[g.id]||'')}</textarea><select id="chat-target" hidden><option value="coordinator">总控</option></select><div class="composer-bottom">${discussionUI.uploadButton(g)}<div class="flow-send">${discussionUI.modelPicker(g)}<span>Enter 发送</span><button class="primary" type="submit">发送 ↑</button></div></div><p id="chat-error" class="form-error" role="alert"></p></form></div>`;}
  function context(g){
   const f=g.flow,blocked=f.nodes.filter(n=>['failed','needs_input','needs_capability'].includes(n.status));

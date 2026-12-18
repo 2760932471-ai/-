@@ -123,7 +123,7 @@ async function setup({sample=false,popup=false,version='0.57.11',keepBI=false}={
 
 const resume={nodeId:'gather',runId:'original'};
 test('旧版与新版弹窗暂停后，显式先重查空站，保留原生意参谋 8 行与已读价格带，再继续未查站点',async()=>{
- for(const version of ['0.57.11',supervisorVersion]){
+ for(const version of ['0.57.11','0.57.12',supervisorVersion]){
   const task=await setup({popup:true,version});
   task.reload();
   await task.repeatEmpty();

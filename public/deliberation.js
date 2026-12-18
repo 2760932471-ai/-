@@ -10,7 +10,7 @@ export const exampleReviewLabel={
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.12';
+export const supervisorVersion='0.57.13';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A retry after fixing the model must re-evaluate assignment and grants.
@@ -168,7 +168,7 @@ export function emptyStationRetry(g){
  const f=g?.flow,d=f?.plan?.dispatch,bindings=d?.reportSites,policy=f?.policy;
  const n=f?.nodes?.find(row=>row.capability==='browser.investigate'),study=n?.reportResearch;
  if(!n||g.paused||g.stage!=='draft'||f.status!=='blocked'||f.refreshNodes?.length||
-    !['0.57.11',supervisorVersion].includes(f.supervisorVersion)||!policy?.watchReportProgress||!policy.guidedReports||
+    !['0.57.11','0.57.12',supervisorVersion].includes(f.supervisorVersion)||!policy?.watchReportProgress||!policy.guidedReports||
     policy.maxCalls!=null||policy.monitorReports===false||d?.employeeId!==selectionOwnerId||
     d.savedStudyOnly||d.mixedSourcing||d.reportIssue||d.sources!=='browser'||f.plan.contract?.decision?.sources==='workspace'||
     d.muyajuProcess?.channelGuide!=='muyaju'||!d.muyajuProcess.research?.sweep||n.supplementalSite||n.dependsOn?.length||
@@ -229,7 +229,7 @@ export function recoverableReportStep(g,n){
   const actual=msg=>unbound.size&&msg===n.reportGaps.join(' ')?gaps.join(' '):msg;
   const details=[n.error,...(n.missing||[]),...(gaps||[])].map(actual).join(' ');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10','0.57.11',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
+  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10','0.57.11','0.57.12',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
      n.error===n.reportGaps.join(' '))return 'recheck';
   // A preceding empty site in 0.53.5 records exactly zero verified days.
   // Keep actual or unrecognized coverage out of automatic plan replacement.
@@ -457,7 +457,7 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
   row('选品范围',process.category||'原计划未限定品类',process.scopeSource==='employee'?'岗位默认经营品类':process.scopeSource==='request'?'本次交办':'',process.priceBand);
   if(process.kitchenSinks&&process.research?.sweep){
    const missions=process.research.sources||[];
-   if(missions.some(s=>s.id==='agent-browser-dmp'&&s.fallbackCategory==='水槽'))row('达摩盘取证计划','优先花洒，无法切换时仅核对当前已确认的厨房水槽，单品和套餐分别记录。');
+   if(missions.some(s=>s.id==='agent-browser-dmp'&&s.fallbackCategory==='水槽'))row('达摩盘取证计划','先读已确认的厨房水槽入口榜，套餐和单品分开记录，再查卫浴五金各子类，优先花洒。');
    if(missions.some(s=>s.id==='agent-browser-sycm'&&s.category==='水槽单品'))row('生意参谋取证计划','水槽单品，按实际类目、价带和页码核对。');
   }
   const step=f.nodes.find(n=>n.capability==='analysis.opportunity'&&n.status==='succeeded');

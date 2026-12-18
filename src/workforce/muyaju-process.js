@@ -42,9 +42,10 @@ const sweepHints={
  bi:'默认看近3天上新，用户指定天数时按指定窗口核对。',
  chanmama:'将站外新形态带回天猫同类报表核对替代品、价格和使用场景。'
 };
+const priorDmpHint='开放打样任务优先查花洒等卫浴五金。分析类目无法切换时可核对当前已确认的厨房水槽单品或水槽套餐，分别记录，标明未查到的花洒类目。';
 const kitchenHints={
  sycm:'开放打样任务可查水槽单品。根据页面实际类目，识别厨盆或水槽所在分支，排除水槽套餐和配件。按价带查看，点右下角下一页并核对页码与商品变化。',
- dmp:'开放打样任务优先查花洒等卫浴五金。分析类目无法切换时可核对当前已确认的厨房水槽单品或水槽套餐，分别记录，标明未查到的花洒类目。'
+ dmp:'开放打样任务进入市场榜单时，若已确认家装主材下厨房的水槽套餐或水槽单品，先选宝贝和热销新品，向下读取并保存该类目的商品，再切换卫浴五金，优先查花洒。套餐与单品分别记录，标明未读范围。'
 };
 const channelHints=Object.fromEntries(Object.entries(channelAdvice).map(([id,advice])=>
  [id,(channelMethods[id]||'')+advice+(operations[id]||'')+(sweepHints[id]||'')+(kitchenHints[id]||'')]));
@@ -62,6 +63,7 @@ function currentRules(rules){
   const previous=(channelMethods[rule.id]||'')+channelAdvice[rule.id];
   const prior=[channelAdvice[rule.id],previous,previous+(operations[rule.id]||'')];
   if(kitchenHints[rule.id])prior.push(previous+operations[rule.id]+sweepHints[rule.id]);
+  if(rule.id==='dmp')prior.push(previous+operations.dmp+sweepHints.dmp+priorDmpHint);
   if(rule.id==='bi'){
    const old=biMethod577+channelAdvice.bi;
    prior.push(previousBI,previousBIMethod+previousBI,old,old+operations.bi,old+operations.bi+oldBiWindow);
@@ -128,7 +130,7 @@ export function withMuyajuGuidance(inventory,guide){
   return selectionHint?{...source,selectionHint}:source;
  });
  const defaultCategory=guide?.defaultCategory||defaultSelectionCategory;
- return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，按本次渠道任务核对，不能顺着网站默认榜单改选其他品类。'+(bathroomScope(defaultCategory)?'默认开放式任务兼顾厨房水槽。生意参谋切到水槽单品，达摩盘先查卫浴五金和花洒，类目切换失败时仅回退到已确认的水槽单品或套餐。明确指定类目时不作此扩展。':'')+'前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。在卫浴五金全类目找打样方向时，按岗位约定逐站核对已授权的达摩盘、生意参谋、边界 BI 和蝉妈妈，用户限定范围优先。一站未取到数据，仍要查其他站，不以四站都有数据作为建议前提。'};
+ return {...inventory,sources,defaultCategory,selectionGuide:'仅在慕雅居选品时应用岗位指引。用户明确指定的商品或类目优先。未指定时，在岗位经营品类「'+defaultCategory+'」内找机会，按本次渠道任务核对，不能顺着网站默认榜单改选其他品类。'+(bathroomScope(defaultCategory)?'默认开放式任务兼顾厨房水槽。生意参谋切到水槽单品，达摩盘进入榜单时若已确认当前是厨房水槽套餐或单品，先逐屏读取并分别记录，再进入卫浴五金优先查花洒。明确指定类目时不作此扩展。':'')+'前站没有候选时，后站仍要在经营范围内独立找新品。岗位范围不能证明本店有货。参考各来源的 selectionHint。围绕能改变取舍的疑问，在 question 说清查哪个栏目或对象，signals 只选本题所需的原始字段。建议不保证页面或字段存在。在卫浴五金全类目找打样方向时，按岗位约定逐站核对已授权的达摩盘、生意参谋、边界 BI 和蝉妈妈，用户限定范围优先。一站未取到数据，仍要查其他站，不以四站都有数据作为建议前提。'};
 }
 // Build operations only after validating the planner's proposal. Neither a
 // model-supplied flag nor a familiar site name can grant browser access.
@@ -140,8 +142,9 @@ export function planHardwareSweep(research,inventory,{category,priceBand,request
  const missions={
   dmp:{
    ...(sinks?{fallbackCategory:'水槽'}:{}),
-   question:'市场分析 → 市场榜单 → 分析类目，按实际菜单找到家装主材下的卫浴五金，逐个子类选择宝贝 → 热销新品。'+
-    (sinks?'优先查花洒。若菜单无法切换，仅核查已确认的当前厨房水槽榜，区分水槽套餐和水槽单品，标明未查范围。':'')+'哪些新链接已出现成交？',
+   question:'市场分析 → 市场榜单。'+
+    (sinks?'若当前为家装主材 → 厨房下的水槽套餐或水槽单品，先读宝贝 → 热销新品，逐屏保存，套餐与单品分开。再打开':'打开')+
+    '分析类目，按实际菜单找到家装主材下的卫浴五金，优先查花洒，逐个子类选择宝贝 → 热销新品。哪些新链接已出现成交？',
    why:'对照上架天数、统计期与成交件数，不用付费点击或排名代替成交。',
    signals:['商品ID|宝贝ID','所属店铺|店铺','上架天数|上架日期','成交件数|成交量'],
    enoughWhen:'各子类记录具体商品或未读原因，单期成交不推算日销。'

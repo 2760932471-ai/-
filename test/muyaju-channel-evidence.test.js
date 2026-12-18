@@ -57,7 +57,7 @@ test('水槽单品、套餐依据分开，旧任务缺少同款证据或改成�
  assert.equal(prompt(),'');
 });
 
-test('达摩盘从错误店铺榜回退，仅让已核实的水槽套餐进入断点、阶段报告和分析',async()=>{
+test('达摩盘先切换默认店铺榜，再打开卫浴类目，仅让已核实的水槽套餐进入断点、阶段报告和分析',async()=>{
  const moves=[],saves={},progress=[];
  const api=createAgentReports({...enabled,enabled:site=>site==='dmp',openSession:async()=>{
   let handles=new Map();
@@ -82,7 +82,7 @@ test('达摩盘从错误店铺榜回退，仅让已核实的水槽套餐进入�
  const input={goal,muyajuProcess:process};
  const result=await runBrowserAgent(input,options);
  assert.equal(result.status,'succeeded',result.summary);
- assert.deepEqual(moves,['分析类目','榜单主体 · 宝贝','热销新品']);
+ assert.deepEqual(moves,['榜单主体 · 宝贝','热销新品','分析类目']);
  assert.equal(result.artifacts.length,1);
  const [file]=result.artifacts,site=api.sites()[0];
  const {citations,quotes,sync}=file.browserObservation;
@@ -90,8 +90,8 @@ test('达摩盘从错误店铺榜回退，仅让已核实的水槽套餐进入�
  assert.equal(citations[0].sourceRow,2);
  assert.match(quotes[0],/套餐含龙头.*100~250.*厨房\/水槽套餐/);
  assert.equal(sync.complete,false);
- assert.match(sync.marketScope,/未确认.*花洒/);
- assert.match(progress.at(-1).summary,/卫浴五金未核实/);
+ assert.match(sync.marketScope,/水槽套餐.*不代表卫浴五金/);
+ assert.match(progress.at(-1).summary,/已单独保存水槽样本.*卫浴五金已查看 0 个子类/);
  assert.equal(selectionClues({goal,process,site,file}).length,1);
  const stage=selectionStage({goal,process,sites:[site],files:result.artifacts});
  assert.match(stage.body,/套餐含龙头/);
@@ -203,7 +203,7 @@ function readerSession(tab,site,selector){
  return {api,moves,states};
 }
 
-test('达摩盘按当前菜单展开陌生上级，选择花洒并等待宝贝和热销新品同时生效',async t=>{
+test('达摩盘先读水槽套餐，按当前菜单展开陌生上级，再核实花洒新品，两类保留各自原行',async t=>{
  if(!env.BROWSER_TEST_PLAYWRIGHT)return t.skip('Set BROWSER_TEST_PLAYWRIGHT');
  const tab=await reportTab(t,reportEntries.dmp,await readFile(new URL('fixtures/dmp-market.html',import.meta.url),'utf8'));
  await tab.evaluate(()=>{
@@ -216,13 +216,20 @@ test('达摩盘按当前菜单展开陌生上级，选择花洒并等待宝贝�
   tree.lastElementChild.onclick=()=>{
    tree.innerHTML='<button role="treeitem">卫浴五金/普通花洒套装</button>';
    tree.firstElementChild.onclick=()=>{
-    picker.innerText='家装主材/卫浴五金/普通花洒套装';tree.hidden=true;update();
+    picker.innerText='家装主材/卫浴五金/普通花洒套装';tree.hidden=true;
+    hot.className='';star.className='active';update();
    };
   };
   hot.onclick=()=>{
    hot.className='active';star.className='';
    setTimeout(()=>{
-    if(!selected||!picker.innerText.endsWith('普通花洒套装'))return;
+    if(!selected)return;
+    if(picker.innerText.endsWith('水槽套餐')){
+     document.querySelector('#panel').innerHTML='<table><thead><tr><th>宝贝名称</th><th>商品ID</th><th>上架天数</th><th>成交件数</th><th>所属店铺</th></tr></thead>'+
+      '<tbody><tr><td>厨房大单槽水槽套餐含龙头</td><td>654321</td><td>19</td><td>50~100</td><td>乙店</td></tr></tbody></table>';
+     return;
+    }
+    if(!picker.innerText.endsWith('普通花洒套装'))return;
     document.querySelector('#panel').innerHTML='<table><thead><tr><th>商品名称</th><th>商品ID</th><th>上架天数</th><th>成交件数</th><th>店铺</th></tr></thead>'+
      '<tbody><tr><td>增压花洒套装</td><td>123456</td><td>8</td><td>100~250</td><td>甲店</td></tr></tbody></table>';
    },110);
@@ -239,13 +246,20 @@ test('达摩盘按当前菜单展开陌生上级，选择花洒并等待宝贝�
   }});
  const trace=JSON.stringify({moves,states,decisions,reason:result.summary});
  assert.equal(result.status,'succeeded',trace);
- assert.deepEqual(moves,['分析类目','类目 · 沐浴空间','类目 · 卫浴五金/普通花洒套装','榜单主体 · 宝贝','热销新品'],trace);
+ assert.deepEqual(moves,['榜单主体 · 宝贝','热销新品','分析类目','类目 · 沐浴空间','类目 · 卫浴五金/普通花洒套装','热销新品'],trace);
  assert.ok(decisions.some(d=>d.phase==='category_choice'&&d.site==='dmp'&&d.category.includes('花洒')),trace);
  assert.equal(await tab.evaluate(()=>writes),0);
- assert.equal(result.artifacts.length,1);
- const {tables,quotes}=result.artifacts[0].browserObservation;
- assert.match(quotes[0],/增压花洒套装.*8.*100~250/);
- assert.doesNotMatch(JSON.stringify(tables),/水槽|测试门店|添加关注|2500~5000/);
+ const observations=result.artifacts.map(f=>f.browserObservation);
+ const quotes=observations.flatMap(o=>o.quotes);
+ assert.equal(quotes.length,2,trace);
+ assert.match(quotes[0],/水槽套餐含龙头.*654321.*19.*50~100.*厨房.水槽套餐/);
+ assert.match(quotes[1],/增压花洒套装.*123456.*8.*100~250.*卫浴五金.普通花洒套装/);
+ assert.doesNotMatch(JSON.stringify(observations.map(o=>o.tables)),/水槽样本|测试门店|添加关注|2500~5000/);
+ const stage=selectionStage({goal,process,sites:api.sites(),files:result.artifacts});
+ assert.match(stage.body,/水槽套餐含龙头/);
+ assert.match(stage.body,/增压花洒套装/);
+ const scoped=scopedSelectionEvidence({goal,muyajuProcess:process,observations:result.artifacts});
+ assert.equal([...scoped.tables.values()].flatMap(table=>table.rows).length,2);
 });
 
 test('生意参谋实测注入脚本，选动态上级、核对缩写、空首页继续翻、保留跨页原坐标',async t=>{

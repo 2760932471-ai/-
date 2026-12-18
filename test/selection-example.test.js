@@ -175,3 +175,63 @@ test('暂缓、跨品类、引用与主体不一致、未完成复核时均不�
   assert.equal(d.imageJobs.length,0,String(change));
  }
 });
+
+function partialSink(){
+ const h=specificExample();
+ const {flow}=h.g,siteId='agent-browser-sycm',subject='水槽单品';
+ const ref={siteId,title:'生意参谋',source:'市场排行',location:'第 3 行 · 字段 商品,支付买家数,类目',
+  quote:'厨房不锈钢大单槽,10~50,水槽单品'};
+ const direction='厨房大单槽安装尺寸验证';
+ Object.assign(flow.plan.dispatch.muyajuProcess,{kitchenSinks:true,
+  research:{sweep:true,sources:[{id:siteId,sweep:true,subject:'product',category:subject}]}});
+ Object.assign(h.card.opportunity,{subject,direction,reviewedDecisions:true,directions:[
+  {candidateId:'candidate1',priority:'优先验证',subject,name:direction,citations:[ref]}]});
+ flow.evidenceChain.items[0].sources=[structuredClone(ref)];
+ flow.supervision={verdict:{state:'partial',decisions:[{id:'candidate1',decision:'support'}]}};
+ return h;
+}
+
+test('旧任务水槽首选缺另一站时，只可在确认后按同一引用补主图和详情页图',async()=>{
+ const {g,manual,d,images,calls}=partialSink();
+ assert.equal(selectionExampleState(g).status,'idle');
+ assert.equal(d.imageJobs.length,0);
+ await assert.rejects(manual({confirmed:false,pair:true}),/确认/);
+ await manual({pair:true});
+ await images.pump();
+ assert.equal(calls.length,1);
+ assert.match(calls[0].prompt,/主体为水槽单品[\s\S]*大单槽构型[\s\S]*只展示槽体/);
+ assert.doesNotMatch(calls[0].prompt,/10~50|生意参谋|TEST_|毛衣|手持花洒/);
+ assert.equal(g.flow.selectionExample.status,'succeeded');
+ assert.equal(g.flow.selectionDetail.status,'queued');
+ assert.equal(g.flow.selectionDetail.mainJobId,g.flow.selectionExample.jobId);
+ assert.equal(g.flow.supervision.verdict.state,'partial');
+ assert.equal(g.artifacts.at(-1).requiredForAcceptance,false);
+ assert.match(g.artifacts.at(-1).body,/选品仍待补证/);
+});
+
+test('待补证仍须首选商品在原引文和复核中一致，拒绝时不泄露引文且不调用图片服务',async()=>{
+ for(const change of [
+  (f,o)=>o.decision='hold',(f,o)=>o.directions[0].priority='暂缓',
+  (f,o)=>o.directions[0].name='另一款',(f,o)=>o.directions[0].subject='手持花洒',
+  (f,o)=>o.directions[0].citations[0].quote='另一产品,10~50,水槽单品',
+  (f,o)=>o.crossChecks=[{verdict:'conflict'}],
+  f=>f.supervision.verdict.decisions[0].decision='reject',
+  f=>f.evidenceChain.items[0].sources[0].location='不同页',
+  f=>f.plan.dispatch.muyajuProcess.research.sources=[],
+  (f,o)=>{const ref={title:'搜索词',location:'搜索记录',quote:'热度'};
+   f.evidenceChain.items[0].sources=[ref];o.directions[0].citations.push(ref);}
+ ]){
+  const {g,card,queue,d,manual}=partialSink();
+  change(g.flow,card.opportunity);
+  queue();
+  await assert.rejects(manual({pair:true}),/选品方案/);
+  assert.equal(d.imageJobs.length,0,String(change));
+ }
+ const {queue,g,images,calls}=partialSink();
+ queue();
+ assert.equal(g.flow.selectionExample.status,'queued');
+ g.flow.evidenceChain.items[0].sources[0].quote='已更新';
+ await images.pump();
+ assert.equal(calls.length,0);
+ assert.equal(g.flow.selectionExample.status,'failed');
+});
