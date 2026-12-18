@@ -32,7 +32,7 @@ import {memoryRequest,memoryReply,rememberProgress,workerMemory,retainBusinessMe
 import {ownerMessage} from '../workforce/selection-decisions.js';
 import {additionalSource,bindAdditionalSource,assessGoal,isReviewGate,recordReview,reviewBasis,reviewSummary} from './goal-supervision.js';
 import {agentRuntime,agentMessages} from '../workforce/agent-runtime.js';
-import {proposeSelection,selectionGrantCurrent,extendSelectionPlanning,retryReportDispatch,delegateSourcingStudy} from './selection-dispatch.js';
+import {proposeSelection,selectionGrantCurrent,bindOpenProductReports,extendSelectionPlanning,retryReportDispatch,delegateSourcingStudy} from './selection-dispatch.js';
 import {commitGrowth,reviewedSpecialist} from './capability-growth.js';
 import {analysisMethodDefinitions} from '../workforce/analysis-methods.js';
 import {analysisEvidence} from '../workforce/selection-analysis.js';
@@ -395,7 +395,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.6。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.7。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(d,g,reason,resume){
   const previous=g.flow;
@@ -415,13 +415,20 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.6，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.7，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
    const node=previous.nodes.find(n=>recoverableReportStep(g,n)==='recheck');
    if(!node)return;
    retryPageRoute(d,g);
+   // Repair only a completely empty first attempt. Existing observations,
+   // in-flight handoffs and station checkpoints keep their original scope.
+   if(previous.supervisorVersion==='0.57.9'&&!node.reportSaved?.length&&!node.reportResumeRunId&&
+      node.runId&&node.reportResearch?.runId===node.runId&&node.reportResearch.sites?.length===bindings.length&&
+      node.reportResearch.sites.every(row=>row.status==='gap'&&row.rows===0&&!row.subjects&&!row.resumed)&&
+      bindOpenProductReports(g,previous.plan.dispatch,sites))
+    event(g,'已按原选品委托恢复各站的商品查询范围，保留原核实标准和来源。');
    node.status='pending';node.error=null;node.missing=[];
    node.reportResumeRunId=node.runId;
    delete node.reportRetryable;
@@ -1309,7 +1316,12 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const actions=current.browserProgress?.runId===n.runId?current.browserProgress.actions:[];
     if(entry.label)actions.push({label:entry.label,site:entry.siteName,status:'pending',...(entry.origin?{origin:entry.origin}:{})});
     const last=actions.at(-1);
-    if(entry.outcome&&last?.site===entry.siteName&&last.status==='pending')last.status=entry.outcome;
+    if(entry.outcome&&last?.site===entry.siteName&&last.status==='pending'){
+     last.status=entry.outcome;
+     if(Number.isSafeInteger(entry.items)&&Number.isSafeInteger(entry.rows)){
+      last.items=entry.items;last.rows=entry.rows;
+     }
+    }
     const previous=current.browserProgress;
     const sameSite=previous?.runId===n.runId&&previous.site===entry.siteName;
     const siteActions=(sameSite?previous.siteActions||0:0)+(entry.label?1:0);

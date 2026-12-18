@@ -320,8 +320,12 @@ test('station progress and diagnostics distinguish saved records from reused rec
  node.browserProgress={runId:node.runId,actions:[
   {site:'达摩盘',label:'分析类目',origin:'guide',status:'unchanged'},
   {site:'生意参谋',label:'市场排行',origin:'model',status:'observed'},
+  {site:'边界 BI',label:'竞店上新',origin:'guide',status:'unchanged',items:2,rows:0},
   {site:'边界 BI',label:'敏感店铺名称',origin:'replay',url:'https://secret.example',status:'observed'}]};
- const md=decisionMarkdown(goal);
+ const md=decisionMarkdown(goal,{pluginVersion:'1.14.7'});
+ assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.7/);
+ assert.match(md,/边界 BI · 流程规则 · 竞店上新 · 页面未变 · 后续可用入口 2 个 · 筛选后可见 0 行/);
+ assert.doesNotMatch(decisionMarkdown(goal,{pluginVersion:'secret.example'}),/secret.example/);
  assert.match(md,/分站操作 · 达摩盘 · 流程规则 · 分析类目 · 页面未变/);
  assert.match(md,/分站操作 · 生意参谋 · 网页模型 · 市场排行 · 已读取更新/);
  assert.doesNotMatch(md,/敏感店铺名称|secret.example/);

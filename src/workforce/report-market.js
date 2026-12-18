@@ -134,6 +134,21 @@ function hasLaunchAndSales([header,...rows]){
  return rows.some(row=>/\d/.test(row[age])&&/\d/.test(row[sales]));
 }
 
+// Some DMP segments only paint a moving highlight. A single unambiguous
+// item grid can independently establish the subject, never its category
+// or its active ranking. Generic sales columns and shop lists do not.
+function productRanking(page){
+ if(page.market?.subject)return /^(?:宝贝|商品)$/.test(page.market.subject);
+ if(page.tables.length!==1||page.section?.includes('榜单主体 · 店铺'))return false;
+ const [header,...rows]=page.tables[0],columns=header.map(compact);
+ const names=columns.flatMap((h,i)=>title.test(h)?[i]:[]);
+ const ids=columns.flatMap((h,i)=>/^(?:天猫)?(?:商品|宝贝)(?:ID|编号)$/i.test(h)?[i]:[]);
+ const owner=columns.indexOf('所属店铺');
+ if(names.length!==1||ids.length>1||columns.some(h=>shop.test(h))||!hasLaunchAndSales(page.tables[0]))return false;
+ return rows.every(row=>row.length===columns.length&&row[names[0]]&&
+  (ids.length?/^\d{5,22}$/.test(row[ids[0]]):owner!==-1&&!!row[owner]));
+}
+
 // Each visit uses freshly observed controls. Store the leaf names, never
 // handles across snapshots. A department aggregate is not a child visit.
 function hardwareTour(tabs,allowSink){
@@ -192,11 +207,20 @@ function hardwareTour(tabs,allowSink){
    known.add(name);end=false;page.rankingAdvanced=true;
   };
   const item=unique(controls,label=>/^榜单主体 · (?:宝贝|商品)$/.test(label));
-  const onItem=/^(?:宝贝|商品)$/.test(page.market?.subject);
+  const onItem=productRanking(page);
   const onBoard=boards.length&&boards.every(name=>tabs.includes(name));
   const chooseBoard=()=>{
    const name=tabs.find(tab=>controls.some(c=>c.label===tab));
    return once(unique(controls,label=>label===name));
+  };
+  // The item control can disappear on a successful click while the new
+  // grid is still loading. Permit one read-only ranking probe. The click
+  // itself never proves the subject and a marked shop is never overridden.
+  const selectItem=()=>{
+   const step=once(item);
+   if(step){pendingBoard=current;return step;}
+   if(pendingBoard===current&&!page.market?.subject&&!page.section?.includes('榜单主体 · 店铺')&&!onBoard)
+    return chooseBoard();
   };
   const sink=allowSink&&!visited.size&&kitchenSinkPath(current);
   function readSink(reason){
@@ -214,7 +238,7 @@ function hardwareTour(tabs,allowSink){
    }
    if(!onItem){
     hide();
-    return once(item)||fail('未能确认水槽榜的榜单主体为「宝贝」。');
+    return selectItem()||fail('未能确认水槽榜的榜单主体为「宝贝」。');
    }
    if(!onBoard){
     hide();
@@ -313,7 +337,7 @@ function hardwareTour(tabs,allowSink){
    // Switch each filter once. Only a verified transition permits one
    // more attempt with the new picker, never a read of the old category.
    if(!onItem||!onBoard){
-    const change=onItem?chooseBoard():once(item);
+    const change=onItem?chooseBoard():selectItem();
     if(change){pendingBoard=current;return change;}
     return fail('未能打开分析类目，未确认'+(onItem?'榜单「'+tabs[0]+'」':'榜单主体「宝贝」')+'。尚未核实卫浴五金。');
    }

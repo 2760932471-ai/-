@@ -1096,7 +1096,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    target.scrollIntoView({block:'start'});
    return;
   }
-  const markdown=evidenceExport?evidenceMarkdown(g):decisionMarkdown(g,{serverVersion:state.flows?.supervisorVersion,images:state.images,browser:pickBrowser?.browserStatus?.(g)});
+  const markdown=evidenceExport?evidenceMarkdown(g):decisionMarkdown(g,{serverVersion:state.flows?.supervisorVersion,pluginVersion:browserSessions?.reportPluginVersion?.(),images:state.images,browser:pickBrowser?.browserStatus?.(g)});
   if(!markdown)return;
   const url=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));
   const a=document.createElement('a');

@@ -8,6 +8,7 @@ import {copyMuyaju,locatePrevious} from '../scripts/copy-muyaju.mjs';
 import {createWorkspaceManager,ensureMuyajuWorkspace} from '../src/workspaces.js';
 import {openRuntimeStorage} from '../src/runtime/storage.js';
 
+const pageOrder=['gpt-6.3-astra','gpt-6.1-terra','gpt-6.2-astra','gpt-6.2-sol'];
 const linux={skip:process.platform!=='linux'};
 async function install(folder,version,withData=false){
  await mkdir(folder,{recursive:true});
@@ -17,19 +18,20 @@ async function install(folder,version,withData=false){
   await writeFile(join(folder,'.data','workspaces.json'),'[]');
  }
 }
-async function fixture(t,{custom=false,empty=false,version='0.57.8'}={}){
+async function fixture(t,{custom=false,empty=false,version='0.57.9'}={}){
  const root=await mkdtemp(join(tmpdir(),'copy-muyaju-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
  const from=join(root,'上次 安装','AI数字员工协作工作台'),to=join(root,'新版 工作台'),repo=join(root,'-');
  const data=custom?join(root,'原 数据'):join(from,'.data');
  await install(from,version);
- await install(to,'0.57.9');
+ await install(to,'0.57.10');
  await install(repo,'0.57.5',true);
- const env='IMAGE_SECRET_EXAMPLE=local-stub\n'+(custom?'DATA_DIR="'+data+'"\n':'');
+ const env='IMAGE_SECRET_EXAMPLE=local-stub\nAGENT_ALLOWED_HOSTS=api.openai.com,generativelanguage.googleapis.com\n'+(custom?'DATA_DIR="'+data+'"\n':'');
  await writeFile(join(from,'.env'),env);
  const manager=await createWorkspaceManager(data);
  t.after(()=>manager.close());
  const {id}=await ensureMuyajuWorkspace(manager),app=await manager.get(id);
+ if(version==='0.57.9')await app.flows.saveSettings({revision:app.flows.view().settings.revision,modelOrder:{page:pageOrder}});
  const goal=empty?null:await app.create({requestId:'offline-only',text:'整理已有记录，不检索。',executionMode:'flow'});
  const base=join('workspaces',id);
  const note=join(base,'历史附件.png');
@@ -37,7 +39,7 @@ async function fixture(t,{custom=false,empty=false,version='0.57.8'}={}){
  return {root,repo,from,to,data,manager,base,id,goal,env,note};
 }
 
-for(const version of ['0.57.7','0.57.8'])for(const custom of [true,false])test('Codespaces 从 '+version+' 独立升级保留任务、配置和附件，拒绝覆盖 '+(custom?'SQLite 主库':'JSON 主库'),linux,async t=>{
+for(const version of ['0.57.7','0.57.8','0.57.9'])for(const custom of [true,false])test('Codespaces 从 '+version+' 独立升级保留任务、配置和附件，拒绝覆盖 '+(custom?'SQLite 主库':'JSON 主库'),linux,async t=>{
  const f=await fixture(t,{custom,version});
  const {manager,repo,from,to,data,base,note,env,id,goal,root}=f;
  await install(join(root,'旧解压包','AI数字员工协作工作台'),'0.57.8');
@@ -60,12 +62,15 @@ for(const version of ['0.57.7','0.57.8'])for(const custom of [true,false])test('
  assert.equal(await readFile(join(info.backup,'.env'),'utf8'),env);
  const config=parseEnv(await readFile(join(to,'.env'),'utf8'));
  assert.equal(config.IMAGE_SECRET_EXAMPLE,'local-stub');
+ assert.equal(config.AGENT_ALLOWED_HOSTS,'api.openai.com,generativelanguage.googleapis.com');
  assert.equal(config.DATA_DIR||'.data','.data');
  assert.equal((await stat(join(to,'.env'))).mode&0o777,0o600);
  assert.deepEqual(await readFile(join(to,'.data',note)),Buffer.of(7,3,1));
  const next=await createWorkspaceManager(join(to,'.data'));
  try{
-  assert.equal((await next.get(id)).goals()[0].id,goal.id);
+  const upgraded=await next.get(id);
+  assert.equal(upgraded.goals()[0].id,goal.id);
+  if(version==='0.57.9')assert.deepEqual(upgraded.flows.view().settings.modelOrder.page,pageOrder);
   await assert.rejects(copyMuyaju(from,to,''),/禁止覆盖/);
  }finally{await next.close();}
  assert.equal(await readFile(join(from,'.env'),'utf8'),env);
@@ -92,27 +97,31 @@ test('同时有两份旧数据时列出路径，优先明确指定的目录，�
 test('指定升级源只匹配已保存数据的对应版本，重复版本需明确路径，已有新版不再迁移',linux,async t=>{
  const {root,repo,from,to,manager}=await fixture(t);
  await manager.close();
- const select=path=>locatePrevious(repo,repo,path,'','0.57.8');
- const older=join(root,'旧版 077'),other=join(root,'另一份 078');
+ const select=path=>locatePrevious(repo,repo,path,'','0.57.9');
+ const older=join(root,'旧版 0577'),other=join(root,'另一份 0579');
  await install(older,'0.57.7',true);
- await install(other,'0.57.8');
+ const previous=join(root,'旧版 0578');
+ await install(previous,'0.57.8',true);
+ await install(other,'0.57.9');
  assert.equal(select(),from);
+ assert.equal(locatePrevious(repo,repo,undefined,'','0.57.8'),previous);
  assert.equal(locatePrevious(repo,repo,undefined,'','0.57.7'),older);
+ assert.throws(()=>select(previous),/不符合要求/);
  assert.throws(()=>select(older),/不符合要求/);
- await install(other,'0.57.8',true);
+ await install(other,'0.57.9',true);
  assert.throws(()=>select(),error=>error.message.includes('未自动选择')&&
   error.message.includes(from)&&error.message.includes(other)&&!error.message.includes(older));
- assert.throws(()=>locatePrevious(repo,from,undefined,'','0.57.8'),/未自动选择/);
+ assert.throws(()=>locatePrevious(repo,from,undefined,'','0.57.9'),/未自动选择/);
  assert.equal(select(other),other);
- await install(to,'0.57.9',true);
+ await install(to,'0.57.10',true);
  assert.throws(()=>select(),error=>error.message.includes('重启')&&error.message.includes(to));
  assert.throws(()=>select(from),/重启/);
 });
 
 test('指定升级源无匹配时不会自动降到更老的版本',linux,async t=>{
- const {repo,manager}=await fixture(t,{version:'0.57.7'});
+ const {repo,manager}=await fixture(t,{version:'0.57.8'});
  await manager.close();
- assert.throws(()=>locatePrevious(repo,repo,undefined,'','0.57.8'),/未找到.*0\.57\.8/);
+ assert.throws(()=>locatePrevious(repo,repo,undefined,'','0.57.9'),/未找到.*0\.57\.9/);
  assert.throws(()=>locatePrevious(repo,repo,undefined,'','0.58.0'),/版本无效/);
 });
 

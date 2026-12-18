@@ -70,8 +70,9 @@ export function createSelectionGuide(site,process,mission,goal=''){
  const target=interval(process.priceBand);
  const department=bathroomScope(category);
  const growth=/交易增速|起量|增长较快|增速排行/;
- const order=/交易增速|交易总量/.test(goal)?(/交易增速/.test(goal)?'交易增速':'交易总量'):
-  growth.test(goal)||growth.test(question)?'交易增速':'交易总量';
+ const eitherMetric=!growth.test(goal)&&!/交易总量/.test(goal)&&/交易(?:总量或交易增速|增速或交易总量)/.test(question);
+ let order=/交易增速|交易总量/.test(goal)?(/交易增速/.test(goal)?'交易增速':'交易总量'):
+  eitherMetric?'':growth.test(goal)||growth.test(question)?'交易增速':'交易总量';
  const attempted=new Set(),seenBands=new Set();
  const finishedBands=new Set(),restoredBands=new Set();
  const scan=site==='sycm'&&createRankingScan(sink||category,goal,target);
@@ -314,12 +315,14 @@ export function createSelectionGuide(site,process,mission,goal=''){
   const metrics=[...current].filter(s=>/^交易(?:总量|增速)$/.test(s));
   if(metrics.length>1)return reject('交易榜单同时显示了多个选中项，未合并不同口径的排行。');
   const [metric]=metrics;
+  // Keep one metric throughout pagination when the plan allows either.
+  if(!order&&ranked)order=metric||(!options.has('交易总量')&&options.has('交易增速')?'交易增速':'交易总量');
   if(metric!==order&&options.has(order)){
    const action=pick(order);
    if(action)return action;
    return reject('未确认市场排行已按'+order+'筛选。');
   }
-  if(ranked&&metric!==order&&(/交易总量|交易增速/.test(goal)||sink&&order==='交易增速'))
+  if(ranked&&metric!==order&&(/交易总量|交易增速/.test(goal)||eitherMetric||sink&&order==='交易增速'))
    return reject('未确认市场排行已按'+order+'筛选，未用其他榜单代替。');
   if(!metric&&[...available].some(s=>/^交易(?:总量|增速)$/.test(s))){
    const action=pick('交易总量')||pick('交易增速');

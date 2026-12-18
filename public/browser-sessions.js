@@ -844,5 +844,5 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  window.addEventListener('pagehide',()=>{if(view)close(view);});
  window.addEventListener('hashchange',()=>{if(view)close(view);});
  return {card,cards,enabled,bootPanel,reportTools,button,tick,open,panel:taskBrowser.panel,
-  restoreReports:()=>computer.restore(true)};
+  reportPluginVersion:()=>computer.pluginVersion(),restoreReports:()=>computer.restore(true)};
 }

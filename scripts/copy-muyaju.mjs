@@ -10,7 +10,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {openRuntimeStorage} from '../src/runtime/storage.js';
 
 const app=fileURLToPath(new URL('..',import.meta.url));
-const product='muyaju-digital-employee',targetVersion='0.57.9',previousVersions=['0.57.7','0.57.8'];
+const product='muyaju-digital-employee',targetVersion='0.57.10',previousVersions=['0.57.7','0.57.8','0.57.9'];
+const supported=previousVersions.map(version=>'V'+version).join('、');
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 const inside=(path,folder)=>path===folder||path.startsWith(folder+sep);
 function regular(path){
@@ -82,7 +83,7 @@ export function locatePrevious(repo,working,explicit,override=process.env.DATA_D
   if(upgraded.length)throw Error(restart+'\n'+upgraded.map(item=>item.folder).sort().join('\n'));
   if(selected)return selected;
  }
- check(matches.length,'未找到含工作空间数据的 '+(from?'V'+from:'V0.57.7 或 V0.57.8')+' 工作台。请核对原 DATA_DIR，或在升级命令末尾指定原工作台路径。');
+ check(matches.length,'未找到含工作空间数据的 '+(from?'V'+from:supported)+' 工作台。请核对原 DATA_DIR，或在升级命令末尾指定原工作台路径。');
  if(matches.length>1){
   const paths=matches.map(({folder,version})=>'  V'+version+'  '+JSON.stringify(folder)).sort();
   throw Error('发现多份工作台数据，未自动选择。请在升级命令末尾指定上一版实际使用的目录。已升级的工作台请直接重启。\n'+paths.join('\n'));
@@ -142,11 +143,11 @@ function integrity(dir,files){
 }
 
 export async function copyMuyaju(previous,destination=app,override=process.env.DATA_DIR){
- check(previous,'请指定之前运行 V0.57.7 或 V0.57.8 的目录。');
+ check(previous,'请指定之前运行 '+supported+' 的目录。');
  const source=realpathSync(previous),target=realpathSync(destination);
  const before=read(join(source,'package.json')),after=read(join(target,'package.json'));
  check(before.name===product&&previousVersions.includes(before.version)&&after.name===product&&after.version===targetVersion,
-  '此工具只迁移 V0.57.7 或 V0.57.8 到全新的 V'+targetVersion+' 目录。请核对原工作台路径。');
+  '此工具只迁移 '+supported+' 到全新的 V'+targetVersion+' 目录。请核对原工作台路径。');
  check(!inside(target,source)&&!inside(source,target),'请把新旧工作台放在不同的独立目录。');
  const {envFile,hasEnv,config,from,data}=settings(source,override);
  check(existsSync(join(data,'workspaces.json')),'找不到原工作空间清单，请核对原工作台路径和 DATA_DIR。');

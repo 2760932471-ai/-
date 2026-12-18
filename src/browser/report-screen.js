@@ -278,10 +278,12 @@ function menuContext(node){
 function biWorkCards(entry,groups){
  const cards=[];
  const candidates=surfaceTargets+',article,li,div,span,p,h1,h2,h3,h4,h5,h6,[role=heading]';
+ const tileClass='[class*="card" i],[class*="tile" i]',itemClass='[class*="item" i]';
+ const appLabel=text=>biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,''));
  for(const node of document.querySelectorAll(candidates)){
   if(node.textContent.trim().length>240||cards.some(card=>card.contains(node))||
      !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
-  const text=screenLabel(node),label=biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,''));
+  const text=screenLabel(node),label=appLabel(text);
   if(label===undefined||node.parentElement?.closest(surfaceTargets))continue;
   let owner=node;
   if(!node.matches(surfaceTargets)){
@@ -293,17 +295,27 @@ function biWorkCards(entry,groups){
    if(!pointer&&
       !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i],[class*="module" i],[class*="application" i]')&&
       !(delegated&&[...node.querySelectorAll('h2,h3,h4,div,span,p,[role=heading]')].some(c=>screenLabel(c)===label)))continue;
-   // A layout item can wrap the real, framework-bound tile. Clicking that
-   // wrapper never reaches its child. Keep the whole frame's safety checks
-   // and move only to an identical, visible pointer surface inside it.
-   if(delegated&&!pointer){
-    const tile=[...node.querySelectorAll('div,article,li')].find(el=>
-     screenVisible(el)&&getComputedStyle(el).cursor==='pointer'&&screenLabel(el)===text);
-    if(tile)owner=tile;
+   // A grid with several app tiles is not one malformed report. Only
+   // descend through an inert grid of independently labelled applications.
+   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&
+      !node.matches('[aria-label],[title],[data-href],[data-url]')&&
+      [...node.children].every(el=>screenLabel(el)==='AI助手'||el.matches(tileClass+','+itemClass)&&appLabel(screenLabel(el)))&&
+      [...node.children].map(screenLabel).join('')===text)continue;
+   // A framework event registered on a child never sees a click directed
+   // to the enclosing layout. Prefer a complete visible card over a layout
+   // wrapper, including when the cursor style is inherited. Never choose
+   // a fragment of the title or an adjacent card.
+   if(label==='上新监控'){
+    const surfaces=[node,...node.querySelectorAll('div,article,li,section')].filter(el=>
+     screenVisible(el)&&screenLabel(el)===text);
+    const pointing=el=>getComputedStyle(el).cursor==='pointer';
+    const tile=el=>[...el.classList].some(name=>/(?:card|tile)$/i.test(name));
+    owner=surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
+     surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||node;
    }
   }
   cards.push(node);
-  if(!label||!navigationLabel(label)||getComputedStyle(node).pointerEvents==='none'||
+  if(!label||!navigationLabel(label)||[node,owner].some(el=>getComputedStyle(el).pointerEvents==='none')||
      node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset],[type=submit],[data-href],[data-url]')||
      node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[tabindex],[data-href],[data-url]')||
      [node,owner].some(el=>['aria-label','title'].some(name=>el.hasAttribute(name)&&el.getAttribute(name).trim()!==label)))continue;
@@ -1250,6 +1262,7 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
   // Hover menus often use delegated mouseover or framework mouseenter.
   // If a submenu appears, give the new choices back before any further click.
   const beforeHover=screenScroll().node;
+  const alreadyExpanded=picker&&node.getAttribute('aria-expanded')==='true';
   const box=node.getBoundingClientRect();
   const mouse={bubbles:true,view:window,clientX:box.x+box.width/2,clientY:box.y+box.height/2};
   if((picker||categoryItem)&&typeof PointerEvent!=='undefined')node.dispatchEvent(new PointerEvent('pointerover',{...mouse,pointerType:'mouse'}));
@@ -1271,7 +1284,10 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
   // A category picker can repaint a toolbar or price tab on hover. Only
   // its own menu or an expanded trigger confirms that the menu opened.
   const menu=list=>list.filter(i=>i.label.startsWith('类目 · ')).map(i=>i.label).join('|');
-  const opened=list=>menu(list)!==menu(items)||node.getAttribute('aria-expanded')==='true';
+  // A stale aria-expanded=true on a closed filter is not a new action.
+  // A newly exposed menu on hover/press must not be toggled closed again.
+  const opened=list=>!!menu(list)&&menu(list)!==menu(items)||
+   !alreadyExpanded&&node.getAttribute('aria-expanded')==='true';
   if(current.hoverOnly||(picker?opened(next.items):
      next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
       i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||

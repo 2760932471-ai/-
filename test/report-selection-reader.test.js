@@ -91,6 +91,19 @@ test('guided reader follows visible selection filters and same-origin commercial
    assert.equal(await tab.evaluate(()=>window.clicks),expanded?0:1);
   }
  });
+ await t.test('类目入口预留 aria-expanded=true 但没有菜单时仍触发点击并能读取新选项',async()=>{
+  await show('dmp','<h2>市场榜单</h2><div><span>分析类目</span><button id="picker" aria-expanded="true">家装主材/厨房/水槽套餐</button></div>');
+  await tab.evaluate(()=>{
+   window.pickerClicks=0;
+   document.getElementById('picker').onclick=()=>{
+    window.pickerClicks++;
+    document.body.insertAdjacentHTML('beforeend','<div role="listbox" aria-label="类目"><li role="option">卫浴五金</li></div>');
+   };
+  });
+  await click(await see(),'分析类目');
+  assert.equal(await tab.evaluate(()=>window.pickerClicks),1);
+  assert.ok(labels(await see()).includes('类目 · 卫浴五金'));
+ });
  await t.test('达摩盘的分段按钮按实选样式识别宝贝和热销新品，先等待旧行退出',async()=>{
   await show('dmp',`<style>.track{display:inline-flex;background:#eee;padding:5px}
    .track a{padding:6px 12px;cursor:pointer;color:#777}.track .chosen{color:#5363fa;background:white;border-radius:18px;box-shadow:0 1px 4px #0002}</style>

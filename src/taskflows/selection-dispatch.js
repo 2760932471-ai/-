@@ -173,6 +173,55 @@ function researchObjective(research){
  return format(['按调研方案逐项核对来源及适用条件。']);
 }
 
+// A strict evidence standard changes the proof needed for a recommendation,
+// not how an assigned product report is opened. Older plans retained the
+// employee's station questions but lost the validated navigation scopes.
+// Keep their questions, thresholds, order and bindings. Never add a site.
+export function bindOpenProductReports(goal,dispatch,sites){
+ const process=dispatch?.muyajuProcess,research=process?.research;
+ if(dispatch?.employeeId!==selectionOwnerId||dispatch.sources!=='browser'||dispatch.planning||
+    dispatch.reportIssue||dispatch.trial||dispatch.mixedSourcing||dispatch.requiresTmall||
+    process?.scopeSource!=='employee'||process.channelGuide!=='muyaju'||!bathroomScope(process.category)||
+    !research?.sources?.length||research.sweep||research.qualitative||process.qualitative||
+    goal.initiative||goal.requestedTemplate||goal.references?.length||goal.attachments?.length||
+    goal.skillData?.table||goal.skillData?.document||!goal.text)return false;
+ const brief=businessBrief(goal),{requested,excluded}=requestParts(brief);
+ if(!qualitativeGoal(requested)||!selectionRequest.test(requested)||workspaceSourcesOnly(requested,excluded)||
+    requestedWebUrls(brief).length||/厨房|水槽|厨盆|洗菜盆|洗菜池|卫浴|五金|花洒|淋浴/.test(brief)||
+    /浏览器|网站|联网|外部|外查/.test(excluded)||!ownerContext(requested,null,process.category).kitchenSinks)return false;
+ const bindings=dispatch.reportSites;
+ if(!bindings?.length||bindings.length!==research.sources.length||
+    research.sources.some(s=>!bindings.some(b=>b.id===s.id)))return false;
+ // Use only the already assigned built-ins with matching live revisions.
+ // The model cannot supply a category, grant, or sweep flag.
+ const changes=[];
+ for(const ref of bindings){
+  const site=sites.find(s=>s.id===ref.id),role=reportRoles.find(r=>ref.id==='agent-browser-'+r.site);
+  const mission=research.sources.find(s=>s.id===ref.id);
+  if(!mission||!role||role.named.test(excluded)||!site||site.custom||!site.ready||site.loginRequired||
+     !site.supervised||!site.monitored||site.scope!=='website.read'||site.executorId!==site.id||
+     ref.executorId!==site.id||ref.revision!==site.revision||ref.executorRevision!==site.executorRevision)return false;
+  if(mission.ifNeeded||mission.subject==='keyword'||mission.subject==='shop'&&role.site!=='bi')continue;
+  const question=mission.question||'';
+  if(role.site==='sycm'&&/水槽单品/.test(question)&&/市场排行|商品排行|交易(?:总量|增速)/.test(question)&&
+     !/不(?:看|查|用)|排除水槽单品|不含水槽单品|搜索词排行/.test(question))
+   changes.push([mission,{sweep:true,subject:'product',category:'水槽单品'}]);
+  if(role.site==='dmp'&&/热销新品/.test(question)&&/卫浴五金|花洒/.test(question)){
+   const fallback=/回退|兜底|切换失败|无法切换/.test(mission.enoughWhen+' '+question)&&/水槽/.test(mission.enoughWhen+' '+question);
+   changes.push([mission,{sweep:true,subject:'product',...(fallback?{fallbackCategory:'水槽'}:{})}]);
+  }
+  if(role.site==='bi'&&/上新监控|已监控店铺|逐店.*上新/.test(question))
+   changes.push([mission,{sweep:true}]);
+  if(role.site==='chanmama'&&/商品榜/.test(question)&&/卫浴五金|五金卫浴/.test(question))
+   changes.push([mission,{sweep:true}]);
+ }
+ if(!changes.length)return false;
+ for(const [mission,fields] of changes)Object.assign(mission,fields);
+ if(changes.some(([,s])=>s.category||s.fallbackCategory))process.kitchenSinks=true;
+ research.sweep=true;
+ return true;
+}
+
 export async function proposeSelection(goal,{scope,data,sites=[],liveSites,modelCall,knowledge,resolveReferences,memoryCurrent,onRecall,sourcingOnly=false,intake={}}){
  if(goal.requestedTemplate&&goal.requestedTemplate.id!==branch)return null;
  if(goal.initiative){sites=[];liveSites=null;}
@@ -666,6 +715,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    ...(needBrowser&&website&&(!consumer||requiresTmall)&&!['agent-browser-tmall','chrome-tmall'].includes(website.executorId)?{siteId:website.id,siteRevision:website.revision}:{}),
    skills:chosen.map(x=>({id:x.id,name:x.name,version:x.version||1})),
    ...(trial?{trial}:{}),...(planning?{templateId:branch}:{})};
+ if(hardwareSearch&&opportunity&&!hasWorkspaceData)bindOpenProductReports(goal,dispatch,reports);
  const requirements=[];
  const add=(id,capability,title,objective,dependsOn=[],acceptance='依据可核对的本轮原文，列出结论、范围和待核实项。')=>
    requirements.push({id,capability,title,objective,dependsOn,acceptance});

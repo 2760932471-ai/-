@@ -125,13 +125,21 @@ function dmpSegments(name,roots,visible,label,marked){
    const parts=[node,...node.querySelectorAll('span,div,b,em,a,button')].filter(n=>visible(n)&&label(n)===text);
    const active=parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-selected=true]')||
     /(?:Item|Option|Tab|Pill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
-   const raised=parts.some(n=>{
-    const style=getComputedStyle(n);
-    const rgb=style.color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
-    return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25&&style.backgroundColor==='rgb(255, 255, 255)'&&
-     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
+   // Magix may paint the white pill on the wrapper and set the blue
+   // foreground on the text child. Require both on this exact segment.
+   const ink=parts.some(n=>{
+    const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
-   const click=parts.at(-1);
+   const raised=ink&&parts.some(n=>{
+    const style=getComputedStyle(n);
+    return style.backgroundColor==='rgb(255, 255, 255)'&&
+     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
+   })&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'));
+   // Frameworks may require event.target to be the actual segmented
+   // control. For a plain text shell, retain the live inner text target.
+   const live=parts.filter(n=>getComputedStyle(n).pointerEvents!=='none');
+   const click=live.find(n=>n.matches('button,[role=button],[role=tab],[role=radio],[mx-click],[onclick]'))||live.at(-1);
    found.set(node,{node,click,text,active,raised,link});
   }
  }
@@ -139,8 +147,7 @@ function dmpSegments(name,roots,visible,label,marked){
  if(options.length<2||new Set(options.map(o=>o.text)).size!==options.length||
     subject&&(!options.some(o=>o.text==='店铺')||options.length!==2))return [];
  const explicit=options.filter(o=>o.active),pill=options.filter(o=>o.raised);
- const chosen=explicit.length===1?explicit[0]:!explicit.length&&pill.length===1&&
-  !pill[0].node.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]')?pill[0]:null;
+ const chosen=explicit.length===1?explicit[0]:!explicit.length&&pill.length===1?pill[0]:null;
  return options.map(o=>({node:o.node,click:o.click,label:subject?'榜单主体 · '+o.text:o.text,
   selected:o===chosen,cardText:o.text,segment:true,href:o.link?.href}));
 }
@@ -230,6 +237,22 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    const triggers=[...node.querySelectorAll(pickerControl)].filter(child=>
     pickerText(child)===pickerText(node)&&safePicker(child));
    if(triggers.length===1)node=triggers[0];
+   else if(!triggers.length&&safePicker(node)&&!node.matches('[onclick],[mx-click],[data-action]')){
+    // A plain wrapper may inherit the pointer from a clickable row.
+    // The entire breadcrumb must belong to a single visible child.
+    const path=pickerText(node);
+    const children=[...node.children].filter(child=>child.matches('span,div,b,strong,em')&&
+     label(child)===path&&safePicker(child));
+    if(children.length===1){
+     // Bind a pointer-styled caption and its path as one control.
+     // Otherwise the generic reader sees two unrelated 分析类目 actions.
+     if([...node.children].some(child=>/^分析类目[:：]?$/.test(label(child)))){
+      targets.set(node,{label:'分析类目',selected:false,click:children[0]});
+      return;
+     }
+     node=children[0];
+    }
+   }
   }
   if(safePicker(node))add(node,'分析类目');
  };
@@ -258,11 +281,17 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   // SYCM sometimes puts the actual button on the left and renders the
   // selected category as plain text on the right. Retain the text as
   // evidence of selection but activate only the adjacent switch control.
-  if(sycm&&captionOnly&&/^切换类目[:：]?$/.test(text)&&node.matches(pickerControl)&&
-     safePicker(node)&&visible(node.nextElementSibling)&&
-     !node.nextElementSibling.matches(pickerControl+','+option)&&
-     !node.nextElementSibling.querySelector(pickerControl+','+option+','+excluded)&&
-     getComputedStyle(node.nextElementSibling).cursor!=='pointer')addPicker(node);
+  if(sycm&&captionOnly&&/^切换类目[:：]?$/.test(text)&&safePicker(node)&&
+     (node.matches(pickerControl+', [mx-click],[onclick]')||getComputedStyle(node).cursor==='pointer')&&
+     visible(node.nextElementSibling)&&!node.nextElementSibling.matches(pickerControl+','+option+','+excluded)&&
+     !node.nextElementSibling.querySelector(pickerControl+','+option+','+excluded)){
+   // An enclosing inline group can inherit pointer styling. Clicking it
+   // cannot reach handlers on the switch caption, whereas clicking the
+   // caption still bubbles through the group.
+   for(const [outer,control] of targets)if(control.label==='分析类目'&&outer.contains(node)&&
+      !outer.matches(pickerControl)&&outer.contains(node.nextElementSibling))targets.delete(outer);
+   addPicker(node);
+  }
   if(!captionOnly&&(sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
      (node.matches(option+',[role=combobox],[aria-haspopup]')||getComputedStyle(node).cursor==='pointer')&&eligible(node)){
    const path=filterPath(node,text);
