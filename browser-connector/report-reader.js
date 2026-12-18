@@ -667,10 +667,25 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
  // DMP places the ID and listing age in the title cell. Split only
  // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
  function dmpTitle(value){
-  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间)?\s*[:：]?\s*(\d{1,5})\s*天\s*$/);
-  const beforeAge=age?value.slice(0,age.index):value;
-  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID(?:\s*[:：]\s*|\s+)(\d{1,22})\s*$/i);
-  return {title:(id?beforeAge.slice(0,id.index):beforeAge).trim(),id:id?.[1],age:age?.[1]};
+  // A decoration or copy icon between ID and age must not cause the
+  // long ID to be treated as part of the title (and redact the title).
+  const clean=value.replace(/[\u200b-\u200d\ufeff\ue000-\uf8ff]/g,' ');
+  const age=/(?:已)?上架(?:已|时间)?\s*[:：]?\s*(\d{1,5})\s*天\s*$/;
+  const id=/(?:商品|宝贝)?ID(?:\s*[:：]\s*|\s+)(\d{1,22})\s*$/i;
+  const prefix=(s,match)=>s.slice(0,match.index).replace(/[|｜·•\s]+$/,'');
+  let title=clean,days=age.exec(title);
+  if(days)title=prefix(title,days);
+  // Only a labelled item with an age can have CSS-rendered punctuation.
+  const source=days?title.replace(/复制(?:ID)?$/i,'').trimEnd():title;
+  const code=id.exec(source)||(days&&/(?<![a-z0-9])(?:商品|宝贝)?ID(\d{5,22})$/i.exec(source));
+  if(code){
+   title=prefix(source,code);
+   if(!days){
+    days=age.exec(title);
+    if(days)title=prefix(title,days);
+   }
+  }
+  return {title:title.trim(),id:code?.[1],age:days?.[1]};
  }
  function appendProductFields(rows,header){
   const index=header.findIndex(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h));
@@ -711,10 +726,10 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   const clean=cell=>text(cell,true).replace(/[\s\ue000-\uf8ff▲▼△▽⇅↕↑↓]/g,'');
   const heads=new Set();
   for(const cell of root.querySelectorAll('div,span,li,th,td,[role=columnheader]')){
-   if(cell.textContent.length>48||!cell.textContent.includes('成交件数')||!visible(cell)||
+   if(cell.textContent.length>48||!cell.textContent.replace(/\s/g,'').includes('成交件数')||!visible(cell)||
       cell.closest(blocked)||clean(cell)!=='成交件数')continue;
    let row=cell.parentElement;
-   while(row&&row.childElementCount===1)row=row.parentElement;
+   while(row&&row.childElementCount<=12&&clean(row)==='成交件数')row=row.parentElement;
    if(!row||row.childElementCount>12)continue;
    const names=children(row).map(clean);
    if(/^排名\|(?:宝贝|商品)名称\|所属店铺\|成交件数(?:\|付费点击量(?:\|付费点击量环比)?)?(?:\|操作)?$/.test(names.join('|')))
@@ -722,19 +737,31 @@ async function readReport(entry,project,canonical,view,allowListings,custom,{gua
   }
   if(heads.size!==1)return;
   const [head]=heads,header=children(head).map(clean);
+  // Fixed headings sometimes put a colgroup and a hidden sizing thead in
+  // each table. Ignore only structural children, never another panel.
+  const parts=el=>el.matches('table')?[...el.children].filter(n=>!n.matches('colgroup')&&
+    !(n.matches('thead')&&!visible(n))):[...el.children];
+  const unwrap=el=>{
+   while(el){
+    const inner=parts(el);
+    if(inner.length!==1)break;
+    el=inner[0];
+   }
+   return el;
+  };
   let top=head;
-  // Only unwrap a single child, never skip a neighbouring panel.
-  while(top.parentElement&&top.parentElement.childElementCount===1)top=top.parentElement;
+  while(top.parentElement&&parts(top.parentElement).length===1)top=top.parentElement;
   if(!top.nextElementSibling||top.parentElement===document.body)return;
   const count=header.length;
-  const direct=el=>el.childElementCount===count&&children(el).length===count;
-  let first=top.nextElementSibling;
-  while(first.childElementCount===1)first=first.firstElementChild;
-  if(first.childElementCount>1&&direct(first.firstElementChild))first=first.firstElementChild;
-  if(!direct(first)||first.closest(blocked)||!visible(first))return;
+  const layout=[...head.children].map(visible);
+  const direct=el=>el?.childElementCount===layout.length&&[...el.children].every((cell,i)=>!!visible(cell)===!!layout[i]);
+  let first=unwrap(top.nextElementSibling);
+  if(direct(unwrap(first?.firstElementChild)))first=first.firstElementChild;
+  if(!direct(unwrap(first))||first.closest(blocked)||!visible(first))return;
   dmpPane(first.closest(tableSelector)||first.parentElement,header);
   const rows=[header],operations=header.at(-1)==='操作';
-  for(let row=first;row;row=row.nextElementSibling){
+  for(let group=first;group;group=group.nextElementSibling){
+   const row=unwrap(group);
    if(!visible(row)||!scan.inView(row))continue;
    if(!direct(row)||row.closest(blocked)||row.querySelector(blocked+',input,select,textarea,table,th,[role=columnheader]'))break;
    if(rows.length>=301){scan.truncated=true;break;}
@@ -1188,7 +1215,7 @@ function dmpSegments(name,roots,visible,label,marked){
  const found=new Map();
  for(const root of roots){
   if(!visible(root)||root.closest('nav,aside,[role=menu],table,[role=grid],form,fieldset,footer'))continue;
-  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,label,strong,i,small,p,[role=tab],[role=radio]')]){
+  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,label,strong,i,small,p,mx-radio,mx-tab,[role=tab],[role=radio]')]){
    if(el.textContent.length>35||!visible(el)||!allowed.test(label(el)))continue;
    const text=label(el);
    // A board can mix text segments with a native, labelled radio.
@@ -1210,18 +1237,33 @@ function dmpSegments(name,roots,visible,label,marked){
       link&&(!dmpButtonLink(link)||link.target||label(link)!==text)||
       ['title','aria-label'].some(key=>node.hasAttribute(key)&&node.getAttribute(key).trim()!==text))continue;
    const owner=node.parentElement?.closest('a,button,[role=button],[onclick],[data-action],[mx-click]');
-   if(owner&&label(owner)!==text)continue;
-   // Restore the selected state on nested captions, including the actual
-   // <strong> or <i> inside the Magix segment. A selected icon alone or a
-   // conflicting accessible state cannot establish a board.
-   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button,strong,i,small,p,label')].filter(n=>visible(n)&&label(n)===text);
+   if(owner&&label(owner)!==text){
+    // A Magix segment can delegate a single click handler to the track.
+    // The entire track must consist only of these exact sibling options.
+    // Match the whole event name and its group. Arguments and compound
+    // expressions are not evidence of an ordinary filter switch.
+    const handler=owner.getAttribute('mx-click')?.trim().replace(/\(\s*\)$/,'');
+    if(owner!==root||node.parentElement!==root||!root.matches('div[mx-click],span[mx-click],ul[mx-click]')||
+       !['switch','change','select',...(subject?['switchSubject','changeSubject','selectSubject']:
+        ['switchBoard','changeBoard','selectBoard','switchTab','changeTab','selectTab'])].includes(handler)||
+       root.closest(invalid+',button,a,[onclick],[data-action],[role=button],[role=link]')||
+       ['title','aria-label'].some(key=>root.getAttribute(key)?.trim()&&root.getAttribute(key).trim()!==name)||
+       root.querySelector(invalid+',button,a,[role=button],[role=link],[onclick],[data-action],[mx-click]'))continue;
+    const labels=[...root.children].filter(visible).map(label);
+    if(labels.length<2||labels.length>4||labels.some(t=>!allowed.test(t))||
+       new Set(labels).size!==labels.length||labels.join('')!==label(root))continue;
+   }
+   // Restore the old reader's complete-caption check on custom elements.
+   // Neither a selected icon nor a conflicting accessible state proves a
+   // board. Checking a custom tag never makes it a new click target.
+   const parts=[node,...node.querySelectorAll('*')].filter(n=>n instanceof HTMLElement&&visible(n)&&label(n)===text);
    const denied=parts.some(n=>n.matches('[aria-selected=false],[aria-checked=false],[aria-pressed=false],[data-selected=false],[data-active=false]'));
    const active=!denied&&parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-state=checked],[data-selected=true]')||
-    /(?:Item|Option|Tab|Pill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
+    /(?:[Ii]tem|[Oo]ption|[Tt]ab|[Pp]ill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
    // Magix may paint the white pill on the wrapper and set the blue
    // foreground on the text child. Require both on this exact segment.
    const ink=parts.some(n=>{
-    const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    const rgb=getComputedStyle(n).color.match(/^rgba?\((\d+), (\d+), (\d+)(?:, 0\.9\d*)?\)$/);
     return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
    const whitePill=style=>/^rgba?\(255, 255, 255(?:, 0\.9\d*)?\)$/.test(style.backgroundColor)&&
@@ -1232,7 +1274,7 @@ function dmpSegments(name,roots,visible,label,marked){
    const alignedPill=()=>{
     const bounds=node.getBoundingClientRect();
     if(bounds.width<20||bounds.height<10)return false;
-    return [...node.parentElement.children].some(el=>{
+    return [...node.parentElement.children,...node.children].some(el=>{
      if(el===node||el.textContent.trim()||!el.matches('i,span,div,b')||
         el.matches('a,button,[role=button],[onclick],[mx-click],[tabindex]')||el.children.length)return false;
      const style=getComputedStyle(el);
@@ -1262,7 +1304,7 @@ function dmpSegments(name,roots,visible,label,marked){
     (parts.some(n=>whitePill(getComputedStyle(n))||insetPill(n))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.
-   const live=parts.filter(n=>getComputedStyle(n).pointerEvents!=='none');
+   const live=parts.filter(n=>(n===node||n.matches('span,div,b,em,a,button,strong,i,small,p,label'))&&getComputedStyle(n).pointerEvents!=='none');
    const click=live.find(n=>n.matches('button,[role=button],[role=tab],[role=radio],[mx-click],[onclick]'))||live.at(-1);
    found.set(node,{node,click,text,active,raised,link});
   }
@@ -1982,16 +2024,40 @@ function biWorkCards(entry,groups){
  // Workbench layout groups can have their own focus, active class,
  // accessible name or pointer policy. Those belong to the group, not
  // its child app. Only skip a group whose accessible text is innocuous.
- const layout=el=>['aria-label','title'].every(key=>
-  /^(?:工作台|竞争分析|应用列表|竞争分析应用|上新监控)?$/.test((el.getAttribute(key)||'').trim()));
- const safeGroup=(node,owner)=>{
+ // A tooltip can repeat either the whole tile or its visible explanation.
+ // Accept only that same vetted caption, never arbitrary metadata.
+ const caption=text=>text.replace(/\s+/g,'').replace(/^NEW|NEW$/gi,'').replace(/[。.]$/,'');
+ const names=(el,text,label,group=false)=>['aria-label','title'].every(key=>{
+  const name=el.getAttribute(key)?.trim();
+  if(!name||name===label)return true;
+  if(group&&/^(?:工作台|竞争分析|应用列表|功能模块|竞争分析(?:应用|列表)|上新监控)$/.test(name))return true;
+  if(!competition||label!=='上新监控'||text.length<=15)return false;
+  const title=caption(text);
+  return title===caption(name)||title===label+caption(name);
+ });
+ const safeGroup=(node,owner,text,label)=>{
   for(let el=owner.parentElement;el&&node.contains(el);el=el.parentElement){
-   if(!layout(el)||el.matches('[aria-current=page],[aria-pressed=true],[aria-selected=true],[data-active=true]'))return false;
+   if(!names(el,text,label,true)||el.matches('[aria-current=page],[aria-pressed=true],[aria-selected=true],[data-active=true]'))return false;
   }
   return true;
  };
+ // A decorative SVG that opted out of keyboard focus is not an extra
+ // control. Keep rejecting focusable children, links and hidden actions.
+ const icon=el=>el.matches('svg[tabindex="-1"][aria-hidden=true]')&&
+  !el.matches('[role]:not([role=img]):not([role=presentation]),[aria-label],[title],[href]')&&
+  !el.querySelector('[href],foreignObject,[tabindex]');
  const sibling=el=>{
   const name=screenLabel(el);
+  // Some workbenches put a visible, noninteractive watermark after the
+  // tile inside the module. Descend to the separate app in that case.
+  // Never strip text from the clickable tile or send the stamp as a ref.
+  if(el.matches('div[aria-hidden=true],span[aria-hidden=true]')&&!el.childElementCount&&
+     [...el.classList].some(c=>/^water[-_]?mark$/i.test(c))&&
+     !el.matches('[title],[aria-label],[tabindex],[role],'+unsafeCard)&&
+     !/上新|监控|购买|支付|权限|开通|授权|导出|下载|新增|删除|设置|申请|订购|点击|订阅|操作|付费/.test(name)){
+   const style=getComputedStyle(el);
+   return style.pointerEvents==='none'&&/^(?:absolute|fixed)$/.test(style.position);
+  }
   return name==='工作台'||/^AI助手[\u4e00-\u9fff，。、！!]{0,80}$/.test(name)||
    el.matches(tileClass+','+itemClass)&&appLabel(name);
  };
@@ -2007,12 +2073,13 @@ function biWorkCards(entry,groups){
    if(node.querySelector(surfaceTargets))continue;
    const delegated=label==='上新监控'&&text.length>15&&competition;
    const pointer=getComputedStyle(node).cursor==='pointer';
-   if(!pointer&&
+   const titleLine=delegated&&[...node.childNodes].some(part=>part.nodeType===Node.TEXT_NODE&&part.textContent.trim()===label);
+   if(!pointer&&!titleLine&&
       !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i],[class*="module" i],[class*="application" i]')&&
       !(delegated&&[...node.querySelectorAll(headings)].some(c=>screenVisible(c)&&screenLabel(c)===label)))continue;
    // A grid with several app tiles is not one malformed report. Only
    // descend through an inert grid of independently labelled applications.
-   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&layout(node)&&
+   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&names(node,text,label,true)&&
       !node.matches('[data-href],[data-url]')&&[...node.children].every(sibling)&&
       [...node.children].map(screenLabel).join('')===text)continue;
    // A framework event registered on a child never sees a click directed
@@ -2027,11 +2094,11 @@ function biWorkCards(entry,groups){
     // Focusable custom cards often sit under an inert .item or .module.
     // Bind the complete card itself, not the surrounding focus container.
     const focus=surfaces.filter(el=>el.matches('[tabindex="0"],[tabindex="-1"]'));
-    // Match the old reader's independent .item/.card or pointer target
-    // before falling back to the newer module/application heuristics.
-    // A focusable module is often only a keyboard layout wrapper.
-    const child=delegated&&!pointer&&!node.matches(tileClass+','+itemClass)&&surfaces.slice(1).find(el=>
-     pointing(el)||el.matches(tileClass+','+itemClass));
+    // A list wrapper can itself contain 'item' or 'card' in its class.
+    // Prefer the actual full child tile, so both it and a delegated
+    // ancestor receive the bubbling click. Don't descend to fragments.
+    const child=delegated&&!pointer&&(surfaces.slice(1).find(pointing)||
+     surfaces.slice(1).findLast(el=>el.matches(tileClass+','+itemClass)));
     owner=child||(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
      surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||
      (delegated&&!pointer?surfaces.at(-1):node);
@@ -2041,9 +2108,8 @@ function biWorkCards(entry,groups){
   if(!label||!navigationLabel(label)||getComputedStyle(owner).pointerEvents==='none'||
      owner.closest('label,summary,'+unsafeCard)||
      node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[data-href],[data-url]')||
-     [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner)||
-     node!==owner&&!safeGroup(node,owner)||
-     ['aria-label','title'].some(name=>owner.getAttribute(name)?.trim()&&owner.getAttribute(name).trim()!==label))continue;
+     [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner&&!icon(el))||
+     node!==owner&&!safeGroup(node,owner,text,label)||!names(owner,text,label))continue;
   const link=node.closest('a[href]');
   if(link&&(link.hasAttribute('ping')||!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
   // Some BI builds delegate to the title inside the white app card. Only

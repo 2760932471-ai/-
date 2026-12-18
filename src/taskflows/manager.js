@@ -404,7 +404,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.10。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.11。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(d,g,reason,resume){
   const previous=g.flow;
@@ -424,7 +424,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.10，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.11，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -1370,9 +1370,13 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
      last.status=entry.outcome;
      if(Number.isSafeInteger(entry.items)&&Number.isSafeInteger(entry.rows)){
       last.items=entry.items;last.rows=entry.rows;
+      if(entry.screen)last.screen=entry.screen;
      }
     }
     const previous=current.browserProgress;
+    const firstScreens=previous?.runId===n.runId&&previous.firstScreens||[];
+    if(entry.screen&&!entry.outcome&&firstScreens.length<4&&!firstScreens.some(s=>s.site===entry.siteName))
+     firstScreens.push({site:entry.siteName,items:entry.items,rows:entry.rows,screen:entry.screen});
     const sameSite=previous?.runId===n.runId&&previous.site===entry.siteName;
     const siteActions=(sameSite?previous.siteActions||0:0)+(entry.label?1:0);
     const monitor=entry.monitor||(sameSite?previous.monitor:undefined);
@@ -1382,7 +1386,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
      if(existing)existing.count++;
      else recoveries.push({site:entry.siteName,issue:entry.issue,message:entry.message,count:1});
     }
-    current.browserProgress={runId:n.runId,site:entry.siteName,siteActions,monitor,recoveries,actions:actions.slice(goal.flow.policy.guidedReports?-36:-12),
+    current.browserProgress={runId:n.runId,site:entry.siteName,siteActions,monitor,recoveries,...(firstScreens.length?{firstScreens}:{}),actions:actions.slice(goal.flow.policy.guidedReports?-36:-12),
      message:entry.phase==='browser_recovery'?entry.message+'，正在重新核对':entry.label?
      '准备操作「'+entry.label+'」，等待读取页面':entry.outcome==='blocked'?'尚未读到操作结果':
      monitor?.stop||('看到 '+entry.items+' 个可用入口、'+entry.rows+' 行业务数据，正在判断下一步')};

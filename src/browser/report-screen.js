@@ -304,16 +304,40 @@ function biWorkCards(entry,groups){
  // Workbench layout groups can have their own focus, active class,
  // accessible name or pointer policy. Those belong to the group, not
  // its child app. Only skip a group whose accessible text is innocuous.
- const layout=el=>['aria-label','title'].every(key=>
-  /^(?:工作台|竞争分析|应用列表|竞争分析应用|上新监控)?$/.test((el.getAttribute(key)||'').trim()));
- const safeGroup=(node,owner)=>{
+ // A tooltip can repeat either the whole tile or its visible explanation.
+ // Accept only that same vetted caption, never arbitrary metadata.
+ const caption=text=>text.replace(/\s+/g,'').replace(/^NEW|NEW$/gi,'').replace(/[。.]$/,'');
+ const names=(el,text,label,group=false)=>['aria-label','title'].every(key=>{
+  const name=el.getAttribute(key)?.trim();
+  if(!name||name===label)return true;
+  if(group&&/^(?:工作台|竞争分析|应用列表|功能模块|竞争分析(?:应用|列表)|上新监控)$/.test(name))return true;
+  if(!competition||label!=='上新监控'||text.length<=15)return false;
+  const title=caption(text);
+  return title===caption(name)||title===label+caption(name);
+ });
+ const safeGroup=(node,owner,text,label)=>{
   for(let el=owner.parentElement;el&&node.contains(el);el=el.parentElement){
-   if(!layout(el)||el.matches('[aria-current=page],[aria-pressed=true],[aria-selected=true],[data-active=true]'))return false;
+   if(!names(el,text,label,true)||el.matches('[aria-current=page],[aria-pressed=true],[aria-selected=true],[data-active=true]'))return false;
   }
   return true;
  };
+ // A decorative SVG that opted out of keyboard focus is not an extra
+ // control. Keep rejecting focusable children, links and hidden actions.
+ const icon=el=>el.matches('svg[tabindex="-1"][aria-hidden=true]')&&
+  !el.matches('[role]:not([role=img]):not([role=presentation]),[aria-label],[title],[href]')&&
+  !el.querySelector('[href],foreignObject,[tabindex]');
  const sibling=el=>{
   const name=screenLabel(el);
+  // Some workbenches put a visible, noninteractive watermark after the
+  // tile inside the module. Descend to the separate app in that case.
+  // Never strip text from the clickable tile or send the stamp as a ref.
+  if(el.matches('div[aria-hidden=true],span[aria-hidden=true]')&&!el.childElementCount&&
+     [...el.classList].some(c=>/^water[-_]?mark$/i.test(c))&&
+     !el.matches('[title],[aria-label],[tabindex],[role],'+unsafeCard)&&
+     !/上新|监控|购买|支付|权限|开通|授权|导出|下载|新增|删除|设置|申请|订购|点击|订阅|操作|付费/.test(name)){
+   const style=getComputedStyle(el);
+   return style.pointerEvents==='none'&&/^(?:absolute|fixed)$/.test(style.position);
+  }
   return name==='工作台'||/^AI助手[\u4e00-\u9fff，。、！!]{0,80}$/.test(name)||
    el.matches(tileClass+','+itemClass)&&appLabel(name);
  };
@@ -329,12 +353,13 @@ function biWorkCards(entry,groups){
    if(node.querySelector(surfaceTargets))continue;
    const delegated=label==='上新监控'&&text.length>15&&competition;
    const pointer=getComputedStyle(node).cursor==='pointer';
-   if(!pointer&&
+   const titleLine=delegated&&[...node.childNodes].some(part=>part.nodeType===Node.TEXT_NODE&&part.textContent.trim()===label);
+   if(!pointer&&!titleLine&&
       !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i],[class*="module" i],[class*="application" i]')&&
       !(delegated&&[...node.querySelectorAll(headings)].some(c=>screenVisible(c)&&screenLabel(c)===label)))continue;
    // A grid with several app tiles is not one malformed report. Only
    // descend through an inert grid of independently labelled applications.
-   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&layout(node)&&
+   if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&names(node,text,label,true)&&
       !node.matches('[data-href],[data-url]')&&[...node.children].every(sibling)&&
       [...node.children].map(screenLabel).join('')===text)continue;
    // A framework event registered on a child never sees a click directed
@@ -349,11 +374,11 @@ function biWorkCards(entry,groups){
     // Focusable custom cards often sit under an inert .item or .module.
     // Bind the complete card itself, not the surrounding focus container.
     const focus=surfaces.filter(el=>el.matches('[tabindex="0"],[tabindex="-1"]'));
-    // Match the old reader's independent .item/.card or pointer target
-    // before falling back to the newer module/application heuristics.
-    // A focusable module is often only a keyboard layout wrapper.
-    const child=delegated&&!pointer&&!node.matches(tileClass+','+itemClass)&&surfaces.slice(1).find(el=>
-     pointing(el)||el.matches(tileClass+','+itemClass));
+    // A list wrapper can itself contain 'item' or 'card' in its class.
+    // Prefer the actual full child tile, so both it and a delegated
+    // ancestor receive the bubbling click. Don't descend to fragments.
+    const child=delegated&&!pointer&&(surfaces.slice(1).find(pointing)||
+     surfaces.slice(1).findLast(el=>el.matches(tileClass+','+itemClass)));
     owner=child||(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
      surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||
      (delegated&&!pointer?surfaces.at(-1):node);
@@ -363,9 +388,8 @@ function biWorkCards(entry,groups){
   if(!label||!navigationLabel(label)||getComputedStyle(owner).pointerEvents==='none'||
      owner.closest('label,summary,'+unsafeCard)||
      node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[data-href],[data-url]')||
-     [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner)||
-     node!==owner&&!safeGroup(node,owner)||
-     ['aria-label','title'].some(name=>owner.getAttribute(name)?.trim()&&owner.getAttribute(name).trim()!==label))continue;
+     [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner&&!icon(el))||
+     node!==owner&&!safeGroup(node,owner,text,label)||!names(owner,text,label))continue;
   const link=node.closest('a[href]');
   if(link&&(link.hasAttribute('ping')||!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
   // Some BI builds delegate to the title inside the white app card. Only

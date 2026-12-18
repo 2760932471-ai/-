@@ -392,7 +392,15 @@ export async function explore(ctx,state,cmd,authorize){
   if(key!==stable){stable=key;since=Date.now();continue;}
   // A menu can expand in-place over an unchanged table. Let the model
   // inspect its new controls, but keep the previous rows suppressed.
-  if(Date.now()-since<settleTime(screen,acting&&prior,original,ref,tableShell))continue;
+  // A signed-in SYCM landing page may paint a scrollbar several seconds
+  // before mounting the market navigation. The BI workbench similarly
+  // renders its header before the authorized application cards. Keep
+  // observing inside this command's deadline. Never repeat an interaction.
+  const landing=op==='observe'&&!screen.tables.length&&(
+   ctx.site==='sycm'&&!screen.controls.length&&!screen.scroll?.filter||
+   ctx.site==='bi'&&tableShell&&!screen.controls.some(c=>/上新|监控店铺/.test(c.label)));
+  const settle=landing?8000:settleTime(screen,acting&&prior,original,ref,tableShell);
+  if(Date.now()-since<settle)continue;
   // A new tab can appear asynchronously after the opener has settled.
   if(original&&Date.now()<grace)continue;
   const canScroll=screen.scroll?.up||screen.scroll?.down;

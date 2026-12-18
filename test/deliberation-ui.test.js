@@ -153,6 +153,12 @@ test('0.57.8 有效的空报表重查仍按网站重查，不能被误认作模�
  f.policy={guidedReports:true,watchReportProgress:true};
  Object.assign(first,{failureKind:'missing_input',reportRetryable:true,reportGaps:['缺少表格'],error:'缺少表格'});
  assert.equal(recoverableReportStep(g,first),'recheck');
+ f.supervisorVersion='0.57.13';
+ const hint='边界 BI 边界 BI 只识别到「工作台」，未找到可点击的「上新监控」。请核对工作台卡片已加载、当前账号有查看权限，再重试本站。';
+ Object.assign(first,{reportGaps:[hint],error:hint,missing:[hint]});
+ assert.equal(recoverableReportStep(g,first),'recheck');
+ first.missing.push('当前账号无查看权限');
+ assert.equal(recoverableReportStep(g,first),undefined);
  assert.equal(missingResearchRoute(g),false);
 });
 
@@ -326,8 +332,14 @@ test('station progress and diagnostics distinguish saved records from reused rec
   {site:'边界 BI',label:'上新监控 · 标题',origin:'guide',status:'observed'},
   {site:'生意参谋',label:'价格带 · 机密档位',origin:'guide',status:'blocked'},
   {site:'边界 BI',label:'敏感店铺名称',origin:'replay',url:'https://secret.example',status:'observed'}]};
- const md=decisionMarkdown(goal,{pluginVersion:'1.14.10'});
- assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.10/);
+ node.browserProgress.firstScreens=[{site:'生意参谋',items:0,rows:0,screen:{sourceRows:0,reread:true,url:'secret.example'}},
+  {site:'敏感店铺名称',screen:{sourceRows:1}},{site:'达摩盘',items:3,rows:0,screen:{sourceRows:10,hot:false,item:true,category:'secret.example'}}];
+ node.browserProgress.actions[2].screen={sourceRows:0,monitorEntry:true,raw:'secret.example'};
+ const md=decisionMarkdown(goal,{pluginVersion:'1.14.11'});
+ assert.match(md,/分站首屏 · 生意参谋 · 可用入口 0 个 · 选品筛选前 0 行 · 已重读 · 筛选后可见 0 行/);
+ assert.match(md,/达摩盘 · 可用入口 3 个 · 选品筛选前 10 行 · 宝贝标记已识别 · 热销新品标记未识别 · 筛选后可见 0 行/);
+ assert.match(md,/竞店上新.*选品筛选前 0 行 · 上新监控入口已识别/);
+ assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.11/);
  assert.match(md,/边界 BI · 流程规则 · 上新监控 · 标题 · 已读取更新/);
  assert.match(md,/边界 BI · 流程规则 · 竞店上新 · 页面未变 · 后续可用入口 2 个 · 筛选后可见 0 行/);
  assert.doesNotMatch(decisionMarkdown(goal,{pluginVersion:'secret.example'}),/secret.example/);

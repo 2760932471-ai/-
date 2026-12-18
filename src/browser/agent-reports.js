@@ -107,8 +107,14 @@ export function createAgentReports({openSession,enabled,supervised=()=>false,mon
     // already have acted. Discard all handles and ask for a new projection
     // on the same authorized link, without repeating any click or scroll.
     const transient=p=>p.condition==='handoff'&&['changed','loading'].includes(p.extensionIssue);
-    if(session.supervised&&monitored(report.site)&&typeof options.beforeObserve==='function'&&transient(page)){
-     reportRecovery=page.extensionIssue;
+    // Older readers can report a successful, completely empty first
+    // screen before SYCM mounts the market menu. Re-observe once on the
+    // same authorized session. This never replays a click or scroll.
+    const blankEntry=snapshot&&session.ranking&&report.site==='sycm'&&page.condition==='ok'&&
+     navigationUrl(report.endpoint,page.url)&&Array.isArray(page.controls)&&!page.controls.length&&
+     Array.isArray(page.tables)&&!page.tables.length&&!page.scroll?.up&&!page.scroll?.down;
+    if(session.supervised&&monitored(report.site)&&typeof options.beforeObserve==='function'&&(transient(page)||blankEntry)){
+     reportRecovery=blankEntry?'loading':page.extensionIssue;
      session.refs.clear();
      if(await driver.blocked())throw Error();
      await options.beforeObserve(reportRecovery);

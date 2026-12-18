@@ -113,7 +113,7 @@ function dmpSegments(name,roots,visible,label,marked){
  const found=new Map();
  for(const root of roots){
   if(!visible(root)||root.closest('nav,aside,[role=menu],table,[role=grid],form,fieldset,footer'))continue;
-  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,label,strong,i,small,p,[role=tab],[role=radio]')]){
+  for(const el of [root,...root.querySelectorAll('li,a,button,span,div,b,em,label,strong,i,small,p,mx-radio,mx-tab,[role=tab],[role=radio]')]){
    if(el.textContent.length>35||!visible(el)||!allowed.test(label(el)))continue;
    const text=label(el);
    // A board can mix text segments with a native, labelled radio.
@@ -135,18 +135,33 @@ function dmpSegments(name,roots,visible,label,marked){
       link&&(!dmpButtonLink(link)||link.target||label(link)!==text)||
       ['title','aria-label'].some(key=>node.hasAttribute(key)&&node.getAttribute(key).trim()!==text))continue;
    const owner=node.parentElement?.closest('a,button,[role=button],[onclick],[data-action],[mx-click]');
-   if(owner&&label(owner)!==text)continue;
-   // Restore the selected state on nested captions, including the actual
-   // <strong> or <i> inside the Magix segment. A selected icon alone or a
-   // conflicting accessible state cannot establish a board.
-   const parts=[node,...node.querySelectorAll('span,div,b,em,a,button,strong,i,small,p,label')].filter(n=>visible(n)&&label(n)===text);
+   if(owner&&label(owner)!==text){
+    // A Magix segment can delegate a single click handler to the track.
+    // The entire track must consist only of these exact sibling options.
+    // Match the whole event name and its group. Arguments and compound
+    // expressions are not evidence of an ordinary filter switch.
+    const handler=owner.getAttribute('mx-click')?.trim().replace(/\(\s*\)$/,'');
+    if(owner!==root||node.parentElement!==root||!root.matches('div[mx-click],span[mx-click],ul[mx-click]')||
+       !['switch','change','select',...(subject?['switchSubject','changeSubject','selectSubject']:
+        ['switchBoard','changeBoard','selectBoard','switchTab','changeTab','selectTab'])].includes(handler)||
+       root.closest(invalid+',button,a,[onclick],[data-action],[role=button],[role=link]')||
+       ['title','aria-label'].some(key=>root.getAttribute(key)?.trim()&&root.getAttribute(key).trim()!==name)||
+       root.querySelector(invalid+',button,a,[role=button],[role=link],[onclick],[data-action],[mx-click]'))continue;
+    const labels=[...root.children].filter(visible).map(label);
+    if(labels.length<2||labels.length>4||labels.some(t=>!allowed.test(t))||
+       new Set(labels).size!==labels.length||labels.join('')!==label(root))continue;
+   }
+   // Restore the old reader's complete-caption check on custom elements.
+   // Neither a selected icon nor a conflicting accessible state proves a
+   // board. Checking a custom tag never makes it a new click target.
+   const parts=[node,...node.querySelectorAll('*')].filter(n=>n instanceof HTMLElement&&visible(n)&&label(n)===text);
    const denied=parts.some(n=>n.matches('[aria-selected=false],[aria-checked=false],[aria-pressed=false],[data-selected=false],[data-active=false]'));
    const active=!denied&&parts.some(n=>marked(n)||n.matches('[aria-checked=true],[aria-current=true],[data-state=active],[data-state=checked],[data-selected=true]')||
-    /(?:Item|Option|Tab|Pill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
+    /(?:[Ii]tem|[Oo]ption|[Tt]ab|[Pp]ill)(?:Active|Selected|Checked)(?:\b|_)/.test(n.className));
    // Magix may paint the white pill on the wrapper and set the blue
    // foreground on the text child. Require both on this exact segment.
    const ink=parts.some(n=>{
-    const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    const rgb=getComputedStyle(n).color.match(/^rgba?\((\d+), (\d+), (\d+)(?:, 0\.9\d*)?\)$/);
     return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
    const whitePill=style=>/^rgba?\(255, 255, 255(?:, 0\.9\d*)?\)$/.test(style.backgroundColor)&&
@@ -157,7 +172,7 @@ function dmpSegments(name,roots,visible,label,marked){
    const alignedPill=()=>{
     const bounds=node.getBoundingClientRect();
     if(bounds.width<20||bounds.height<10)return false;
-    return [...node.parentElement.children].some(el=>{
+    return [...node.parentElement.children,...node.children].some(el=>{
      if(el===node||el.textContent.trim()||!el.matches('i,span,div,b')||
         el.matches('a,button,[role=button],[onclick],[mx-click],[tabindex]')||el.children.length)return false;
      const style=getComputedStyle(el);
@@ -187,7 +202,7 @@ function dmpSegments(name,roots,visible,label,marked){
     (parts.some(n=>whitePill(getComputedStyle(n))||insetPill(n))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.
-   const live=parts.filter(n=>getComputedStyle(n).pointerEvents!=='none');
+   const live=parts.filter(n=>(n===node||n.matches('span,div,b,em,a,button,strong,i,small,p,label'))&&getComputedStyle(n).pointerEvents!=='none');
    const click=live.find(n=>n.matches('button,[role=button],[role=tab],[role=radio],[mx-click],[onclick]'))||live.at(-1);
    found.set(node,{node,click,text,active,raised,link});
   }

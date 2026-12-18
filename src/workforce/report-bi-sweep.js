@@ -269,7 +269,7 @@ export function createBiSweep(process,mission,goal=''){
    }
   }
   if(!selecting&&!detail&&!entry&&mission?.sweep&&!page.tables.length&&buttons.length===1&&buttons[0]==='工作台'){
-   gap='边界 BI 只识别到「工作台」，未找到可点击的「上新监控」。请核对工作台卡片已加载、当前账号有查看权限，再重试本站。';
+   gap='边界 BI 只识别到「工作台」，未找到可点击的「上新监控」。请核对竞争分析卡片已加载，再重试本站。';
    return;
   }
   if(!visited.size&&!received.size&&!detail&&(entry||mission?.sweep&&

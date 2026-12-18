@@ -19,13 +19,13 @@ const research={outcome:'recommend',evidenceStandard:'strict',decision:'哪些�
  counterexample:'未成交也可能有曝光',finishWhen:'核对上架天数与成交口径',sources:questions.map((question,i)=>({
   id:sites[i].id,question,why:'核对原始表现',signals:['商品名称','交易总量'],subject:'product',
   enoughWhen:i?'确认商品标识和统计口径。':'类目切换失败时仅回退至已确认的水槽单品或套餐。'}))};
-async function setup(){
+async function setup(inputResearch=research){
  const goal={text,messages:[],flow:{model:{id:'model',revision:1},policy:{...flowDefaults(),autoPublish:false}}};
  const plan=await proposeSelection(goal,{scope,sites,data:{},modelCall:async(_,messages)=>{
   const {phase}=JSON.parse(messages[1].content);
   const answer=phase==='selection_dispatch'?{domain:'selection',fit:'high',reason:'核对新品',skills,
    assignment:{mode:'lead',employeeId:selectionOwnerId,goal:'评估近期新品',completionCriteria:'核实依据和反例'}}:
-   {skills,reason:'用三站原始记录核实新品表现',research};
+   {skills,reason:'用三站原始记录核实新品表现',research:inputResearch};
   return {message:{content:JSON.stringify(answer)}};
  }});
  return {goal,plan};
@@ -106,5 +106,51 @@ test('开放选品不依赖规划模型写出兜底词，但达摩盘指定排�
   assert.equal(bindOpenProductReports(goal,plan.dispatch,sites),true);
   assert.equal(sinkScopeFor(process,mission.id),expected);
   assert.equal(mission.enoughWhen,constraint);
+ }
+});
+
+test('严格计划区分生意参谋的水槽单品榜和不采用的商品、指标，保留原行并翻页',async()=>{
+ for(const question of [
+  '在市场排行按卫浴五金子类及厨房水槽单品分别核对交易总量或交易增速。水槽单品排除套餐。',
+  '查水槽单品交易总量，不看套餐和配件。',
+  '在市场排名核对水槽单品的支付买家数，不看厨房水槽套餐。',
+  '查水槽单品的商品榜，不用访客数代替支付买家数。',
+  '查看水槽单品商品排行，不查搜索词排行。'
+ ]){
+  const input=structuredClone(research);
+  input.sources[0].question='先核对水槽套餐或单品的宝贝热销新品，再查卫浴五金各子类，优先花洒。';
+  input.sources[1].question=question;
+  const {plan}=await setup(input),p=plan.dispatch.muyajuProcess;
+  assert.equal(sinkScopeFor(p,sites[0].id),'水槽');
+  assert.equal(sinkScopeFor(p,sites[1].id),'水槽单品',question);
+  assert.deepEqual(p.research.sources.map(s=>s.question),input.sources.map(s=>s.question));
+  const guide=createSelectionGuide('sycm',p,p.research.sources[1],text);
+  const page={section:['市场排行','分析类目 · 水槽单品','商品','交易总量','价格带 · 不限','第1页','共2页'],
+   controls:[{ref:'next',label:'下一页',actions:['click']}],scroll:{report:true,more:true,position:0},
+   tables:[[['排名','商品','店铺','支付买家数'],['1','不锈钢厨房大单槽','厨卫店','10~50']]]};
+  assert.equal(guide.inspect(page)?.label,'下一页',question+' '+guide.gap());
+  assert.equal(page.tables[0][1][page.tables[0][0].indexOf('支付买家数')],'10~50');
+ }
+});
+
+test('严格计划不把否定句或只查搜索词当成商品任务，保留各站单独的范围限制',async()=>{
+ for(const [index,question,enoughWhen] of [
+  [1,'水槽单品交易总量，不看市场排行。'],
+  [1,'核对市场排名，但不查「水槽单品」。'],
+  [1,'核对市场排名，排除厨房水槽单品。'],
+  [1,'核对水槽单品市场排行。','不读取水槽单品。'],
+  [1,'只查水槽单品搜索词排行，核对交易总量。'],
+  [1,'按市场排行核对花洒。举例「水槽单品」仅是参考。'],
+  [0,'核对卫浴五金，不查热销新品。'],
+  [0,'核实热销新品，仅读取卫浴五金。'],
+  [0,'在卫浴五金查热销新品。','不要打开厨房类目。']
+ ]){
+  const {goal,plan}=await setup(),p=oldPlan(plan);
+  const mission=p.research.sources[index];
+  mission.question=question;
+  if(enoughWhen)mission.enoughWhen=enoughWhen;
+  assert.equal(bindOpenProductReports(goal,plan.dispatch,sites),true);
+  assert.equal(sinkScopeFor(p,mission.id),'',question);
+  assert.ok(sinkScopeFor(p,sites[1-index].id));
  }
 });

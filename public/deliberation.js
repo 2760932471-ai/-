@@ -10,7 +10,7 @@ export const exampleReviewLabel={
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.13';
+export const supervisorVersion='0.57.14';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A retry after fixing the model must re-evaluate assignment and grants.
@@ -168,7 +168,7 @@ export function emptyStationRetry(g){
  const f=g?.flow,d=f?.plan?.dispatch,bindings=d?.reportSites,policy=f?.policy;
  const n=f?.nodes?.find(row=>row.capability==='browser.investigate'),study=n?.reportResearch;
  if(!n||g.paused||g.stage!=='draft'||f.status!=='blocked'||f.refreshNodes?.length||
-    !['0.57.11','0.57.12',supervisorVersion].includes(f.supervisorVersion)||!policy?.watchReportProgress||!policy.guidedReports||
+    !['0.57.11','0.57.12','0.57.13',supervisorVersion].includes(f.supervisorVersion)||!policy?.watchReportProgress||!policy.guidedReports||
     policy.maxCalls!=null||policy.monitorReports===false||d?.employeeId!==selectionOwnerId||
     d.savedStudyOnly||d.mixedSourcing||d.reportIssue||d.sources!=='browser'||f.plan.contract?.decision?.sources==='workspace'||
     d.muyajuProcess?.channelGuide!=='muyaju'||!d.muyajuProcess.research?.sweep||n.supplementalSite||n.dependsOn?.length||
@@ -227,9 +227,12 @@ export function recoverableReportStep(g,n){
   }
   const gaps=n.reportGaps?.filter(msg=>!unbound.has(msg));
   const actual=msg=>unbound.size&&msg===n.reportGaps.join(' ')?gaps.join(' '):msg;
-  const details=[n.error,...(n.missing||[]),...(gaps||[])].map(actual).join(' ');
+  // This specific older workbench hint mentioned permissions even when
+  // there was no auth challenge. Preserve all other messages for the guard.
+  const details=[n.error,...(n.missing||[]),...(gaps||[])].map(actual).join(' ')
+   .replaceAll('边界 BI 只识别到「工作台」，未找到可点击的「上新监控」。请核对工作台卡片已加载、当前账号有查看权限，再重试本站。','');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10','0.57.11','0.57.12',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
+  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10','0.57.11','0.57.12','0.57.13',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
      n.error===n.reportGaps.join(' '))return 'recheck';
   // A preceding empty site in 0.53.5 records exactly zero verified days.
   // Keep actual or unrecognized coverage out of automatic plan replacement.
@@ -404,6 +407,18 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
   if(!p||p.runId!==n.runId)continue;
   // Only export projected navigation labels. Never include a merchant URL,
   // shop or product identity, browser handle, form value or raw model output.
+  const screenInfo=({site,screen:s})=>{
+   if(!s||!Number.isSafeInteger(s.sourceRows)||s.sourceRows<0)return '';
+   const status=(key,label)=>typeof s[key]==='boolean'?label+(s[key]?'已识别':'未识别'):'';
+   return ['选品筛选前 '+s.sourceRows+' 行',s.reread===true?'已重读':'',
+    site==='达摩盘'&&status('category','类目标记'),site==='达摩盘'&&status('item','宝贝标记'),
+    site==='达摩盘'&&status('hot','热销新品标记'),site==='边界 BI'&&status('monitorEntry','上新监控入口')].filter(Boolean).join(' · ');
+  };
+  for(const step of (p.firstScreens||[]).slice(0,4)){
+   if(!['达摩盘','生意参谋','边界 BI','蝉妈妈'].includes(step.site)||!screenInfo(step))continue;
+   row('分站首屏',step.site,Number.isSafeInteger(step.items)&&step.items>=0?'可用入口 '+step.items+' 个':'',
+    screenInfo(step),Number.isSafeInteger(step.rows)&&step.rows>=0?'筛选后可见 '+step.rows+' 行':'');
+  }
   for(const step of (p.actions||[]).slice(-36)){
    if(!['达摩盘','生意参谋','边界 BI','蝉妈妈'].includes(step.site))continue;
    const label=/^(?:分析类目|切换类目|榜单主体 · (?:店铺|宝贝|商品)|热销新品榜?|市场|市场洞察|市场排行|市场榜单|市场分析|商品|交易总量|交易增速|进入后台|进入达摩盘|达摩盘首页|竞争分析|竞争洞察|竞店上新监控|竞店上新|工作台|上新监控(?: · 标题)?|店铺上新|近期上新|下一页|向上滚动|向下滚动|类目 · (?:家装主材|卫浴五金|五金卫浴|花洒|淋浴花洒|花洒套装|手持花洒|全部|厨房|水槽单品|水槽套餐))$/.test(step.label)?step.label:
@@ -411,7 +426,7 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
    row('分站操作',step.site,({model:'网页模型',guide:'流程规则',replay:'复用操作'})[step.origin]||'未记录来源',label,
     ({unchanged:'页面未变',observed:'已读取更新',blocked:'操作受阻',reobserved:'已重新读取'})[step.status]||'待核对',
     Number.isInteger(step.items)&&step.items>=0?'后续可用入口 '+step.items+' 个':'',
-    Number.isInteger(step.rows)&&step.rows>=0?'筛选后可见 '+step.rows+' 行':'');
+    Number.isInteger(step.rows)&&step.rows>=0?'筛选后可见 '+step.rows+' 行':'',screenInfo(step));
   }
   for(const item of p.recoveries||[])row('浏览器自动核对',item.site,item.message,item.count+' 次');
  }

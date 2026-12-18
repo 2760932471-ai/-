@@ -103,3 +103,38 @@ test('生意参谋换页遇到页面变化后只复查一次，新档与旧档�
  const rows=result.artifacts.flatMap(a=>a.browserObservation.tables.flatMap(t=>t.slice(1)));
  assert.deepEqual(rows.map(r=>r[0]),frames.filter((_,i)=>i!==1).map(f=>f.tables[0][1][0]));
 });
+
+for(const delayed of [true,false])test('生意参谋商品排行首屏无入口只重新读取一次，'+(delayed?'继续翻页保存原始商品行':'空白仍无依据'),async()=>{
+ const frames=[frame(),frame(first,2),frame(second),frame(second,2)];
+ const events=[];
+ let index=0;
+ const api=createAgentReports({enabled:id=>id==='sycm',supervised:()=>true,monitored:()=>true,openSession:async()=>({
+  async open(){},async close(){},async handoff(){assert.fail('empty is not a login or notice');},async blocked(){return false;},
+  async localSnapshot({ref,reobserve}){
+   if(ref){
+    const button=frames[index].controls.find(c=>c.ref===ref);
+    events.push(button.label);index++;
+   }else events.push(reobserve?'重读':'首屏');
+   if(events.length===1||!delayed)return {condition:'ok',url:reportEntries.sycm,section:[],controls:[],tables:[]};
+   return structuredClone(frames[index]);
+  }
+ })});
+ const muyajuProcess={...role,research:{sweep:true,qualitative:true,decision:'判断哪些值得打样',sources:[mission]}};
+ const result=await runBrowserAgent({goal,muyajuProcess},{
+  ...api,guidedReports:true,watchReportProgress:true,model:{},reportSites:api.sites(),
+  reportScope:{goalId:'test',version:1,nodeId:'read'},
+  modelCall:async(_,messages)=>{
+   const input=JSON.parse(messages[1].content);
+   const evidence=[...input.history,input.page].filter(p=>p.tables?.length).map(({snapshotId})=>({snapshotId,table:1,row:1}));
+   return {message:{content:JSON.stringify({action:'finish',evidence})}};
+  }});
+ const screens=result.trace.filter(e=>e.phase==='browser_observation'&&e.screen);
+ assert.equal(screens[0].screen.reread,true);
+ assert.equal(screens[0].screen.sourceRows,delayed?1:0);
+ assert.deepEqual(events,delayed?['首屏','重读','下一页',price(second),'下一页']:['首屏','重读']);
+ if(delayed){
+  assert.equal(result.status,'succeeded',result.summary);
+  const rows=result.artifacts.flatMap(a=>a.browserObservation.tables.flatMap(t=>t.slice(1)));
+  assert.deepEqual(rows.map(r=>r[0]),frames.map(f=>f.tables[0][1][0]));
+ }else assert.equal(result.artifacts?.length||0,0);
+});

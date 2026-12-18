@@ -124,6 +124,7 @@ test('工作台模块不能吞掉内部上新监控，识别后实际进入已�
  const app='<div class="app-item" id="target" style="cursor:pointer;pointer-events:auto">'+
   '<div><div>上新监控</div><p>'+caption+'</p></div><span>NEW</span></div>';
  const wrap=(attrs='',card=app)=>'<div class="module" '+attrs+'>'+card+'</div>';
+ const stamp='<div aria-hidden="true" class="watermark" style="position:absolute;pointer-events:none">示例空间 · 私有水印</div>';
  const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
  let seq=0;
  const show=async html=>{
@@ -144,6 +145,14 @@ test('工作台模块不能吞掉内部上新监控，识别后实际进入已�
  const see=()=>page.evaluate(([e,s])=>globalThis.muyajuObserve('bi',e,s,'默认报表',true,'bi:卫浴五金'),[entry,String(seq)]);
  const click=ref=>page.evaluate(([e,s,r])=>globalThis.muyajuInteract('bi',e,s,r),[entry,String(seq),ref]);
  for(const html of [wrap('title="竞争分析"'),wrap('aria-label="应用列表"'),wrap('tabindex="0"'),
+    wrap('aria-label="竞争分析列表"'),wrap('title="功能模块"'),
+    wrap('title="'+caption+'"'),wrap('title="上新监控 '+caption+'"'),
+    wrap('',app+stamp),wrap('aria-label="竞争分析列表"',app+stamp.replace('watermark','water-mark')),
+    wrap('',app.replace('id="target"','id="target" title="'+caption+'"')),
+    wrap('',app.replace('<span>NEW</span>','<svg aria-hidden="true" tabindex="-1"></svg>')),
+    '<div class="item-list">'+app.replace('cursor:pointer;','')+'</div>',
+    '<div class="card"><div class="item-list">'+app.replace('cursor:pointer;','')+'</div></div>',
+    '<div id="target">上新监控<br>'+caption+'</div>',
     wrap('style="pointer-events:none"'),wrap().replace('class="module"','class="module active"'),
     wrap('',app.replace('app-item','app-item active')),wrap('',app+'<div>AI助手帮助您进行数据分析</div>'),
     wrap('',app.replace('反馈。','反馈.')),wrap('',app.replace('NEW','→')),
@@ -151,6 +160,7 @@ test('工作台模块不能吞掉内部上新监控，识别后实际进入已�
   await show(html);
   const guide=sweep(),first=await see();
   assert.deepEqual(first.controls.map(c=>c.label),['上新监控','工作台'],html);
+  assert.doesNotMatch(JSON.stringify(first),/实时追踪|竞争分析列表|功能模块|示例空间|私有水印/);
   const action=guide.inspect(first);
   assert.equal(action?.label,'上新监控');
   assert.equal(await click(action.ref),'acted');
@@ -162,6 +172,14 @@ test('工作台模块不能吞掉内部上新监控，识别后实际进入已�
   assert.equal(guide.inspect(monitor)?.label,'上新商品已售（1）');
  }
  for(const html of [wrap('title="开通权限"'),wrap('aria-label="开通"'),wrap('aria-current="page"'),
+    wrap('title="'+caption+'开通"'),wrap('aria-label="竞争分析列表导出"'),
+    wrap('',app+stamp.replace('pointer-events:none','pointer-events:auto')),
+    wrap('',app+stamp.replace('watermark','buy-now')),
+    wrap('',app+stamp.replace('示例空间','购买权限')),
+    wrap('',app.replace('<span>NEW</span>','<svg tabindex="-1" aria-hidden="true" aria-label="购买"></svg>')),
+    wrap('',app.replace('<span>NEW</span>','<svg tabindex="0" aria-hidden="true"></svg>')),
+    wrap('',app.replace('id="target"','id="target" title="查看其他商品"')),
+    '<div id="target">上新监控<br>'+caption+'购买</div>',
     wrap('',app.replace('app-item','app-item" aria-pressed="true')),
     wrap('',app.replace('cursor:pointer;pointer-events:auto','cursor:pointer;pointer-events:none')),
     wrap('',app+'<div>立即购买</div>'),wrap('data-url="/purchase"')]){

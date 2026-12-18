@@ -657,3 +657,33 @@ test('a stalled injection expires without replaying the command, even after the 
  assert.equal((await f.click(old)).condition,'changed');
  assert.equal(f.cursor(),undefined);
 });
+
+test('生意参谋空白首屏和滚动外壳不能提前结束，菜单出现后沿用本页继续',async t=>{
+ const f=await guidedTab(t);
+ for(const scroll of [false,true]){
+  const start=Date.now();
+  f.project=screen=>{
+   if(Date.now()-start<4000){
+    screen.section=[];
+    screen.controls=[];
+    screen.scroll.down=scroll;
+   }
+  };
+  const fresh=await f.observe();
+  assert.equal(fresh.controls?.[0]?.label,'市场排行');
+  assert.equal(f.clicks+f.scrolls,0);
+  assert.equal(f.created.length,1);
+  assert(Date.now()-start<6500);
+ }
+});
+
+test('生意参谋等待菜单期间发现登录或验证就停止，不能重放或继续读取',async t=>{
+ const f=await guidedTab(t),start=Date.now();
+ f.project=screen=>{
+  screen.controls=[];
+  screen.section=[];
+  if(Date.now()-start>=3300)screen.condition='login';
+ };
+ assert.deepEqual(await f.observe(),{condition:'login'});
+ assert.equal(f.clicks+f.scrolls,0);
+});

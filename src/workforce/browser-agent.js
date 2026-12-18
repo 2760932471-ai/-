@@ -686,6 +686,18 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       tables:rows.length?[[['评价内容','SKU','日期'],...rows.map(row=>[row.text,row.sku,row.date])]]:[]};
     }
     if(site&&!page.blocked&&new URL(page.url).origin!==new URL(site.endpoint).origin)throw Error('页面已离开所选网站，请核对登录或跳转结果');
+    // Only counts and fixed flags survive the projection. Do not log the
+    // contents of unverified rows, labels, shop names or category names.
+    const screen=study&&{
+     sourceRows:page.tables.reduce((n,t)=>n+Math.max(0,t.length-1),0),
+     reread:!!reread,
+     ...(builtin.site==='dmp'?{
+      category:!!page.market?.category||!!page.section?.some(s=>s.startsWith('类目 · ')),
+      item:/^(?:宝贝|商品)$/.test(page.market?.subject)||!!page.section?.some(s=>/^榜单主体 · (?:宝贝|商品)$/.test(s)),
+      hot:!!page.section?.some(s=>/^热销新品榜?$/.test(s))
+     }:{}),
+     ...(builtin.site==='bi'?{monitorEntry:page.controls.some(c=>/^上新监控(?: · 标题)?$/.test(c.label))}:{})
+    };
     // Suppress incompatible rows before the monitor, model and evidence
     // history see them. Only use handles from this observation.
     if(monitor){
@@ -705,7 +717,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
      }
     }
     const entry={phase:'browser_observation',connectorId:chosen.connectorId,revision:chosen.revision,
-      toolName:tool.toolName,url:page.url,snapshotId:page.snapshotId,at:page.observedAt,
+      toolName:tool.toolName,url:page.url,snapshotId:page.snapshotId,at:page.observedAt,...(screen?{screen}:{}),
       ...(supervised?{navigation:true,siteName:site.name,items:page.controls.length,rows:page.tables.reduce((n,t)=>n+t.length-1,0)}:{})};
     if(supervised&&tool===actionTool){
      const prior=pages.find(p=>p.snapshotId===args.snapshotId);

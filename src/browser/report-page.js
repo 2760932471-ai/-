@@ -227,10 +227,25 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
  // DMP places the ID and listing age in the title cell. Split only
  // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
  function dmpTitle(value){
-  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间)?\s*[:：]?\s*(\d{1,5})\s*天\s*$/);
-  const beforeAge=age?value.slice(0,age.index):value;
-  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID(?:\s*[:：]\s*|\s+)(\d{1,22})\s*$/i);
-  return {title:(id?beforeAge.slice(0,id.index):beforeAge).trim(),id:id?.[1],age:age?.[1]};
+  // A decoration or copy icon between ID and age must not cause the
+  // long ID to be treated as part of the title (and redact the title).
+  const clean=value.replace(/[\u200b-\u200d\ufeff\ue000-\uf8ff]/g,' ');
+  const age=/(?:已)?上架(?:已|时间)?\s*[:：]?\s*(\d{1,5})\s*天\s*$/;
+  const id=/(?:商品|宝贝)?ID(?:\s*[:：]\s*|\s+)(\d{1,22})\s*$/i;
+  const prefix=(s,match)=>s.slice(0,match.index).replace(/[|｜·•\s]+$/,'');
+  let title=clean,days=age.exec(title);
+  if(days)title=prefix(title,days);
+  // Only a labelled item with an age can have CSS-rendered punctuation.
+  const source=days?title.replace(/复制(?:ID)?$/i,'').trimEnd():title;
+  const code=id.exec(source)||(days&&/(?<![a-z0-9])(?:商品|宝贝)?ID(\d{5,22})$/i.exec(source));
+  if(code){
+   title=prefix(source,code);
+   if(!days){
+    days=age.exec(title);
+    if(days)title=prefix(title,days);
+   }
+  }
+  return {title:title.trim(),id:code?.[1],age:days?.[1]};
  }
  function appendProductFields(rows,header){
   const index=header.findIndex(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h));
@@ -271,10 +286,10 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   const clean=cell=>text(cell,true).replace(/[\s\ue000-\uf8ff▲▼△▽⇅↕↑↓]/g,'');
   const heads=new Set();
   for(const cell of root.querySelectorAll('div,span,li,th,td,[role=columnheader]')){
-   if(cell.textContent.length>48||!cell.textContent.includes('成交件数')||!visible(cell)||
+   if(cell.textContent.length>48||!cell.textContent.replace(/\s/g,'').includes('成交件数')||!visible(cell)||
       cell.closest(blocked)||clean(cell)!=='成交件数')continue;
    let row=cell.parentElement;
-   while(row&&row.childElementCount===1)row=row.parentElement;
+   while(row&&row.childElementCount<=12&&clean(row)==='成交件数')row=row.parentElement;
    if(!row||row.childElementCount>12)continue;
    const names=children(row).map(clean);
    if(/^排名\|(?:宝贝|商品)名称\|所属店铺\|成交件数(?:\|付费点击量(?:\|付费点击量环比)?)?(?:\|操作)?$/.test(names.join('|')))
@@ -282,19 +297,31 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   if(heads.size!==1)return;
   const [head]=heads,header=children(head).map(clean);
+  // Fixed headings sometimes put a colgroup and a hidden sizing thead in
+  // each table. Ignore only structural children, never another panel.
+  const parts=el=>el.matches('table')?[...el.children].filter(n=>!n.matches('colgroup')&&
+    !(n.matches('thead')&&!visible(n))):[...el.children];
+  const unwrap=el=>{
+   while(el){
+    const inner=parts(el);
+    if(inner.length!==1)break;
+    el=inner[0];
+   }
+   return el;
+  };
   let top=head;
-  // Only unwrap a single child, never skip a neighbouring panel.
-  while(top.parentElement&&top.parentElement.childElementCount===1)top=top.parentElement;
+  while(top.parentElement&&parts(top.parentElement).length===1)top=top.parentElement;
   if(!top.nextElementSibling||top.parentElement===document.body)return;
   const count=header.length;
-  const direct=el=>el.childElementCount===count&&children(el).length===count;
-  let first=top.nextElementSibling;
-  while(first.childElementCount===1)first=first.firstElementChild;
-  if(first.childElementCount>1&&direct(first.firstElementChild))first=first.firstElementChild;
-  if(!direct(first)||first.closest(blocked)||!visible(first))return;
+  const layout=[...head.children].map(visible);
+  const direct=el=>el?.childElementCount===layout.length&&[...el.children].every((cell,i)=>!!visible(cell)===!!layout[i]);
+  let first=unwrap(top.nextElementSibling);
+  if(direct(unwrap(first?.firstElementChild)))first=first.firstElementChild;
+  if(!direct(unwrap(first))||first.closest(blocked)||!visible(first))return;
   dmpPane(first.closest(tableSelector)||first.parentElement,header);
   const rows=[header],operations=header.at(-1)==='操作';
-  for(let row=first;row;row=row.nextElementSibling){
+  for(let group=first;group;group=group.nextElementSibling){
+   const row=unwrap(group);
    if(!visible(row)||!scan.inView(row))continue;
    if(!direct(row)||row.closest(blocked)||row.querySelector(blocked+',input,select,textarea,table,th,[role=columnheader]'))break;
    if(rows.length>=301){scan.truncated=true;break;}

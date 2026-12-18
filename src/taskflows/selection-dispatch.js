@@ -173,6 +173,18 @@ function researchObjective(research){
  return format(['按调研方案逐项核对来源及适用条件。']);
 }
 
+// Read each station's positive request separately from its exclusions.
+// “不看套餐” and “不用访客数推算销量” do not exclude the single-sink
+// board. Conversely a sink or board mentioned only in a refusal grants nothing.
+function productReportScope(mission){
+ const parts=value=>requestParts((value||'').replace(/排除|不含|跳过|禁止|不读|不得|不采集|不使用|不核实|不核对/g,'不要查'));
+ const compact=value=>value.replace(/[\s「」“”]/g,'');
+ const question=parts(mission.question),limit=parts(mission.enoughWhen);
+ const omitted=compact(question.excluded+'，'+limit.excluded);
+ const bathroomOnly=/(?:仅|只)(?:看|查|核对|核实|限于?|分析|采集|读取?)?(?:卫浴|花洒)/.test(compact(question.requested+'，'+limit.requested));
+ return {requested:compact(question.requested),omitted,bathroomOnly};
+}
+
 // A strict evidence standard changes the proof needed for a recommendation,
 // not how an assigned product report is opened. Older plans retained the
 // employee's station questions but lost the validated navigation scopes.
@@ -203,16 +215,20 @@ export function bindOpenProductReports(goal,dispatch,sites){
      ref.executorId!==site.id||ref.revision!==site.revision||ref.executorRevision!==site.executorRevision)return false;
   if(mission.ifNeeded||mission.subject==='keyword'||mission.subject==='shop'&&role.site!=='bi')continue;
   const question=mission.question||'';
-  if(role.site==='sycm'&&/水槽单品/.test(question)&&/市场排行|商品排行|交易(?:总量|增速)/.test(question)&&
-     !/不(?:看|查|用)|排除水槽单品|不含水槽单品|搜索词排行/.test(question))
-   changes.push([mission,{sweep:true,subject:'product',category:'水槽单品'}]);
-  if(role.site==='dmp'&&/热销新品/.test(question)&&/卫浴五金|花洒/.test(question)){
-   // This is already a verified open commission in the employee's scope.
-   // Read a confirmed sink landing board even if the planner omitted its
-   // former fallback wording. Keep explicit restrictions on that station.
-   const restriction=question+' '+(mission.enoughWhen||'');
-   const omitSink=/(?:仅|只)(?:看|查|核对|限|分析|采集|读)?(?:卫浴|花洒)|(?:排除|跳过|不看|不查|不读|不含|禁止)(?:厨房|水槽|厨盆|洗菜盆)/.test(restriction);
-   changes.push([mission,{sweep:true,subject:'product',...(omitSink?{}:{fallbackCategory:'水槽'})}]);
+  if(role.site==='sycm'){
+   const {requested,omitted,bathroomOnly}=productReportScope(mission);
+   const ranking=/(?:市场|商品)(?:排[行名]|榜)/;
+   if(!bathroomOnly&&/水槽单品/.test(requested)&&(ranking.test(requested)||/交易(?:总量|增速)/.test(requested))&&
+      !/搜索词?排行|关键词排行/.test(requested)&&!ranking.test(omitted)&&
+      !/水槽(?!套餐|套装|配件)|厨房(?!水槽(?:套餐|套装|配件))/.test(omitted))
+    changes.push([mission,{sweep:true,subject:'product',category:'水槽单品'}]);
+  }
+  if(role.site==='dmp'){
+   const {requested,omitted,bathroomOnly}=productReportScope(mission);
+   if(/热销新品/.test(requested)&&/卫浴五金|花洒/.test(requested)&&!/热销新品/.test(omitted)){
+    const omitSink=bathroomOnly||/厨房|水槽|厨盆|洗菜盆/.test(omitted);
+    changes.push([mission,{sweep:true,subject:'product',...(omitSink?{}:{fallbackCategory:'水槽'})}]);
+   }
   }
   if(role.site==='bi'&&/上新监控|已监控店铺|逐店.*上新/.test(question))
    changes.push([mission,{sweep:true}]);

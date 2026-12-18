@@ -15,7 +15,7 @@ function clickTarget(label){
 export const marketSampleScope=sample=>sample.channel==='dmp-fallback'?
  '达摩盘未确认卫浴五金和花洒，当前样本只来自「'+sample.category+'」宝贝榜，不代表花洒或其他水槽类目。':
  sample.channel==='dmp-entry'?'起始类目「'+sample.category+'」'+sample.board+'的水槽样本，套餐和单品分别核对，不代表卫浴五金的成交。':
- sample.channel==='dmp-observation'?'「'+sample.category+'」已读取更新后的商品记录，未核实榜单名称，不作为热销新品的榜单依据。':
+ sample.channel==='dmp-observation'?'「'+sample.category+'」已读取可核对的商品记录，未核实榜单名称，不作为热销新品的榜单依据。':
  sample.channel==='dmp-leaf'?'仅保留「'+sample.category+'」当前榜单中可核对的商品行，其他行未计入。':
  sample.channel==='sink'?'仅保留「'+sample.category+'」中可核实的'+sample.target+'商品，排除配件及其他类目。':
  sample.channel==='chanmama'?
