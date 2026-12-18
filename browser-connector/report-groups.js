@@ -5,7 +5,7 @@ const markers={
  running:{color:'purple',title:'AI 正在采集 · 请勿关闭'},
  handoff:{color:'orange',title:'AI 等待你处理 · 请勿关闭'},
  login:{color:'orange',title:'AI 等待登录 · 请勿关闭'},
- popup:{color:'orange',title:'AI 等待处理弹窗 · 请勿关闭'},
+ popup:{color:'orange',title:'AI 待核对遮挡或弹窗 · 请勿关闭'},
  checked:{color:'orange',title:'AI 等待确认 · 请勿关闭'},
  closed:{color:'orange',title:'AI · 采集页面已关闭'},
  stopped:{color:'grey',title:'AI · 已停止浏览'},

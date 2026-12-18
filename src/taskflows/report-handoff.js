@@ -26,7 +26,7 @@ export function reportOptions(d,g,n,runId,preview=false){
    if(entry?.projection===projection)return entry;
   }
  };
- const reportCheckpoints=Object.create(null), seen=new Set(),retry=n.reportGapRetry;
+ const reportCheckpoints=Object.create(null), seen=new Set(),reopened=new Set(),retry=n.reportGapRetry;
  const eligible=r=>r.goalId===g.id&&r.goalVersion===g.version&&r.flowNodeId===n.id&&
   r.purpose==='taskflow'&&r.input?.capability===n.capability&&
   (['needs_input','interrupted','failed'].includes(r.status)||r.id===n.runId&&r.status==='running'||
@@ -47,6 +47,9 @@ export function reportOptions(d,g,n,runId,preview=false){
    const raw=preview&&entry.finishedEmpty&&run.reportReadings?.[site];
    reportCheckpoints[site]??=raw||entry;
   }
+  // A sign-in may interrupt the recheck before its first new receipt.
+  // Keep the old empty station's order, but never mark it finished again.
+  for(const id of run.reportReopened||[])if(!reportCheckpoints[id])reopened.add(id);
   if(!receipt&&run.result?.artifacts?.some(a=>a.browserObservation))receipt=run;
   runId=run.reportParentRunId;
  }
@@ -59,18 +62,41 @@ export function reportOptions(d,g,n,runId,preview=false){
  // A cleanly exhausted study is distinct from a crash during scrolling.
  // Only the former may reuse partial lines without reopening that site.
  const recoverStudyGaps=previous?.status==='needs_input'&&previous.result?.reportRetryable===true;
- return {reportScope,reportCheckpoints,previousProjection,recoverStudyGaps,...(retry?{reportKeepSites:retry.keep}:{}),resumeTrace:(receipt||previous)?.trace,
+ if(retry?.runId===previous?.id)for(const id of retry?.empty||[])reopened.add(id);
+ const reportRetryEmpty=!preview&&reopened.size?[...reopened]:undefined;
+ return {reportScope,reportCheckpoints,previousProjection,recoverStudyGaps,reportRetryEmpty,...(retry?{reportKeepSites:retry.keep}:{}),resumeTrace:(receipt||previous)?.trace,
   resumeArtifacts:receipt?.result?.artifacts,resumeGaps:receipt?.result?.reportGaps};
 }
 
 // Validate the retained sample before superseding any live deliverables.
 // readReports repeats this validation after the new run acquires its grants.
-export function verifyGapRetry(d,g,{report,keep},sites){
+export function verifyGapRetry(d,g,{report,keep,gaps,paused},sites){
  const retry={runId:report.runId,keep:keep.map(s=>s.id)};
  const options=reportOptions(d,g,{...report,reportGapRetry:retry},report.runId);
  const original=d.runs.find(r=>r.id===report.runId);
  const {muyajuProcess,reportSites}=g.flow.plan.dispatch;
  const input={goal:businessBrief(g).split('；使用场景：')[0],muyajuProcess};
+ if(paused){
+  if(original?.status!=='needs_input'||original.result?.reportRetryable||
+     /强制刷新|重新采集|全量刷新|不(?:用|使用)缓存/.test(input.goal))
+   throw Error('当前任务不适用空站补查，请查看原取数步骤。');
+  // Validate the interrupted batch as a preview, never as a completed
+  // answer. An empty receipt is eligible only if it has no raw rows.
+  for(const [index,{id,name}] of reportSites.entries()){
+   if(retry.keep.includes(id))continue;
+   const entry=options.reportCheckpoints[id];
+   const empty=gaps.some(s=>s.id===id);
+   if(!entry&&!empty&&paused.id!==id)continue;
+   const ref=sites.find(s=>s.id===id),mission=muyajuProcess.research.sources.find(s=>s.id===id);
+   const receipt=ref&&mission&&reportCheckpoint(ref,index,mission,'study',input,{...options,stageOnly:true})?.read();
+   if(empty&&receipt?.finishedEmpty&&!original.reportReadings?.[id]?.artifacts?.length)continue;
+   if(id===paused.id&&entry?.inProgress&&receipt?.artifacts?.length&&
+      receipt.artifacts.reduce((sum,file)=>sum+file.browserObservation.citations.length,0)===report.reportSavedRows[name])continue;
+   throw Error(name+' 的分站断点已过期、范围变化或无法核实。原记录未更改。');
+  }
+  retry.empty=gaps.map(s=>s.id);
+  retry.paused=paused.id;
+ }
  for(const {id,name} of keep){
   const ref=sites.find(s=>s.id===id),mission=muyajuProcess.research.sources.find(s=>s.id===id);
   const read=opts=>reportCheckpoint(ref,reportSites.findIndex(s=>s.id===id),mission,'study',input,opts)?.read();
@@ -85,8 +111,17 @@ export function verifyGapRetry(d,g,{report,keep},sites){
 
 function publish(g,n,files,gaps,explainEmpty=false){
  const dispatch=g.flow.plan.dispatch;
+ const screens=new Map();
  const stage=selectionStage({goal:g.text,process:dispatch.muyajuProcess,sites:dispatch.reportSites,
+  onScreen:(id,screen)=>screens.set(id,screen),
   files,gaps,explainEmpty,employee:n.assignment?.employeeName||dispatch.employeeName});
+ if(n.reportResearch?.runId===n.runId&&n.reportResearch?.mode==='study'){
+  for(const site of n.reportResearch.sites){
+   const id=dispatch.reportSites.find(s=>s.name===site.name)?.id;
+   if(screens.has(id))site.productScreen=screens.get(id);
+   else delete site.productScreen;
+  }
+ }
  if(!stage)return;
  const prior=g.artifacts.find(a=>a.id===n.stageArtifactId&&a.status!=='superseded'&&a.version===g.version);
  if(prior?.body===stage.body)return prior;

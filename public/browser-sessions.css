@@ -169,6 +169,13 @@
 .tb-research :is([data-state=gap],[data-state=blocked],[data-state=paused]) span {color:var(--warning)}
 .tb-research small {margin-left:auto;font-variant-numeric:tabular-nums}
 .tb-research p {margin:4px 0 0}
+.tb-products {margin:9px 0;padding:10px 12px;background:var(--surface,#fff);border:1px solid var(--input-line);border-radius:8px;font-size:13px;line-height:1.55}
+.tb-products article {padding:7px 0}
+.tb-products article+article {border-top:1px solid var(--input-line)}
+.tb-products strong {color:var(--primary);font-weight:600;margin-right:4px}
+.tb-products article p:not(.tb-origin) {color:inherit}
+.tb-products summary {font-size:12px;color:var(--primary);cursor:pointer}
+.tb-unverified b {color:var(--warning)}
 .tb-steps {padding:6px 14px;margin:16px 0;list-style:none;background:#fff;border:1px solid var(--line);border-radius:12px}
 .tb-steps li {display:flex;align-items:center;gap:12px;padding:11px 0;font-size:13px}
 .tb-steps li+li {border-top:1px solid var(--line)}

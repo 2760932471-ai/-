@@ -322,15 +322,17 @@ test('station progress and diagnostics distinguish saved records from reused rec
   {site:'生意参谋',label:'市场排行',origin:'model',status:'observed'},
   {site:'边界 BI',label:'竞店上新',origin:'guide',status:'unchanged',items:2,rows:0},
   {site:'边界 BI',label:'上新监控 · 标题',origin:'guide',status:'observed'},
+  {site:'生意参谋',label:'价格带 · 机密档位',origin:'guide',status:'blocked'},
   {site:'边界 BI',label:'敏感店铺名称',origin:'replay',url:'https://secret.example',status:'observed'}]};
- const md=decisionMarkdown(goal,{pluginVersion:'1.14.8'});
- assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.8/);
+ const md=decisionMarkdown(goal,{pluginVersion:'1.14.9'});
+ assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.9/);
  assert.match(md,/边界 BI · 流程规则 · 上新监控 · 标题 · 已读取更新/);
  assert.match(md,/边界 BI · 流程规则 · 竞店上新 · 页面未变 · 后续可用入口 2 个 · 筛选后可见 0 行/);
  assert.doesNotMatch(decisionMarkdown(goal,{pluginVersion:'secret.example'}),/secret.example/);
  assert.match(md,/分站操作 · 达摩盘 · 流程规则 · 分析类目 · 页面未变/);
  assert.match(md,/分站操作 · 生意参谋 · 网页模型 · 市场排行 · 已读取更新/);
- assert.doesNotMatch(md,/敏感店铺名称|secret.example/);
+ assert.match(md,/选择价格带 · 操作受阻/);
+ assert.doesNotMatch(md,/敏感店铺名称|机密档位|secret.example/);
  assert.match(md,/已保存原始行 · 达摩盘、生意参谋/);
  assert.match(md,/分站取证 · 生意参谋 · 已读 12 行 · 已复用/);
  assert.match(md,/阶段报告 · 已生成 · draft/);
@@ -679,4 +681,26 @@ test('选品排错记录区分单次推理用完输出与自动重试',()=>{
  assert.match(modelCallDetail({transport}),/单次输出上限已全部用于推理/);
  assert.doesNotMatch(modelCallDetail({transport:{...transport,reasoningTokens:5624}}),/未返回正文/);
  assert.match(modelCallDetail({selectionLengthRetry:true,transport:{reasoningEffort:'low'}}),/截断后自动重试 1 次 · 推理强度低/);
+});
+
+test('在途初筛、待核榜单与零行复用分别显示，排错只导出计数',t=>{
+ browser(t);
+ const goal=pickGoal(),node=goal.flow.nodes[0],state={agentBrowser:true,goals:[goal]};
+ const dmp={name:'达摩盘',rows:0,resumed:true,status:'gap',dmpPending:[
+  {title:'待核花洒',age:'18',sales:'1~2',category:'花洒',id:'123456789'}]};
+ const sy={name:'生意参谋',rows:8,status:'blocked',productScreen:{count:8,items:[
+  {title:'款式甲<script>',detail:'支付买家数 50~100',reason:'核对配件差价',location:'原表 1 · 数据行 1',label:'优先核对'}]}};
+ Object.assign(node,{capability:'browser.investigate',status:'running',reportSaved:['生意参谋'],reportSavedRows:{生意参谋:8},
+  reportResearch:{runId:'r1',mode:'study',sites:[dmp,sy]}});
+ goal.flow.plan.dispatch={reportSites:[{id:'agent-browser-dmp'}]};
+ const panel=createTaskBrowserPanel({state,esc:value=>String(value).replaceAll('<','&lt;'),extension:()=>true});
+ const view=panel.panel(goal);
+ assert.match(view,/已读 0 行 · 沿用缺口.*待核榜单 · 不计入已读行和推荐.*待核花洒/s);
+ assert.match(view,/逐款初筛 · 8 条商品记录.*优先核对.*款式甲&lt;script>.*支付买家数 50~100.*核对配件差价.*数据行 1/s);
+ assert.doesNotMatch(view,/<script>|123456789/);
+ const md=decisionMarkdown(goal);
+ assert.match(md,/沿用缺口.*待核榜单 1 条[\s\S]*逐款初筛 8 条/);
+ assert.doesNotMatch(md,/款式甲|待核花洒|123456789|核对配件差价/);
+ sy.status=dmp.status='pending';
+ assert.doesNotMatch(panel.panel(goal),/款式甲|待核花洒/);
 });

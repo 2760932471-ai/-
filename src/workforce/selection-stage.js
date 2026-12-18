@@ -1,3 +1,4 @@
+import {productSignal,screenProducts} from './selection-screening.js';
 import {titleLead,bathroomScope,departmentRow,sinkScopeFor,sinkCategory,sinkRow} from './selection-subject.js';
 import {researchRows} from './research-review.js';
 import {researchText} from './research-plan.js';
@@ -17,7 +18,7 @@ const useful=v=>!!v&&!/^(?:[-—–_/.\s*＊]+|暂无(?:数据)?|无数据|数�
 const product=/^(?:天猫)?(?:商品|宝贝|产品)(?:名称|标题|名|信息|款式)?$|^品名$/;
 const keyword=/^(?:搜索词|关键词|搜索关键[词字]|搜索热词|热搜词)$/;
 const price=/^(?:商品)?(?:售价|零售价|价格|标价|到手价|成交价|单价|价格带|价带|价格区间)(?:[（(]元[）)])?$/;
-const period=/^(?:(?:统计|榜单|数据)?日期|统计周期|统计窗口|时间窗口|统计期间|统计时间|月份)$/;
+const period=/^(?:(?:统计|榜单|数据)?日期|统计期|统计周期|统计窗口|时间窗口|统计期间|统计时间|月份)$/;
 const sales=/^(?:近\d+[日天]|本期)?(?:销量|销售量|销售件数|成交件数|支付件数|支付买家数|成交人数|成交金额|销售额|成交量|支付金额)(?:[（(](?:件|人|元)[）)])?$/;
 const numeric=/^[¥￥约+\-＜＞≤≥]?\s*\d[\d.,，\s万千亿wW人次笔件元单名个%％+至到~～–—\-]*$/;
 const positive=v=>numeric.test(v)&&!/^[＜≤-]/.test(v)&&parseFloat(v.replace(/[¥￥约+＞≥,，\s]/g,''))>0;
@@ -92,7 +93,9 @@ function observation(file,site,row,scope,signals,citation){
   const key=JSON.stringify([sourceTable,date,path,search[0],retail,match,get(/^(?:计量单位|数量单位|单位)$/)]);
   comparable={key,table:page.tables[t-1],metric:search[0],date,value:Number(search[1].replaceAll(',','')),sourceRow,sourceTable};
  }
- return {subject,candidate,related,match,clueOnly:!!page.sync?.clueOnly,inProgress:!!page.sync?.inProgress,
+ const signal=scope.channelGuide==='muyaju'&&page.supervised&&!estimated&&!table?.rows[0]?.own?
+  productSignal({item,metrics,path,date,listed,retail,priceName,get,inScope,siteId:page.siteId}):undefined;
+ return {subject,signal,candidate,related,match,clueOnly:!!page.sync?.clueOnly,inProgress:!!page.sync?.inProgress,
   word:item?null:word,comparable,location,description:facts.join('，'),limits:scoped.limitations};
 }
 
@@ -169,10 +172,10 @@ function searchComparison(name,records){
   '只反映该组词的搜索表现，不能推算销量。';
 }
 
-export function selectionStage({goal='',process={},sites=[],files=[],gaps=[],employee,explainEmpty=false}={}){
+export function selectionStage({goal='',process={},sites=[],files=[],gaps=[],employee,explainEmpty=false,onScreen}={}){
  const scope=stageScope(goal,process);
  const plan=scope.research;
- const rows=[],pending=[],sources=[],limits=new Set(),coverage=[];
+ const rows=[],pending=[],sources=[],limits=new Set(),coverage=[],screening=[];
  for(const site of sites){
   const name=text(site.name,60);
   if(!name||!site.id)continue;
@@ -181,12 +184,15 @@ export function selectionStage({goal='',process={},sites=[],files=[],gaps=[],emp
    for(const entry of inspect(file,site,scope,true)){
     if(!entry)continue;
     if(entry.excluded)excluded.push(entry);
-    else examples.set(JSON.stringify([entry.subject,entry.description]),entry);
+    else examples.set(JSON.stringify([entry.subject,entry.description,entry.signal?.identity]),entry);
    }
   }
   const omitted=exclusions(excluded);
   if(omitted)coverage.push('- '+name+'　已排除 '+omitted+'。');
-  if(!examples.size){pending.push(name);continue;}
+  if(!examples.size){
+   if(omitted)onScreen?.(site.id,{count:0,excluded:omitted,items:[]});
+   pending.push(name);continue;
+  }
   sources.push(name);
   // Limit presentation only. Sample size cannot approve a business decision.
   const records=[...examples.values()];
@@ -197,7 +203,14 @@ export function selectionStage({goal='',process={},sites=[],files=[],gaps=[],emp
    (scope.priceBand?'其中 '+records.filter(r=>r.candidate).length+' 条已同时核对目标价带、商品、统计期和成交。':'')+
    (records.some(r=>r.clueOnly||r.inProgress)?'本站尚未完成核对，不能据此认定已满足决策条件。':''));
   coverage.push(searchComparison(name,records));
-  const chosen=records.sort((a,b)=>Number(b.candidate)-Number(a.candidate)||Number(a.related)-Number(b.related)).slice(0,3);
+  const screen=screenProducts(records,omitted);
+  const chosen=screen?screen.selected.map(pair=>pair.row):
+   records.sort((a,b)=>Number(b.candidate)-Number(a.candidate)||Number(a.related)-Number(b.related)).slice(0,3);
+  if(screen){
+   onScreen?.(site.id,screen.summary);
+   for(const [i,{card}] of screen.selected.entries())
+    screening.push('- '+name+' · '+card.label+'「'+card.title+'」〔'+(rows.length+i+1)+'〕　'+card.detail+'。'+card.reason);
+  }
   for(const entry of chosen){
    rows.push(entry);
    for(const note of entry.limits)limits.add(text(note));
@@ -232,6 +245,7 @@ export function selectionStage({goal='',process={},sites=[],files=[],gaps=[],emp
  const target=text(goal)||text(plan?.decision)||[text(scope.category),text(scope.priceBand)].filter(Boolean).join(' · ');
  const body=['# 阶段选品报告',target,text(employee,50)&&'取证岗位　'+text(employee,50),
   '## 当前判断',finding,'本次引用 '+rows.length+' 条样本，来自 '+sources.length+' 个来源。仅代表已读范围，单期记录不能证明增长。',
+  ...(screening.length?['## 逐款初筛','按已读原行列出核对顺序。区间按下限初筛，不跨站比较销量。尚未完成的站点只提供线索。',...screening]:[]),
   '## 已读范围',...coverage,
   '## 可核对的依据',...rows.map((r,i)=>'〔'+(i+1)+'〕「'+r.subject+'」　'+(r.related?'仅作'+r.match+'线索，':'')+r.description+'\n\n来源　'+r.location),
   '## 下一步',...Array.from(limits).filter(Boolean).slice(0,6).map(note=>'- '+note),

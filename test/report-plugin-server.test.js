@@ -281,7 +281,10 @@ test('原弹窗交还保留取证授权版本，另开页面或重新登录后�
   Object.assign(node,await run);
   assert.equal(node.browserHandoffIssue,condition);
   const target={goalId:goal.id,version:goal.version,nodeId:node.id,runId:node.runId};
+  assert.equal(ws.canRetryPopup(site,target),condition==='popup');
+  assert.equal(ws.canRetryPopup(site,{...target,runId:randomUUID()}),false);
   const {sessionId}=await ask('start',{site,link,...target});
+  assert.equal(ws.canRetryPopup(site,target),false);
   const finish=ask('finish',{site,sessionId,receipt:randomUUID()});
   await reply('confirm',{savedAt:new Date().toISOString(),samePopup});
   assert.equal((await finish).resumed,true);

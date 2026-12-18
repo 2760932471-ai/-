@@ -8,7 +8,7 @@ import {currentSelection,selectionDocument,customerSelection,customerDownload} f
 import {installSelectionReader} from './selection-reader.js';
 import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
-import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,selectionModelBlock,skipSelectionTmall,needsTmallBrowser,selectionGapRetry} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,selectionModelBlock,skipSelectionTmall,needsTmallBrowser,selectionGapRetry,emptyStationRetry} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -227,6 +227,12 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(g.flow.calls>=g.flow.policy?.maxCalls)return '<small>本轮调用次数已用完。</small><button class="secondary" data-flow-replan="'+esc(g.id)+'">重新规划</button>';
   const id=esc(n.id),goal=esc(g.id);
   const retry='<button class="secondary" data-flow-retry="'+id+'" data-goal="'+goal+'">从此步继续</button>';
+  const empty=emptyStationRetry(g);
+  if(empty?.report===n){
+   const saved=[...empty.keep,empty.paused].map(s=>s.name+' '+n.reportSavedRows[s.name]+' 行').join('、');
+   return '<button class="secondary" data-flow-retry-empty="'+id+'" data-goal="'+goal+'" data-run="'+esc(n.runId)+'" data-version="'+esc(String(g.version))+'">重查空站并继续</button>'+
+    '<small>保留'+esc(saved)+'，重查'+esc(empty.gaps.map(s=>s.name).join('、'))+'后从生意参谋断点继续，可能增加模型用量。已接管浏览器时，请先在原页交还。</small>';
+  }
   const gapRetry=selectionGapRetry(g);
   if(gapRetry?.failed===n){
    const saved=gapRetry.keep.map(s=>s.name+' '+gapRetry.report.reportSavedRows[s.name]+' 行').join('、');
@@ -1245,7 +1251,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,reviewModelId:values.reviewModelId||null,autoPublish:values.autoPublish==='on',framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls),monitorReports:values.monitorReports==='on'})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template],[data-flow-retry-gaps]');
+  const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template],[data-flow-retry-gaps],[data-flow-retry-empty]');
   if(!b||b.disabled)return;
   b.disabled=true;
   try{
@@ -1255,6 +1261,13 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     return;
    }
    const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;
+   if(b.dataset.flowRetryEmpty){
+    const {version,run,flowRetryEmpty}=b.dataset;
+    const retry=emptyStationRetry(state.goals.find(g=>g.id===id&&String(g.version)===version));
+    if(id!==state.goal||!retry||retry.report.id!==flowRetryEmpty||run!==retry.report.runId)
+     return toast('任务进度已变化，请查看当前步骤。');
+    return await act('retryEmptyStation',{expectedVersion:Number(version),nodeId:flowRetryEmpty,runId:run},id);
+   }
    if(b.dataset.flowRetryGaps){
     const {version,run,reportRun,flowRetryGaps}=b.dataset;
     const retry=selectionGapRetry(state.goals.find(g=>g.id===id&&String(g.version)===version));

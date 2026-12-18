@@ -10,7 +10,7 @@ export const exampleReviewLabel={
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.11';
+export const supervisorVersion='0.57.12';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A retry after fixing the model must re-evaluate assignment and grants.
@@ -160,6 +160,38 @@ export function selectionGapRetry(g){
  }
  if(keep.length&&gaps.length)return {failed,report:n,keep,gaps};
 }
+
+// A popup can interrupt one site after an earlier station finished empty.
+// An ordinary handback resumes in place. Reopen the empty station only on
+// explicit request and only while the original interrupted run is current.
+export function emptyStationRetry(g){
+ const f=g?.flow,d=f?.plan?.dispatch,bindings=d?.reportSites,policy=f?.policy;
+ const n=f?.nodes?.find(row=>row.capability==='browser.investigate'),study=n?.reportResearch;
+ if(!n||g.paused||g.stage!=='draft'||f.status!=='blocked'||f.refreshNodes?.length||
+    !['0.57.11',supervisorVersion].includes(f.supervisorVersion)||!policy?.watchReportProgress||!policy.guidedReports||
+    policy.maxCalls!=null||policy.monitorReports===false||d?.employeeId!==selectionOwnerId||
+    d.savedStudyOnly||d.mixedSourcing||d.reportIssue||d.sources!=='browser'||f.plan.contract?.decision?.sources==='workspace'||
+    d.muyajuProcess?.channelGuide!=='muyaju'||!d.muyajuProcess.research?.sweep||n.supplementalSite||n.dependsOn?.length||
+    n.status!=='needs_input'||!n.runId||n.question||n.failureKind!=='missing_input'||n.reportResumeRunId||n.reportGapRetry||
+    n.browserHandoff!=='sycm'||n.browserHandoffIssue!=='popup'||study?.mode!=='study'||study.runId!==n.runId||
+    f.nodes.some(row=>row!==n&&(row.status!=='pending'||row.capability==='browser.investigate'))||
+    !bindings?.length||study.sites?.length!==bindings.length||new Set(bindings.map(b=>b.id)).size!==bindings.length)return;
+ const keep=[],gaps=[];
+ let paused;
+ for(const binding of bindings){
+  const {id,name}=binding,row=study.sites.find(s=>s.name===name);
+  if(!row||!/^agent-browser-(dmp|sycm|bi|chanmama)$/.test(id)||binding.executorId!==id||
+     !d.muyajuProcess.research.sources?.some(s=>s.id===id))return;
+  const saved=n.reportSaved?.includes(name)&&n.reportSavedRows?.[name]>0;
+  if(id==='agent-browser-sycm'&&row.status==='blocked'&&saved)paused=binding;
+  else if(['done','sample'].includes(row.status)&&row.rows>0&&saved)keep.push(binding);
+  else if(!n.reportSaved?.includes(name)&&!n.reportSavedRows?.[name]&&row.rows===0){
+   if(row.status==='gap')gaps.push(binding);
+   else if(row.status!=='pending')return;
+  }else return;
+ }
+ if(paused&&gaps.length)return {report:n,keep,gaps,paused};
+}
 // Only restart an empty first read on an explicit request.
 // Never replace a partially delivered task, a user limit or a login challenge.
 export function recoverableReportStep(g,n){
@@ -197,7 +229,7 @@ export function recoverableReportStep(g,n){
   const actual=msg=>unbound.size&&msg===n.reportGaps.join(' ')?gaps.join(' '):msg;
   const details=[n.error,...(n.missing||[]),...(gaps||[])].map(actual).join(' ');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
+  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10','0.57.11',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
      n.error===n.reportGaps.join(' '))return 'recheck';
   // A preceding empty site in 0.53.5 records exactly zero verified days.
   // Keep actual or unrecognized coverage out of automatic plan replacement.
@@ -365,7 +397,8 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
   if(n.reportSaved?.length)row('已保存原始行',n.reportSaved.map(name=>name+(n.reportSavedRows?.[name]?' '+n.reportSavedRows[name]+' 行':'')).join('、'));
   if(n.stageArtifactId)row('阶段报告','已生成',n.stageArtifactId);
   if(research?.runId&&research.runId===n.runId)for(const site of research.sites)
-   row('分站取证',site.name,site.status==='skipped'?'本次未查':'已读 '+site.rows+' 行',site.resumed?'已复用':'',
+   row('分站取证',site.name,site.status==='skipped'?'本次未查':'已读 '+site.rows+' 行',site.resumed?(site.rows||n.reportSavedRows?.[site.name]?'已复用':'沿用缺口'):'',
+    site.productScreen?.count?'逐款初筛 '+site.productScreen.count+' 条':'',site.dmpPending?.length?'待核榜单 '+site.dmpPending.length+' 条':'',
     site.question,site.criterion,site.summary||(site.status==='pending'&&!site.resumed?'待取数':''),site.review);
   const p=n.browserProgress;
   if(!p||p.runId!==n.runId)continue;
@@ -373,7 +406,8 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
   // shop or product identity, browser handle, form value or raw model output.
   for(const step of (p.actions||[]).slice(-36)){
    if(!['达摩盘','生意参谋','边界 BI','蝉妈妈'].includes(step.site))continue;
-   const label=/^(?:分析类目|切换类目|榜单主体 · (?:店铺|宝贝|商品)|热销新品榜?|市场|市场洞察|市场排行|市场榜单|市场分析|商品|交易总量|交易增速|进入后台|进入达摩盘|达摩盘首页|竞争分析|竞争洞察|竞店上新监控|竞店上新|工作台|上新监控(?: · 标题)?|店铺上新|近期上新|下一页|向上滚动|向下滚动|类目 · (?:家装主材|卫浴五金|五金卫浴|花洒|淋浴花洒|花洒套装|手持花洒|全部|厨房|水槽单品|水槽套餐))$/.test(step.label)?step.label:'其他页面操作';
+   const label=/^(?:分析类目|切换类目|榜单主体 · (?:店铺|宝贝|商品)|热销新品榜?|市场|市场洞察|市场排行|市场榜单|市场分析|商品|交易总量|交易增速|进入后台|进入达摩盘|达摩盘首页|竞争分析|竞争洞察|竞店上新监控|竞店上新|工作台|上新监控(?: · 标题)?|店铺上新|近期上新|下一页|向上滚动|向下滚动|类目 · (?:家装主材|卫浴五金|五金卫浴|花洒|淋浴花洒|花洒套装|手持花洒|全部|厨房|水槽单品|水槽套餐))$/.test(step.label)?step.label:
+    /^价格带(?: · |$)/.test(step.label)?'选择价格带':'其他页面操作';
    row('分站操作',step.site,({model:'网页模型',guide:'流程规则',replay:'复用操作'})[step.origin]||'未记录来源',label,
     ({unchanged:'页面未变',observed:'已读取更新',blocked:'操作受阻',reobserved:'已重新读取'})[step.status]||'待核对',
     Number.isInteger(step.items)&&step.items>=0?'后续可用入口 '+step.items+' 个':'',

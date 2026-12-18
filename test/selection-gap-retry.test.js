@@ -2,7 +2,7 @@ import {goalContractVersion} from '../src/taskflows/contract.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {selectionOwnerId} from '../public/employee-categories.js';
-import {selectionGapRetry} from '../public/deliberation.js';
+import {selectionGapRetry,emptyStationRetry,supervisorVersion} from '../public/deliberation.js';
 import {createFlowsUI} from '../public/flows.js';
 import {bindPlan} from '../src/runtime/mission.js';
 import {createAgentReports} from '../src/browser/agent-reports.js';
@@ -15,13 +15,13 @@ import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 const scope={id:'test',name:'慕雅居',bindingRevision:1,employeeBindings:[selectionOwnerId]};
 const sycm='agent-browser-sycm';
 const retry={nodeId:'styles',runId:'failed',reportRunId:'original'};
-async function setup({sample=false}={}){
- let granted=true;
+async function setup({sample=false,popup=false,version='0.57.11',keepBI=false}={}){
+ let granted=true,blockedDmp=false;
  const opened=[];
  const reader=createAgentReports({enabled:()=>true,monitored:()=>true,supervised:()=>granted,openSession:async site=>{
   opened.push(site);
   return {async open(){},async close(){},async blocked(){return false;},async handoff(){},
-   async localSnapshot(){return {condition:'ok',controls:[],url:reportEntries[site],tables:[],
+   async localSnapshot(){return {condition:blockedDmp&&site==='dmp'?'login':'ok',controls:[],url:reportEntries[site],tables:[],
     scroll:{position:0,up:false,down:false,more:false,report:true,truncated:false}};}};
  }});
  const reportSites=['dmp','sycm','bi'].map(key=>reader.sites().find(s=>s.id==='agent-browser-'+key));
@@ -31,7 +31,7 @@ async function setup({sample=false}={}){
  const dispatch={reportSites:reportSites.map(({id,name,revision,executorId,executorRevision})=>
   ({id,name,revision,executorId,executorRevision})),employeeId:selectionOwnerId,employeeName:'慕雅居选品负责人',
   workspaceId:scope.id,bindingRevision:1,skills:[],sources:'browser',muyajuProcess};
- const rows=Array.from({length:44},(_,i)=>['花洒'+i,String(i+1)]);
+ const rows=Array.from({length:popup?8:44},(_,i)=>['花洒'+i,String(i+1)]);
  const dataRows=[['商品名称','成交量'],...rows];
  const artifact={title:'市场排行',body:'花洒样本',evidence:reportEntries.sycm,
   browserObservation:{supervised:true,siteName:reportSites[1].name,siteId:sycm,siteRevision:1,snapshotId:'snapshot',
@@ -50,13 +50,38 @@ async function setup({sample=false}={}){
   artifacts:[{...artifact,id:'old-sample',taskId:gather.id,version:1,runId:gather.runId}],
   flow:{status:'blocked',version:1,supervisorVersion:'0.57.10',calls:9,nodes,
    plan:{dispatch,contract:{version:goalContractVersion,decision:{}}},model:{id:'local'},modelCalls:[],policy:{watchReportProgress:true,guidedReports:true,parallel:3}}};
+ if(popup){
+  goal.flow.supervisorVersion=version;
+  Object.assign(gather,{status:'needs_input',artifactIds:[],browserHandoff:'sycm',browserHandoffIssue:'popup',
+   failureKind:'missing_input',error:'生意参谋 网页弹窗挡住了报表。',reportSavedRows:{[stations[1].name]:rows.length}});
+  Object.assign(stations[1],{status:'blocked',rows:rows.length});
+  stations[2].status='pending';
+  if(keepBI){
+   Object.assign(stations[2],{status:'sample',rows:rows.length});
+   gather.reportSaved.push(stations[2].name);
+   gather.reportSavedRows[stations[2].name]=rows.length;
+  }
+  goal.artifacts=[];
+  for(const n of nodes.slice(1))Object.assign(n,{status:'pending',runId:undefined,error:null,attempts:0});
+ }
  bindPlan(goal,scope);
- const run={id:gather.runId,status:'succeeded',goalId:goal.id,goalVersion:goal.version,purpose:'taskflow',
+ const run={id:gather.runId,status:gather.status,goalId:goal.id,goalVersion:goal.version,purpose:'taskflow',
   flowNodeId:gather.id,input:{capability:gather.capability},reportCheckpoints:{}};
  let data={goals:[goal],runs:[run],models:[]};
  const opts={...reportOptions(data,goal,gather),reportCheckpoints:run.reportCheckpoints,saveReportCheckpoint:entry=>{run.reportCheckpoints[entry.siteId]=entry;}};
  for(const [i,site] of reportSites.entries()){
   const checkpoint=reportCheckpoint(site,i,sources[i],'study',{goal:goal.text,muyajuProcess},opts);
+  if(popup&&i===1){
+   await checkpoint.observe({url:reportEntries.sycm,title:'市场排行',snapshotId:'previous-sycm',
+    observedAt:new Date().toISOString(),tables:[dataRows],market:{category:'卫浴五金'}},stations[i],{finished:['价格带·45-145']});
+   assert.equal(run.reportCheckpoints[sycm].artifacts[0].browserObservation.citations.length,8);
+   continue;
+  }
+  if(popup&&i===2){
+   if(keepBI)await checkpoint.save({status:'succeeded',artifacts:[{...artifact,evidence:reportEntries.bi,
+    browserObservation:{...artifact.browserObservation,siteId:site.id,siteName:site.name}}]},stations[i]);
+   continue;
+  }
   if(sample&&site.id===sycm){
    await checkpoint.save({status:'succeeded',artifacts:[artifact]},stations[i],true);
    run.reportReadings={[sycm]:run.reportCheckpoints[sycm]};
@@ -78,8 +103,91 @@ async function setup({sample=false}={}){
   skillCall:(id,input,options)=>runBrowserAgent(input,{...reader,...options,modelCall:async()=>({message:{content:'{"action":"no_data"}'}})})});
  return {opened,get goal(){return data.goals[0];},get runs(){return data.runs;},
   action:(kind,extra={})=>transaction(d=>manager.action(d,d.goals[0],{expectedVersion:1,kind,...retry,...extra})),
+  async repeatEmpty(){
+   const g=data.goals[0],n=g.flow.nodes[0],site=reportSites[0];
+   const previous=data.runs[0],run={...previous,id:'again',reportParentRunId:previous.id,
+    reportCheckpoints:{[sycm]:structuredClone(previous.reportCheckpoints[sycm])}};
+   const options=reportOptions(data,g,n,previous.id);
+   const checkpoint=reportCheckpoint(site,0,sources[0],'study',{goal:g.text,muyajuProcess},
+    {...options,saveReportCheckpoint:entry=>{run.reportCheckpoints[site.id]=entry;}});
+   const saved=checkpoint.read();
+   assert.equal(saved.finishedEmpty,true);
+   await checkpoint.save(saved,saved.progress);
+   n.runId=n.reportResearch.runId=run.id;
+   Object.assign(n.reportResearch.sites[0],{resumed:true,summary:'本站已查完，保留原缺口。'});
+   data.runs.unshift(run);
+  },
+  blockDmp(value){blockedDmp=value;},
   reload(){data=JSON.parse(JSON.stringify(data));},revoke(){granted=false;},pump:()=>manager.pump()};
 }
+
+const resume={nodeId:'gather',runId:'original'};
+test('旧版与新版弹窗暂停后，显式先重查空站，保留原生意参谋 8 行与已读价格带，再继续未查站点',async()=>{
+ for(const version of ['0.57.11',supervisorVersion]){
+  const task=await setup({popup:true,version});
+  task.reload();
+  await task.repeatEmpty();
+  const saved=structuredClone(task.runs[0].reportCheckpoints[sycm]);
+  assert.deepEqual(emptyStationRetry(task.goal).gaps.map(s=>s.name),['达摩盘']);
+  const current={...resume,runId:'again'};
+  await task.action('retryEmptyStation',current);
+  await assert.rejects(task.action('retryEmptyStation',current),/变化/);
+  task.reload();
+  await task.pump();
+  const n=task.goal.flow.nodes[0];
+  assert.deepEqual(task.opened,['dmp','sycm','bi'],n.error);
+  assert.deepEqual(task.runs.at(-1).reportCheckpoints[sycm],saved);
+  const run=task.runs.find(r=>r.id===n.runId);
+  const actual=run.reportReadings?.[sycm]||run.reportCheckpoints[sycm];
+  assert.deepEqual(actual.cursor,saved.cursor);
+  assert.deepEqual(actual.artifacts,saved.artifacts);
+  assert.equal(n.reportSavedRows['生意参谋'],8);
+  assert.equal(n.reportGapRetry,undefined);
+ }
+});
+
+test('空站重查中遇到真实登录，交还后不能回退到上轮空站收据，也不能丢掉生意参谋的断点',async()=>{
+ const task=await setup({popup:true});
+ task.blockDmp(true);
+ await task.action('retryEmptyStation',resume);
+ await task.pump();
+ assert.deepEqual(task.opened,['dmp']);
+ assert.equal(task.goal.flow.nodes[0].reportSavedRows['生意参谋'],8);
+ task.blockDmp(false);
+ task.reload();
+ await task.action('retry',resume);
+ await task.pump();
+ assert.deepEqual(task.opened,['dmp','dmp','sycm','bi']);
+ assert.equal(task.goal.flow.nodes[0].reportSavedRows['生意参谋'],8);
+});
+
+test('重查空站不重复打开已完成的第三站，普通交还不自动重查空站',async()=>{
+ for(const explicit of [true,false]){
+  const task=await setup({popup:true,keepBI:true});
+  await task.action(explicit?'retryEmptyStation':'retry',resume);
+  await task.pump();
+  assert.deepEqual(task.opened,explicit?['dmp','sycm']:['sycm'],task.goal.flow.nodes[0].error);
+ }
+});
+
+test('拒绝过期、跨授权、无原始凭据和真实登录挑战，排队后断点变化也不访问网站',async()=>{
+ const task=await setup({popup:true});
+ await assert.rejects(task.action('retryEmptyStation',{...resume,runId:'old'}),/变化/);
+ task.goal.flow.nodes[0].browserHandoffIssue='login';
+ await assert.rejects(task.action('retryEmptyStation',resume),/变化/);
+ task.goal.flow.nodes[0].browserHandoffIssue='popup';
+ const entry=task.runs[0].reportCheckpoints['agent-browser-dmp'],digest=entry.digest;
+ entry.digest='invalid';
+ await assert.rejects(task.action('retryEmptyStation',resume),/无法核实/);
+ entry.digest=digest;
+ await task.action('retryEmptyStation',resume);
+ task.runs[0].reportCheckpoints[sycm].artifacts[0].browserObservation.quotes[0]='改写';
+ await task.pump();
+ assert.deepEqual(task.opened,[]);
+ assert.match(task.goal.flow.nodes[0].error,/无法核实/);
+ task.revoke();
+ await assert.rejects(task.action('retryEmptyStation',resume),/授权/);
+});
 
 test('第 4 步从此步继续和回复继续均保留 44 行与已完成分析',async()=>{
  for(const action of ['retry','message']){
@@ -151,6 +259,16 @@ test('执行步骤区分直接重试和补查，并校验前一次失败的运�
  assert.deepEqual(calls,[['retryReportGaps',{expectedVersion:1,...retry},'g']]);
  goal.flow.nodes[0].reportResearch.sites[0].rows=1;
  assert.doesNotMatch(ui.panel(goal),/仅补查缺站并更新分析/);
+ const blocked=(await setup({popup:true})).goal;
+ state.goals=[blocked];
+ assert.match(ui.panel(blocked),/重查空站并继续.*生意参谋 8 行.*重查达摩盘/s);
+ const retryEmpty=()=>Promise.all(clicks.map(fn=>fn({target:{closest:key=>key.includes('[data-flow-retry-empty]')?
+  {dataset:{goal:'g',version:'1',flowRetryEmpty:'gather',run:'original'}}:null}})));
+ await retryEmpty();
+ blocked.flow.nodes[0].runId='newer';
+ await retryEmpty();
+ assert.deepEqual(calls.slice(1),[['retryEmptyStation',{expectedVersion:1,...resume},'g']]);
+ assert.doesNotMatch(ui.panel(blocked),/重查空站并继续/);
 });
 
 test('拒绝过期按钮、变化的权限和被篡改的原始证据，已有记录保持有效',async()=>{

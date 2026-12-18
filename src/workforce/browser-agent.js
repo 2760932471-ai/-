@@ -453,7 +453,7 @@ async function readReports(input,options,reports){
    const progress=result.progress||reportBudget?.progress||{rows,subjects:0};
    const final={...progress,status,summary,...(checkpoint&&checkpoint.resuming()?{resumed:true,rows:Math.max(rows,progress.rows||0)}:{})};
    if(checkpoint)await checkpoint.save(result,final);
-   await reportProgress(i,saved?{...final,resumed:true,summary:(result.finishedEmpty?'本站已查完，保留原缺口。':result.projected?'按新问题重新核对已保存原行，仅作线索。':result.clueOnly?'复用原任务保存的相关行，未重复访问。':'沿用原任务已核实的记录，未重复访问。')+summary}:final);
+   await reportProgress(i,saved?{...final,resumed:true,summary:(result.finishedEmpty?'前次未取得可用商品行，本次沿用缺口，未重新访问。':result.projected?'按新问题重新核对已保存原行，仅作线索。':result.clueOnly?'复用原任务保存的相关行，未重复访问。':'沿用原任务已核实的记录，未重复访问。')+summary}:final);
   }
   if(blocked){
    if(!monitored&&adaptive&&!mission.required&&(artifacts.length||queue.length)&&
@@ -744,7 +744,11 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        await reportBudget.checkpoint.observe(page,reportBudget.progress,position);
      }
     }
-    trace.push(entry);await record(entry);
+    trace.push(entry);
+    // Only the UI observer receives unconfirmed DMP hints. Neither the
+    // model trace nor the saved report progress includes those cells.
+    const dmpPending=monitor&&sync.market?.dmpPending?.();
+    await record(dmpPending?{...entry,research:{...entry.research,dmpPending}}:entry);
     if(!pages.some(old=>old.snapshotId===page.snapshotId))pages.push(page);
     return page;
   }

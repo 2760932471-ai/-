@@ -116,7 +116,7 @@ function dmpSegments(name,roots,visible,label,marked){
    if(found.has(node))continue;
    const link=node.closest('a[href]')||node.querySelector('a[href]');
    const invalid=excluded.replace('a[href],','')+',[data-url],[data-href],[type=submit],[command],[popovertarget],[ping],label';
-   if(node.closest(invalid)||node.querySelector(invalid)||getComputedStyle(node).pointerEvents==='none'||
+   if(node.closest(invalid)||node.querySelector(invalid)||
       node.querySelectorAll('button,a,[role=button]').length>1||
       link&&(!dmpButtonLink(link)||link.target||label(link)!==text)||
       ['title','aria-label'].some(key=>node.hasAttribute(key)&&node.getAttribute(key).trim()!==text))continue;
@@ -152,8 +152,21 @@ function dmpSegments(name,roots,visible,label,marked){
       rect.height>=bounds.height*.7&&rect.height<=bounds.height*1.3;
     });
    };
+   // Selected segments can be pointer-disabled and rendered with a
+   // decorative inset pseudo-element on the blue caption itself.
+   const insetPill=el=>{
+    if(getComputedStyle(el).position!=='relative'||el.getAnimations().some(a=>a.playState==='running'))return false;
+    const {width,height}=el.getBoundingClientRect();
+    return ['::before','::after'].some(pseudo=>{
+     const s=getComputedStyle(el,pseudo);
+     return s.content==='""'&&s.display!=='none'&&s.visibility==='visible'&&s.position==='absolute'&&
+      s.opacity==='1'&&s.transform==='none'&&whitePill(s)&&width>=20&&height>=10&&
+      parseFloat(s.width)>=width*.75&&parseFloat(s.height)>=height*.7&&
+      [s.left,s.right,s.top,s.bottom].every(v=>parseFloat(v)>=0&&parseFloat(v)<=6);
+    });
+   };
    const raised=ink&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'))&&
-    (parts.some(n=>whitePill(getComputedStyle(n)))||alignedPill());
+    (parts.some(n=>whitePill(getComputedStyle(n))||insetPill(n))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.
    const live=parts.filter(n=>getComputedStyle(n).pointerEvents!=='none');
@@ -166,7 +179,9 @@ function dmpSegments(name,roots,visible,label,marked){
     subject&&(!options.some(o=>o.text==='店铺')||options.length!==2))return [];
  const explicit=options.filter(o=>o.active),pill=options.filter(o=>o.raised);
  const chosen=explicit.length===1?explicit[0]:!explicit.length&&pill.length===1?pill[0]:null;
- return options.map(o=>({node:o.node,click:o.click,label:subject?'榜单主体 · '+o.text:o.text,
+ // Non-interactive items are useful as evidence only when selected.
+ return options.filter(o=>o===chosen||o.click&&getComputedStyle(o.node).pointerEvents!=='none')
+  .map(o=>({node:o.node,click:o.click,label:subject?'榜单主体 · '+o.text:o.text,
   selected:o===chosen,cardText:o.text,segment:true,href:o.link?.href}));
 }
 

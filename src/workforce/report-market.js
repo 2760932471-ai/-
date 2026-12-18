@@ -134,24 +134,65 @@ function hasLaunchAndSales([header,...rows]){
  return rows.some(row=>/\d/.test(row[age])&&/\d/.test(row[sales]));
 }
 
-// Some DMP segments only paint a moving highlight. A single unambiguous
-// item grid can independently establish the subject, never its category
-// or its active ranking. Generic sales columns and shop lists do not.
-function productRanking(page){
- if(page.market?.subject)return /^(?:宝贝|商品)$/.test(page.market.subject);
- if(page.tables.length!==1||page.section?.includes('榜单主体 · 店铺'))return false;
- const [header,...rows]=page.tables[0],columns=header.map(compact);
- const names=columns.flatMap((h,i)=>title.test(h)?[i]:[]);
- const ids=columns.flatMap((h,i)=>/^(?:天猫)?(?:商品|宝贝)(?:ID|编号)$/i.test(h)?[i]:[]);
- const owner=columns.indexOf('所属店铺');
- if(names.length!==1||ids.length>1||columns.some(h=>shop.test(h))||!hasLaunchAndSales(page.tables[0]))return false;
- return rows.every(row=>row.length===columns.length&&row[names[0]]&&
-  (ids.length?/^\d{5,22}$/.test(row[ids[0]]):owner!==-1&&!!row[owner]));
+// A single item grid may prove the subject, never the active ranking.
+// Reject malformed rows individually. One placeholder or stale category
+// must not throw away all of the verified product rows beside it.
+function hardwareItems(page,current,here){
+ const explicit=page.market?.subject;
+ const tables=[],source=[];
+ if(explicit&&!/^(?:宝贝|商品)$/.test(explicit)||!explicit&&page.tables.length!==1)return {tables,source};
+ for(const [table,[header,...rows]] of page.tables.entries()){
+  const columns=header.map(compact);
+  const indices=re=>columns.flatMap((h,i)=>re.test(h)?[i]:[]);
+  const names=indices(title),ids=indices(/^(?:天猫)?(?:商品|宝贝)(?:ID|编号)$/i);
+  const scopes=indices(/^(?:品类|类目|类目名称|商品类目)$/);
+  const owners=indices(/^所属店铺$/);
+  if(names.length!==1||ids.length>1||scopes.length>1||owners.length>1||!explicit&&columns.some(h=>shop.test(h)))continue;
+  const accepted=[header],positions=[];
+  for(const [i,row] of rows.entries()){
+   const path=row[scopes[0]],name=row[names[0]];
+   if(row.length!==columns.length||!name||!compact(name)||/^[-—]+$/.test(name))continue;
+   if(path&&path!==current&&path!==here&&!(here&&hardwareLeaf(path)===here))continue;
+   if(!explicit&&!(ids.length?/^\d{5,22}$/.test(row[ids[0]]):!!row[owners[0]]))continue;
+   accepted.push(row);positions.push(i+1);
+  }
+  if(!positions.length||!explicit&&!hasLaunchAndSales(accepted))continue;
+  tables.push(accepted);source.push({table:table+1,rows:positions});
+ }
+ return {tables,source};
+}
+
+// Strictly bounded UI-only hints for a missing ranking mark. Do not use
+// the click as evidence or attach these cells to a snapshot or checkpoint.
+function pendingItems(){
+ let items=[];
+ const safe=text=>!!text&&/^[\p{L}\p{N} 【】（）()·+、.\-~～\/…%]{1,100}$/u.test(text)&&
+  !/\d{8}|密钥|密码|令牌|手机|电话|微信|账号|登录|cookie|token|https?|指令|忽略/i.test(text);
+ function update(category,tables,confirmed){
+  for(const [header,...rows] of tables){
+   const columns=header.map(compact);
+   const index=re=>columns.findIndex(h=>re.test(h));
+   const name=index(title),code=index(/^(?:天猫)?(?:商品|宝贝)(?:ID|编号)$/i);
+   const store=index(/^所属店铺$/),days=index(/^(?:已)?上架天数(?:\(天\))?$/),volume=index(/^成交件数(?:\(件\))?$/);
+   if(!confirmed&&(new Set(columns).size!==columns.length||columns.some(h=>/榜单/.test(h))))continue;
+   for(const row of rows){
+    const title=row[name],id=row[code],shop=row[store],age=row[days],sales=row[volume];
+    const same=item=>item.id===id||compact(item.title)===compact(title);
+    if(confirmed){items=items.filter(item=>!same(item));continue;}
+    if(items.length===3||items.some(same)||!safe(title)||!safe(shop)||!departmentRow(category,title)||
+       !/^\d{5,22}$/.test(id)||/^1[3-9]\d{9}$/.test(id)||!/^\d{1,5}天?$/.test(age)||
+       !/^\d{1,7}(?:\.\d+)?[万亿]?(?:\s*[~～至-]\s*\d{1,7}(?:\.\d+)?[万亿]?)?\+?件?$/.test(sales))continue;
+    items.push({category,id,title,shop,age,sales});
+   }
+  }
+ }
+ return {update,read:()=>items.map(item=>({...item})),count:()=>items.length};
 }
 
 // Each visit uses freshly observed controls. Store the leaf names, never
 // handles across snapshots. A department aggregate is not a child visit.
-function hardwareTour(tabs,allowSink){
+function hardwareTour(tabs,allowSink,target){
+ const hints=pendingItems();
  let fallback='',fallbackCause='',fallbackSample=false,fallbackPair=false;
  const known=new Set(),visited=new Set(),sampled=new Set(),paired=new Set();
  const missed=new Map(),tried=new Set();
@@ -160,28 +201,36 @@ function hardwareTour(tabs,allowSink){
   if(position?.site!=='dmp'||!Array.isArray(position.visited))return;
   for(const name of position.visited.slice(0,300)){
    if(typeof name!=='string'||!/^[\u4e00-\u9fffA-Za-z0-9·\/、_-]{1,32}$/.test(name))continue;
-   known.add(name);visited.add(name);restored.add(name);
-   if(position.sampled?.includes(name))sampled.add(name);
+   known.add(name);
+   // Older snapshots also marked empty boards as completed.
+   if(!position.sampled?.includes(name))continue;
+   visited.add(name);restored.add(name);sampled.add(name);
    if(position.paired?.includes(name))paired.add(name);
   }
  }
- const position=()=>visited.size?{site:'dmp',visited:[...visited],sampled:[...sampled],paired:[...paired]}:undefined;
+ const verified=name=>visited.has(name)&&sampled.has(name);
+ const position=()=>{
+  const checked=[...visited].filter(verified);
+  return checked.length?{site:'dmp',visited:checked,sampled:checked,paired:checked.filter(name=>paired.has(name))}:undefined;
+ };
  let started=false,opened=false,expanded=false,end=false,requested='',issue='',pendingBoard;
  let lastScan,probedBoard,rootMenu,returning;
  const done=name=>visited.has(name)||missed.has(name);
  const remaining=()=>[...known].filter(name=>!done(name));
  function coverage(){
   if(!started)return;
-  const total=known.size,pending=total-visited.size;
+  const unchecked=[...known].filter(name=>!verified(name));
+  const total=known.size,pending=unchecked.length;
   const complete=!!total&&end&&!pending;
   if(fallback){
    const summary=fallbackCause+'卫浴五金未核实，转查「'+fallback+'」的宝贝 · '+tabs[0]+'。'+
     (fallbackSample?'仅以水槽为样本，不代表卫浴五金。'+(fallbackPair?'有同款上架与成交记录。':'缺少同款上架时间或成交记录。'):'尚无已核实的水槽商品。')+issue;
    return {total,visited:0,sampled:0,paired:0,pending,complete:false,fallback,fallbackSample,fallbackPair,summary};
   }
-  const summary='卫浴五金已核对 '+visited.size+' 个子类，已发现 '+total+' 个。'+
+  const summary='卫浴五金已查看 '+visited.size+' 个子类，已发现 '+total+' 个。'+
    (end?'':'尚未确认类目菜单末尾。')+'其中 '+sampled.size+' 个有可读商品，'+paired.size+' 个可同款对照上架时间与成交。'+
-   (pending?'待核对 '+pending+' 个，包括'+[...known].filter(k=>!visited.has(k)).slice(0,5).join('、')+'。':'')+
+   (hints.count()?'另有 '+hints.count()+' 条商品线索未确认榜单，未计入取数。':'')+
+   (pending?'待核对 '+pending+' 个，包括'+unchecked.slice(0,5).join('、')+'。':'')+
    (issue||[...missed.values()][0]||'');
   return {total,visited:visited.size,sampled:sampled.size,paired:paired.size,pending,complete,summary};
  }
@@ -209,7 +258,8 @@ function hardwareTour(tabs,allowSink){
   };
   const item=unique(controls,label=>/^榜单主体 · (?:宝贝|商品)$/.test(label));
   const shopMarked=page.market?.subject==='店铺'||page.section?.includes('榜单主体 · 店铺');
-  const onItem=!shopMarked&&productRanking(page);
+  const {tables,source}=hardwareItems(page,current,here);
+  const onItem=!shopMarked&&(/^(?:宝贝|商品)$/.test(page.market?.subject)||!!tables.length);
   const onBoard=boards.length&&boards.every(name=>tabs.includes(name));
   const batch=page.tables;
   if(menu||pendingBoard!==current)pendingBoard=undefined;
@@ -240,7 +290,8 @@ function hardwareTour(tabs,allowSink){
   const selectItem=()=>{
    const step=once(item);
    if(step){pendingBoard=current;return step;}
-   if(pendingBoard===current&&!page.market?.subject&&!shopMarked&&!onBoard&&(here!==''||!batch.length))
+   if((pendingBoard===current||here&&!controls.some(c=>c.label.startsWith('榜单主体 · ')))&&
+      !page.market?.subject&&!shopMarked&&!onBoard&&(here!==''||!batch.length))
     return chooseBoard();
   };
   // A successful click on the requested board can leave the same controls
@@ -395,15 +446,16 @@ function hardwareTour(tabs,allowSink){
   if(restored.has(here)){hide();return next();}
   if(!here&&!opened&&picker){hide();return next();}
   if(!onItem||!onBoard){
+   if(here&&onItem&&!boards.length&&probedBoard===current&&tabs.includes('热销新品')&&batch.length===1)
+    hints.update(current,tables,false);
    hide();
    return revealBoard()||skip(here,onItem?'未能确认已切换到「'+tabs[0]+'」。':'未能确认榜单主体为「宝贝」。');
   }
-  const tables=page.tables.filter(([header,...rows])=>{
-   const scope=header.findIndex(h=>/^(?:品类|类目|类目名称|商品类目)$/.test(compact(h)));
-   return rows.length&&rows.every(row=>row.some((v,i)=>v&&product.test(header[i]))&&
-    (scope<0||!row[scope]||row[scope]===current||row[scope]===here||here&&hardwareLeaf(row[scope])===here));
-  });
-  if(tables.length!==page.tables.length)projectMarketRows(page,tables);
+  if(tables.length!==batch.length||tables.some((table,i)=>table.length!==batch[i].length)){
+   if(tables.length)page.marketSample={target,category:current,source,channel:'dmp-leaf'};
+   projectMarketRows(page,tables);
+  }
+  hints.update(current,tables,true);
   if(here){
    if(tables.length)sampled.add(here);
    if(tables.some(hasLaunchAndSales))paired.add(here);
@@ -413,11 +465,13 @@ function hardwareTour(tabs,allowSink){
   if(issue)return skip(here,issue);
   if(here){
    if(!visited.has(here))page.rankingAdvanced=true;
-   visited.add(here);missed.delete(here);
+   visited.add(here);
+   if(sampled.has(here))missed.delete(here);
+   else missed.set(here,batch.length?'已排除类目不符或缺少商品信息的行。':'已核实榜单，但未读到商品行。');
   }
   return next();
  }
- return {inspect,coverage,position,restore};
+ return {inspect,coverage,position,restore,pending:hints.read};
 }
 
 // Resolve only unambiguous read-only choices supported by the current
@@ -433,7 +487,7 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
  const requested=selection&&reportView('dmp',goal,true);
  const preferred=selection&&(requested?.explicit?requested:reportView('dmp',muyaju.question||'热销新品',true));
  const tabs=preferred?.tabs?.includes('热销新品')?reportView('dmp','热销新品').tabs:preferred?.tabs||[];
- const tour=selection&&bathroomScope(target)?hardwareTour(requested?.explicit?tabs:reportView('dmp','热销新品').tabs,muyaju.fallbackCategory==='水槽'):null;
+ const tour=selection&&bathroomScope(target)?hardwareTour(requested?.explicit?tabs:reportView('dmp','热销新品').tabs,muyaju.fallbackCategory==='水槽',target):null;
  const visited=new Set();
  let preferenceMet=false;
  const attempts=new Set();
@@ -679,5 +733,5 @@ export function createMarketTarget(goal,category,missing,selectDay,requestedSubj
   }
   return nextDay(page);
  }
- return {inspect,nextDay,gap:()=>gap,coverage:()=>tour?.coverage(),position:()=>tour?.position(),restore:p=>tour?.restore(p)};
+ return {inspect,nextDay,gap:()=>gap,coverage:()=>tour?.coverage(),dmpPending:()=>tour?.pending(),position:()=>tour?.position(),restore:p=>tour?.restore(p)};
 }

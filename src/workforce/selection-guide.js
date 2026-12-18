@@ -77,7 +77,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
  const finishedBands=new Set(),restoredBands=new Set();
  const scan=site==='sycm'&&createRankingScan(sink||category,goal,target);
  let gap='',note='',finish='';
- let pendingCategory=false,seekFrom=Infinity;
+ let pendingCategory=false,seekFrom=Infinity,pendingBand;
  function inspect(page,resume=false,preference){
   finish='';
   gap=note='';
@@ -183,6 +183,9 @@ export function createSelectionGuide(site,process,mission,goal=''){
   const path=[...current].find(s=>s.startsWith('分析类目·'))?.slice('分析类目·'.length);
   const active=path?.split('/').filter(s=>!/^(全部|不限|全部类目)$/.test(s)).at(-1);
   const raw={tables:page.tables,report:page.scroll?.report,active,resume};
+  if(pendingBand&&current.has(pendingBand)&&[...current].filter(s=>s.startsWith(priceLabel)).length===1)
+   raw.confirmedBand=pendingBand;
+  pendingBand=undefined;
   const hasPicker=[...options].some(s=>s.startsWith('类目·')||s==='分析类目');
   const ranked=[...current].some(s=>/^市场排[行名]$/.test(s))||[...available].some(s=>/^交易(?:总量|增速)$/.test(s));
   if(!ranked){
@@ -379,6 +382,8 @@ export function createSelectionGuide(site,process,mission,goal=''){
   }
   const choices=bands(available,target||[0,Infinity]);
   const selectedBand=choices.find(({label})=>current.has(label));
+  const incomplete=[...seenBands].filter(name=>!finishedBands.has(name)&&name!==selectedBand?.label);
+  if(incomplete.length)note+=incomplete.join('、')+' 未核实到末页，仅保留已读范围。';
   if(selectedBand){
    // Even an empty bucket is a completed observation. Move on to the
    // next overlapping bucket and preserve the empty one as a limitation.
@@ -398,7 +403,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
    const next=choices.find(({label})=>!current.has(label)&&!seenBands.has(label)&&!attempted.has(label));
    if(next){
     const action=choose(s=>s===next.label,{retain:!!selectedBand});
-    if(action)return action;
+    if(action){pendingBand=next.label;return action;}
    }
   }
   if(choices.some(({label})=>!seenBands.has(label))&&selectedBand)

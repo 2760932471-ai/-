@@ -614,6 +614,14 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     await release(slot,lease);
   }
   const scope={exchange,run,checkBrowserStep,
+   // A retry may replace an idle popup wait on this exact step. It cannot
+   // take control from an operator or stand in for a sign-in confirmation.
+   canRetryPopup(site,target){
+    const slot=slots.get(site),lease=slot?.current;
+    return !!slot&&viaExtension(site)&&!!saved(slot)&&link.supervised(site)&&link.monitored(site)&&
+     (!lease||lease.phase==='waiting'&&sameStep(lease.target,target)&&lease.browserHandoffIssue==='popup'&&
+      !lease.needsLogin&&lease.popupRevision===revision(site));
+   },
    tmallEnabled:()=>slots.has('tmall'),
    supplyEnabled:()=>slots.has('1688'),
    releaseTmall:target=>releaseWaiting('tmall',target),

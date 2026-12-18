@@ -123,7 +123,8 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
       payload.bounds&&payload.bounds!==bounds||payload.projection&&payload.projection!==projection)return;
    const empty=mode==='study'&&mission&&payload.bounds===bounds&&Array.isArray(payload.artifacts)&&!payload.artifacts.length;
    if(empty&&payload.finishedEmpty===true&&payload.reportGap&&payload.progress?.status==='gap'&&!payload.inProgress){
-    if(!options.recoverStudyGaps)return {...structuredClone(payload),status:'succeeded',limitedEvidence:true};
+    if(!options.recoverStudyGaps&&!options.reportRetryEmpty?.includes(site.id))
+     return {...structuredClone(payload),status:'succeeded',limitedEvidence:true};
     return;
    }
    if(!valid(payload)&&!(empty&&payload.inProgress&&payload.cursor&&!options.stageOnly))return;
@@ -252,7 +253,7 @@ export function reportCheckpoint(site,index,mission,mode,input,options){
    }
   }
   if(!citations.length)return savePosition();
-  const marketScope=sample&&['sink','dmp-fallback'].includes(sample.channel)?marketSampleScope(sample):sample?.channel==='chanmama'?'蝉妈妈仅按名称筛选同类商品，销量为站外预估。':sample?'在榜单类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
+  const marketScope=sample&&['sink','dmp-fallback','dmp-leaf'].includes(sample.channel)?marketSampleScope(sample):sample?.channel==='chanmama'?'蝉妈妈仅按名称筛选同类商品，销量为站外预估。':sample?'在榜单类目「'+sample.category+'」按名称筛选「'+target+'」样本，排名和指标保留原榜口径。':'';
   const note=marketScope+'已保存当前读到的原始行，本站仍待核对。未确认读完或通过独立复核。';
   const file={title:page.title,evidence:page.url,body:note,scope:note,browserObservation:{
    sessionId:page.sessionId,snapshotId:page.snapshotId,observedAt:page.observedAt,supervised:true,

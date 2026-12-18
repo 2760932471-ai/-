@@ -144,7 +144,9 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
    const parent=tree.currentNode.parentElement;
    if(!parent||!visible(parent)||parent.closest('script,style,svg,[role=img],.next-icon,.anticon,.iconfont,[data-username],[data-nickname]'))continue;
    if(!header&&parent.closest('button'))continue;
-   value+=tree.currentNode.data;
+   // Template indentation must not clip a visible listing age and ID.
+   const chunk=tree.currentNode.data;
+   value+=dmp?chunk.replace(/\s+/g,' '):chunk;
   }
   return value.slice(0,121);
  }
@@ -222,6 +224,78 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   if(grid.some(row=>row.length!==grid[0].length||row.includes(undefined)))return [];
   return grid.at(-1).map(v=>v||'');
  }
+ // DMP places the ID and listing age in the title cell. Split only
+ // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
+ function dmpTitle(value){
+  const age=value.match(/\s*[|｜]?\s*(?:已)?上架(?:已|时间[:：]?)?\s*(\d{1,5})\s*天\s*$/);
+  const beforeAge=age?value.slice(0,age.index):value;
+  const id=beforeAge.match(/\s*(?:商品|宝贝)?ID\s*[:：]\s*(\d{1,22})\s*$/i);
+  return {title:(id?beforeAge.slice(0,id.index):beforeAge).trim(),id:id?.[1],age:age?.[1]};
+ }
+ function appendProductFields(rows,header){
+  const index=header.findIndex(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h));
+  if(index>=0){
+   const ids=[],ages=[];
+   for(const [i,row] of rows.entries()){
+    if(!i||row.length!==header.length)continue;
+    const {age,id,title}=dmpTitle(row[index]);
+    if(!age&&!id)continue;
+    row[index]=title;
+    ids[i]=id;
+    ages[i]=age;
+   }
+   if(ages.some(Boolean)&&!header.includes('上架天数'))rows.forEach((row,i)=>row.push(i?ages[i]||'':'上架天数'));
+   if(ids.some(Boolean)&&!header.some(h=>/(?:商品|宝贝)(?:编号|ID)$/i.test(h)))rows.forEach((row,i)=>row.push(i?ids[i]||'':'商品ID'));
+  }
+ }
+ // Some market rankings use a flat CSS grid or a fixed header and a
+ // separate body. Read one unambiguous, adjacent column layout only.
+ // Never join by screen coordinates or use a board click as evidence.
+ function dmpRanking(root){
+  const blocked='form,fieldset,[contenteditable],dialog,[role=dialog],nav,aside,footer,[inert],[aria-busy=true],[data-username],[data-nickname],[data-account-id]';
+  const children=el=>[...el.children].filter(visible);
+  const clean=cell=>text(cell,true).replace(/[\s\ue000-\uf8ff▲▼△▽⇅↕↑↓]/g,'');
+  const heads=new Set();
+  for(const cell of root.querySelectorAll('div,span,li,th,td,[role=columnheader]')){
+   if(cell.textContent.length>48||!cell.textContent.includes('成交件数')||!visible(cell)||
+      cell.closest(blocked)||clean(cell)!=='成交件数')continue;
+   let row=cell.parentElement;
+   while(row&&row.childElementCount===1)row=row.parentElement;
+   if(!row||row.childElementCount>12)continue;
+   const names=children(row).map(clean);
+   if(/^排名\|(?:宝贝|商品)名称\|所属店铺\|成交件数(?:\|付费点击量(?:\|付费点击量环比)?)?(?:\|操作)?$/.test(names.join('|')))
+    heads.add(row);
+  }
+  if(heads.size!==1)return;
+  const [head]=heads,header=children(head).map(clean);
+  let top=head;
+  // Only unwrap a single child, never skip a neighbouring panel.
+  while(top.parentElement&&top.parentElement.childElementCount===1)top=top.parentElement;
+  if(!top.nextElementSibling||top.parentElement===document.body)return;
+  const count=header.length;
+  const direct=el=>el.childElementCount===count&&children(el).length===count;
+  let first=top.nextElementSibling;
+  while(first.childElementCount===1)first=first.firstElementChild;
+  if(first.childElementCount>1&&direct(first.firstElementChild))first=first.firstElementChild;
+  if(!direct(first)||first.closest(blocked)||!visible(first))return;
+  const rows=[header],operations=header.at(-1)==='操作';
+  for(let row=first;row;row=row.nextElementSibling){
+   if(!visible(row)||!scan.inView(row))continue;
+   if(!direct(row)||row.closest(blocked)||row.querySelector(blocked+',input,select,textarea,table,th,[role=columnheader]'))break;
+   if(rows.length>=301){scan.truncated=true;break;}
+   const fields=children(row);
+   if(fields.some(el=>!safeCell(el)||el.rowSpan>1||el.colSpan>1))continue;
+   const values=fields.map((cell,i)=>operations&&i===count-1?'':text(cell));
+   // Only a labelled ID and listing age inside this same product cell
+   // establish the position of the title and metrics in a non-native row.
+   const data=dmpTitle(values[1]);
+   if(!data.age||!data.id||!data.title||!values[2].trim()||!/[0-9]/.test(values[3]))continue;
+   rows.push(values);
+  }
+  if(rows.length<2)return;
+  appendProductFields(rows,header);
+  return {node:first.parentElement,rows};
+ }
  function readTable(table){
   const rows=[],products=[];
   const source=headerSource(table);
@@ -272,26 +346,7 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
   }
   const header=rows[0]?.map(name=>name.replace(/\s+/g,''));
   if(!header)return [];
-  // DMP places the ID and listing age in the title cell. Split only
-  // explicitly labelled, visible suffixes. An ID here is not a Tmall link.
-  if(dmp){
-   const index=header.findIndex(h=>/^(?:宝贝|商品)(?:名称|标题|信息)?$/.test(h));
-   if(index>=0){
-    const ids=[],ages=[];
-    for(const [i,row] of rows.entries()){
-     if(!i||row.length!==header.length)continue;
-     const age=row[index].match(/\s*上架(?:已|时间[:：]?)?\s*(\d{1,5})\s*天\s*$/);
-     const beforeAge=age?row[index].slice(0,age.index):row[index];
-     const id=beforeAge.match(/\s*(?:商品|宝贝)?ID\s*[:：]\s*(\d{1,22})\s*$/i);
-     if(!age&&!id)continue;
-     row[index]=(id?beforeAge.slice(0,id.index):beforeAge).trim();
-     ids[i]=id?.[1];
-     ages[i]=age?.[1];
-    }
-    if(ages.some(Boolean)&&!header.includes('上架天数'))rows.forEach((row,i)=>row.push(i?ages[i]||'':'上架天数'));
-    if(ids.some(Boolean)&&!header.some(h=>/(?:商品|宝贝)(?:编号|ID)$/i.test(h)))rows.forEach((row,i)=>row.push(i?ids[i]||'':'商品ID'));
-   }
-  }
+  if(dmp)appendProductFields(rows,header);
   if(estimate&&!header.includes('数据口径')&&header.some(h=>/销量$/.test(h)))
    rows.forEach((row,i)=>row.push(i?'蝉妈妈预估':'数据口径'));
   if(products.some(Boolean)&&!header.some(h=>/^天猫(?:商品|宝贝)(?:编号|ID)$/i.test(h)))
@@ -377,6 +432,15 @@ export async function readReport(entry,project,canonical,view,allowListings,cust
    raw.push(rows);
    if(scan)scan.elements.push(table);
    if(!scan&&raw.length===20)break;
+  }
+  if(dmp&&scan?.ranking==='dmp'&&!view&&!scan.pending&&raw.length<20&&
+     (scan.dmpAnchor?.isConnected||/^#!?\/compete\/market-rank(?:[/?]|$)/.test(location.hash))&&
+     !raw.some(rows=>rows.length>1&&rows[0]?.some(s=>/^(?:宝贝|商品)(?:名称|信息|标题)?$|^成交件数$/.test(s.trim())))){
+   const grid=dmpRanking(root);
+   if(grid){
+    scan.elements.push(grid.node);
+    raw.push(grid.rows);
+   }
   }
   let tables=project(raw,view,allowListings,custom,scan);
   if(scan?.offset&&!tables.length){

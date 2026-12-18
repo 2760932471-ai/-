@@ -17,7 +17,7 @@ import {findComparable,rememberMethod,recordOutcome} from './method-memory.js';
 import {employeeVisualMethods,prepareEmployeeSkill,employeeStrategyResolver,recordEmployeeStrategyDelivery} from '../workforce/experience-use.js';
 import {attachmentEvidence,taskImageReference,withAttachmentMaterial} from '../../public/task-attachment-context.js';
 import {employeeProfileForTask,privateWebSubject,serviceQuestionFromGoal,webSkillInput,requestParts} from '../../public/goal-language.js';
-import {skipSelectionTmall,supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute,selectionGapRetry,truncatedSelectionStep} from '../../public/deliberation.js';
+import {skipSelectionTmall,supervisorVersion,currentDecisionReview,selectedPlanAction,interruptedReport,legacyMenuStop,recoverableReportStep,missingResearchRoute,selectionGapRetry,truncatedSelectionStep,emptyStationRetry} from '../../public/deliberation.js';
 import {offerPhoto,offerPhotos} from '../../public/offer-photos.js';
 import {monitoredNode,reportOptions,saveStation,stageReport,finishReportStudy,retireReviews,verifyGapRetry} from './report-handoff.js';
 import {businessBrief,sourcingBasis,decisionOrder,verifiedOfferChoice,selectedOffer,sourcingPriority,goalSelection,comparisonSummary,offerFacts,sourcingReport,sourcingIntent,cleanOffers} from '../../public/sourcing.js';
@@ -404,7 +404,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.8。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.9。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(d,g,reason,resume){
   const previous=g.flow;
@@ -424,7 +424,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.8，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.9，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -730,9 +730,10 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    event(g,'沿用已保存的原始引文和专项分析，重新复核选品方向。只更新报告和汇总，不重新访问网站。');
    return g;
   }
-  if(kind==='retryReportGaps'){
-   const retry=selectionGapRetry(g);
-   if(!retry||retry.failed.id!==input.nodeId||retry.failed.runId!==input.runId||retry.report.runId!==input.reportRunId)
+  if(kind==='retryReportGaps'||kind==='retryEmptyStation'){
+   const retry=kind==='retryReportGaps'?selectionGapRetry(g):emptyStationRetry(g);
+   const target=retry?.failed||retry?.report;
+   if(!retry||target.id!==input.nodeId||target.runId!==input.runId||retry.failed&&retry.report.runId!==input.reportRunId)
     fail('分站记录或待处理步骤已变化，请刷新当前任务。');
    assertGrant(g);
    const sites=browserSites(g.id),bindings=g.flow.plan.dispatch.reportSites;
@@ -743,6 +744,12 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    const reportGapRetry=verifyGapRetry(d,g,retry,sites);
    const {reportSaved,reportSavedRows}=report;
    retryPageRoute(d,g);
+   if(retry.paused){
+    Object.assign(report,{reportGapRetry,reportResumeRunId:reportGapRetry.runId,status:'pending',error:null,missing:[]});
+    event(g,'按你的要求重查'+gaps.map(s=>s.name).join('、')+'，保留'+retry.paused.name+'已保存的 '+reportSavedRows[retry.paused.name]+' 行，再从断点继续。');
+    sync(g);
+    return g;
+   }
    queueRefresh(g,[report.id]);
    Object.assign(report,{reportGapRetry,reportResumeRunId:reportGapRetry.runId,reportSaved,reportSavedRows});
    event(g,'沿用'+keep.map(s=>s.name+' '+reportSavedRows[s.name]+' 行').join('、')+'，仅补查'+gaps.map(s=>s.name).join('、')+'，再根据本轮证据更新相关分析。');
@@ -1327,6 +1334,13 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   });
   const record=entry=>transaction(d=>{
    check();const run=d.runs.find(row=>row.id===n.runId);
+   // Unconfirmed DMP rows are visible only as pending checks on this
+   // task. Never put them in a trace, a citation, or another model call.
+   const pending=entry.research?.dmpPending;
+   if(pending){
+    const {dmpPending,...research}=entry.research;
+    entry={...entry,research};
+   }
    (run.trace??=[]).push(entry);
    if(entry.phase==='report_research'||entry.research){
     const current=find(d,g.id).flow.nodes.find(step=>step.runId===n.runId);
@@ -1335,13 +1349,16 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
      current.reportResearch={runId:n.runId,mode:entry.mode,
       sites:entry.planned.map(name=>{
        const previous=prior&&prior.find(s=>s.name===name);
+       // Rebuild previews from the revalidated observations on this run.
+       const {productScreen,dmpPending,resumed,...station}=previous||{};
        return previous&&['done','sample','gap'].includes(previous.status)?
-        {...previous,status:'pending',summary:'正在校验原任务保存的分站记录。'}:{name,status:'pending',rows:0,subjects:0,summary:''};
+        {...station,status:'pending',summary:'正在校验原任务保存的分站记录。'}:{name,status:'pending',rows:0,subjects:0,summary:''};
       })};
     }
     const {index,progress}=entry.research||entry;
     const site=current.reportResearch?.sites[index];
     if(site)Object.assign(site,progress);
+    if(site&&Array.isArray(pending)&&entry.siteName==='达摩盘')site.dmpPending=pending.slice(0,3);
    }
    if(entry.navigation&&['browser_action','browser_observation','browser_recovery'].includes(entry.phase)){
     const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
@@ -2366,6 +2383,23 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const message='改派或协查岗位已变更，请核对可用岗位。';
     n.status='needs_input';n.failureKind='authorization';n.error=message;n.missing=[message];sync(g);event(g,message);return null;
    }
+   let interrupted;
+   const retry=n.reportGapRetry;
+   if(retry?.paused&&retry.runId===n.reportResumeRunId){
+    // Check the same grants and receipts again after a restart or a wait
+    // in the queue. Seed the paused site before the first new site saves.
+    try{
+     const sites=browserSites(g.id),bindings=g.flow.plan.dispatch.reportSites;
+     if(n.runId!==retry.runId||!studySourcesCurrent({bindings},sites)||!supervisedReports(bindings,sites)||
+        !bindings.every(b=>sites.some(s=>s.id===b.id&&s.monitored)))fail('网站授权已变化，请核对原任务。');
+     const lookup=id=>bindings.find(b=>b.id===id);
+     verifyGapRetry(d,g,{report:n,keep:retry.keep.map(lookup),gaps:retry.empty.map(lookup),paused:lookup(retry.paused)},sites);
+     interrupted=reportOptions(d,g,n,retry.runId).reportCheckpoints[retry.paused];
+    }catch(error){
+     delete n.reportResumeRunId;delete n.reportGapRetry;
+     n.status='needs_input';n.failureKind='missing_input';n.error=error.message;n.missing=[n.error];sync(g);event(g,n.error);return null;
+    }
+   }
    const assigned=assignment(d,g,n);
    if(!n.assignment?.profile||n.assignment.employeeId!==assigned.employeeId)n.assignment=assigned;
    if(n.productOrdinal&&!n.productSku&&n.capability.startsWith('image.')){
@@ -2385,7 +2419,8 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     }
    }
    delete n.studyProgress;delete n.decisionFinding;delete n.appliedDecision;delete n.browserHandoff;delete n.browserHandoffIssue;delete n.browserVisits;
-   n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,...(n.reportResumeRunId?{reportParentRunId:n.reportResumeRunId}:{}),status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment,...(stamp?{decision:stamp}:{})}});sync(g);return {g,n};});if(!snapshot)return;
+   n.status='running';n.attempts++;n.startedAt=now();n.runId=randomUUID();g.flow.calls++;d.runs.unshift({id:n.runId,agentId:'taskflow',agentName:n.assignment.employeeName,purpose:'taskflow',goalId:g.id,goalVersion:g.version,flowNodeId:n.id,...(n.reportResumeRunId?{reportParentRunId:n.reportResumeRunId}:{}),
+    ...(interrupted?{reportCheckpoints:{[retry.paused]:structuredClone(interrupted)},reportReopened:retry.empty}:{}),status:'running',createdAt:now(),startedAt:now(),input:{objective:n.objective,capability:n.capability,dependsOn:n.dependsOn,assignment:n.assignment,...(stamp?{decision:stamp}:{})}});sync(g);return {g,n};});if(!snapshot)return;
   const work=async claim=>{
   let result,error,failureKind;try{const live=find(getData(),id);if(live.version!==snapshot.g.version||live.paused)throw new Error('目标暂停或已更新');sources.resolve(live);let goal=snapshot.g;
    if(['analysis.reason','research.compare'].includes(snapshot.n.capability)&&goal.flow.model){
@@ -2483,7 +2518,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    if(result)for(const key of ['browserHandoff','browserHandoffIssue','browserVisits','appliedDecision','recall','marketBrief','decisionBrief','discovery','preparation','imageJobId','imageModel','imageRoute','selection','offers','offerSource','offerReview','decisionCheck','sourceAttempts','investigation','analysisSkill','sourcingMethods','searchHistory','web','detailChecked','detailDeadline','photoAttempts','nextPhotoTry'])if(result[key])n[key]=result[key];
    if(n.capability==='browser.investigate'&&dispatch?.reportSites?.length){
     delete n.reportResumeRunId;
-    if(n.status==='succeeded')delete n.reportGapRetry;
+    if(n.status==='succeeded'||n.reportGapRetry?.paused)delete n.reportGapRetry;
     n.reportGaps=result?.reportGaps||[];
     if(result?.reportRetryable&&n.status==='needs_input')n.reportRetryable=true;
     if(n.status==='succeeded'){

@@ -68,6 +68,21 @@ function dailySummaries(node){
     node.reportCoverage?.runId===node.runId&&node.reportResearch.sites.every(s=>s.status==='done'))
   return node.reportCoverage.summaries;
 }
+function productPreview(site,esc){
+ const screen=site.productScreen;
+ const cards=screen?.items||[];
+ const pending=site.name==='达摩盘'?site.dmpPending:[];
+ if(!screen&&!pending?.length)return '';
+ const product=({label,title,detail,reason,location})=>
+  '<article><strong>'+esc(label)+'</strong> '+esc(title)+'<p>'+esc(detail)+'</p><p>'+esc(reason)+'</p><p class="tb-origin">'+esc(location)+'</p></article>';
+ const ranking=cards.length?'<b>逐款初筛 · '+esc(screen.count)+' 条商品记录</b>'+product(cards[0])+
+  (cards.length>1?'<details><summary>再看 '+(cards.length-1)+' 款及核对依据</summary>'+cards.slice(1,3).map(product).join('')+'</details>':''):'';
+ const omitted=screen?.excluded?'<p>已排除 '+esc(screen.excluded)+'</p>':'';
+ const unverified=pending?.length?'<div class="tb-unverified"><b>待核榜单 · 不计入已读行和推荐</b>'+
+  pending.slice(0,3).map(r=>'<p>'+esc(r.category+' · '+r.title+' · 上架 '+String(r.age).replace(/天$/,'')+' 天 · 成交件数 '+r.sales)+'</p>').join('')+'</div>':'';
+ return ranking||omitted||unverified?'<section class="tb-products">'+ranking+omitted+unverified+'</section>':'';
+}
+
 function researchList(g,esc){
  const node=researchNode(g);
  if(!node)return '';
@@ -79,7 +94,7 @@ function researchList(g,esc){
   const status=paused||monitor?.stop?'paused':site.status;
   const subjects=site.subjects?' · 有效对象 '+esc(site.subjects)+' 个':'';
   const count=node.reportSavedRows?.[site.name];
-  const saved=site.resumed?'已复用':node.reportSaved?.includes(site.name)?'已保存'+(count?' '+esc(count)+' 行':''):'';
+  const saved=site.resumed?(site.rows||count?'已复用':'沿用缺口'):node.reportSaved?.includes(site.name)?'已保存'+(count?' '+esc(count)+' 行':''):'';
   const rows=['pending','skipped'].includes(status)?'':'已读 '+esc(site.rows)+' 行'+subjects;
   const counts=rows||saved?'<small>'+[rows,saved].filter(Boolean).join(' · ')+'</small>':'';
   const criterion=site.criterion&&['sample','gap'].includes(status)?'核对条件为'+site.criterion+'。':'';
@@ -88,7 +103,8 @@ function researchList(g,esc){
   const review=site.review?'<p>'+esc(site.review)+'</p>':'';
   const activity=monitor&&(monitor.clicks||monitor.scrolls)?
    '<p>'+esc(pagePosition(monitor))+'点击 '+esc(monitor.clicks)+' 次 · 滚动 '+esc(monitor.scrolls)+' 次 · 本次新增 '+esc(monitor.added)+' 行</p>':'';
-  return '<li data-state="'+esc(status)+'"><div><b>'+esc(site.name)+'</b><span>'+esc(siteStates[status])+'</span>'+counts+'</div>'+question+summary+review+activity+'</li>';
+  return '<li data-state="'+esc(status)+'"><div><b>'+esc(site.name)+'</b><span>'+esc(siteStates[status])+'</span>'+counts+'</div>'+
+   (rows?productPreview(site,esc):'')+question+summary+review+activity+'</li>';
  }).join('')+'</ol>';
 }
 function researchInfo(g,node,final,counted){
@@ -198,7 +214,7 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
     restart==='recheck'?'本轮未取得可核实的数据行':restart==='empty'?'三站报表尚未核实':
     restart==='route'?'生意参谋 · 旧版未识别报表地址':restart==='limit'?'已达到旧版浏览次数上限':'报表连接信息已更新';
    const summary=saved?'符合目标的原始行可用于局部分析，尚缺的依据会从已授权来源补查。':restart==='recheck'?(research?'各站缺口见下方。':blocked.reportGaps.join('\n')+'\n')+'已核实的历史日报会保留。':counted?'上次访问了'+counted+'。':'尚未取得报表证据。';
-   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.14.8。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
+   hint=summary+(restart==='empty'||restart==='route'?'请确认已加载 Chrome 插件 v1.14.9。':'')+'点击「重新取数并继续」或回复「继续」，总控会按当前授权'+(restart==='recheck'?'重新核对当前页面，复用已核实的日期，补取缺少的数据。':'重新规划取数。');
   }else if(blocked?.capability==='browser.investigate'&&/本轮浏览器调用预算已用完/.test(blocked.error)){
    badge='取数暂停';tone='attention';title='本轮可用于浏览的调用次数已用完';
    hint='本轮已用 '+g.flow.calls+' / '+g.flow.policy.maxCalls+' 次，后续步骤需要预留次数。可在「任务流 → 总控执行设置」查看上限，再重新规划。';
@@ -222,8 +238,8 @@ export function createTaskBrowserPanel({state,request,esc,active,button,startup,
    title=blocked?.browserHandoff?'需要你完成登录或验证':'网页采集尚未完成';
    hint=blocked?.browserHandoff?'登录画面仅在接管窗口显示。完成后点「保存并继续任务」。':'可接管浏览器登录后继续。若网站限制访问，请核对网络或补充资料。';
    if(blocked?.browserHandoffIssue==='popup'){
-    title=name+' · 弹窗遮挡了报表';
-    hint='请点「接管浏览器」查看弹窗，处理后再继续。';
+    title=name+' · 报表控件受遮挡';
+    hint='点「接管浏览器」核对原页。若没有弹窗，请把目标控件滚到页面中间再交还。';
    }else if(plugin){
     const issue=blocked?.browserHandoffIssue;
     title=issue==='login'?'请在 Chrome 中完成'+name+'登录或验证':name+' · 需要处理网站访问';

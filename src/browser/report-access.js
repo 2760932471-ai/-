@@ -55,7 +55,7 @@ export function guideExits(root){
 // A dialog's text (which may include account or verification information)
 // never leaves the page. A true sentinel denotes an obstruction with no
 // unique dialog that the guided reader can safely inspect.
-export function reportPopup(){
+export function reportPopup(obstruction){
  const drawn=node=>{
   if(!node.getClientRects().length||node.checkVisibility&&!node.checkVisibility({opacityProperty:true,visibilityProperty:true}))return false;
   const box=node.getBoundingClientRect();
@@ -64,7 +64,25 @@ export function reportPopup(){
  const modals='dialog[open],[role=alertdialog],[role=dialog],[aria-modal=true],.ant-modal,.next-dialog,.el-dialog,.mx-dialog,.arco-modal,.semi-modal,.modal,.layui-layer-dialog';
  const sycm=location.hostname==='sycm.taobao.com';
  const panels=sycm?',.oui-dialog,.oui-modal,.rc-dialog,.sycm-dialog,.sycm-modal,.sycm-popup,.next-dialog-inner,.ant-tour,.driver-popover,[class*="notice-modal" i],[class*="guide-popup" i],[class*="announcement-popup" i]':'';
- const dialogs=[...document.querySelectorAll(modals+panels)].filter(drawn);
+ // The marketplace renders the tiny "问 数据不一致" help badge with
+ // the same class as its notices. Do not treat it as a document-wide
+ // modal. The actual target still has to pass its own hit test.
+ const helpBadge=el=>{
+  if(!sycm||!el.matches('.sycm-popup')||el.matches(modals+',.dialog,.popup,[aria-modal]')||
+     el.querySelector(modals+',input,textarea,select,button,a,form,iframe,[contenteditable],[role=button],[aria-label],[title],.icon-close,.close-btn')||
+     !/^问?数据不一致[?？]?$/.test(el.innerText?.replace(/\s+/g,'')))return false;
+  const rect=el.getBoundingClientRect();
+  return rect.width<=240&&rect.height<=80&&rect.left>innerWidth/2&&rect.top>innerHeight/2&&
+   ['fixed','absolute'].includes(getComputedStyle(el).position);
+ };
+ const dialogs=[...document.querySelectorAll(modals+panels)].filter(el=>drawn(el)&&!helpBadge(el));
+ // Compact notices can be mounted outside the modal tree. Only a
+ // recognizable corner/guide panel with an exit merits inspection.
+ if(sycm)for(const panel of document.querySelectorAll('.danmu,.danmaku,.sycm-danmu,.sycm-danmaku,[class*="danmu-" i],[class*="danmaku-" i],.sycm-notice,.sycm-guide')){
+  if(dialogs.includes(panel)||!drawn(panel)||!['fixed','absolute'].includes(getComputedStyle(panel).position)||
+     !panel.querySelector('button,[role=button],[aria-label*="关闭"],[title*="关闭"],.icon-close,.close-btn,.danmu-close,.danmaku-close'))continue;
+  dialogs.push(panel);
+ }
  if(sycm)for(const exit of document.querySelectorAll('.oui-dialog-close,.oui-modal-close,.rc-dialog-close,.sycm-modal-close,.next-dialog-close,.ant-modal-close,[aria-label="关闭弹窗"]')){
   if(!drawn(exit)||dialogs.some(d=>d.contains(exit)))continue;
   const panel=exit.closest('.dialog,.popup,[class*="popover" i],[class*="modal" i]:not([class*="close" i])');
@@ -100,10 +118,12 @@ export function reportPopup(){
   if(el.matches(menus)||el.querySelector(menus))continue;
   if(el.matches('.dialog,.popup'))return el;
   if(box.width<innerWidth*.65||box.height<innerHeight*.65)continue;
-  if(el.matches(masks))return true;
-  if(position==='fixed'&&!el.matches('main,nav,[role=main]')&&
+  if(el.matches(masks)||position==='fixed'&&!el.matches('main,nav,[role=main]')&&
      !el.querySelector('main,nav,table,[role=main],[role=table],[role=grid]')&&
-     (!el.childElementCount||stack.some(other=>!el.contains(other)&&!other.contains(el))))return true;
+     (!el.childElementCount||stack.some(other=>!el.contains(other)&&!other.contains(el)))){
+   if(obstruction)obstruction.mask=true;
+   return true;
+  }
  }
 }
 

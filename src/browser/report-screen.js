@@ -169,8 +169,13 @@ function sycmPager(entry){
  if(current>1)add('第一页',candidates.filter(i=>i.number===1));
  const next=candidates.filter(i=>i.next);
  if(!disabledNext&&end!==current&&next.length<=1){
-  add('下一页',next);
-  if(!items.some(i=>i.page===current+1))add('下一页',candidates.filter(i=>i.number===current+1));
+  const neighbour=candidates.filter(i=>i.number===current+1);
+  // A corner help bubble can sit on the next arrow even at the scroll
+  // limit. Bind only the same pager's single unobstructed successor.
+  if(next.length&&viewport(next[0].node)&&coveredControl(next[0].node)&&neighbour.length===1&&
+     viewport(neighbour[0].node)&&!coveredControl(neighbour[0].node))add('下一页',neighbour);
+  if(!items.some(i=>i.page===current+1))add('下一页',next);
+  if(!items.some(i=>i.page===current+1))add('下一页',neighbour);
  }
  return {items,labels,current,grid:grids.length===1?grids[0]:null};
 }
@@ -800,11 +805,12 @@ function noticeClose(dialog,session,site){
  const header=dialog.querySelector('h1,h2,h3,h4,[role=heading],.ant-modal-title,.next-dialog-header,.el-dialog__title,.modal-title,.title,.oui-dialog-title,.oui-modal-title,.rc-dialog-title');
  let title=header&&header.getClientRects().length?screenLabel(header):
   dialog.getAttribute('aria-label')||dialog.innerText?.trim().split('\n',1)[0].trim();
- const icon='.oui-dialog-close,.oui-modal-close,.rc-dialog-close,.sycm-modal-close,.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn,.ant-tour-close,.driver-popover-close-btn';
- const actions='button,[role=button],[data-action],[mx-click],[aria-label="关闭"],[title="关闭"]'+(sycm?','+icon+',[aria-label="关闭弹窗"],[aria-label="Close"],.icon-close,.close-btn':',.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn');
- const update=sycm&&/^(?:生意参谋|市场排行|市场洞察|交易分析|商品分析|商品排行|搜索排行|搜索分析|平台|系统|版本|产品|功能|数据|指标|行业)?(?:功能)?(?:改版|更新|升级|调整|优化|迁移|上新|上线|新版)?(?:公告|通知|说明|介绍|提示|指南|指引|引导|功能上线|新功能上线|新功能介绍|新版本介绍|版本更新|功能更新)$/.test(title)&&
+ const icon='.oui-dialog-close,.oui-modal-close,.rc-dialog-close,.sycm-modal-close,.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn,.ant-tour-close,.driver-popover-close-btn,.icon-close,.close-btn,.danmu-close,.danmaku-close';
+ const actions='button,[role=button],[data-action],[mx-click],[aria-label="关闭"],[title="关闭"]'+(sycm?','+icon+',[aria-label="关闭弹窗"],[aria-label="Close"],[aria-label="关闭弹幕"],[title="关闭弹幕"]':',.ant-modal-close,.next-dialog-close,.el-dialog__headerbtn');
+ const bubble=sycm&&/^(?:弹幕(?:提醒|提示|通知)?|问?数据不一致[?？]?|新手引导|新手指引|操作指引|使用指南)$/.test(title);
+ const update=bubble||sycm&&/^(?:生意参谋|市场排行|市场洞察|交易分析|商品分析|商品排行|搜索排行|搜索分析|平台|系统|版本|产品|功能|数据|指标|行业)?(?:功能)?(?:改版|更新|升级|调整|优化|迁移|上新|上线|新版)?(?:公告|通知|说明|介绍|提示|指南|指引|引导|功能上线|新功能上线|新功能介绍|新版本介绍|版本更新|功能更新)$/.test(title)&&
   !/^(?:通知|说明|介绍|提示|指南|指引|引导)$/.test(title);
- const dismiss=/^(?:关闭(?:弹窗|公告|窗口)?|(?:关闭|跳过)(?:新手)?(?:指引|引导)|close|×|✕|✖)$/i;
+ const dismiss=/^(?:关闭(?:弹窗|公告|窗口|弹幕)?|(?:关闭|跳过)(?:新手)?(?:指引|引导)|close|×|✕|✖|X)$/i;
  const understood=/^(?:我知道了|知道了|我已知晓)$/;
  let close=tourClose(dialog,text,actions);
  if(close)title='分步引导';
@@ -813,7 +819,7 @@ function noticeClose(dialog,session,site){
   const exits=controls.filter(el=>dismiss.test(screenLabel(el)||el.getAttribute('aria-label')||el.title)||el.matches(icon));
   if(exits.length>1||controls.some(el=>!exits.includes(el)&&!understood.test(screenLabel(el))&&
      !/^(?:查看详情|了解详情|查看介绍|查看公告|查看更新|了解更多|查看教程|前往查看)$/.test(screenLabel(el))))return;
-  close=exits[0]||(controls.length===1&&text.length>title.length+5&&controls[0]);
+  close=exits[0]||(!bubble&&controls.length===1&&text.length>title.length+5&&controls[0]);
   if(!close||close.closest('a[href]')||close.querySelector('a[href]'))return;
  }
  else{
@@ -828,6 +834,7 @@ function noticeClose(dialog,session,site){
     close.querySelector('button,[role=button],[mx-click],[data-action]')||
     close.checkVisibility&&!close.checkVisibility({opacityProperty:true,visibilityProperty:true}))return;
  const labels=[close.textContent,close.title,close.getAttribute('aria-label')].map(s=>s?.replace(/\s+/g,'')).filter(Boolean);
+ if(!sycm&&labels.some(s=>/^(?:X|关闭弹幕)$/i.test(s)))return;
  if(!labels.length&&!(update&&close.matches(icon))||!labels.every(s=>dismiss.test(s)||update&&understood.test(s)))return;
  if(['data-action','mx-click'].some(attr=>close.hasAttribute(attr)&&close.getAttribute(attr)!=='close'))return;
  const {x,y,width,height}=close.getBoundingClientRect();
@@ -843,17 +850,20 @@ function noticeClose(dialog,session,site){
  return true;
 }
 
-function screenGate(site,entry,dismissFor){
+function screenGate(site,entry,dismissFor,obstruction){
  if(window!==window.top)return 'changed';
  const state=dashboardState(site);
  if(state==='account'||state==='login')return 'login';
  if(['loading','permission','region'].includes(state))return state;
  if(!['ready','dmpPortal'].includes(state))return 'unavailable';
  if(!navigationUrl(entry,location.href))return 'unapproved';
- const popup=reportPopup();
+ const popup=reportPopup(obstruction);
  if(popup){
   globalThis.muyajuScreen?.refs.clear();
-  if(noticeClose(popup,dismissFor,site))return 'loading';
+  if(noticeClose(popup,dismissFor,site)){
+   if(obstruction)obstruction.closing=true;
+   return 'loading';
+  }
   return 'popup';
  }
 }
@@ -865,7 +875,8 @@ function coveredControl(node){
  const x=(Math.max(left,0)+Math.min(innerWidth,right))/2;
  const y=(Math.max(top,0)+Math.min(innerHeight,bottom))/2;
  for(let el=document.elementFromPoint(x,y);el&&!el.contains(node)&&!node.contains(el);el=el.parentElement){
-  if(getComputedStyle(el).position==='fixed')return true;
+  const position=getComputedStyle(el).position;
+  if(position==='fixed'||position==='sticky'&&location.hostname==='sycm.taobao.com')return true;
  }
  return false;
 }
@@ -1198,11 +1209,23 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
  const state=globalThis.muyajuScreen;
  const live=state?.session===session&&state?.href===location.href;
  const valid=live&&(ref?state.refs.has(ref)&&!scroll:['up','down'].includes(scroll));
- const problem=screenGate(site,entry,valid&&session);
+ const item=valid&&ref?state.refs.get(ref):null;
+ const sycmFilter=site==='sycm'&&item&&!item.fields&&(item.page||item.label.startsWith('价格带 · '));
+ // A filter click can coincide with a short-lived mask or the exit
+ // animation of a notice. Consume the original handle, never replay
+ // a click. Revalidate the same document, scope and control below.
+ let obstruction={};
+ let problem=screenGate(site,entry,valid&&session,obstruction);
+ for(let i=0;sycmFilter&&problem&&(obstruction.mask||obstruction.closing)&&i<4;i++){
+  await new Promise(resolve=>setTimeout(resolve,150));
+  if(expired())return 'loading';
+  if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
+  obstruction={};
+  problem=screenGate(site,entry,session,obstruction);
+ }
  if(problem)return problem;
  if(expired())return 'loading';
  if(!live)return 'changed';
- const item=state.refs.get(ref);
  state.refs.clear();
  if(!ref&&['up','down'].includes(scroll)){
   if(state.market||state.rank){
@@ -1254,15 +1277,25 @@ export async function interactScreen(site,entry,session,ref,scroll,keepMonitor=f
   }
   return 'acted';
  }
- if((current.page||current.segment||current.biEntry)&&!viewport(current.node)){
-  current.node.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
-  await new Promise(resolve=>setTimeout(resolve,100));
+ // A pinned SYCM toolbar can overlap an otherwise visible band, or a
+ // bottom-right help widget can cover the pager. Move the report, never
+ // the overlay. If a target has changed or remains covered, do not click.
+ const sycmControls=site==='sycm'?[current.node,...(current.fields||[])]:[];
+ const blocked=sycmControls.find(el=>!viewport(el)||coveredControl(el));
+ const center=(current.page||current.segment||current.biEntry)&&!viewport(current.node)||
+  blocked&&(sycmFilter||current.fields||current.label==='分析类目');
+ if(center||blocked){
+  if(center)(blocked||current.node).scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  await new Promise(resolve=>setTimeout(resolve,blocked?180:100));
   if(expired())return 'loading';
   if(state!==globalThis.muyajuScreen||state.href!==location.href||!viewport(current.node))return 'changed';
+  const gate=screenGate(site,entry,session);
+  if(gate)return gate;
   const fresh=screenActions(entry,site,state.listingAccess,state.ranking);
-  if(screenGate(site,entry,session)||fresh.condition||JSON.stringify(state.rank)!==JSON.stringify(fresh.rank)||
+  if(fresh.condition||state.marketDay!==fresh.marketDay||JSON.stringify(state.rank)!==JSON.stringify(fresh.rank)||
      JSON.stringify(state.market)!==JSON.stringify(fresh.market)||
      !fresh.items.some(i=>i.page===current.page&&sameControl(i)))return 'changed';
+  if(blocked&&sycmControls.some(el=>!viewport(el)||coveredControl(el)))return 'popup';
  }
  if(coveredControl(current.node)||current.biTitle&&current.click&&coveredControl(current.click))return 'popup';
  if(current.fields){

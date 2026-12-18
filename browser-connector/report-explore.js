@@ -311,7 +311,7 @@ export async function explore(ctx,state,cmd,authorize){
  }
  if(!Number.isInteger(id))return {condition:'changed'};
  const until=Date.now()+(op==='signInCheck'?9500:15000);
- let stable='',since=0,doc,timeout='loading',recheck=0,child=false;
+ let stable='',since=0,doc,timeout='loading',recheck=0,child=false,maskChecks=0;
  const woken=new Set();
  while(Date.now()<until){
   await wait(200);
@@ -355,7 +355,25 @@ export async function explore(ctx,state,cmd,authorize){
    await authorize();
    recheck=Date.now()+2000;
   }
-  const projection=await execute(id,doc,observe,[ctx.site,ctx.entry,session,selector,listingAccess,ranking],until);
+  const args=[ctx.site,ctx.entry,session,selector,listingAccess,ranking];
+  let projection=await execute(id,doc,observe,args,until);
+  // SYCM can mount a mask between changing the filter and drawing its rows.
+  // Confirm the block on the same authorized document. Only observe here:
+  // an interaction may already have been dispatched, never replay it.
+  if(guided&&ctx.site==='sycm'&&projection?.condition==='popup'){
+   stable='';
+   const limit=Math.min(until,Date.now()+1800);
+   while(projection?.condition==='popup'&&maskChecks<4&&Date.now()+200<limit){
+    maskChecks++;
+    await wait(200);
+    await authorize();
+    const live=await get(id),denied=access(ctx,live);
+    if(denied)return {condition:denied};
+    if(live.pendingUrl||live.url!==tab.url||sleeping(live))return {condition:'changed'};
+    projection=await execute(id,doc,observe,args,limit);
+    if(!projection)return {condition:'changed'};
+   }
+  }
   if(projection===stalled)return {condition:'loading'};
   if(!projection){doc=null;stable='';continue;}
   const {loadingRows,tableShell,...screen}=projection;

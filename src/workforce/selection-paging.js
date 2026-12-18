@@ -27,7 +27,7 @@ export function createRankingScan(category,goal,band){
   if(single||!category||page.scroll?.filter)return;
   const finish=reason=>{state.done=reason;return {reason};};
   const stop=reason=>{
-   page.scanInterrupted=true;
+   state.interrupted=page.scanInterrupted=true;
    return {...finish(reason),discard:true};
   };
   if(!raw.report||raw.tables.length!==1){
@@ -47,6 +47,7 @@ export function createRankingScan(category,goal,band){
   };
   const forward=unique(/^(?:下一页|下页)$/);
   const key=JSON.stringify([page.url,page.scopeHash,selected,header]);
+  const ranking=JSON.stringify([page.url,selected[0],selected[1],header]);
   const restored=saved&&JSON.stringify(selected)===JSON.stringify(saved.selected)&&saved.url===page.url&&saved.scopeHash===page.scopeHash;
   if(restored&&pageNo&&pageNo<saved.pageNo&&forward){
    if(pageNo<=saved.last)return {reason:'无法前往已保存的页码，保留原记录。',discard:true};
@@ -55,10 +56,14 @@ export function createRankingScan(category,goal,band){
    return {move:forward,discard:true};
   }
   if(key!==scope){
-   if(state?.pending)return stop('翻页时榜单筛选或表头发生变化，未合并不同口径的商品。');
+   // A failed page turn belongs to the old price band. Only retire it
+   // after the next requested band is visibly selected on the same report.
+   const switched=state?.interrupted&&raw.confirmedBand&&raw.confirmedBand===selected[2]&&
+    state.selected[2]!==selected[2]&&state.ranking===ranking;
+   if(state?.pending&&!switched)return stop('翻页时榜单筛选或表头发生变化，未合并不同口径的商品。');
    if(!pageNo&&!forward&&!page.scroll.more){scope=state=undefined;return;}
    scope=key;
-   state={seen:new Set(),firstPage:new Map(),products:new Set(),grids:new Set(),turned:0,pages:new Set(),selected};
+   state={seen:new Set(),firstPage:new Map(),products:new Set(),grids:new Set(),turned:0,pages:new Set(),selected,ranking};
    if(restored&&pageNo===saved.pageNo){
     state.turned=saved.pages.length;
     state.pages=new Set(saved.pages);
@@ -68,7 +73,7 @@ export function createRankingScan(category,goal,band){
    saved=undefined;
   }
   if(state.partial)page.scanInterrupted=true;
-  if(state.done)return finish(state.done);
+  if(state.done)return state.interrupted?stop(state.done):finish(state.done);
   if(totalPages)state.total=totalPages;
   const total=state.total;
   const ids=names.findIndex(s=>/^(?:天猫)?(?:宝贝|商品|产品)(?:id|编号)$/i.test(s));

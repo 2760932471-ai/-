@@ -85,6 +85,17 @@ test('task browser separates sampling, complete reads, handoff and analysis for 
  assert(await panel.getByRole('button',{name:'接管浏览器'}).isVisible());
  assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.querySelector('.tb-body').scrollWidth<=el.clientWidth));
  await capture('popup');
+ const card={title:'不锈钢大小号单槽洗菜盆带支架',detail:'支付买家数 50～100 · 访客数 2500～5000',label:'优先核对',
+  reason:'拆分尺寸，核对小号单槽的支付情况，支架单独询价。',location:'生意参谋 · 第 2 页 · 原表 1 · 数据行 5'};
+ await paint({sites:[{...sites[0],rows:0,status:'gap',subjects:0,resumed:true,summary:'上次没有可用商品行。',
+  dmpPending:[{title:'手持花洒',age:'18天',sales:'10~50',category:'花洒'}]},
+  {...sites[1],productScreen:{count:8,items:[card,{...card,title:'对照水槽'}]}},sites[2]]});
+ assert.match(await list.innerText(),/沿用缺口.*待核榜单.*手持花洒 · 上架 18 天.*逐款初筛.*优先核对.*支付买家数 50～100.*原表 1/s);
+ assert.doesNotMatch(await list.innerText(),/优先核对 手持花洒|对照水槽/);
+ await list.locator('.tb-products summary').click();
+ assert.match(await list.innerText(),/对照水槽/);
+ assert(await panel.evaluate(el=>el.querySelector('.tb-body').scrollWidth<=el.clientWidth));
+ await capture('screening');
  await page.setViewportSize({width:1280,height:800});
  await paint({status:'succeeded',sites:[sites[0],{...sites[1],status:'gap',summary:'未核实周期。'}]});
  assert.match(await info.innerText(),/已结束.*交叉核对候选商品/);

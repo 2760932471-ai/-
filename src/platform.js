@@ -550,6 +550,11 @@ export async function createPlatform(dataDir,{workspace=()=>null,resources=creat
  async function applyAction(id,input){
   return transaction(async d=>{
   const g=findGoal(d,id),kind=input.kind;
+  if(kind==='retryEmptyStation'){
+   const target=checkBrowserStep(g,'sycm',{goalId:id,nodeId:input.nodeId,version:input.expectedVersion,runId:input.runId});
+   if(!getSiteDirectory()?.canRetryPopup?.('sycm',target))
+    throw conflict('请确认生意参谋的 Chrome 授权仍有效。如正在接管，请先在原页交还浏览器。');
+  }
   if(kind==='supplyChrome'){
    const target=checkBrowserStep(g,'1688',{goalId:id,nodeId:input.nodeId,version:input.expectedVersion,runId:input.runId});
    const search=sourcingSearch(g),node=g.flow.nodes.find(n=>n.id===target.nodeId),directory=getSiteDirectory();
