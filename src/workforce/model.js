@@ -1,5 +1,7 @@
+import {lookup} from 'node:dns/promises';
+import {isIP} from 'node:net';
 import {policyCandidates} from './routing-catalog.js';
-import {modelRoles} from '../../public/model-routing.js';
+import {orderedModels} from '../../public/model-routing.js';
 import {callLocalCodex,codexEnvironment} from './codex-local.js';
 import {validateDestination} from '../agents/registry.js';
 export function validateModel(input,previous){
@@ -37,9 +39,9 @@ export function analysisRoute(data,taskModelId,need='reasoning'){
  // A legacy user who explicitly saved an empty model selected rules only.
  const rules=settings?.routing==='rules'||(!settings?.routing&&settings?.modelId===null);
  const source=taskModelId?'task':id?'workspace':rules?'rules':'auto';
- const role=modelRoles[need],preferred=role.models[0];
+ const order=orderedModels(need,settings?.modelOrder),preferred=order[0];
  if(source==='rules')return {source,reason:'工作空间已选择基础组合'};
- const eligible=id?data.models.filter(m=>m.id===id):role.models.flatMap(name=>data.models.filter(m=>m.provider==='api'&&m.model===name));
+ const eligible=id?data.models.filter(m=>m.id===id):order.flatMap(name=>data.models.filter(m=>m.provider==='api'&&m.model===name));
  const {items:candidates,policyReason}=policyCandidates(data,eligible,need,!!id,item=>{
   try{return !!requireChatModel(data,item.id,item.revision);}catch{return false;}
  });
@@ -145,7 +147,9 @@ function requestError(status,body,key){
 }
 const finishReasons=new Set(['stop','length','content_filter','tool_calls','function_call']);
 const failureLabels={
- timeout:'请求超时',network:'网络请求失败',resolution:'域名解析失败',destination:'模型地址未获授权或解析到非公网地址',
+ timeout:'请求超时',network:'网络请求失败',resolution:'域名解析失败',
+ host_not_allowed:'模型域名未获服务端 AGENT_ALLOWED_HOSTS 授权。请先核对模型服务商，确认可信后运行 node scripts/authorize-model-host.mjs，重启工作台并重新测试连接。',
+ destination:'模型地址未通过公网检查。请核对 HTTPS 域名和 DNS，避免本机、内网或保留地址。修正后重启工作台并重新测试连接。',
  invalid_response:'响应正文不是有效 JSON',empty_body:'响应正文为空',empty_message:'模型返回空消息',
  invalid_message:'消息格式无效',invalid_tools:'工具调用格式无效',length:'输出额度耗尽，回复被截断',
  content_filter:'回复被过滤',refusal:'模型拒绝回答',secret_echo:'回复包含密钥，已拦截',oversize:'响应超过 256 KB',
@@ -180,6 +184,26 @@ function responseError(code,message=failureLabels[code]){
  return Object.assign(new Error(message),{failureCode:code});
 }
 
+// The shared validator checks host permission before DNS and all addresses
+// after DNS. Distinguish these stages without trusting resolver error text.
+async function validateModelDestination(endpoint,resolve=lookup){
+ const url=URL.parse(endpoint);
+ if(!url||url.protocol!=='https:'||url.username||url.password||url.search||url.hash||
+    isIP(url.hostname.replace(/^\[|\]$/g,'')))throw responseError('destination');
+ let failure='host_not_allowed';
+ try{
+  await validateDestination(endpoint,async(host,options)=>{
+   failure='resolution';
+   const records=await resolve(host,options);
+   if(records?.length)failure='destination';
+   return records;
+  });
+ }catch(error){
+  if(['TimeoutError','AbortError'].includes(error?.name))throw error;
+  throw responseError(failure);
+ }
+}
+
 export async function callModel(model,messages,tools=[],options={}){
  if(model.provider==='codex-local')return callLocalCodex(model,messages,tools,options);
  const key=process.env[model.secretEnv];
@@ -190,7 +214,7 @@ export async function callModel(model,messages,tools=[],options={}){
   if(!key)throw responseError('missing_key','模型密钥尚未配置：'+model.secretEnv);
   meta.stage='resolve';
   const abort=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
-  await Promise.race([validateDestination(model.endpoint,options.resolve),abort]);
+  await Promise.race([validateModelDestination(model.endpoint,options.resolve),abort]);
   signal.throwIfAborted();
   const cacheId=JSON.stringify([model.id,model.endpoint,model.model,model.revision,model.secretEnv]);
   const cached=profiles.get(cacheId);
@@ -253,10 +277,9 @@ export async function callModel(model,messages,tools=[],options={}){
  }catch(error){
   const timedOut=signal.aborted||['TimeoutError','AbortError'].includes(error?.name);
   const http=modelFailureInfo(error);
-  const destination=meta.stage==='resolve'&&/AGENT_ALLOWED_HOSTS|内网/.test(error?.message);
-  const code=timedOut?'timeout':error?.failureCode||(destination?'destination':meta.stage==='resolve'?'resolution':'network');
+  const code=timedOut?'timeout':error?.failureCode||(meta.stage==='resolve'?'resolution':'network');
   const safe=timedOut?new DOMException('请求超时','TimeoutError'):
-   http||destination||Object.hasOwn(failureLabels,error?.failureCode)?error:responseError(code);
+   http||Object.hasOwn(failureLabels,error?.failureCode)?error:responseError(code);
   if(!http)meta.failureCode=code;
   meta.elapsedMs=Date.now()-start;
   safe.transport=modelTransportInfo(meta);

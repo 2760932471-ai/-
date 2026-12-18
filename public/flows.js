@@ -8,7 +8,7 @@ import {currentSelection,selectionDocument,customerSelection,customerDownload} f
 import {installSelectionReader} from './selection-reader.js';
 import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
-import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,selectionModelBlock,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -207,7 +207,16 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(site&&legacyMenuStop(n)&&interruptedReport(g,n))return '<button class="primary" data-flow-retry="'+esc(n.id)+'" data-goal="'+esc(g.id)+'">从此步继续</button>';
   return site?browserSessions.button(site,g,n):'';
  }
+ function modelBlockReason(n){
+  return n.failureKind==='model_connection'?n.error||'分析模型连接未就绪。':
+   '分析模型域名校验失败，原任务未交给慕雅居选品负责人。';
+ }
+ const modelChecks='请在<a href="#ai-config/models">AI 基础能力配置</a>核对分析模型的接口地址和域名，保存后点「测试连接」。通过后回到本任务重新评估。';
+ function modelReplan(g){
+  return '<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'" data-model-replan-version="'+esc(g.version)+'">重新评估分工与来源</button>';
+ }
  function intervention(g,n){
+  if(selectionModelBlock(g,n))return '<small>'+modelChecks+'</small>'+modelReplan(g);
   if(missingResearchRoute(g,n))return '<small>原计划没有确定可用来源。总控将重新核对当前空间的岗位、技能和网站，保留历史成果。</small><button class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>';
   if(g.paused)return '<button class="primary" data-action="pause">恢复后续执行</button>';
   if(n.capability==='cdp.preview'&&n.status==='needs_input'&&!n.question)return cdp.panel(g,n);
@@ -330,8 +339,9 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
     const actions=manual+intervention(g,n)||'<button class="primary" data-tab="discussion">在讨论中补充商品信息</button>';
     const selection=n.capability==='browser.investigate'&&f.plan?.dispatch?.muyajuProcess;
     const tmall=n.capability==='browser.investigate'&&needsTmallBrowser(f.plan?.dispatch)&&!f.plan.dispatch.reportIssue;
-    const startup=!state.agentBrowser&&!(tmall&&g.tmallBrowser==='chrome')&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
-    const issue=tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
+    const modelBlock=selectionModelBlock(g,n);
+    const startup=!modelBlock&&!state.agentBrowser&&!(tmall&&g.tmallBrowser==='chrome')&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
+    const issue=modelBlock?modelBlockReason(modelBlock):tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
       manual&&g.tmallBrowser!=='chrome'&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
     return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${startup||''}</section>`;
    }).join('');
@@ -987,7 +997,8 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const sources=new Set((study?.rows||[]).map(r=>r.source));
   const quote=g.flow.nodes.find(n=>n.capability==='sourcing.1688')?.offers?.length;
   const active=g.flow.modelCalls?.findLast(c=>c.status==='running');
-  const canReplan=!g.paused&&!g.flow.model&&state.flows?.modelReady&&g.flow.status==='blocked'&&
+  const modelBlock=selectionModelBlock(g);
+  const canReplan=!modelBlock&&!g.paused&&!g.flow.model&&state.flows?.modelReady&&g.flow.status==='blocked'&&
    g.flow.nodes.some(n=>n.status==='needs_input'&&(
     /请连接.*模型|模型.*未连接/.test(n.error||'')||
     n.capability==='browser.investigate'&&needsTmallBrowser(g.flow.plan?.dispatch)));
@@ -996,7 +1007,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   const reportWarning=['dmp','sycm','bi','chanmama'].includes(handoff)&&(legacyMenuStop(waiting)&&interruptedReport(g,waiting)?
    '上次在多个入口处暂停。继续后，总控会根据任务选择榜单。':waiting.error);
   const reroute=missingResearchRoute(g);
-  const unscoped=g.stage==='review'&&!g.paused&&legacyOpenSelection(g);
+  const unscoped=!modelBlock&&g.stage==='review'&&!g.paused&&legacyOpenSelection(g);
   const warning=unscoped?'旧计划未限定经营品类，建议按岗位范围重新核实。':reroute?'原计划没有确定可用来源，请重新核对分工。':
    handoff==='1688'&&g.supplyBrowser==='chrome'?browser?.message||'请在本机 Chrome 的 1688 标签页核对报价。':
    canReplan?'当前空间已有分析模型，可在本任务重新规划。':
@@ -1014,8 +1025,9 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
    ${!g.paused&&g.stage==='review'&&currentMainPlan(g)?'<button type="button" class="text-button" data-designed-main="'+esc(g.id)+'" title="使用本轮复核的策划与同款实拍制作一张主图">按策划出图</button>':''}
    ${selectionExport(g)}
    ${stageButton(g)}
-   <span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>
-   ${unscoped?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">按岗位品类重新规划</button>':reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
+   ${modelBlock?`<div role="status" class="decision-warning">${esc(modelBlockReason(modelBlock))}${modelChecks}</div>`:
+    `<span role="status" ${warning||progress?.partial?'class="decision-warning"':''} title="${esc(warning||status)}">${esc(warning||status)}</span>`}
+   ${modelBlock?modelReplan(g):unscoped?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">按岗位品类重新规划</button>':reroute?'<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>':waiting?handoffButton(g,waiting):''}
    ${canReplan?'<button type="button" class="text-button" data-flow-replan="'+esc(g.id)+'">使用已连接模型重新规划</button>':''}
    <button type="button" class="text-button" data-analysis-export="${esc(g.id)}" title="下载 Markdown 文件，含报价和业务摘要，分享前请复核"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>导出排错记录</button>
   </div>${browserSessions?.panel?.(g,waiting,handoff)||''}`;
@@ -1223,7 +1235,29 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
   return businessForms(g)+`<details class="task-extra-facts"><summary>补充结构化业务数据（高级）</summary><form id="flow-data-form" data-goal="${g.id}"><label>业务数据 JSON<textarea name="data" rows="8" spellcheck="false">${esc(JSON.stringify(g.skillData||{},null,2))}</textarea></label><p class="field-hint">用于已有账单、候选商品等结构化数据。仅更新受影响的步骤。</p><p class="form-error" role="alert"></p><button class="secondary" type="submit">保存数据并继续</button></form></details>`;
  }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,reviewModelId:values.reviewModelId||null,autoPublish:values.autoPublish==='on',framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls),monitorReports:values.monitorReports==='on'})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
- document.addEventListener('click',async e=>{const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');if(!b)return;b.disabled=true;try{if(b.dataset.flowTemplate){const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);return;}const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;if(b.dataset.flowSave){await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});await refresh();toast('已沉淀为可复用任务流');}else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);}catch(error){toast(error.message);}finally{b.disabled=false;}});
+ document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');
+  if(!b||b.disabled)return;
+  b.disabled=true;
+  try{
+   if(b.dataset.flowTemplate){
+    const t=state.flows.templates.find(t=>t.id===b.dataset.flowTemplate);
+    openCreate('按“'+t.name+'”的方法，完成：','analysis',null,null,null,t);
+    return;
+   }
+   const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;
+   if(b.dataset.modelReplanVersion){
+    const current=state.goals.find(g=>g.id===id&&String(g.version)===b.dataset.modelReplanVersion);
+    if(state.goal!==id||!current||!selectionModelBlock(current))return toast('任务进度已变化，请查看当前步骤。');
+    return await act('replan',{expectedVersion:current.version},id);
+   }
+   if(b.dataset.previousImage&&!window.confirm('将重新提交一次生图，可能产生用量。已有选品结果会保留。确认继续？'))return;
+   if(b.dataset.flowSave){
+    await api(`flows/goals/${id}/template`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:state.goals.find(g=>g.id===id).version})});
+    await refresh();toast('已沉淀为可复用任务流');
+   }else await act(b.dataset.flowReplan?'replan':'retry',b.dataset.flowRetry?{nodeId:b.dataset.flowRetry,previousImageJob:b.dataset.previousImage,confirmUnknown:!!b.dataset.previousImage}:{},id);
+  }catch(error){toast(error.message);}finally{b.disabled=false;}
+ });
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-cdp-preview]');if(!button)return;
   const goal=state.goals.find(g=>g.id===button.dataset.goal),node=goal?.flow.nodes.find(n=>n.id===button.dataset.cdpPreview&&n.capability==='cdp.preview');

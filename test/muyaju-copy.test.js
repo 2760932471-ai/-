@@ -4,20 +4,27 @@ import {mkdtemp,mkdir,readFile,writeFile,rm,symlink,stat} from 'node:fs/promises
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parseEnv} from 'node:util';
-import {copyMuyaju} from '../scripts/copy-muyaju.mjs';
+import {copyMuyaju,locatePrevious} from '../scripts/copy-muyaju.mjs';
 import {createWorkspaceManager,ensureMuyajuWorkspace} from '../src/workspaces.js';
 import {openRuntimeStorage} from '../src/runtime/storage.js';
 
 const linux={skip:process.platform!=='linux'};
-async function fixture(t,{custom=false,empty=false}={}){
+async function install(folder,version,withData=false){
+ await mkdir(folder,{recursive:true});
+ await writeFile(join(folder,'package.json'),JSON.stringify({version,name:'muyaju-digital-employee'}));
+ if(withData){
+  await mkdir(join(folder,'.data'));
+  await writeFile(join(folder,'.data','workspaces.json'),'[]');
+ }
+}
+async function fixture(t,{custom=false,empty=false,version='0.57.8'}={}){
  const root=await mkdtemp(join(tmpdir(),'copy-muyaju-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
- const from=join(root,'原工作台'),to=join(root,'新版 工作台');
+ const from=join(root,'上次 安装','AI数字员工协作工作台'),to=join(root,'新版 工作台'),repo=join(root,'-');
  const data=custom?join(root,'原 数据'):join(from,'.data');
- for(const [folder,version] of [[from,'0.57.7'],[to,'0.57.8']]){
-  await mkdir(folder);
-  await writeFile(join(folder,'package.json'),JSON.stringify({version,name:'muyaju-digital-employee'}));
- }
+ await install(from,version);
+ await install(to,'0.57.9');
+ await install(repo,'0.57.5',true);
  const env='IMAGE_SECRET_EXAMPLE=local-stub\n'+(custom?'DATA_DIR="'+data+'"\n':'');
  await writeFile(join(from,'.env'),env);
  const manager=await createWorkspaceManager(data);
@@ -27,12 +34,15 @@ async function fixture(t,{custom=false,empty=false}={}){
  const base=join('workspaces',id);
  const note=join(base,'历史附件.png');
  await writeFile(join(data,note),Buffer.of(7,3,1));
- return {from,to,data,manager,base,id,goal,env,note};
+ return {root,repo,from,to,data,manager,base,id,goal,env,note};
 }
 
-for(const custom of [true,false])test('Codespaces 独立升级完整保留空间、任务 ID、模型配置和附件，拒绝覆盖 '+(custom?'SQLite 主库':'JSON 主库'),linux,async t=>{
- const f=await fixture(t,{custom});
- const {manager,from,to,data,base,note,env,id,goal}=f;
+for(const version of ['0.57.7','0.57.8'])for(const custom of [true,false])test('Codespaces 从 '+version+' 独立升级保留任务、配置和附件，拒绝覆盖 '+(custom?'SQLite 主库':'JSON 主库'),linux,async t=>{
+ const f=await fixture(t,{custom,version});
+ const {manager,repo,from,to,data,base,note,env,id,goal,root}=f;
+ await install(join(root,'旧解压包','AI数字员工协作工作台'),'0.57.8');
+ await symlink(from,join(root,'旧链接'));
+ assert.equal(locatePrevious(repo,repo,undefined,''),from);
  await assert.rejects(copyMuyaju(from,to,''),/仍在运行/);
  await manager.close();
  if(custom){
@@ -60,6 +70,62 @@ for(const custom of [true,false])test('Codespaces 独立升级完整保留空间
  }finally{await next.close();}
  assert.equal(await readFile(join(from,'.env'),'utf8'),env);
  assert.deepEqual(await readFile(join(data,file)),original);
+ assert.throws(()=>locatePrevious(repo,repo,undefined,''),/发现多份工作台数据/);
+ assert.throws(()=>locatePrevious(repo,to,undefined,''),/直接重启|目录重启/);
+});
+
+test('同时有两份旧数据时列出路径，优先明确指定的目录，其次沿用当前应用目录',linux,async t=>{
+ const {root,repo,from,to,manager}=await fixture(t);
+ await manager.close();
+ const alternate=join(root,'原 V0.57.7','AI数字员工协作工作台');
+ await install(alternate,'0.57.7',true);
+ assert.throws(()=>locatePrevious(repo,repo,undefined,''),error=>
+  error.message.includes('未自动选择')&&error.message.includes(from)&&error.message.includes(alternate)&&!error.message.includes(to));
+ assert.equal(locatePrevious(repo,from,undefined,''),from);
+ assert.equal(locatePrevious(repo,alternate,undefined,''),alternate);
+ assert.equal(locatePrevious(repo,from,alternate,''),alternate);
+ assert.equal(locatePrevious(repo,repo,'../上次 安装/AI数字员工协作工作台',''),from);
+ assert.throws(()=>locatePrevious(repo,repo,'不存在的目录',''),{code:'ENOENT'});
+ await assert.rejects(stat(join(to,'.data')),{code:'ENOENT'});
+});
+
+test('指定升级源只匹配已保存数据的对应版本，重复版本需明确路径，已有新版不再迁移',linux,async t=>{
+ const {root,repo,from,to,manager}=await fixture(t);
+ await manager.close();
+ const select=path=>locatePrevious(repo,repo,path,'','0.57.8');
+ const older=join(root,'旧版 077'),other=join(root,'另一份 078');
+ await install(older,'0.57.7',true);
+ await install(other,'0.57.8');
+ assert.equal(select(),from);
+ assert.equal(locatePrevious(repo,repo,undefined,'','0.57.7'),older);
+ assert.throws(()=>select(older),/不符合要求/);
+ await install(other,'0.57.8',true);
+ assert.throws(()=>select(),error=>error.message.includes('未自动选择')&&
+  error.message.includes(from)&&error.message.includes(other)&&!error.message.includes(older));
+ assert.throws(()=>locatePrevious(repo,from,undefined,'','0.57.8'),/未自动选择/);
+ assert.equal(select(other),other);
+ await install(to,'0.57.9',true);
+ assert.throws(()=>select(),error=>error.message.includes('重启')&&error.message.includes(to));
+ assert.throws(()=>select(from),/重启/);
+});
+
+test('指定升级源无匹配时不会自动降到更老的版本',linux,async t=>{
+ const {repo,manager}=await fixture(t,{version:'0.57.7'});
+ await manager.close();
+ assert.throws(()=>locatePrevious(repo,repo,undefined,'','0.57.8'),/未找到.*0\.57\.8/);
+ assert.throws(()=>locatePrevious(repo,repo,undefined,'','0.58.0'),/版本无效/);
+});
+
+test('新解压包不继承导出的旧 DATA_DIR，空目录、其他版本或无数据时不迁移',linux,async t=>{
+ const {repo,from,to,manager,data}=await fixture(t,{custom:true});
+ await manager.close();
+ await writeFile(join(from,'.env'),'');
+ assert.throws(()=>locatePrevious(repo,repo,undefined,''),/未找到含工作空间数据/);
+ assert.equal(locatePrevious(repo,repo,undefined,data),from);
+ assert.equal(locatePrevious(repo,from,undefined,''),from);
+ await assert.rejects(copyMuyaju(from,to,''),/原工作空间清单/);
+ await assert.rejects(copyMuyaju(repo,to,''),/只迁移/);
+ await assert.rejects(stat(join(to,'.data')),{code:'ENOENT'});
 });
 
 test('空空间、特殊链接和错误源目录均不会启动新服务或覆盖旧数据',linux,async t=>{

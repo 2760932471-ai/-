@@ -83,7 +83,7 @@ test('继续 re-observes old multi-entry stops on the same authorized site, neve
  }
 });
 const reply=obj=>({message:{content:JSON.stringify(obj)}});
-async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,advice,judge,adjust,decide,scope}={}){
+async function setup(t,{withModel=false,probe,ready=true,assigned=true,offers=[],computer=false,planner,review,employee,advice,judge,adjust,decide,scope}={}){
  const root=await mkdtemp('/tmp/reports47-'),calls=[],opened=[];
  const browser=createBrowserService({computer,openSession:async(site,{directory})=>{
   const file=directory+'/'+site+'.bin';
@@ -106,7 +106,7 @@ async function setup(t,{withModel=false,ready=true,assigned=true,offers=[],compu
  const p=await createPlatform(root,{getBrowser:()=>ready?agentBrowser:null,workspace:scope||(()=>({id:'w',bindingRevision:1,employeeBindings:assigned?[selectionOwnerId]:[]})),
   offerSearch:async query=>{offers.push(query);return [];},
   modelCall:async(_,messages)=>{
-   if(messages.length===1)return reply('ok');
+   if(messages.length===1)return probe?probe():reply('ok');
    const c=JSON.parse(messages[1].content);
    calls.push(c);
    if(c.templates)return reply(basicFlow({text:c.goal}));
@@ -895,6 +895,73 @@ const recommendation=c=>({direction:'先核对恒温款能否和现有配件组�
  check:'核实配件口径和成本。',refs:[c.evidence[0].ref]});
 const inspectWith=decision=>c=>({state:'enough',reason:'仅支持样本中的当前销量。',refs:c.evidence.map(r=>r.ref),
  ...(decision?{adviceReview:{decision,reason:decision==='support'?'原始记录支持继续验证。':'本店规格仍然缺失，不能直接打样。',refs:c.evidence.map(r=>r.ref)}}:{})});
+
+const sampleRequest='分析一下近期有哪些卫浴五金值得打样，选出最值得验证的一款。';
+function rejectHost(){
+ throw Object.assign(Error('unexpected raw endpoint secret'),{transport:{
+  protocol:'chat_completions',stage:'resolve',failureCode:'host_not_allowed'}});
+}
+test('分析模型域名未授权时保留慕雅居主办，连接恢复后同一任务重新核对授权与分工',async t=>{
+ let repaired=false;
+ const {run,enter,p,opened,calls,say}=await setup(t,{withModel:true,
+  planner:()=>repaired?leadDecision():rejectHost(),employee:demandProposal,advice:recommendation,judge:inspectWith('support')});
+ await enter('dmp');
+ const blocked=await run(sampleRequest),{flow}=blocked,d=flow.plan.dispatch;
+ assert.equal(d.roleFallback,true,statusOf(blocked)+d.reason);
+ assert.equal(flow.plan.planner,'rules');
+ assert.equal(flow.status,'blocked');
+ assert.equal(d.employeeId,selectionOwnerId);
+ assert.equal(d.commission.mode,'lead');
+ assert.equal(blocked.assignedEmployeeId,selectionOwnerId);
+ assert.equal(flow.nodes.find(n=>n.capability==='analysis.market_trend').assignment.employeeId,selectionOwnerId);
+ assert.equal(flow.nodes[0].failureKind,'model_connection');
+ assert.match(flow.nodes[0].error,/AGENT_ALLOWED_HOSTS.*测试连接/);
+ assert.doesNotMatch(d.reason,/unexpected raw|先补资料|已读到/);
+ assert.ok(!flow.nodes.some(n=>n.runId));
+ assert.deepEqual(calls.map(c=>c.phase),['selection_dispatch']);
+ assert.deepEqual(opened,[]);
+ assert.equal(flow.modelCalls.length,1);
+ assert.equal(flow.modelCalls[0].transport.failureCode,'host_not_allowed');
+ repaired=true;
+ const g=await say(blocked,'继续');
+ assert.equal(g.id,blocked.id);
+ assert.equal(g.version,2,statusOf(g));
+ assert.equal(g.flow.history[0].modelCalls.length,1);
+ assert.equal(g.flow.plan.dispatch.commission.mode,'lead');
+ assert.equal(g.flow.plan.dispatch.roleFallback,undefined);
+ assert.equal(g.assignedEmployeeId,selectionOwnerId);
+ assert.ok(calls.some(c=>c.phase==='employee_proposal'));
+ assert.deepEqual(opened,['dmp'],statusOf(g));
+ assert.equal(p.goals().length,1);
+});
+
+test('已失败的模型测试不再自动发送请求，明确打样任务保留主办人',async t=>{
+ let reject=false;
+ const {p,run,enter,calls,opened}=await setup(t,{withModel:true,probe:()=>reject?rejectHost():reply('ok')});
+ await enter('dmp');
+ reject=true;
+ await p.workforce.testModel(p.flows.view().settings.modelId);
+ await p.pump();
+ const g=await run(sampleRequest);
+ assert.match(g.flow.analysisRoute.reason,/上次连接测试失败/);
+ assert.equal(g.flow.plan.dispatch.roleFallback,true);
+ assert.equal(g.assignedEmployeeId,selectionOwnerId);
+ assert.equal(g.flow.nodes[0].failureKind,'model_connection');
+ assert.deepEqual(calls,[]);
+ assert.deepEqual(opened,[]);
+});
+
+test('模型域名校验失败不会扩大授权、转派无关任务或改写仅用附件的限制',async t=>{
+ for(const assigned of [false,true]){
+  const {run,opened}=await setup(t,{withModel:true,assigned,planner:rejectHost});
+  for(const text of assigned?['只用附件，'+sampleRequest,'总控自己分析，'+sampleRequest,'请把这句话翻译成英文：'+sampleRequest]:[sampleRequest]){
+   const g=await run(text);
+   assert.ok(!g.flow.plan?.dispatch?.roleFallback,text);
+   assert.notEqual(g.assignedEmployeeId,selectionOwnerId,text);
+  }
+  assert.deepEqual(opened,[]);
+ }
+});
 
 test('口语、隐喻和外语先交总控理解，主办人可从零设计调研、带引文建议，再独立复核',async t=>{
  const offers=[];

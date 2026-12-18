@@ -1,4 +1,4 @@
-import {modelDirectory,modelStatus,generationLabels,modelRoles} from './model-routing.js';
+import {modelDirectory,modelStatus,generationLabels,modelRoles,orderedModels} from './model-routing.js';
 import {imageRoles} from './image-routing.js';
 import {createEmployeeCode} from './employee-code.js';
 import {employeeCategories,employeeCategory,selectionOwnerId} from './employee-categories.js';
@@ -6,7 +6,7 @@ import {createOperations} from './operations.js';
 import {createSkillLibrary} from './skill-library.js';
 import {createEmployeeExperiences} from './employee-experiences.js';
 
-export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
+export function createWorkforceUI({currentWorkspace,browserSessions,connectorsUI,goalPhaseLabel,logsPage,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,openRun,navigate,assignEmployee,legacyPage}){
  const codeDrafts=createEmployeeCode({esc,api,refresh,render,navigate,toast,categories:employeeCategories});
  const skillLibrary=createSkillLibrary({state,api,esc});
  const operations=createOperations({state,api,esc,render,navigate,logsPage,goalPhaseLabel});
@@ -354,20 +354,103 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   const lead=state.flows?.analysisRoute,routes=state.flows?.modelRoutes||{},directory=directoryModels();
   const auto=lead?.source==='auto';
   const mode=auto?'总控自动分工':lead?.source==='workspace'?'工作空间指定模型':'基础组合';
-  function row(label,preferred,route,image=false){
+  function row(label,preferred,route,image=false,key){
    const item=directory.find(m=>m.id===route?.id&&(m.type==='image')===image);
    const actual=item?item.name+(item.name===item.model?'':' · '+item.model):'—';
    const status=item?modelStatus(item):route?.source==='rules'?'已关闭':'未就绪';
-   return '<div class="model-route"><strong>'+esc(label)+'</strong><span>'+esc(preferred)+'</span><span>'+esc(actual)+'</span>'+abilityBadge(status)+'</div>';
+   const edit=key&&modelRoles[key].models.length>1?`<button type="button" class="text-button" data-model-order="${key}" aria-haspopup="dialog" aria-label="调整顺序 · ${esc(label)}">调整顺序</button>`:'';
+   return `<div class="model-route"><div><strong>${esc(label)}</strong>${edit}</div><span>${esc(preferred)}</span><span>${esc(actual)}</span>${abilityBadge(status)}</div>`;
   }
-  const analysis=Object.entries(modelRoles).map(([key,role])=>row(role.label,role.models.join(' → '),routes[key])).join('');
+  const analysis=Object.entries(modelRoles).map(([key,role])=>row(role.label,orderedModels(key,state.flows?.settings?.modelOrder).join(' → '),routes[key],false,key)).join('');
   const images=Object.entries(imageRoles).map(([key,role])=>row(role.label,role.model,state.images?.routes?.[key],true)).join('');
-  return `<details class="model-map"><summary>模型适用场景与路由 <span>${esc(mode)}</span></summary>
-   <p>总控按任务和步骤选择能力。自动分工从左到右找可用连接，只有需要该能力时才调用。手动指定任务模型优先，图片按用途单独选择。</p>
+  return `<details class="model-map" ${$('.model-map')?.open?'open':''}><summary>模型适用场景与路由 <span>${esc(mode)}</span></summary>
+   <p>可按场景调整本空间的模型顺序。自动分工从左到右选择获准且可用的连接。手动指定的任务模型优先，图片按用途单独选择。</p>
    ${auto?'':'<button type="button" class="secondary" data-analysis-default="@auto">为新任务启用自动分工</button>'}
    <div class="table-scroll"><div class="model-route"><strong>使用场景</strong><span>自动选择顺序</span><span>当前连接</span><span>状态</span></div>${analysis}${images}</div>
    <p>网页判断使用浏览器提供的页面信息。图片附件只交给已测试的看图模型。任务中的实际调用和采纳情况见「深度分析」。</p>
   </details>`;
+ }
+ function editModelOrder(key){
+  const settings=state.flows?.settings;
+  if(!settings||!Object.hasOwn(modelRoles,key)||modelRoles[key].models.length<2)return;
+  const space=currentWorkspace(),{revision}=settings,role=modelRoles[key];
+  const saved=orderedModels(key,settings.modelOrder),draft=[...saved];
+  const active=state.flows.modelRoutes?.[key]?.id;
+  const auto=state.flows.analysisRoute?.source==='auto';
+  const dialog=document.createElement('dialog');
+  dialog.className='model-order-dialog';
+  dialog.setAttribute('aria-labelledby','order-heading');
+  dialog.setAttribute('aria-describedby','order-note');
+  const hint=key==='page'?'网页判断只在取数步骤需要模型时调用。已有自动分工任务可在保存后重试取数。':'保存后对新任务的自动分工生效。';
+  dialog.innerHTML=`<h2 id="order-heading">${esc(role.label)} · 调整顺序</h2>
+   <p id="order-note">排在前面的模型优先。未通过连接测试或不符合权限要求的模型会跳过。${auto?hint:'当前未启用自动分工。保存仅更新顺序，启用后才会生效。'}</p>
+   <ol aria-label="模型优先级"></ol>
+   <span class="order-feedback" role="status"></span>
+   <div class="form-error" role="alert"></div>
+   <div class="order-actions"><button type="button" class="text-button" data-default>恢复默认</button>
+    <button type="button" class="secondary" data-cancel>取消</button>
+    <button type="button" class="primary" data-save>保存顺序</button></div>`;
+  const list=dialog.querySelector('ol'),save=dialog.querySelector('[data-save]'),reset=dialog.querySelector('[data-default]');
+  const feedback=dialog.querySelector('[role=status]'),error=dialog.querySelector('[role=alert]');
+  const defaults=()=>draft.every((name,i)=>name===role.models[i]);
+  function draw(){
+   list.innerHTML=draft.map((name,i)=>{
+    const matches=data().models.filter(m=>m.model===name);
+    const current=matches.some(m=>m.id===active);
+    const status=current?'当前连接':matches.some(m=>modelStatus(m)==='可调用')?'可调用':matches.length?modelStatus(matches[0]):'未添加';
+    const button=(delta,label)=>`<button type="button" class="text-button" data-move="${delta}" aria-label="${label} ${esc(name)}" ${draft[i+delta]?'':'disabled'}>${label}</button>`;
+    return `<li data-rank="${i}"><span aria-hidden="true">${i+1}</span><div>${esc(name)}<small class="${current?'is-current':''}">${esc(status)}</small></div>${button(-1,'上移')}${button(1,'下移')}</li>`;
+   }).join('');
+   save.disabled=draft.every((name,i)=>name===saved[i]);
+   reset.disabled=defaults();
+  }
+  list.onclick=event=>{
+   const button=event.target.closest('[data-move]');
+   if(!button||button.disabled)return;
+   const i=Number(button.closest('li').dataset.rank),delta=Number(button.dataset.move),to=i+delta;
+   [draft[i],draft[to]]=[draft[to],draft[i]];
+   draw();
+   list.children[to].querySelector('[data-move="'+(draft[to+delta]?delta:-delta)+'"]').focus();
+   feedback.textContent=draft[to]+' 已移到第 '+(to+1)+' 位';
+  };
+  reset.onclick=()=>{
+   draft.splice(0,draft.length,...role.models);
+   draw();
+   feedback.textContent='已恢复默认顺序，保存后生效';
+   (save.disabled?dialog.querySelector('[data-cancel]'):save).focus();
+  };
+  const close=()=>dialog.close();
+  dialog.querySelector('[data-cancel]').onclick=close;
+  dialog.onclose=()=>{
+   window.removeEventListener('hashchange',close);
+   dialog.remove();
+  };
+  save.onclick=async()=>{
+   if(dialog.inert||save.disabled)return;
+   if(currentWorkspace()!==space){close();toast('工作空间已切换，请重新设置。');return;}
+   const modelOrder={...settings.modelOrder};
+   if(defaults())delete modelOrder[key];else modelOrder[key]=draft;
+   dialog.inert=true;
+   dialog.oncancel=event=>event.preventDefault();
+   try{
+    if(revision!==state.flows.settings.revision)throw Error('总控设置已更新，请取消并重新调整。');
+    await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,modelOrder})});
+    close();
+    await refresh();
+    if(currentWorkspace()===space){
+     const map=$('.model-map');
+     if(map){map.open=true;map.querySelector('[data-model-order="'+key+'"]').focus({preventScroll:true});}
+     toast(role.label+'顺序已保存'+(auto?'':'，启用自动分工后生效'));
+    }
+   }catch(e){
+    error.textContent=e.message;
+    dialog.inert=false;dialog.oncancel=null;
+   }
+  };
+  draw();
+  window.addEventListener('hashchange',close);
+  document.body.append(dialog);
+  dialog.showModal();
  }
  function abilityBadge(status){
   const tone=['可调用','可复用'].includes(status)||status.endsWith('出图成功')?'good':status.endsWith('失败')?'bad':'pending';
@@ -863,6 +946,8 @@ export function createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel,l
   }
  });
  document.addEventListener('click',async event=>{
+  const order=event.target.closest('[data-model-order]');
+  if(order)return editModelOrder(order.dataset.modelOrder);
   const analyst=event.target.closest('[data-analysis-default]');
   if(analyst){
    analyst.disabled=true;

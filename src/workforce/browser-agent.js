@@ -747,7 +747,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
   }
   let page,reason='',reportGap='';
   const noDecisions='本站模型判断次数已用完，未取得可核对的数据行。';
-  const noRows=monitor?'未读到匹配的报表数据行，请核对报表是否已加载、类目和统计日期是否可见。':'未读到匹配的报表数据行，需补充来源明确的导出表。';
+  const noRows=monitor&&builtin?.site==='bi'&&mission?.sweep?
+   '未识别到可核对的上新记录。请在「竞争分析 → 上新监控」核对左侧店铺和右侧商品卡片的上新日期，核对已售还需连接天猫。':
+   monitor?'未读到匹配的报表数据行，请核对报表是否已加载、类目和统计日期是否可见。':'未读到匹配的报表数据行，需补充来源明确的导出表。';
   const done=async()=>{
    checkTarget();
    const coverage=sync.coverage();
@@ -873,7 +875,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
       }
       if(turn===maxActions&&!supervised)break;
       const reviewOnly=supervised&&(verifyOnly||turn>=maxActions);
-      let view;
+      let view,proposedMove;
       const decide=async feedback=>{
        checkTarget();
        if(reportBudget&&!reportBudget.left){reportGap=noDecisions;throw Error(reportGap);}
@@ -894,6 +896,7 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        checkTarget();
        if(supervised){
         const choice=view.decode(response,verify);
+        proposedMove=['click','scroll'].includes(choice.action)?choice:undefined;
         if((checkpointStop||questionMet)&&(mission?.comparison||qualitative&&mission)&&choice.issue==='verify'){
          // Only a valid, now-unneeded navigation request can be replaced
          // by storage of observed rows. Do not replace a rejected citation,
@@ -1063,7 +1066,9 @@ async function runSession(input,{model,modelCall,definitions,invoke,reportStore,
        }
        moves.push({snapshotId:page.snapshotId,label,...(decision.action==='scroll'?{direction:decision.value}:{})});
       }
-      const entry={phase:'browser_action',action:decision.action,...(replay?{reused:true}:{}),...(supervised?{snapshotId:page.snapshotId,label,siteName:site.name,navigation:true}:
+      const byModel=proposedMove&&proposedMove.action===decision.action&&proposedMove.ref===decision.ref&&proposedMove.value===decision.value;
+      const entry={phase:'browser_action',action:decision.action,...(replay?{reused:true}:{}),...(supervised?{
+       snapshotId:page.snapshotId,label,siteName:site.name,navigation:true,origin:replay?'replay':byModel?'model':'guide'}:
        {ref:decision.ref,reason:String(decision.reason||'').slice(0,300)})};
       trace.push(entry);await record(entry);
       page=await call(actionTool,{sessionId,snapshotId:page.snapshotId,commandId:sessionId+'-'+turn,

@@ -664,3 +664,36 @@
 .staff-scope{display:inline-flex;vertical-align:middle;align-items:center;font-size:12px;font-weight:500;line-height:20px;padding:0 7px;margin-inline-start:8px;color:var(--primary);background:#eef4ff;border-radius:5px}
 .staff-resources dd .staff-link{display:inline-block;line-height:1.8}
 .ability-toolbar{flex-wrap:wrap}
+
+.model-map .model-route [data-model-order] {display:block;min-height:28px;margin:0;padding:2px 0;font-size:13px}
+.model-order-dialog {width:min(520px,calc(100vw - 24px))}
+.model-order-dialog h2 {font-size:18px;line-height:1.45;margin:0}
+.model-order-dialog p {font-size:14px;line-height:1.65;margin:8px 0 16px;color:var(--secondary-text)}
+.model-order-dialog ol {list-style:none;padding:0;margin:0;border:1px solid var(--line);border-radius:10px}
+.model-order-dialog li {display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:12px 14px;font-size:14px;overflow-wrap:anywhere}
+.model-order-dialog li+li {border-top:1px solid var(--line)}
+.model-order-dialog li>span {text-align:center;line-height:24px;background:var(--canvas);border-radius:6px;font-size:13px}
+.model-order-dialog li:first-child>span {color:var(--primary);background:#edf3ff}
+.model-order-dialog li small {display:block;color:var(--secondary-text);margin-top:2px;font-size:12px}
+.model-order-dialog .is-current {color:var(--primary)}
+.model-order-dialog li button {padding:6px;min-height:36px;font-size:14px}
+.model-order-dialog button:disabled {opacity:.42;cursor:default}
+.model-order-dialog .order-actions {display:flex;gap:10px;align-items:center;margin-top:20px}
+.model-order-dialog [data-default] {margin-right:auto}
+.model-order-dialog .order-feedback {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.model-order-dialog .form-error:empty {display:none}
+@media(max-width:840px){
+ .model-map {padding:0 14px}
+ .model-route:first-child {display:none}
+ .model-route {grid-template-columns:minmax(0,1fr) auto;min-width:0;gap:6px 10px;padding:12px 0}
+ .model-route>div,.model-route>span:nth-child(2) {grid-column:1/-1}
+ .model-route>div {display:flex;align-items:center;justify-content:space-between}
+ .model-route>span:nth-child(2) {color:var(--secondary-text)}
+ .model-route>span:nth-child(3)::before {content:'当前连接 · '}
+}
+@media(max-width:480px){
+ .model-order-dialog {padding:16px}
+ .model-order-dialog li {padding:10px 8px;gap:4px}
+ .model-order-dialog .order-actions {gap:6px}
+ .model-order-dialog .order-actions button {padding-inline:8px}
+}

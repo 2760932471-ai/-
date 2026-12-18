@@ -1016,7 +1016,9 @@ function runDisplay(run){
  const node=current||historical;
  const title=node?.title||run.title||runPurposes[run.purpose]||'目标执行';
  const capability=run.input?.capability||node?.capability||run.skillId;
- const skill=state.workforce?.skills?.find(s=>s.id===capability||s.capability===capability);
+ if(run.purpose==='model_test'||run.purpose==='model_diagnostic')
+  return {goal,node,current,title,capability:runPurposes[run.purpose]};
+ const skill=capability&&state.workforce?.skills?.find(s=>s.id===capability||s.capability===capability);
  return {goal,node,current,title,capability:skill?.name||capability};
 }
 const logDay=value=>Math.floor((Date.parse(value)+8*3600000)/86400000);
@@ -1174,7 +1176,7 @@ connectorsUI.mount();
 const artifactReviews=createArtifactReviews({state,esc,act,toast,refresh,agentName,officeFormat,thumbnail:imagesUI.thumbnail,
  selectionExport:goal=>flowsUI.selectionExport(goal),
  linkedText(text){const node=document.createElement('span');setArtifactText(node,text);return node.innerHTML;}});
-const workforceUI=createWorkforceUI({browserSessions,connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
+const workforceUI=createWorkforceUI({currentWorkspace:browserWorkspace,browserSessions,connectorsUI,goalPhaseLabel:phase=>phase==='paused'?'已暂停':stageNames[phase]||flowsUI.label(phase),logsPage:runHistory,imagesUI,setupUI,contentUI,businessUI,knowledgeUI,sourcesUI,state,api,esc,badge,toast,refresh,render,navigate:go,assignEmployee,legacyPage:platformEmployees,openRun:openRunDetails});
 
 const pickBrowser=createPickBrowser({state,act,esc,render,supplyBrowser,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
 createRuntimePanel({api,esc,state,refresh,act,toast});

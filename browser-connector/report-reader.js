@@ -1187,6 +1187,21 @@ function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
  const add=(node,text,selected=false)=>{
   if(eligible(node)&&navigationLabel(text))targets.set(node,{label:text,selected});
  };
+ // A static DMP wrapper can have exactly the same text as its nested
+ // combobox. Bind hover, press and click to the real visible control.
+ // Never substitute a neighbour, a generic icon, or a partial label.
+ const pickerControl='button,[role=button],[role=combobox],[aria-haspopup=listbox],[aria-haspopup=tree],[aria-haspopup=menu]';
+ const pickerText=node=>label(node).replace(/^(?:分析类目|切换类目)[:：]?/,'');
+ const safePicker=node=>eligible(node)&&!node.closest('a,[role=link],[data-url],[data-href],[form],[type=submit],label[for]')&&
+  !node.querySelector('a,[role=link],[data-url],[data-href],label[for]');
+ const addPicker=node=>{
+  if(!sycm&&!node.matches(pickerControl)&&pickerText(node)){
+   const triggers=[...node.querySelectorAll(pickerControl)].filter(child=>
+    pickerText(child)===pickerText(node)&&safePicker(child));
+   if(triggers.length===1)node=triggers[0];
+  }
+  if(safePicker(node))add(node,'分析类目');
+ };
  const selected=node=>marked(node)||node.matches('[aria-checked=true],[aria-current=date]');
  const groups=new Map();
  const group=(name,root)=>{
@@ -1209,12 +1224,20 @@ function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
   const text=label(node),caption=text.match(rangePattern);
   const captionOnly=/^(?:切换|分析)类目[:：]?$/.test(text)&&node.nextElementSibling&&
    !!marketFilters({category:filterPath(node.nextElementSibling,label(node.nextElementSibling))});
+  // SYCM sometimes puts the actual button on the left and renders the
+  // selected category as plain text on the right. Retain the text as
+  // evidence of selection but activate only the adjacent switch control.
+  if(sycm&&captionOnly&&/^切换类目[:：]?$/.test(text)&&node.matches(pickerControl)&&
+     safePicker(node)&&visible(node.nextElementSibling)&&
+     !node.nextElementSibling.matches(pickerControl+','+option)&&
+     !node.nextElementSibling.querySelector(pickerControl+','+option+','+excluded)&&
+     getComputedStyle(node.nextElementSibling).cursor!=='pointer')addPicker(node);
   if(!captionOnly&&(sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
      (node.matches(option+',[role=combobox],[aria-haspopup]')||getComputedStyle(node).cursor==='pointer')&&eligible(node)){
    const path=filterPath(node,text);
    if(!path||marketFilters({category:path})){
     if(path)set('category',path);
-    add(node,'分析类目');
+    addPicker(node);
     group('分析类目',node);
    }
   }
@@ -1290,13 +1313,13 @@ function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
     if(name==='分析类目'){
      const path=filterPath(node,text);
      if(!sycm&&!path&&/(?:…|\.{3})$/.test(text)){
-      if(![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
+      if(![...targets.values()].some(t=>t.label==='分析类目'))addPicker(node);
       continue;
      }
      if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择|切换类目)/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
      set('category',path);
-     if(![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
+     if(![...targets.values()].some(t=>t.label==='分析类目'))addPicker(node);
     }else if(name==='分析周期'){
      if(periodName.test(text)){
       set('period',text);
@@ -1708,26 +1731,36 @@ function biWorkCards(entry,groups){
  for(const node of document.querySelectorAll(candidates)){
   if(node.textContent.trim().length>240||cards.some(card=>card.contains(node))||
      !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
-  const text=screenLabel(node),label=biReportCardLabel(text);
+  const text=screenLabel(node),label=biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,''));
   if(label===undefined||node.parentElement?.closest(surfaceTargets))continue;
+  let owner=node;
   if(!node.matches(surfaceTargets)){
    // A decorative frame may itself contain the actual link. Its href
    // must be checked on the link, not inferred from the frame.
    if(node.querySelector(surfaceTargets))continue;
-   if(getComputedStyle(node).cursor!=='pointer'&&
+   const delegated=label==='上新监控'&&text.length>15&&/竞争分析/.test(document.body.innerText);
+   const pointer=getComputedStyle(node).cursor==='pointer';
+   if(!pointer&&
       !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i],[class*="module" i],[class*="application" i]')&&
-      !(label==='上新监控'&&text.length>15&&/竞争分析/.test(document.body.innerText)&&
-       [...node.children].some(c=>screenLabel(c)===label)))continue;
+      !(delegated&&[...node.querySelectorAll('h2,h3,h4,div,span,p,[role=heading]')].some(c=>screenLabel(c)===label)))continue;
+   // A layout item can wrap the real, framework-bound tile. Clicking that
+   // wrapper never reaches its child. Keep the whole frame's safety checks
+   // and move only to an identical, visible pointer surface inside it.
+   if(delegated&&!pointer){
+    const tile=[...node.querySelectorAll('div,article,li')].find(el=>
+     screenVisible(el)&&getComputedStyle(el).cursor==='pointer'&&screenLabel(el)===text);
+    if(tile)owner=tile;
+   }
   }
   cards.push(node);
   if(!label||!navigationLabel(label)||getComputedStyle(node).pointerEvents==='none'||
      node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset],[type=submit],[data-href],[data-url]')||
      node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[tabindex],[data-href],[data-url]')||
-     ['aria-label','title'].some(name=>node.hasAttribute(name)&&node.getAttribute(name).trim()!==label))continue;
+     [node,owner].some(el=>['aria-label','title'].some(name=>el.hasAttribute(name)&&el.getAttribute(name).trim()!==label)))continue;
   const link=node.closest('a[href]');
   if(link&&(!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
   const list=groups.get(label)||[];
-  list.push({node,label,link,href:link?.href,selected:marked(node),cardText:text,biEntry:true});
+  list.push({node:owner,label,link,href:link?.href,selected:marked(node)||marked(owner),cardText:text,biEntry:true});
   groups.set(label,list);
  }
  return cards;
@@ -1835,12 +1868,12 @@ function biMonitor(entry,listingAccess,ranking){
   return link;
  };
  if(monitoring){
-  for(const node of document.querySelectorAll('button,a[href],li,[role=option],[role=button],[data-shop-id],div')){
+  for(const node of document.querySelectorAll('button,a[href],li,[role=option],[role=button],[data-shop-id],[data-store-id],div')){
    if(node.textContent.length>160||!screenVisible(node)||shops.some(s=>s.node.contains(node)))continue;
    const text=screenLabel(node);
    const name=text.match(/^(?:天猫|淘宝)?([\u4e00-\u9fffA-Za-z0-9·_-]{1,40}店)[（(]\d{1,5}[)）](?:添加时间[:：].{0,80})?$/)?.[1];
    if(!name||!safe(node)||node.closest('a[href]')&&!validLink(node))continue;
-   if(!node.matches('button,a,li,[role=option],[role=button],[data-shop-id],[class*="shop" i],[class*="item" i]')&&
+   if(!node.matches('button,a,li,[role=option],[role=button],[data-shop-id],[data-store-id],[class*="shop" i],[class*="store" i],[class*="item" i]')&&
       getComputedStyle(node).cursor!=='pointer')continue;
    const selected=marked(node)||node.matches('[aria-checked=true],[aria-current=true],[data-state=selected],[data-selected=true]')||
     /(?:Item|Shop|Store|Card)(?:Active|Selected|Current)(?:\b|_)/.test(node.className);
@@ -1849,7 +1882,7 @@ function biMonitor(entry,listingAccess,ranking){
    const highlighted=border&&parseFloat(style.borderTopWidth)>0&&+border[3]>+border[1]+70&&+border[3]>+border[2]+40&&
     style.backgroundColor!=='rgba(0, 0, 0, 0)'&&!node.matches(':hover,[aria-selected=false],[aria-checked=false]');
    const hint=topic&&text.includes(topic)?'同类':group&&group.test(text)?'相关':'';
-   const identity=JSON.stringify([name,node.getAttribute('data-shop-id')]);
+   const identity=JSON.stringify([name,node.getAttribute('data-shop-id')||node.getAttribute('data-store-id')]);
    if(!state.ids.has(identity))state.ids.set(identity,state.ids.size+1);
    const ordinal=state.ids.get(identity);
    if(ordinal>9999)continue;
@@ -2685,9 +2718,14 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
   // A framework may recreate unrelated controls on hover. Compare
   // their semantics and the same menu scroller before/after hover.
   // The actual click still requires the original live element below.
-  if(current.hoverOnly||next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
-     i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
-     screenScroll().node!==beforeHover)return 'acted';
+  // A category picker can repaint a toolbar or price tab on hover. Only
+  // its own menu or an expanded trigger confirms that the menu opened.
+  const menu=list=>list.filter(i=>i.label.startsWith('类目 · ')).map(i=>i.label).join('|');
+  const opened=list=>menu(list)!==menu(items)||node.getAttribute('aria-expanded')==='true';
+  if(current.hoverOnly||(picker?opened(next.items):
+     next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
+      i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
+     screenScroll().node!==beforeHover))return 'acted';
   if(!next.items.some(sameControl))return 'changed';
   if(coveredControl(node))return 'popup';
   if(picker){
@@ -2699,8 +2737,7 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
    if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
    const afterPress=screenActions(entry,site,state.listingAccess,state.ranking);
    if(afterPress.condition)return afterPress.condition;
-   const menu=list=>list.filter(i=>i.label.startsWith('类目 · ')).map(i=>i.label).join('|');
-   if(menu(afterPress.items)!==menu(items))return 'acted';
+   if(opened(afterPress.items))return 'acted';
    if(!afterPress.items.some(sameControl)||coveredControl(node))return 'changed';
   }
  }

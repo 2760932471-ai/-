@@ -9,6 +9,25 @@ export const modelRoles={
  vision:{label:'查看图片附件',models:[terra]}
 };
 
+// A workspace can reorder existing names only. It cannot add a provider,
+// opt a model into a new capability or disable the remaining fallbacks.
+function validOrder(key,names){
+ const defaults=Object.hasOwn(modelRoles,key)&&modelRoles[key].models;
+ return defaults&&defaults.length>1&&Array.isArray(names)&&names.length===defaults.length&&
+  defaults.every(name=>names.includes(name));
+}
+export function orderedModels(key,order){
+ return [...(validOrder(key,order?.[key])?order[key]:modelRoles[key].models)];
+}
+export function checkedModelOrder(order){
+ if(!order||Array.isArray(order)||typeof order!=='object'||
+    ![Object.prototype,null].includes(Object.getPrototypeOf(order))||
+    !Object.entries(order).every(([key,names])=>validOrder(key,names))){
+  throw Error('模型顺序无效，请按原场景排列全部候选模型，不能遗漏、重复或添加其他模型。');
+ }
+ return Object.fromEntries(Object.entries(order).map(([key,names])=>[key,[...names]]));
+}
+
 export function taskNeed(text='',decision={},planning=false){
  if(decision.marketStudy?.openCategory||decision.marketStudy?.verifiedOnly||decision.inquiry||/还没想好|卖什么|你来定|怎么选|是否值得|适合.*卖|权衡|取舍|矛盾|冲突|反证|根因|多来源|决策|战略|方案评估|风险评估|交叉验证|多方核实|分析原因|原因分析/.test(text))return 'reasoning';
  if(/提取|抽取|字段映射|打标签|按.*分类|格式化|转成(?:表格|JSON|CSV)/i.test(text))return planning?'routine':'extract';

@@ -16,7 +16,7 @@ test('login paints inline frames immediately, sends input ahead of stale pixels 
  await page.route('**/*',route=>{
   const file=new URL(route.request().url()).pathname.slice(1);
   if(!file)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/browser-sessions.css"><body></body>'});
-  if(!['style.css','browser-sessions.css','task-browser.js','deliberation.js','employee-categories.js','browser-sessions.js','browser-bookmarks.js','report-computer.js','report-extension.js'].includes(file))return route.abort();
+  if(!['style.css','browser-sessions.css','task-browser.js','deliberation.js','goal-language.js','employee-categories.js','browser-sessions.js','browser-bookmarks.js','report-computer.js','report-extension.js'].includes(file))return route.abort();
   return readFile(new URL('../public/'+file,import.meta.url)).then(body=>route.fulfill({contentType:file.endsWith('js')?'text/javascript':'text/css',body}));
  });
  await page.goto('https://workbench.test/');

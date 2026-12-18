@@ -6,7 +6,7 @@ import {selectionBriefText,reviewedSelectionPlan} from '../../public/selection-b
 import {canReassessSelection} from '../../public/selection-mode.js';
 import {buildEvidenceChain,recordFindings,attachCalculationEvidence} from './evidence-chain.js';
 import {imageRoles} from '../../public/image-routing.js';
-import {modelRoles,taskNeed,stepNeed} from '../../public/model-routing.js';
+import {modelRoles,taskNeed,stepNeed,orderedModels,checkedModelOrder} from '../../public/model-routing.js';
 import {investigateDecision,applyDecision} from './decision-study.js';
 import {studySourcesCurrent} from './study-sources.js';
 import {reviewOffers,summarizeOffers,visualDirection} from './offer-review.js';
@@ -163,10 +163,26 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
  function routesFor(d,taskModelId){
   return Object.fromEntries(Object.keys(modelRoles).map(need=>{
    let route=analysisRoute(d,taskModelId,need);
+   if(route.source==='auto'&&d.flowSettings?.modelOrder?.[need])route.order=orderedModels(need,d.flowSettings.modelOrder);
    if(need==='vision'&&!modelRoles.vision.models.includes(route.model))route={source:route.source,reason:'缺少已验证的看图模型'};
    if(d.routingPolicy)route={...route,standbys:frozenStandbys(d,route,need,requireChatModel)};
    return [need,route];
   }));
+ }
+ // A deliberate retry after changing the page priority is a new routing
+ // boundary for this role alone. Do not rebind on login, refresh, or edits
+ // to the model registry, or while a transport call is in flight.
+ function retryPageRoute(d,g){
+  const f=g.flow,prior=f.modelRoutes?.page;
+  if(f.status!=='blocked'||g.planningModelId||prior?.source!=='auto'||
+     f.modelCalls?.some(call=>call.status==='running'))return;
+  const names=orderedModels('page',d.flowSettings?.modelOrder);
+  if(names.every((name,i)=>name===(prior.order||modelRoles.page.models)[i]))return;
+  const next=routesFor(d).page;
+  if(next.source!=='auto')return;
+  if(!next.id)fail('当前没有可用的网页判断模型，请先检查模型连接和路由授权。');
+  f.modelRoutes.page=next;
+  event(g,'本次重试按当前自动选择顺序使用「'+next.model+'」判断网页，保留原任务进度。');
  }
  function goalNeed(g){
   const contract=buildGoalContract(g);
@@ -207,7 +223,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const reviewer=review&&live.flow.reviewRoute;
     const route=reviewer||live.flow.modelRoutes?.[need]||live.flow.analysisRoute;
     const auto=route?.source==='auto';
-    const plannedModel=auto?modelRoles[need].models[0]:route?.model;
+    const plannedModel=auto?(route.order||modelRoles[need].models)[0]:route?.model;
     let fallbackReason=route?.fallbackReason;
     const modelIssue=live.flow.modelIssue;
     const role=review?'review':need;
@@ -379,9 +395,9 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.5。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.6。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
- function restartReport(g,reason,resume){
+ function restartReport(d,g,reason,resume){
   const previous=g.flow;
   const why=reason==='decision'?'旧版未能匹配当前网页的操作或引用，取数暂停。':
    reason==='recheck'?'本次没有核实到报表行。':reason==='empty'?'旧版未能核实报表数据，三站取数暂停。':
@@ -399,12 +415,13 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.5，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.6，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
    const node=previous.nodes.find(n=>recoverableReportStep(g,n)==='recheck');
    if(!node)return;
+   retryPageRoute(d,g);
    node.status='pending';node.error=null;node.missing=[];
    node.reportResumeRunId=node.runId;
    delete node.reportRetryable;
@@ -765,11 +782,16 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const resume=/^(?:请|那就)?(?:继续(?:执行)?|接着做|重试)[吧啊呀啦。！!\s]*$/.test(m.text);
     if(missingResearchRoute(g)){
      if(resume)return action(d,g,{kind:'replan',expectedVersion:g.version});
+     if(g.flow.plan.dispatch){
+      const issue=g.flow.plan.dispatch.roleFallback?steps[0].error:'上次规划时，分析模型未通过域名校验。';
+      event(g,issue+' 在「AI 基础能力配置」测试连接，成功后回复「继续」，将重新核对分工和网站授权。');
+      return g;
+     }
      event(g,'原计划没有确定可用来源。回复「继续」，总控会重新核对当前空间的岗位、技能和网站，保留历史成果。');
      return g;
     }
     const restart=steps.length===1&&recoverableReportStep(g,steps[0]);
-    if(restart){restartReport(g,restart,resume);return g;}
+    if(restart){restartReport(d,g,restart,resume);return g;}
     const report=steps.length===1&&interruptedReport(g,steps[0]);
     if(report){
      const step=steps[0],dispatch=g.flow.plan.dispatch,sites=browserSites(g.id);
@@ -902,7 +924,8 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    if(g.flow.status==='planning_failed'){g.flow.status='planning';g.flow.error=null;delete g.flow.modelIssue;}
    else for(const n of g.flow.nodes.filter(n=>['failed','needs_input'].includes(n.status)&&(!input.nodeId||input.nodeId===n.id))){
     const restart=recoverableReportStep(g,n);
-    if(restart){restartReport(g,restart,true);return g;}
+    if(restart){restartReport(d,g,restart,true);return g;}
+    if(n.capability==='browser.investigate')retryPageRoute(d,g);
     if(n.runId&&monitoredNode(g,n))n.reportResumeRunId=n.runId;
     if(n.capability==='browser.investigate'&&g.flow.plan?.dispatch?.reportIssue)retryReportDispatch(g,browserSites(g.id));
     if(n.marketBrief||n.decisionBrief){
@@ -1069,6 +1092,15 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
  }
  async function saveSettings(input){return transaction(d=>{
   const old={...flowDefaults(),...d.flowSettings};if(input.revision!==old.revision)fail('总控设置已更新');
+  const modelOrder=input.modelOrder===undefined?old.modelOrder:checkedModelOrder(input.modelOrder);
+  // The model directory edits just this workspace's priorities. A fresh
+  // workspace has no routing field yet, and null alone means legacy rules.
+  if(input.modelOrder!==undefined&&Object.keys(input).every(key=>['revision','modelOrder'].includes(key))){
+   d.flowSettings={...old,revision:old.revision+1,modelOrder,
+    routing:old.routing||(old.modelId?'manual':d.flowSettings?.modelId===null?'rules':'auto'),
+    monitorReports:old.monitorReports??(old.revision===1&&old.maxCalls===24)};
+   return d.flowSettings;
+  }
   const automatic=input.modelId==='@auto';
   if(!automatic&&input.modelId&&!d.models.some(m=>m.id===input.modelId&&!/^gpt-image-/i.test(m.model)))throw new Error('所选模型连接不存在，请刷新后重新选择');
   for(const [key,min,max]of [['parallel',1,4],['maxNodes',2,16],['maxCalls',4,40]])if(!Number.isInteger(input[key])||input[key]<min||input[key]>max)throw new Error(key+' 配置超出允许范围');
@@ -1080,7 +1112,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   // Model-only saves omit this flag. A legacy client changing the limit
   // without the flag still expects its new fixed limit to apply.
   const monitorReports=input.monitorReports??(input.maxCalls===old.maxCalls&&(old.monitorReports??(old.revision===1&&old.maxCalls===24)));
-  d.flowSettings={revision:old.revision+1,reviewModelId,autoPublish,monitorReports,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
+  d.flowSettings={revision:old.revision+1,...(modelOrder?{modelOrder}:{}),reviewModelId,autoPublish,monitorReports,modelId:automatic?null:input.modelId||null,routing:automatic?'auto':input.modelId?'manual':'rules',framework:input.framework===true,parallel:input.parallel,maxNodes:input.maxNodes,maxCalls:input.maxCalls};return d.flowSettings;
  });}
  async function saveTemplate(id,input){return transaction(d=>{const g=find(d,id);if(g.version!==input.expectedVersion)fail('目标版本已变化');if(g.stage!=='completed')fail('验收目标后才可沉淀为复用模板');const plan=validateFlow(g.flow.plan,settings());d.flowTemplates??=[];const existing=d.flowTemplates.find(t=>t.sourceGoal===g.id&&t.sourceVersion===g.version);if(existing)return existing;const t={...plan,id:randomUUID(),description:plan.rationale,sourceGoal:g.id,sourceVersion:g.version,createdAt:now()};d.flowTemplates.push(t);return t;});}
  async function plan(id){
@@ -1162,7 +1194,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    const study=proposed.contract.decision.marketStudy;
    if(dispatch){
     g.flow.calls+=planningCalls;
-    const budgetNote=configureReportBudget(g,dispatch);
+    const budgetNote=dispatch.roleFallback?'':configureReportBudget(g,dispatch);
     if(dispatch.growth?.role)event(g,'先试用数字员工「'+dispatch.growth.role.name+'」。复核本轮证据与适用范围后再决定是否上架。');
     const job=dispatch.commission;
     if(job){
@@ -1195,7 +1227,15 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const n=imageTarget(g.flow.nodes,text);if(n)(n.imageEdits??=[]).push(text);
    }
    delete g.flow.earlyImageEdits;delete g.flow.pickCheckpoint;g.flow.status='running';g.flow.error=null;
-   event(g,(proposed.planner==='model'?'总控模型':'基础组合器')+'已'+(proposed.source==='template'?'选择任务流：':'创建任务流：')+proposed.name+'。'+proposed.rationale,'flow-activity');sync(g);
+   if(dispatch?.roleFallback){
+    // The user must repair the model first. Do not start a report, charge a
+    // second call, or pretend an employee proposal was received.
+    const first=g.flow.nodes[0];
+    const message=dispatch.connectionIssue+' 连接测试通过后，在本任务回复「继续」重新核对分工和网站授权。';
+    Object.assign(first,{status:'needs_input',failureKind:'model_connection',error:message,missing:[message]});
+    event(g,message,'flow-activity');
+   }else event(g,(proposed.planner==='model'?'总控模型':'基础组合器')+'已'+(proposed.source==='template'?'选择任务流：':'创建任务流：')+proposed.name+'。'+proposed.rationale,'flow-activity');
+   sync(g);
   });
  }
  async function enrich(offer,refresh=false){
@@ -1267,7 +1307,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const goal=find(d,g.id),current=goal.flow.nodes.find(step=>step.runId===n.runId);
     recordStation(goal,current,entry);
     const actions=current.browserProgress?.runId===n.runId?current.browserProgress.actions:[];
-    if(entry.label)actions.push({label:entry.label,site:entry.siteName,status:'pending'});
+    if(entry.label)actions.push({label:entry.label,site:entry.siteName,status:'pending',...(entry.origin?{origin:entry.origin}:{})});
     const last=actions.at(-1);
     if(entry.outcome&&last?.site===entry.siteName&&last.status==='pending')last.status=entry.outcome;
     const previous=current.browserProgress;

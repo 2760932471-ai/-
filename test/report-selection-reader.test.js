@@ -45,6 +45,52 @@ test('guided reader follows visible selection filters and same-origin commercial
   assert.equal(await tab.evaluate(ref=>clickRef(ref),ref),expect);
  };
  const labels=p=>p.controls.map(c=>c.label);
+ await t.test('达摩盘命中面包屑内部的类目控件，生意参谋命中静态类目旁的切换按钮',async()=>{
+  for(const [site,markup,category] of [
+   ['dmp','<span>分析类目</span><div><div role="combobox" id="trigger">家装主材/厨房/水槽套餐</div></div>','家装主材/厨房/水槽套餐'],
+   ['sycm','<button id="trigger">切换类目</button><span>家装主材 … 水槽单品</span>','水槽单品']
+  ]){
+   await show(site,'<h2>'+(site==='dmp'?'市场榜单':'市场排行')+'</h2><section>'+markup+'</section>');
+   await tab.evaluate(()=>{
+    document.getElementById('trigger').onclick=()=>{
+     document.body.insertAdjacentHTML('beforeend','<div role="listbox" aria-label="类目"><li role="option">卫浴五金</li></div>');
+    };
+   });
+   const current=await see();
+   assert.equal(labels(current).filter(name=>name==='分析类目').length,1,JSON.stringify(current));
+   if(site==='dmp')assert.equal(current.market?.category,category);
+   else assert.ok(current.section.includes('分析类目 · '+category),JSON.stringify(current));
+   await click(current,'分析类目');
+   assert.ok(labels(await see()).includes('类目 · 卫浴五金'));
+  }
+ });
+ await t.test('类目触发器不能提升跳转链接、不同文案按钮或表单提交',async()=>{
+  for(const [site,markup] of [
+   ['dmp','<span>分析类目</span><div><div role="combobox" data-url="/delete">家装主材/厨房/水槽单品</div></div>'],
+   ['dmp','<span>分析类目</span><div>水槽单品<button>支付</button></div>'],
+   ['sycm','<form><button>切换类目</button><span>水槽单品</span></form>']
+  ]){
+   await show(site,'<section>'+markup+'</section>');
+   assert.ok(!labels(await see()).includes('分析类目'));
+  }
+ });
+ await t.test('分析类目悬停只触发了无关导航重绘时仍点选原控件，已展开时不会再次点击',async()=>{
+  for(const expanded of [false,true]){
+   await show('dmp','<h2>市场榜单</h2><div><span>分析类目</span><button id="category" aria-expanded="false">家装主材/厨房/水槽套餐</button></div>'+
+    '<nav id="toolbar"></nav><table><tr><th>宝贝名称</th><th>成交件数</th></tr><tr><td>旧水槽套餐</td><td>80</td></tr></table>');
+   await tab.evaluate(expanded=>{
+    const picker=document.querySelector('#category');
+    window.clicks=0;
+    picker.onmouseenter=()=>{
+     document.querySelector('#toolbar').innerHTML='<button>市场分析</button>';
+     if(expanded)picker.setAttribute('aria-expanded','true');
+    };
+    picker.onclick=()=>window.clicks++;
+   },expanded);
+   await click(await see(),'分析类目');
+   assert.equal(await tab.evaluate(()=>window.clicks),expanded?0:1);
+  }
+ });
  await t.test('达摩盘的分段按钮按实选样式识别宝贝和热销新品，先等待旧行退出',async()=>{
   await show('dmp',`<style>.track{display:inline-flex;background:#eee;padding:5px}
    .track a{padding:6px 12px;cursor:pointer;color:#777}.track .chosen{color:#5363fa;background:white;border-radius:18px;box-shadow:0 1px 4px #0002}</style>

@@ -563,3 +563,38 @@ test('an automatic browser task sends only the page judgments to Terra',async t=
  for(const [phase,model] of dispatched)assert.equal(model,phase==='browser_decision'?'gpt-6.1-terra':'gpt-6.3-astra',phase);
  assert.equal(g.flow.modelCalls.filter(c=>c.need==='page'&&c.model==='gpt-6.1-terra').length,2);
 });
+
+test('网页模型优先级实际生效，取证途中调整只影响下一轮，保留调用记录和手动设置',async t=>{
+ const page=['gpt-6.3-astra','gpt-6.1-terra','gpt-6.2-sol','gpt-6.2-astra'];
+ let changed=false;
+ const {p,dir}=await setup(t,{autoRoute:true,afterSnapshot:async()=>{
+  if(changed)return;
+  changed=true;
+  await p.flows.saveSettings({revision:p.flows.view().settings.revision,modelOrder:{page}});
+ }});
+ const run=async requestId=>{
+  const goal=await p.create({executionMode:'flow',text:'浏览器采集后做市场趋势分析',requestId});
+  for(let i=0;i<8;i++)await p.pump();
+  const g=p.goals().find(item=>item.id===goal.id);
+  assert.equal(g.stage,'review');
+  const calls=g.flow.modelCalls.filter(c=>c.need==='page');
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(c=>c.model===c.plannedModel&&!c.fallbackReason));
+  return calls.map(c=>c.model);
+ };
+ assert.deepEqual(await run('auto-in-progress'),Array(2).fill('gpt-6.1-terra'));
+ assert.deepEqual(await run('auto-after-change'),Array(2).fill('gpt-6.3-astra'));
+ const view=p.flows.view();
+ assert.equal(view.modelRoutes.vision.model,'gpt-6.1-terra');
+ assert.equal(view.modelRoutes.page.model,page[0]);
+ await p.close();
+ const next=await createPlatform(dir);
+ t.after(()=>next.close());
+ assert.deepEqual(next.flows.view().settings.modelOrder,{page});
+ assert.equal(next.flows.view().modelRoutes.page.model,page[0]);
+ const {modelOrder,...other}=next.flows.view().settings;
+ await next.flows.saveSettings({...other,modelId:view.modelRoutes.vision.id});
+ assert.equal(next.flows.view().modelRoutes.page.source,'workspace');
+ assert.equal(next.flows.view().modelRoutes.page.model,'gpt-6.1-terra');
+ assert.deepEqual(next.flows.view().settings.modelOrder,{page});
+});

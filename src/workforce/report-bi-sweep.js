@@ -96,9 +96,14 @@ export function createBiSweep(process,mission,goal=''){
   const detail=pending;
   pending=undefined;
   if(!selecting&&!detail&&!entry&&(!page.tables.length||mission?.sweep||section.includes('竞争分析'))){
-   const menus=buttons.filter(s=>/^(?:竞店上新监控|上新监控|竞店上新|店铺上新)$/.test(s));
-   const action=pick('上新监控')||menus.length===1&&pick(menus[0]);
+   const menus=buttons.filter(s=>/^(?:竞店上新监控|上新监控|竞店上新|店铺上新)(?:·[\u4e00-\u9fff]+)?(?:\(\d+\))?$/.test(s));
+   const action=menus.length===1&&!/[·(]/.test(menus[0])&&pick(menus[0]);
    if(action){entry=true;projectMarketRows(page,[]);return action;}
+   if(menus.length&&mission?.sweep){
+    projectMarketRows(page,[]);
+    gap='边界 BI 有多个上新入口，未自动选择。请在「竞争分析」进入「上新监控」，确认左侧店铺后重试本站。';
+    return;
+   }
   }
   if(!selecting&&!detail&&(priceOnly||priceQuestion)){
    const flat=page.tables.length&&page.tables.every(([header])=>{
@@ -255,13 +260,22 @@ export function createBiSweep(process,mission,goal=''){
     moves.add(key);return {action:'scroll',value:'down',label:'向下滚动'};
    }
   }
+  if(!visited.size&&!received.size&&!detail&&(entry||mission?.sweep&&
+     (section.includes('上新监控')||section.includes('竞争分析')))){
+   // An unconfirmed transition is a recoverable navigation gap. Do not
+   // report a completed sweep with zero new products or reuse its controls.
+   gap=(entry?'已尝试进入「上新监控」，':'边界 BI ')+
+    '尚未核实已选店铺和上新商品。请在「竞争分析 → 上新监控」选中左侧店铺，确认右侧上新日期和商品卡片后重试本站。';
+   return;
+  }
   if(selecting||detail||entry||missingDate||old||received.size){
    finish=progress()+
     (expected>visited.size||missingShop?'有店铺未能核实，不能视为全店覆盖。':'')+
     (!expected?'未核实监控店铺总数。':'')+
     (missingDate?'无明确上新日期的行未计入近期新品。':'')+
     (restricted?'商品详情需要登录或验证，已停止跨站核查。':'')+
-    (unknown||unlinked||unverified?'部分商品详情或已售未核实。':'');
+    (unknown||unlinked||unverified?'部分商品详情或已售未核实。':'')+
+    (unlinked?'请核对本空间边界 BI 和天猫授权，以及商品卡片的详情入口。':'');
    if(!received.size)gap=finish;
   }
  }

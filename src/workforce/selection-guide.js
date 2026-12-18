@@ -76,6 +76,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
  const finishedBands=new Set(),restoredBands=new Set();
  const scan=site==='sycm'&&createRankingScan(sink||category,goal,target);
  let gap='',note='',finish='';
+ let pendingCategory=false,seekFrom=Infinity;
  function inspect(page,resume=false,preference){
   finish='';
   gap=note='';
@@ -188,13 +189,39 @@ export function createSelectionGuide(site,process,mission,goal=''){
    if(action)return action;
   }
   const matches=sink?sinkCategory(path)===sink:active===category||department&&departmentCategory(active)&&!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(path);
+  if(matches)pendingCategory=false;
   if(matches&&(page.scroll?.filter==='category'||[...options].some(s=>s.startsWith('类目·')))){
    const close=choose(s=>s==='分析类目',{phase:'close:'});
    if(close)return close;
    return reject('类目菜单仍在展开，未引用遮挡的商品数据。');
   }
-  if(category&&!matches&&(hasPicker||active||sink)){
-   if(preference&&controls.includes(preference)&&preference.label.startsWith('类目 · ')){
+  if(category&&!matches&&(hasPicker||active||sink||pendingCategory)){
+   const parent=s=>s===category||parentOf(s,category)||department&&departmentBranch(s);
+   const labels=[...options].filter(s=>s.startsWith('类目·'));
+   const name=s=>s.slice('类目·'.length).split('/').filter(p=>!/^(全部|不限|全部类目)$/.test(p)).at(-1)||'';
+   // The applied category is visible in the snapshot even when the picker
+   // itself is above the viewport. Seek it on the same page, never on an
+   // unrelated grid or inside a filter pane. Require a decreasing position.
+   if(!parent(active))pendingCategory=true;
+   if(pendingCategory&&!hasPicker&&!page.scroll?.filter&&page.scroll?.up&&
+      page.scroll.position>0&&page.scroll.position<seekFrom){
+    seekFrom=page.scroll.position;
+    suppressed(page);
+    return {action:'scroll',value:'up',label:'向上滚动'};
+   }
+   // In a cascading picker a confirmed parent can close the menu. Open
+   // once per actual breadcrumb, not once for the entire station.
+   const openPicker=()=>choose(s=>s==='分析类目',{phase:'picker:'+(path||'')+':'});
+   // An exact in-scope option outranks an unrelated suggestion from the
+   // page model. Never infer success until the applied breadcrumb changes.
+   const valid=s=>categoryRoute(s.slice('类目·'.length),sink||category);
+   const exact=labels.filter(s=>valid(s)&&(sink?sinkCategory(s.slice('类目·'.length))===sink:
+    name(s)===category||department&&bathroomScope(name(s))));
+   if(exact.length===1){
+    const action=pick(exact[0]);
+    if(action)return action;
+   }
+   if(!exact.length&&preference&&controls.includes(preference)&&preference.label.startsWith('类目 · ')){
     const name=normalize(preference.label).slice('类目·'.length);
     if(categoryRoute(name,sink||category)){
      const step=pick(normalize(preference.label));
@@ -204,7 +231,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
    if(sink){
     // The SYCM picker has three columns. The final option may be a
     // compound label such as 厨盆/水槽 > 水槽单品, alongside 水槽套餐.
-    const choices=[...options].filter(s=>s.startsWith('类目·'));
+    const choices=labels;
     const route=[s=>sinkCategory(s)===sink,s=>/^(?:厨盆|厨房)\/水槽$/.test(s),
      s=>s==='厨房',s=>s==='家装主材'];
     for(const test of route){
@@ -216,7 +243,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
      }
     }
     if(!choices.length&&!page.scroll?.filter){
-     const open=pick('分析类目');
+     const open=openPicker();
      if(open)return open;
     }
     if(page.scroll?.filter==='category'){
@@ -230,22 +257,21 @@ export function createSelectionGuide(site,process,mission,goal=''){
     }
     return reject('未确认切换至「'+sink+'」，不采用'+(active?'「'+active+'」':'当前类目')+'的商品表。');
    }
-   const parent=s=>s===category||parentOf(s,category)||department&&departmentBranch(s);
    // Select a visible ancestor only to reach a matching branch. A broad
    // report may contribute named items, never a whole-category result.
-   const labels=[...options].filter(s=>s.startsWith('类目·'));
-   const name=s=>s.slice('类目·'.length).split('/').filter(p=>!/^(全部|不限|全部类目)$/.test(p)).at(-1)||'';
    const priority=s=>department?departmentPriority(s):
     s===category?4:category.endsWith(s)?3:parent(s)?2:
     /卫浴|花洒|龙头|地漏|浴室|马桶/.test(category)&&/^(?:家装主材|家居建材|家具建材|厨房卫浴)$/.test(s)?1:0;
-   const matching=labels.filter(s=>priority(name(s))&&(!department||!/(?:^|\/)厨房(?:龙头)?(?:\/|$)/.test(s.slice(3))))
+   const matching=labels.filter(s=>priority(name(s))&&valid(s))
     .sort((a,b)=>priority(name(b))-priority(name(a))||name(b).length-name(a).length);
    const candidate=matching.find(s=>name(s)!==active&&!attempted.has(s)&&(!parent(active)||priority(name(s))>priority(active)));
-   const action=candidate?pick(candidate):!labels.length&&pick('分析类目');
+   // Some pages keep the old kitchen shortcuts visible next to a closed
+   // picker. These shortcuts are not proof that the category menu opened.
+   const action=candidate?pick(candidate):!page.scroll?.filter&&(!labels.length||!matching.length&&!parent(active))&&openPicker();
    if(action)return action;
    if(page.scroll?.filter==='category'){
     const direction=page.scroll.down?'down':page.scroll.up?'up':'';
-    const key=JSON.stringify([direction,labels]);
+    const key=JSON.stringify([direction,page.scroll.position,labels]);
     if(direction&&!attempted.has(key)){
      attempted.add(key);
      suppressed(page);
@@ -253,7 +279,9 @@ export function createSelectionGuide(site,process,mission,goal=''){
     }
    }
    if(!parent(active)){
-    reject('尚未切换到目标类目「'+category+'」，未采用'+(active?'「'+active+'」':'当前类目')+'的市场排行。');
+    const cause=page.scroll?.filter==='category'||labels.length?'类目菜单未找到可核实的目标入口。':
+     options.has('分析类目')?'类目入口未展开或切换未生效。':'当前画面没有可操作的类目入口。';
+    reject('尚未切换到目标类目「'+category+'」，未采用'+(active?'「'+active+'」':'当前类目')+'的市场排行。'+cause);
     return;
    }
    // Do not quote the old grid behind a category picker. Once the
@@ -263,6 +291,7 @@ export function createSelectionGuide(site,process,mission,goal=''){
     if(close)return close;
     return reject('类目菜单仍在展开，未引用遮挡的商品数据。');
    }
+   pendingCategory=false;
    if(page.tables.length)projectMarketRows(page,productSample(page,category,active,process?.qualitative===true&&process.research?.qualitative===true));
    note='仅核实了上级类目，按商品名判断关联性，不代表目标细分类目整体。';
   }

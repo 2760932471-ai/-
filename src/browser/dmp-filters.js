@@ -218,6 +218,21 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
  const add=(node,text,selected=false)=>{
   if(eligible(node)&&navigationLabel(text))targets.set(node,{label:text,selected});
  };
+ // A static DMP wrapper can have exactly the same text as its nested
+ // combobox. Bind hover, press and click to the real visible control.
+ // Never substitute a neighbour, a generic icon, or a partial label.
+ const pickerControl='button,[role=button],[role=combobox],[aria-haspopup=listbox],[aria-haspopup=tree],[aria-haspopup=menu]';
+ const pickerText=node=>label(node).replace(/^(?:分析类目|切换类目)[:：]?/,'');
+ const safePicker=node=>eligible(node)&&!node.closest('a,[role=link],[data-url],[data-href],[form],[type=submit],label[for]')&&
+  !node.querySelector('a,[role=link],[data-url],[data-href],label[for]');
+ const addPicker=node=>{
+  if(!sycm&&!node.matches(pickerControl)&&pickerText(node)){
+   const triggers=[...node.querySelectorAll(pickerControl)].filter(child=>
+    pickerText(child)===pickerText(node)&&safePicker(child));
+   if(triggers.length===1)node=triggers[0];
+  }
+  if(safePicker(node))add(node,'分析类目');
+ };
  const selected=node=>marked(node)||node.matches('[aria-checked=true],[aria-current=date]');
  const groups=new Map();
  const group=(name,root)=>{
@@ -240,12 +255,20 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   const text=label(node),caption=text.match(rangePattern);
   const captionOnly=/^(?:切换|分析)类目[:：]?$/.test(text)&&node.nextElementSibling&&
    !!marketFilters({category:filterPath(node.nextElementSibling,label(node.nextElementSibling))});
+  // SYCM sometimes puts the actual button on the left and renders the
+  // selected category as plain text on the right. Retain the text as
+  // evidence of selection but activate only the adjacent switch control.
+  if(sycm&&captionOnly&&/^切换类目[:：]?$/.test(text)&&node.matches(pickerControl)&&
+     safePicker(node)&&visible(node.nextElementSibling)&&
+     !node.nextElementSibling.matches(pickerControl+','+option)&&
+     !node.nextElementSibling.querySelector(pickerControl+','+option+','+excluded)&&
+     getComputedStyle(node.nextElementSibling).cursor!=='pointer')addPicker(node);
   if(!captionOnly&&(sycm&&text.startsWith('切换类目')||text.startsWith('分析类目'))&&
      (node.matches(option+',[role=combobox],[aria-haspopup]')||getComputedStyle(node).cursor==='pointer')&&eligible(node)){
    const path=filterPath(node,text);
    if(!path||marketFilters({category:path})){
     if(path)set('category',path);
-    add(node,'分析类目');
+    addPicker(node);
     group('分析类目',node);
    }
   }
@@ -321,13 +344,13 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
     if(name==='分析类目'){
      const path=filterPath(node,text);
      if(!sycm&&!path&&/(?:…|\.{3})$/.test(text)){
-      if(![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
+      if(![...targets.values()].some(t=>t.label==='分析类目'))addPicker(node);
       continue;
      }
      if(!marketFilters({category:path})||/^(?:选择类目|全部类目|请选择|切换类目)/.test(path))continue;
      if(node!==root&&!node.matches(option+',[role=combobox],[aria-haspopup]')&&label(root)!==text)continue;
      set('category',path);
-     if(![...targets.values()].some(t=>t.label==='分析类目'))add(node,'分析类目');
+     if(![...targets.values()].some(t=>t.label==='分析类目'))addPicker(node);
     }else if(name==='分析周期'){
      if(periodName.test(text)){
       set('period',text);

@@ -5,7 +5,8 @@ import {createTmallBrowser} from '../public/tmall-browser.js';
 import {createCloudBrowser} from '../public/cloud-browser.js';
 import {createFlowsUI} from '../public/flows.js';
 import {createTaskBrowserPanel} from '../public/task-browser.js';
-import {decisionMarkdown} from '../public/deliberation.js';
+import {decisionMarkdown,missingResearchRoute,recoverableReportStep,selectionModelBlock} from '../public/deliberation.js';
+import {selectionOwnerId} from '../public/employee-categories.js';
 import {sourcingSearch} from '../public/sourcing.js';
 
 function browser(t,sendMessage){
@@ -36,6 +37,124 @@ function pickGoal(){
   plan:{contract:{decision:{sources:'available'}},deliberation:{version:1,mode:'open',adaptive:true,options:[{id:'commute',label:'通勤用杯',rationale:'核对防漏表现',test:'查验密封结构'}],unknowns:['目标渠道'],actions:[action]}}
  }};
 }
+
+function blockedSelection(legacy=true){
+ const text='分析一下近期有哪些卫浴五金值得打样，选出最值得验证的一款。';
+ const goal=pickGoal(),f=goal.flow;
+ Object.assign(goal,{mode:'flow',stage:'draft',text,messages:[],audit:[]});
+ f.supervisorVersion=legacy?'0.57.8':'0.57.9';
+ f.modelCalls=legacy?[1,2].map(i=>({id:'call-'+i,status:'failed',phase:'目标分析与规划',
+  transport:{stage:'resolve',detail:'SECRET_PROVIDER_TEXT'}})):[];
+ const capability=legacy?'analysis.market_trend':'browser.investigate';
+ f.nodes=['study','opportunity','summary'].map((id,i)=>({id,title:id,status:'pending',artifactIds:[],dependsOn:[],
+  capability:[capability,'analysis.opportunity','result.compile'][i]}));
+ Object.assign(f.nodes[0],{status:'needs_input'},legacy?
+  {runId:'first-run',failureKind:'missing_input',error:'市场趋势分析需要本任务带来源的业务资料，可由浏览器采集或任务附件提供。'}:
+  {failureKind:'model_connection',error:'分析模型需要配置密钥。'});
+ f.plan={planner:'rules',contract:{brief:text,decision:{sources:legacy?'workspace':'available'}},dispatch:{
+  sources:legacy?'workspace':'browser',employeeId:legacy?null:selectionOwnerId,skills:[],
+  muyajuProcess:{channelGuide:'muyaju',category:'卫浴五金',path:'opportunity',sources:[],unverifiedPlan:legacy},
+  ...(legacy?{considered:{consultedId:selectionOwnerId,responded:false}}:{roleFallback:true,commission:{mode:'lead'}})
+ }};
+ return goal;
+}
+
+test('旧版规划卡在分析模型域名校验时，讨论和步骤给出同一任务的修复入口，过期点击无效',async t=>{
+ const {clicks}=browser(t),goal=blockedSelection(),writes=[],notices=[];
+ const state={goal:goal.id,goals:[goal],flows:{capabilities:[],modelReady:true}};
+ const {ui}=supervisedUI(state,{act:async(...args)=>writes.push(args),toast:msg=>notices.push(msg)});
+ for(const html of [ui.discussion(goal),ui.panel(goal)]){
+  assert.match(html,/域名校验失败.*慕雅居选品负责人/s);
+  assert.match(html,/href="#ai-config\/models".*AI 基础能力配置.*测试连接.*重新评估分工与来源/s);
+  assert.doesNotMatch(html,/SECRET_PROVIDER_TEXT|从此步继续|补充分析资料|data-browser-start/);
+ }
+ const button={dataset:{flowReplan:goal.id,modelReplanVersion:String(goal.version)}};
+ const click=()=>Promise.all(clicks.map(fn=>fn({target:{closest:s=>s.startsWith('[data-flow-replan],')?button:null}})));
+ goal.version++;await click();goal.version--;
+ goal.flow.nodes[0].status='succeeded';await click();goal.flow.nodes[0].status='needs_input';
+ assert.equal(notices.length,2);
+ assert.equal(writes.length,0);
+ await Promise.all([click(),click()]);
+ assert.deepEqual(writes,[['replan',{expectedVersion:2},goal.id]]);
+});
+
+test('旧版只恢复模型域名失败且没取过数的选品单，不能重做已完成站点、授权变更或本地限定任务',()=>{
+ const goal=blockedSelection();
+ assert.equal(missingResearchRoute(goal),true);
+ delete goal.flow.plan.dispatch.considered;
+ assert.equal(missingResearchRoute(goal,goal.flow.nodes[0]),true);
+ assert.equal(missingResearchRoute(goal,goal.flow.nodes[1]),false);
+ for(const change of [
+  g=>g.paused=true,g=>g.stage='completed',g=>g.flow.supervisorVersion='0.57.9',g=>g.initiative={},
+  g=>g.attachments=[{id:'upload'}],g=>g.references=[{id:'ref'}],
+  g=>g.flow.plan.contract.brief='只根据上传的附件选择卫浴五金',g=>g.flow.plan.contract.brief+='不要联网',
+  g=>g.text='只参考本地资料，'+g.text,g=>g.flow.nodes[0].browserHandoffIssue='login',
+  g=>g.flow.plan.dispatch.sources='files',g=>g.flow.plan.dispatch.reason='本次仅使用本地资料。',
+  g=>g.flow.plan.dispatch.employeeId='other',g=>g.flow.plan.dispatch.reportSites=[{}],
+  g=>g.flow.modelCalls[0].status='returned',g=>g.flow.modelCalls[1].transport.stage='body',
+  g=>g.flow.nodes[0].failureKind='authorization',g=>g.flow.nodes[1].status='succeeded',
+  g=>g.flow.nodes[0].reportSaved=['达摩盘'],g=>g.flow.evidenceChain={items:[{}]},
+  g=>g.flow.nodes[0].marketBrief={},g=>g.flow.nodes[0].offers=[{}],g=>g.flow.nodes[1].runId='old',
+  g=>g.artifacts.push({version:g.version,status:'draft',partial:true})
+ ]){
+  const other=structuredClone(goal);change(other);
+  assert.equal(missingResearchRoute(other),false,String(change));
+ }
+});
+
+test('已交办的选品任务只显示模型连接问题和安全处理方法，启动取数后不再替换计划',t=>{
+ browser(t);
+ const goal=blockedSelection(false),first=goal.flow.nodes[0];
+ goal.attachments=[{id:'keep'}];goal.assignedEmployeeId=selectionOwnerId;
+ const state={goal:goal.id,goals:[goal],flows:{capabilities:[],modelReady:true}};
+ const {ui}=supervisedUI(state,{esc:value=>String(value).replaceAll('<','&lt;')});
+ for(const capability of ['browser.investigate','analysis.market_trend']){
+  first.capability=capability;
+  first.error='分析模型密钥缺失。<x>';
+  assert.equal(selectionModelBlock(goal),first);
+  for(const html of [ui.discussion(goal),ui.panel(goal)]){
+   assert.match(html,/分析模型密钥缺失。&lt;x>.*测试连接.*重新评估分工与来源/s);
+   assert.doesNotMatch(html,/<x>|按岗位品类重新规划|原计划没有确定可用来源|未交给|从此步继续|data-browser-start/);
+  }
+ }
+ for(const change of [g=>g.flow.nodes[0].runId='started',g=>g.flow.plan.dispatch.commission.mode='self',
+  g=>g.flow.plan.dispatch.employeeId='other',g=>g.flow.nodes[1].status='running',g=>g.flow.nodes[0].browserProgress={}]) {
+  const other=structuredClone(goal);change(other);
+  assert.equal(missingResearchRoute(other),false,String(change));
+ }
+});
+
+test('显式继续或重试按同一任务重评，保留旧调用记录和附件，查询状态不触发新计划',async()=>{
+ const {createTaskflowManager}=await import('../src/taskflows/manager.js');
+ const manager=createTaskflowManager({event:(g,text)=>g.messages.push({text})});
+ for(const legacy of [true,false])for(const retry of [true,false]){
+  const g=blockedSelection(legacy),id=g.id,prior=structuredClone(g.flow.modelCalls);
+  if(!legacy)g.attachments=[{id:'keep'}];
+  const say=text=>manager.action({},g,{kind:'message',intent:'blockedStatus',text,routedVersion:2});
+  await say('卡在哪里？');
+  assert.equal(g.version,2);
+  assert.match(g.messages.at(-1).text,/分析模型.*测试连接.*继续/);
+  assert.doesNotMatch(g.messages.at(-1).text,/SECRET_PROVIDER_TEXT|原计划没有确定可用来源/);
+  if(retry)await manager.action({},g,{kind:'retry',expectedVersion:2,nodeId:g.flow.nodes[0].id});
+  else await say('继续');
+  assert.equal(g.id,id);
+  assert.equal(g.version,3);
+  assert.equal(g.flow.status,'planning');
+  assert.deepEqual(g.flow.history.at(-1).modelCalls,prior);
+  if(!legacy)assert.deepEqual(g.attachments,[{id:'keep'}]);
+ }
+});
+
+test('0.57.8 有效的空报表重查仍按网站重查，不能被误认作模型连接问题',()=>{
+ const g=blockedSelection(false),f=g.flow,first=f.nodes[0];
+ f.supervisorVersion='0.57.8';delete f.plan.dispatch.roleFallback;
+ const id='agent-browser-bi';
+ f.plan.dispatch.reportSites=[{id,executorId:id}];
+ f.policy={guidedReports:true,watchReportProgress:true};
+ Object.assign(first,{failureKind:'missing_input',reportRetryable:true,reportGaps:['缺少表格'],error:'缺少表格'});
+ assert.equal(recoverableReportStep(g,first),'recheck');
+ assert.equal(missingResearchRoute(g),false);
+});
 
 test('manual browser opening waits for an executable search and uses its approved term',t=>{
  const bg=browser(t),goal=pickGoal(),state={goal:goal.id,goals:[goal]};
@@ -198,7 +317,14 @@ test('station progress and diagnostics distinguish saved records from reused rec
  goal.flow.plan.dispatch={reportSites:[{id:'agent-browser-dmp'}]};
  const panel=createTaskBrowserPanel({state,esc:String,extension:()=>true});
  assert.match(panel.panel(goal),/生意参谋.*已读 12 行 · 已复用.*达摩盘.*已读 5 行 · 已保存/s);
+ node.browserProgress={runId:node.runId,actions:[
+  {site:'达摩盘',label:'分析类目',origin:'guide',status:'unchanged'},
+  {site:'生意参谋',label:'市场排行',origin:'model',status:'observed'},
+  {site:'边界 BI',label:'敏感店铺名称',origin:'replay',url:'https://secret.example',status:'observed'}]};
  const md=decisionMarkdown(goal);
+ assert.match(md,/分站操作 · 达摩盘 · 流程规则 · 分析类目 · 页面未变/);
+ assert.match(md,/分站操作 · 生意参谋 · 网页模型 · 市场排行 · 已读取更新/);
+ assert.doesNotMatch(md,/敏感店铺名称|secret.example/);
  assert.match(md,/已保存原始行 · 达摩盘、生意参谋/);
  assert.match(md,/分站取证 · 生意参谋 · 已读 12 行 · 已复用/);
  assert.match(md,/阶段报告 · 已生成 · draft/);

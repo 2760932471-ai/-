@@ -1,4 +1,5 @@
 import {selectionOwnerId} from './employee-categories.js';
+import {requestParts,workspaceSourcesOnly} from './goal-language.js';
 
 export const exampleReviewLabel={
  passed:'画面主体已核对',
@@ -9,14 +10,53 @@ export const exampleReviewLabel={
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.8';
+export const supervisorVersion='0.57.9';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
+
+// A retry after fixing the model must re-evaluate assignment and grants.
+// It must never throw away a completed station or reissue an image job.
+export function selectionModelBlock(goal,step){
+ const f=goal.flow,d=f?.plan?.dispatch,p=d?.muyajuProcess;
+ if(!d||f.status!=='blocked'||!Array.isArray(f.nodes))return;
+ const [first,decision,summary]=f.nodes;
+ if(!first||step&&step!==first||goal.mode!=='flow'||goal.stage!=='draft'||
+    goal.paused||goal.initiative||goal.requestedTemplate||
+    goal.requestedEmployeeId&&goal.requestedEmployeeId!==selectionOwnerId||
+    f.refreshNodes?.length||f.pickCheckpoint||f.evidenceChain?.items?.length||f.selectionExample||f.selectionDetail||
+    goal.artifacts?.some(a=>a.version===goal.version&&a.status!=='superseded')||
+    f.modelCalls?.some(c=>c.status==='running')||first.status!=='needs_input'||
+    f.nodes.some((n,i)=>!n||i&&(n.status!=='pending'||n.runId)||n.artifactIds?.length||n.question||
+     n.reportSaved?.length||n.reportResearch||n.reportCoverage||n.reportResumeRunId||n.browserProgress||
+     n.browserHandoff||n.browserHandoffIssue||n.browserVisits?.length||n.offers?.length||n.marketBrief||
+     n.decisionBrief||n.investigation||n.imageJobId))return;
+ if(d.roleFallback===true){
+  if(d.employeeId===selectionOwnerId&&d.commission?.mode==='lead'&&first.failureKind==='model_connection'&&
+     !first.runId)return first;
+  return;
+ }
+ // In 0.57.8, failed model address checks could produce a local-only
+ // plan despite the user never requesting a local-only analysis.
+ if(f.supervisorVersion!=='0.57.8'||f.plan.planner!=='rules'||goal.assignedEmployeeId||d.employeeId||
+    d.commission||d.planning||d.sources!=='workspace'||goal.attachments?.length||goal.references?.length||
+    d.considered?.consultedId&&d.considered.consultedId!==selectionOwnerId||d.considered?.responded||
+    p?.channelGuide!=='muyaju'||p.path!=='opportunity'||!p.unverifiedPlan||p.sources?.length||p.research||
+    d.reportSites?.length||d.reportSite||d.siteId||d.reportIssue)return;
+ const {requested,excluded}=requestParts([goal.text,f.plan.contract?.brief].filter(Boolean).join('。'));
+ if(!requested||workspaceSourcesOnly(requested,excluded)||/浏览器|网站|外查|外部/.test(excluded)||
+    d.reason?.includes('本次仅使用本地资料'))return;
+ if(!f.modelCalls?.length||!f.modelCalls.every(c=>c.phase==='目标分析与规划'&&c.status==='failed'&&
+    c.transport?.stage==='resolve'))return;
+ if(f.nodes.length===3&&first.capability==='analysis.market_trend'&&first.failureKind==='missing_input'&&
+    first.error?.includes('需要本任务带来源的业务资料')&&decision.capability==='analysis.opportunity'&&
+    summary.capability==='result.compile')return first;
+}
 
 // A generic plan from an older planner can ask for a browser even though it
 // has no site or procurement brief. Retrying the identical step cannot help.
 export function missingResearchRoute(goal,step){
  const f=goal.flow;
- if(!f?.plan||f.plan.dispatch||f.plan.contract?.criteria||goal.requestedTemplate||
+ if(f?.plan?.dispatch)return !!selectionModelBlock(goal,step);
+ if(!f?.plan||f.plan.contract?.criteria||goal.requestedTemplate||
     f.plan.contract?.decision?.sources==='workspace'||goal.paused||['review','completed'].includes(goal.stage))return false;
  const missing=n=>n.status==='needs_input'&&!n.browserHandoff&&!n.offers?.length&&
   (n.capability==='sourcing.1688'&&/尚未核实可用于采购检索的品类/.test(n.error)||
@@ -95,14 +135,27 @@ export function recoverableReportStep(g,n){
  // the entire three-site read. Visible row counts alone are not evidence.
  if(f.policy?.guidedReports&&f.policy.watchReportProgress){
   const dispatch=f.plan.dispatch;
-  if(bindings.length>3||new Set(bindings.map(b=>b.id)).size!==bindings.length||dispatch.reportIssue||
+  const process=dispatch.muyajuProcess,research=process?.research;
+  const sweep=process?.channelGuide==='muyaju'&&research?.sweep===true;
+  if(bindings.length>(sweep?4:3)||new Set(bindings.map(b=>b.id)).size!==bindings.length||dispatch.reportIssue||
      ['files','workspace'].includes(dispatch.sources)||f.policy.maxCalls!=null||f.policy.monitorReports===false||
      n.dependsOn?.length||n.failureKind&&n.failureKind!=='missing_input')return;
   // A model can describe other sites as outside this single read. Only
   // the live grants can authorize resuming. Never auto-handle a challenge.
-  const details=[n.error,...(n.missing||[]),...(n.reportGaps||[])].join(' ');
+  // The planner lists unconnected optional channels separately from
+  // actual reads. Only omit its exact, fixed notice for an unbound site.
+  // Challenges on a bound site still block resumption and no grant is added.
+  const unbound=new Set();
+  if(sweep)for(const [site,name] of Object.entries({dmp:'达摩盘',sycm:'生意参谋',bi:'边界 BI',chanmama:'蝉妈妈'})){
+   if(bindings.some(b=>b.id==='agent-browser-'+site))continue;
+   const notice=name+' 缺少可用的浏览授权，请核对常用网站入口、登录状态和插件授权。';
+   if(research.sweepGaps?.includes(notice)&&n.reportGaps?.includes(notice))unbound.add(notice);
+  }
+  const gaps=n.reportGaps?.filter(msg=>!unbound.has(msg));
+  const actual=msg=>unbound.size&&msg===n.reportGaps.join(' ')?gaps.join(' '):msg;
+  const details=[n.error,...(n.missing||[]),...(gaps||[])].map(actual).join(' ');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&n.reportGaps?.length===bindings.length&&
+  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
      n.error===n.reportGaps.join(' '))return 'recheck';
   // A preceding empty site in 0.53.5 records exactly zero verified days.
   // Keep actual or unrecognized coverage out of automatic plan replacement.
@@ -271,8 +324,16 @@ export function decisionMarkdown(g,{serverVersion,images,browser,exportedAt=new 
    row('分站取证',site.name,site.status==='skipped'?'本次未查':'已读 '+site.rows+' 行',site.resumed?'已复用':'',
     site.question,site.criterion,site.summary||(site.status==='pending'&&!site.resumed?'待取数':''),site.review);
   const p=n.browserProgress;
-  if(p?.runId!==n.runId||!p?.recoveries?.length)continue;
-  for(const item of p.recoveries)row('浏览器自动核对',item.site,item.message,item.count+' 次');
+  if(!p||p.runId!==n.runId)continue;
+  // Only export projected navigation labels. Never include a merchant URL,
+  // shop or product identity, browser handle, form value or raw model output.
+  for(const step of (p.actions||[]).slice(-36)){
+   if(!['达摩盘','生意参谋','边界 BI','蝉妈妈'].includes(step.site))continue;
+   const label=/^(?:分析类目|切换类目|榜单主体 · (?:店铺|宝贝|商品)|热销新品榜?|市场|市场洞察|市场排行|市场榜单|市场分析|商品|交易总量|上新监控|下一页|向上滚动|向下滚动|类目 · (?:家装主材|卫浴五金|五金卫浴))$/.test(step.label)?step.label:'其他页面操作';
+   row('分站操作',step.site,({model:'网页模型',guide:'流程规则',replay:'复用操作'})[step.origin]||'未记录来源',label,
+    ({unchanged:'页面未变',observed:'已读取更新',blocked:'操作受阻',reobserved:'已重新读取'})[step.status]||'待核对');
+  }
+  for(const item of p.recoveries||[])row('浏览器自动核对',item.site,item.message,item.count+' 次');
  }
  title('规划与判断标准');
  row(outcome,routeNames[route?.source],analyst,count,reason);

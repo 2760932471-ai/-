@@ -338,6 +338,29 @@ function brokenDecision(version='0.53.5'){
  return task;
 }
 
+test('原任务恢复空报表时只更新已调整的自动网页路由，保留站点断点及主模型',async t=>{
+ const secretEnv='MODEL_SECRET_RETRY_PAGE',prior=process.env[secretEnv];
+ process.env[secretEnv]='stub';
+ t.after(()=>{if(prior===undefined)delete process.env[secretEnv];else process.env[secretEnv]=prior;});
+ for(const source of ['auto','task','workspace']){
+  const {g,node,manager}=brokenDecision('0.57.8');
+  node.reportGaps=['达摩盘','生意参谋','边界 BI'].map(s=>s+' 未取得可核实的行。');
+  node.error=node.reportGaps.join(' ');node.missing=[node.error];node.reportRetryable=true;
+  const page=['gpt-6.3-astra','gpt-6.2-sol','gpt-6.1-terra','gpt-6.2-astra'];
+  const d={flowSettings:{routing:'auto',modelOrder:{page}},models:page.map(model=>({
+   model,id:model,secretEnv,provider:'api',revision:2,lastTest:{revision:2,status:'succeeded'}
+  }))};
+  const main={model:page[1],source};
+  g.flow.modelRoutes={page:{model:page[2],source},reasoning:main};
+  assert.equal(recoverableReportStep(g,node),'recheck');
+  await manager.action(d,g,{kind:'message',intent:'blockedStatus',text:'继续',routedVersion:1});
+  assert.equal(node.reportResumeRunId,'old');
+  assert.equal(g.version,1);
+  assert.equal(g.flow.modelRoutes.reasoning,main);
+  assert.equal(g.flow.modelRoutes.page.model,source==='auto'?page[0]:page[2]);
+ }
+});
+
 test('the original stuck 0/7 task can resume from chat or the task browser after an invalid action',async()=>{
  for(const viaChat of [true,false]){
   const {g,node,manager,send,retry}=brokenDecision(viaChat?'0.53.5':'0.53.4');
@@ -426,4 +449,25 @@ test('zero-day coverage on the previous site does not strand the next site on an
  assert.equal(g.version,2);
  assert.equal(g.flow.status,'planning');
  assert.deepEqual(g.flow.history[0].nodes[0].reportCoverage,node.reportCoverage);
+});
+
+test('V0.57.8 卫浴三站为空时，未绑定的可选渠道不会拦截原任务重查，已绑定站点的登录要求仍须处理',async()=>{
+ const {g,node,send}=brokenDecision('0.57.8');
+ const notice='蝉妈妈 缺少可用的浏览授权，请核对常用网站入口、登录状态和插件授权。';
+ const research={sweep:true,sweepGaps:[notice]};
+ g.flow.plan.dispatch.muyajuProcess={channelGuide:'muyaju',research};
+ node.reportGaps=[notice,'达摩盘 未能打开分析类目并确认卫浴五金。','生意参谋 尚未切换到目标类目「卫浴五金」。','边界 BI 未读到匹配的报表数据行。'];
+ node.error=node.reportGaps.join(' ');node.missing=[node.error];node.reportRetryable=true;
+ assert.equal(recoverableReportStep(g,node),'recheck');
+ node.missing.push('生意参谋 需要登录');
+ assert.equal(recoverableReportStep(g,node),undefined);
+ node.missing.pop();
+ research.sweepGaps=[];
+ assert.equal(recoverableReportStep(g,node),undefined);
+ research.sweepGaps=[notice];
+ await send('继续');
+ assert.equal(node.status,'pending');
+ assert.equal(node.reportResumeRunId,'old');
+ assert.equal(g.version,1);
+ assert.equal(g.flow.plan.dispatch.reportSites.length,3);
 });

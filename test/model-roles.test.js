@@ -243,6 +243,31 @@ test('automatic role order skips stale, disabled and unverified connections, and
  assert.match(p.flows.view().modelRoutes.routine.fallbackReason,/gpt-6.2-sol/);
 });
 
+test('模型排序按空间与场景保存，拒绝越权和过期设置，仅选当前已测试且允许的候选',async t=>{
+ const {p}=await setup(t);
+ const page=[astra,'gpt-6.2-sol','gpt-6.1-terra','gpt-6.2-astra'];
+ const {revision}=p.flows.view().settings;
+ for(const modelOrder of [null,[],{page:[astra]},{page:[...page,astra]},{page:[...page.slice(1),page[1]]},
+  {page:[...page.slice(1),'gpt-4.1-mini']},{page:['https://bad.invalid',...page.slice(1)]},
+  {routine:page},{vision:[page[2]]},{constructor:page},JSON.parse('{"__proto__":[]}')]){
+  await assert.rejects(p.flows.saveSettings({revision,modelOrder}),/模型顺序无效/);
+ }
+ const saved=await p.flows.saveSettings({revision,modelOrder:{page}});
+ assert.equal(saved.routing,'auto');assert.equal(saved.monitorReports,true);
+ await assert.rejects(p.flows.saveSettings({revision,modelOrder:{}}),/已更新/);
+ const models=page.map(model=>({...chat,id:model,model,revision:1,lastTest:{revision:1,status:'succeeded'}}));
+ const data={flowSettings:saved,models},choose=()=>analysisRoute(data,null,'page');
+ assert.equal(choose().model,astra);
+ assert.equal(analysisRoute({models},null,'page').model,page[2]);
+ assert.equal(analysisRoute(data,page[3],'page').model,page[3]);
+ models[0].lastTest.revision=0;
+ assert.equal(choose().model,page[1]);assert.match(choose().fallbackReason,/gpt-6.3-astra/);
+ data.routingPolicy={mode:'strict',entries:[{id:page[2],revision:1,roles:['page'],scopes:['workspace']}]};
+ assert.equal(choose().model,page[2]);
+ assert.equal(analysisRoute(data,page[1],'page').id,undefined);
+ assert.deepEqual((await p.flows.saveSettings({revision:saved.revision,modelOrder:{}})).modelOrder,{});
+});
+
 test('chat chooses per request and an explicit reply selection does not change the task model',async t=>{
  const calls=[];
  const {p,m}=await setup(t,{modelCall:async(model,messages)=>{

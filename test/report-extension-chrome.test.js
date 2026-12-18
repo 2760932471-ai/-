@@ -484,8 +484,15 @@ async function workbench(t,sites,render,sync=false,fault){
 async function showStep(page,label){
  const step=page.locator('.tb-steps li').filter({hasText:label}).first();
  await step.waitFor({state:'attached',timeout:22000});
- if(!await step.isVisible())await page.locator('[data-task-browser-toggle][aria-expanded=false]').click();
- await step.waitFor();
+ // The live view can collapse between isVisible() and waitFor() when
+ // the goal completes. Wait for a visible step or the collapsed toggle
+ // in one observation, and only expand an actually collapsed panel.
+ const closed=page.locator('[data-task-browser-toggle][aria-expanded=false]');
+ await page.locator('.tb-steps li:visible').filter({hasText:label}).or(closed).first().waitFor();
+ if(!await step.isVisible()){
+  await closed.click();
+  await step.waitFor();
+ }
 }
 
 test('Tmall manual verification in Chrome hands the original server task back to the same product',async t=>{

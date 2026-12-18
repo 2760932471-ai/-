@@ -151,7 +151,7 @@ function hardwareTour(tabs,allowSink){
   }
  }
  const position=()=>visited.size?{site:'dmp',visited:[...visited],sampled:[...sampled],paired:[...paired]}:undefined;
- let started=false,opened=false,expanded=false,end=false,requested='',issue='';
+ let started=false,opened=false,expanded=false,end=false,requested='',issue='',pendingBoard;
  const done=name=>visited.has(name)||missed.has(name);
  const remaining=()=>[...known].filter(name=>!done(name));
  function coverage(){
@@ -179,9 +179,9 @@ function hardwareTour(tabs,allowSink){
   const option=test=>unique(options,label=>test(categoryName(label)));
   const hide=()=>projectMarketRows(page,[]);
   const fail=reason=>{issue=reason;return {action:'gap',reason};};
-  const once=step=>{
+  const once=(step,phase='')=>{
    if(!step)return;
-   const key=JSON.stringify([current,menu,step.label,visited.size,missed.size,
+   const key=JSON.stringify([current,menu,step.label,visited.size,missed.size,phase,
     step.action==='scroll'?[page.scroll.position,options.map(c=>c.label)]:null]);
    if(tried.has(key))return;
    tried.add(key);
@@ -192,6 +192,12 @@ function hardwareTour(tabs,allowSink){
    known.add(name);end=false;page.rankingAdvanced=true;
   };
   const item=unique(controls,label=>/^榜单主体 · (?:宝贝|商品)$/.test(label));
+  const onItem=/^(?:宝贝|商品)$/.test(page.market?.subject);
+  const onBoard=boards.length&&boards.every(name=>tabs.includes(name));
+  const chooseBoard=()=>{
+   const name=tabs.find(tab=>controls.some(c=>c.label===tab));
+   return once(unique(controls,label=>label===name));
+  };
   const sink=allowSink&&!visited.size&&kitchenSinkPath(current);
   function readSink(reason){
    if(!fallback){
@@ -206,14 +212,13 @@ function hardwareTour(tabs,allowSink){
     hide();
     return once(picker)||fail('分析类目菜单仍在展开，未引用被遮挡的水槽榜。');
    }
-   if(!/^(?:宝贝|商品)$/.test(page.market.subject)){
+   if(!onItem){
     hide();
     return once(item)||fail('未能确认水槽榜的榜单主体为「宝贝」。');
    }
-   if(!boards.length||!boards.every(name=>tabs.includes(name))){
+   if(!onBoard){
     hide();
-    const name=tabs.find(tab=>controls.some(c=>c.label===tab));
-    return once(unique(controls,label=>label===name))||fail('未能确认水槽榜已切换到「'+tabs[0]+'」。');
+    return chooseBoard()||fail('未能确认水槽榜已切换到「'+tabs[0]+'」。');
    }
    const tables=projectSinkRows(page,current,sink,true);
    fallbackSample=!!tables.length;
@@ -233,6 +238,7 @@ function hardwareTour(tabs,allowSink){
    missed.set(name,reason);
    return next()||fail(reason);
   }
+  if(menu||here!==null||pendingBoard!==current)pendingBoard=undefined;
   if(menu){
    hide();opened=true;
    const names=options.map(c=>categoryName(c.label));
@@ -303,19 +309,31 @@ function hardwareTour(tabs,allowSink){
    if(open){hide();opened=true;return open;}
    if(sink)return readSink('未能打开分析类目。');
    hide();
-   return once(item)||fail('未能打开分析类目并确认卫浴五金。');
+   // DMP may remount the category picker when the product board changes.
+   // Switch each filter once. Only a verified transition permits one
+   // more attempt with the new picker, never a read of the old category.
+   if(!onItem||!onBoard){
+    const change=onItem?chooseBoard():once(item);
+    if(change){pendingBoard=current;return change;}
+    return fail('未能打开分析类目，未确认'+(onItem?'榜单「'+tabs[0]+'」':'榜单主体「宝贝」')+'。尚未核实卫浴五金。');
+   }
+   if(pendingBoard===current){
+    pendingBoard=undefined;
+    const retry=once(picker,'product-board');
+    if(retry)return retry;
+   }
+   return fail('已确认宝贝 · '+tabs[0]+'，未能打开分析类目并确认卫浴五金。未采用其他类目商品。');
   }
   discover(here);
   if(restored.has(here)){hide();return next();}
   if(!here&&!opened&&picker){hide();return next();}
-  if(!/^(?:宝贝|商品)$/.test(page.market.subject)){
+  if(!onItem){
    hide();
    return once(item)||skip(here,'未能确认榜单主体为「宝贝」。');
   }
-  if(!boards.length||!boards.every(name=>tabs.includes(name))){
+  if(!onBoard){
    hide();
-   const name=tabs.find(tab=>controls.some(c=>c.label===tab));
-   return once(unique(controls,label=>label===name))||skip(here,'未能确认已切换到「'+tabs[0]+'」。');
+   return chooseBoard()||skip(here,'未能确认已切换到「'+tabs[0]+'」。');
   }
   const tables=page.tables.filter(([header,...rows])=>{
    const scope=header.findIndex(h=>/^(?:品类|类目|类目名称|商品类目)$/.test(compact(h)));

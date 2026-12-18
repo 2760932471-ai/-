@@ -1,4 +1,6 @@
 import {qualitativeGoal} from '../../public/selection-mode.js';
+import {modelFailureLabel,modelTransportInfo} from '../workforce/model.js';
+import {bathroomScope} from '../workforce/selection-subject.js';
 import {selectionOwnerId} from '../../public/employee-categories.js';
 import {attachmentInventory} from '../../public/task-attachment-context.js';
 import {businessBrief} from '../../public/sourcing.js';
@@ -299,7 +301,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
    allowReviews?'':'不查天猫搜索结果和在线评价。仅在任务允许且两站均已授权时，边界 BI 可核对同款上新的天猫已售。依据可用资料分析并说明缺口。'],
   memory:initialMemory?['businessMemory']:[],evidence:[...(files.length?['files']:[]),...(material.length?['workspaceTables']:[]),...(recall?.hits?.length?['knowledgeMatches']:[])],
   completionCriteria:goal.criterion||'按用户的实际决策给出可核验交付，说明依据、反例、仍待核实的事项。'});
- let choice,issue='',unverifiedPlan=false;
+ let choice,issue='',unverifiedPlan=false,connectionIssue='';
  // A combined request may enter the procurement executor later. Reuse the
  // original interpretation and revalidate its ids against that narrower scope.
  if(sourcingOnly&&intake.examined)choice=intake.choice;
@@ -321,8 +323,17 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
       ...s,columns:s.columns?.slice(0,32),missing:s.missing?.filter(c=>c.count).slice(0,32)})),knowledgeMatches:recall?.hits.map(r=>r.title),localFeedback:{reviews:localFeedback.reviews,questions:localFeedback.questions},hasReferences:!!goal.references?.length,planning,createOrAdapt:writing,
      methods:methods.filter(x=>!disabled.has(x.id)).map(({id,name,method,purpose,questions})=>({id,name,method,purpose,questions})),
      sites:planResearch?undefined:available.map(({id,name,description,endpoint,loginRequired})=>({id,name,description,loginRequired,host:new URL(endpoint).hostname}))}),[],{modelNeed:'reasoning',maxOutputTokens:planResearch?4200:2400}));
-  }catch{issue='本次模型未返回可用的适配判断，按明确交办的内容选择现有能力。';}
+  }catch(error){
+   const failure=modelTransportInfo(error?.transport)?.failureCode;
+   if(['host_not_allowed','destination','resolution','missing_key'].includes(failure))
+    connectionIssue=modelFailureLabel(error);
+   issue='本次模型未返回可用的适配判断，按明确交办的内容选择现有能力。';
+  }
  }else issue='当前没有通过测试的分析模型，先保留所需能力及资料要求。';
+ // A failed connection test removes the endpoint from automatic routing.
+ // Never treat an intentional rules-only setting as a network failure.
+ if(!model&&goal.flow.analysisRoute?.source!=='rules'&&/上次连接测试失败|服务端密钥未加载/.test(goal.flow.analysisRoute?.reason))
+  connectionIssue='分析模型连接尚未就绪，请核对服务端配置并重新测试连接。';
  if(choice?.domain==='text'){
   if(!discover||goal.attachments?.length||goal.references?.length||goal.initiative||goal.requestedTemplate||commissioned)return null;
   return textPlan(goal,brief);
@@ -373,6 +384,16 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   (!inventory.issue||missingMember)&&!choice?.adaptedMethod&&!(only&&direct.length)&&!ranking&&!commissioned&&
   (!limit||roles.length)&&!/(?:只|仅)(?:分析|看|查|参考|用)(?:站外|站内|天猫|竞店|本店|用户|买家|评价|反馈)/.test(requested);
  const sweepBrief=requested.replace(/遍历(?=(?:所有|全部|各个)?(?:子类|店铺|竞店|已监控店铺))/g,'查阅');
+ // An unavailable model is not a negative fit decision. Reserve the bound
+ // lead only for an unambiguous prototype brief. No reads or model retries
+ // occur until the operator fixes the connection and requests a new plan.
+ const roleFallback=!!(connectionIssue&&!choice&&!commission&&recommend&&canSweep()&&
+  !inventory.issue&&!dedicated&&!sourcingOnly&&!planning&&!wantsRole&&!wantsInsights&&!localRequest&&
+  !hasWorkspaceData&&!goal.requestedTemplate&&!goal.initiative&&qualitativeGoal(sweepBrief)&&
+  /值得(?:去|优先)?(?:打样|试样|试卖)|选出最值得验证/.test(subject)&&
+  !/翻译|润色|改写|转述|举例|不要委托|不要分配|不交给|不委托|总控自行|总控亲自/.test(brief)&&
+  bathroomScope(taskScope(null,true).category)&&agents.some(a=>a.id===selectionOwnerId)&&
+  fallbackIds(requested,explicit,disabled).every(id=>owner.skillIds.includes(id)));
  // A model can give one useful question while omitting a second site
  // named by the user. Supply only the role's existing, authorized checks.
  if(roles.length>1&&!inventory.issue&&canSweep()&&recommend&&decisionRequested&&!planning&&!sourcingOnly&&
@@ -438,7 +459,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
   (commission?.employeeId===e.id||plannedIds.some(id=>e.skillIds.includes(id))))||
    !commission&&!restricted&&roster.find(e=>e.origin?.kind==='reviewed_trial'&&plannedIds.some(id=>id?.startsWith?.('analysis.custom_')&&e.skillIds.includes(id)));
  const delegate=commission?.mode==='self'?null:roleTask?owner:specialist;
- const consult=delegate&&model&&!choice?.adaptedMethod&&(!(only&&direct.length)||!!commission)&&
+ const consult=!roleFallback&&delegate&&model&&!choice?.adaptedMethod&&(!(only&&direct.length)||!!commission)&&
   (roleTask||commission?.employeeId===delegate.id||research&&choice?.fit==='high')&&options.some(m=>delegate.skillIds.includes(m.id));
  if(consult){
   const assigned=(choice?.skills||[]).map(item=>typeof item==='string'?{id:item}:item).filter(s=>options.some(m=>m.id===s?.id));
@@ -477,6 +498,15 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  // recommendation, but cannot cancel the rest of the assigned visits.
  const hardwareSearch=canSweep();
  const ask=hardwareSearch?sweepBrief:requested;
+ if(roleFallback){
+  issue=connectionIssue+' 已按工作空间绑定保留主办岗位，尚未开始取证。';
+  unverifiedPlan=false;
+  research={decision:'选出一款值得优先验证的卫浴五金，说明打样依据和放弃条件。',
+   hypothesis:'近期上新中存在值得低成本验证的具体商品。',
+   counterexample:'只有上新记录，缺少同款市场反应或用户需求依据。',
+   finishWhen:'按本次范围逐站核对原始记录。证据不足时保留缺口，暂缓打样。',
+   outcome:'recommend',evidenceStandard:'qualitative',sources:[],gaps:[]};
+ }
  const qualitative=!!(wantsDecision()&&research&&boundOwner&&!planning&&!sourcingOnly&&!goal.initiative&&qualitativeGoal(ask,research));
  if(qualitative)research.qualitative=true;
  if(qualitative&&hardwareSearch)research=planHardwareSweep(research,inventory,{...taskScope(choice,true),requested,excluded,roles});
@@ -601,9 +631,10 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const fit=restricted||trial||choice?.fit==='low'?'low':!choice||unverifiedPlan||!process&&(lack||missingMaterial)||unsupported?'partial':choice.fit;
  const lead=commission?.mode==='lead'&&!handoffFailed&&delegate&&!!model&&!trial&&!unverifiedPlan&&!!proposal&&
   chosen.some(s=>delegate.skillIds.includes(s.id))?delegate:null;
- const assignee=commissioned||(commission?lead:owner&&!requiresTmall&&fit==='high'&&model&&(!semantic||roleTask)?owner:null);
+ const assignee=roleFallback?owner:commissioned||(commission?lead:owner&&!requiresTmall&&fit==='high'&&model&&(!semantic||roleTask)?owner:null);
  const who=assignee?.name||'目标总控';
- const mandate=commission?{...commission,mode:commission.mode==='lead'&&!assignee?'self':commission.mode,
+ const mandate=roleFallback?{mode:'lead',employeeId:owner.id,employeeName:owner.name,revision:owner.revision,
+  goal:brief,completionCriteria:research.finishWhen}:commission?{...commission,mode:commission.mode==='lead'&&!assignee?'self':commission.mode,
   ...(commission.mode==='lead'&&!assignee?{issue:issue||'未确认主办方案，由总控负责本轮判断。'}:{})}:
   // A legacy selection planner can assign the bound owner without emitting
   // "assignment". Only reuse an actual, accepted assignment and proposal.
@@ -613,7 +644,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const reason=[issue,restricted?'该任务超出本岗位的渠道或委托范围。':clean(choice?.reason),
    research?'\n'+describeResearch(research):process?'员工按渠道汇报事实和缺口，总控交叉核对后提出建议。':'',
    reports.length&&!research?'本次核对'+reports.map(s=>s.name).join('、')+'的可见报表。':'',
-   reportIssue||(lack?'需要的浏览器网站尚未连接。':missingMaterial?'尚缺本次分析依据，先补资料再判断。':''),
+   reportIssue||(lack?'需要的浏览器网站尚未连接。':missingMaterial&&!roleFallback?'尚缺本次分析依据，先补资料再判断。':''),
    trial?'新方法「'+trial.name+'」需先试跑并核对原文。':unsupported?'本次涉及岗位未装配的技能，由总控调用。':'',
    local?'本次仅使用本地资料。':''].filter(Boolean).join(' ');
  const adaptive=!!(research&&!reportIssue);
@@ -622,6 +653,7 @@ export async function proposeSelection(goal,{scope,data,sites=[],liveSites,model
  const hold=!autonomy?'本任务或空间限制了自动上架。':!adaptive||unverifiedPlan?'调研条件不完整，缺少独立验收依据。':undefined;
  const growth=stageGrowth({data,trial,raw:choice?.specialist,chosen,createRole:canStageRole,reason:choice?.reason,hold});
  const dispatch={employeeId:assignee?.id||null,employeeName:who,fit,reason,fitTarget:owner?'岗位':'现有方法',
+   ...(roleFallback?{roleFallback:true,connectionIssue}:{}),
    ...(planResearch?{considered}:{}),...(mandate?{commission:mandate}:{}),
    ...((assignee?.id===selectionOwnerId||consult&&delegate.id===selectionOwnerId)&&!commissioned?{workspaceId:scope.id,bindingRevision:scope.bindingRevision}:{}),
    sources:needBrowser?'browser':onlyFiles?'files':'workspace',consumer,planning,requiresTmall,
