@@ -687,3 +687,12 @@ test('生意参谋等待菜单期间发现登录或验证就停止，不能重�
  assert.deepEqual(await f.observe(),{condition:'login'});
  assert.equal(f.clicks+f.scrolls,0);
 });
+
+test('边界 BI 默认入口在授权后直接打开上新监控',async t=>{
+ const f=fixture(t,'bi');
+ f.grant.supervised=true;
+ const session=randomUUID();
+ const result=await reportTabCommand(f.grant,{site:'bi',session,op:'signIn'},{authorize:async()=>{}});
+ assert.equal(result.opened,true);
+ assert.deepEqual(f.created.map(t=>t.url),['https://muyajuweiyu.ecbis.cn/workTable/newMonitoring']);
+});

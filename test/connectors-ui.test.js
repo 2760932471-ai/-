@@ -141,7 +141,7 @@ test('website detection saves the selected browser and reports actual readiness 
  await h.click('new',{connectorKind:'browser'});
  const editor=h.nodes.get('#connector-editor');
  assert.match(editor.innerHTML,/大陆 Mac/);
- h.input('name','边界 BI');h.input('endpoint','https://muyajuweiyu.ecbis.cn/workTable/workTableHome');
+ h.input('name','边界 BI');h.input('endpoint','https://muyajuweiyu.ecbis.cn/workTable/newMonitoring');
  h.input('executorId','mcp_a');await h.click('test');
  assert.equal(calls[0].path,'connectors');assert.equal(calls[0].body.executorId,'mcp_a');
  assert.equal(calls[1].path,'connectors/browser_site/test');

@@ -9,10 +9,10 @@ authorize=0
 keep_hosts=0
 for arg in "$@"; do
   case "$arg" in
-    --from=0.57.13|--from=0.57.12|--from=0.57.11|--from=0.57.10|--from=0.57.9|--from=0.57.8|--from=0.57.7) from_args+=("$arg") ;;
+    --from=0.57.14|--from=0.57.13|--from=0.57.12|--from=0.57.11|--from=0.57.10|--from=0.57.9|--from=0.57.8|--from=0.57.7) from_args+=("$arg") ;;
     --authorize-model) authorize=1 ;;
     --keep-model-hosts) keep_hosts=1 ;;
-    -*) echo '升级参数无效。支持 --from=0.57.13、--from=0.57.12、--from=0.57.11、--from=0.57.10、--from=0.57.9、--from=0.57.8、--from=0.57.7、--keep-model-hosts 和 --authorize-model。' >&2; exit 1 ;;
+    -*) echo '升级参数无效。支持 --from=0.57.14、--from=0.57.13、--from=0.57.12、--from=0.57.11、--from=0.57.10、--from=0.57.9、--from=0.57.8、--from=0.57.7、--keep-model-hosts 和 --authorize-model。' >&2; exit 1 ;;
     *) source_args+=("$arg") ;;
   esac
 done
@@ -23,17 +23,17 @@ fi
 repo="$(cd -- "${MUYAJU_REPOSITORY:-/workspaces/-}" && pwd -P)"
 starting_dir=$(pwd -P)
 release="$(git -C "$repo" rev-parse --verify 'FETCH_HEAD^{commit}')"
-dest=$(mktemp -d "$(dirname "$repo")/muyaju-05714.XXXXXXXX")
-printf '正在独立目录校验 V0.57.14 安装包 %s\n' "$dest"
-for file in ai-platform-0.57.14.zip chrome-connector-1.14.11.zip SHA256SUMS-0.57.14.txt; do
+dest=$(mktemp -d "$(dirname "$repo")/muyaju-05715.XXXXXXXX")
+printf '正在独立目录校验 V0.57.15 安装包 %s\n' "$dest"
+for file in ai-platform-0.57.15.zip chrome-connector-1.14.12.zip SHA256SUMS-0.57.15.txt; do
   git -C "$repo" show "$release:deliverables/$file" > "$dest/$file"
 done
 cd "$dest"
-sha256sum --strict -c SHA256SUMS-0.57.14.txt
-unzip -q ai-platform-0.57.14.zip
+sha256sum --strict -c SHA256SUMS-0.57.15.txt
+unzip -q ai-platform-0.57.15.zip
 cd 'AI数字员工协作工作台'
 node scripts/copy-muyaju.mjs --discover "$repo" "$starting_dir" "${from_args[@]}" "${source_args[@]}"
-printf '请使用 Chrome 插件 1.14.11，已安装该版本无需重装。刷新工作台并确认原慕雅居空间。\n'
+printf '请使用 Chrome 插件 1.14.12，已安装该版本无需重装。刷新工作台并确认原慕雅居空间。\n'
 restart_env=''
 if (( keep_hosts )); then
   # Keep a stalled resolver from preventing startup. The helper verifies all

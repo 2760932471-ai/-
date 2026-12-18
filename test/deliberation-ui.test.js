@@ -335,11 +335,11 @@ test('station progress and diagnostics distinguish saved records from reused rec
  node.browserProgress.firstScreens=[{site:'生意参谋',items:0,rows:0,screen:{sourceRows:0,reread:true,url:'secret.example'}},
   {site:'敏感店铺名称',screen:{sourceRows:1}},{site:'达摩盘',items:3,rows:0,screen:{sourceRows:10,hot:false,item:true,category:'secret.example'}}];
  node.browserProgress.actions[2].screen={sourceRows:0,monitorEntry:true,raw:'secret.example'};
- const md=decisionMarkdown(goal,{pluginVersion:'1.14.11'});
+ const md=decisionMarkdown(goal,{pluginVersion:'1.14.12'});
  assert.match(md,/分站首屏 · 生意参谋 · 可用入口 0 个 · 选品筛选前 0 行 · 已重读 · 筛选后可见 0 行/);
  assert.match(md,/达摩盘 · 可用入口 3 个 · 选品筛选前 10 行 · 宝贝标记已识别 · 热销新品标记未识别 · 筛选后可见 0 行/);
  assert.match(md,/竞店上新.*选品筛选前 0 行 · 上新监控入口已识别/);
- assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.11/);
+ assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.12/);
  assert.match(md,/边界 BI · 流程规则 · 上新监控 · 标题 · 已读取更新/);
  assert.match(md,/边界 BI · 流程规则 · 竞店上新 · 页面未变 · 后续可用入口 2 个 · 筛选后可见 0 行/);
  assert.doesNotMatch(decisionMarkdown(goal,{pluginVersion:'secret.example'}),/secret.example/);

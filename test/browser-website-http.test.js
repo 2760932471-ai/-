@@ -48,7 +48,7 @@ test('browser drawer saves general websites through the authenticated API and su
  }
  assert.equal(site.scope,'website.read');assert.equal(site.ready,false);assert.equal(site.endpoint,endpoint);assert(!('mapping' in site));
  const list=await (await fetch(base+'/api/connectors',{headers})).json();assert(list.connectors.some(row=>row.id===site.id));
- const second=await fetch(base+'/api/connectors',{method:'POST',headers,body:JSON.stringify({provider:'browser',scope:'website.read',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',enabled:true})});
+ const second=await fetch(base+'/api/connectors',{method:'POST',headers,body:JSON.stringify({provider:'browser',scope:'website.read',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/newMonitoring',enabled:true})});
  assert.equal(second.status,201);
  const other=await (await fetch(base+'/api/workspaces',{method:'POST',headers,body:JSON.stringify({name:'其他空间'})})).json();
  const isolated=await (await fetch(base+'/api/connectors',{headers:{...headers,'X-Workspace-ID':other.id}})).json();

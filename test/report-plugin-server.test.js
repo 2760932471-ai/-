@@ -121,6 +121,88 @@ test('the plugin pairs and confirms a Chrome report without starting Chromium, u
  await ask('computerJoin',{...joinRequest,extension:true},409);
 });
 
+async function pluginCheck(t){
+ const root=await mkdtemp(join(tmpdir(),'report-check-'));
+ let now=Date.now();
+ const service=createBrowserService({computer:{pollMs:10,timeoutMs:1000},clock:()=>now,runtimeError:()=>'server browser unavailable'});
+ t.after(async()=>{await service.close();await rm(root,{recursive:true,force:true});});
+ const ws=service.forWorkspace(root),site='sycm',savedAt=new Date(now).toISOString();
+ const ask=(action,params={},owner='operator')=>ws.exchange({action,...params},{owner});
+ const {plan,revision}=await ask('computerInfo');
+ const {link}=await ask('computerJoin',{device:randomUUID(),key:plan.key,revision,extension:true,
+  sites:[{site,supervised:true,monitored:true,savedAt}]});
+ const start={site,link,includeFrame:true,requestId:randomUUID()};
+ const finish=sessionId=>({site,link,sessionId,receipt:randomUUID(),requestId:randomUUID()});
+ async function reply(op,result){
+  const {command}=await ask('computerNext',{link});
+  assert.equal(command?.op,op);
+  await ask('computerReply',{link,id:command.id,result});
+  return command;
+ }
+ async function idle(ms=0){
+  now+=ms;
+  // Keep the test alive while waiting for the unref'd long-poll timer.
+  const [poll]=await Promise.all([ask('computerNext',{link}),delay(15)]);
+  assert.deepEqual(poll,{},'the retry must not issue a second Chrome command');
+ }
+ return {ws,ask,site,link,start,finish,savedAt,reply,idle};
+}
+
+test('a lost check-site response reuses its private lease and confirms one Chrome receipt exactly once',async t=>{
+ const {ask,link,start,finish,savedAt,reply,idle}=await pluginCheck(t);
+ assert.equal((await ask('status')).reportExecution.checkRetry,true);
+ const lease=await ask('start',start);
+ await idle(1000);
+ const retry=await ask('start',start);
+ assert.equal(retry.sessionId,lease.sessionId);
+ assert.equal(retry.expiresAt,lease.expiresAt);
+ assert.ok(retry.ttlMs<=lease.ttlMs-1000);
+ await assert.rejects(ask('start',{...start,requestId:randomUUID()}),{code:'BROWSER_BUSY'});
+ await assert.rejects(ask('start',start,'other'));
+ await assert.rejects(ask('start',{...start,link:randomUUID()}));
+ const request=finish(lease.sessionId);
+ const pending=Promise.all([ask('finish',request),ask('finish',request)]);
+ const command=await reply('confirm',{savedAt});
+ assert.equal(command.receipt,request.receipt);
+ const [first,second]=await pending;
+ assert.equal(first.saved,true);
+ assert.equal(first.resumed,false);
+ assert.deepEqual(second,first);
+ // A fresh request ID, different session or crossed receipt cannot borrow success.
+ for(const key of ['requestId','receipt','sessionId','link'])
+  await assert.rejects(ask('finish',{...request,[key]:randomUUID()}));
+ await assert.rejects(ask('finish',request,'other'));
+ for(let i=0;i<4;i++)await idle(20000);
+ assert.deepEqual(await ask('finish',request),first);
+ await idle(11000);
+ await assert.rejects(ask('finish',request));
+ await idle();
+});
+
+for(const reason of ['disconnect','revoke','login'])test('a saved check-site result expires on '+reason,async t=>{
+ const {ws,ask,link,site,start,finish,savedAt,reply}=await pluginCheck(t);
+ const request=finish((await ask('start',start)).sessionId);
+ const pending=ask('finish',request);
+ await reply('confirm',{savedAt});
+ assert.equal((await pending).saved,true);
+ if(reason==='disconnect')await ask('computerDisconnect',{link});
+ if(reason==='revoke'){
+  const clearing=ask('clear',{site,configRevision:1});
+  await reply('configure',{sites:[]});
+  await clearing;
+ }
+ if(reason==='login'){
+  const reports=ws.reports();
+  const snapshot=reports.invoke('agent-browser-sycm-workbench_browser_snapshot',
+   {entryUrl:reportEntries.sycm,sessionId:randomUUID()},{supervised:true,reportGoal:'市场排行'});
+  await reply('observe',{condition:'login'});
+  await reply('release',{ok:true});
+  assert.equal((await snapshot).reportIssue,'login');
+  assert.equal((await ask('status')).sites.find(s=>s.site===site).state,'empty');
+ }
+ await assert.rejects(ask('finish',request));
+});
+
 test('the plugin-only task runtime exposes report reads with workspace grants and never opens a server browser',async t=>{
  const root=await mkdtemp(join(tmpdir(),'report-scope-'));
  let serverOpens=0;

@@ -10,7 +10,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {openRuntimeStorage} from '../src/runtime/storage.js';
 
 const app=fileURLToPath(new URL('..',import.meta.url));
-const product='muyaju-digital-employee',targetVersion='0.57.14',previousVersions=['0.57.7','0.57.8','0.57.9','0.57.10','0.57.11','0.57.12','0.57.13'];
+const product='muyaju-digital-employee',targetVersion='0.57.15',previousVersions=['0.57.7','0.57.8','0.57.9','0.57.10','0.57.11','0.57.12','0.57.13','0.57.14'];
 const supported=previousVersions.map(version=>'V'+version).join('、');
 const check=(ok,message)=>{if(!ok)throw Error(message);};
 const inside=(path,folder)=>path===folder||path.startsWith(folder+sep);

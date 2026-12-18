@@ -373,7 +373,60 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     throw error;
    }
   }
-  async function exchange(msg,{owner,getGoal,resume}){
+  // A gateway can drop a response after Chrome has acquired a lease or
+  // confirmed a one-use receipt. Share that exact check, never a task,
+  // gesture, login operation on the server, or browser handback.
+  const checks=new Map();
+  async function exchange(msg,context){
+   if(msg?.requestId===undefined||!['start','finish'].includes(msg.action))return perform(msg,context);
+   const {site,requestId,action,sessionId,receipt}=msg;
+   const {owner}=context;
+   if(!owner||stopping||!viaExtension(site)||msg.goalId!==undefined||
+      typeof requestId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(requestId))expired();
+   const start=action==='start';
+   const allowed=start?['includeFrame']:['sessionId','receipt'];
+   if(Object.keys(msg).some(k=>!['action','site','link','requestId',...allowed].includes(k))||
+      (start?msg.includeFrame!==true:typeof sessionId!=='string'||typeof receipt!=='string'))expired();
+   const slot=slots.get(site);
+   const guard=()=>{
+    link.check(owner,msg.link);
+    if(stopping||!slot||slot!==slots.get(site)||!link.granted(site))throw pluginFailure('grant');
+   };
+   guard();
+   const now=clock();
+   for(const [key,item] of checks)if(item.until<=now)checks.delete(key);
+   const fingerprint=createHash('sha256').update(JSON.stringify([owner,msg.link,site,action,sessionId,receipt])).digest('hex');
+   let item=checks.get(requestId);
+   if(item){
+    if(item.fingerprint!==fingerprint)expired();
+   }else{
+    if(!start&&(slot.current?.target||slot.current?.link!==msg.link))expired();
+    if(checks.size>=64)busy();
+    item={fingerprint,until:now+90000};
+    checks.set(requestId,item);
+    item.result=perform(msg,context).then(answer=>{
+     guard();
+     item.revision=revision(site);
+     if(!start)item.savedAt=saved(slot);
+     return answer;
+    }).catch(error=>{
+     if(checks.get(requestId)===item)checks.delete(requestId);
+     throw error;
+    });
+   }
+   const result=await item.result;
+   guard();
+   if(item.until<=clock()||item.revision!==revision(site))expired();
+   if(!start){
+    if(!item.savedAt||item.savedAt!==saved(slot)||!result.saved||result.resumed)expired();
+    return result;
+   }
+   const lease=slot.current;
+   if(!lease||lease.expired||lease.phase!=='manual'||lease.sessionId!==result.sessionId||
+      lease.owner!==owner||lease.link!==msg.link||lease.until<=clock())expired();
+   return {...result,ttlMs:lease.until-clock()};
+  }
+  async function perform(msg,{owner,getGoal,resume}){
    if(!owner||stopping)bad('工作台不可用。',403);
    if(!msg||typeof msg!=='object'||Array.isArray(msg))bad('浏览器请求无效。');
    const unavailable=runtimeError();
@@ -407,7 +460,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
     return link.exchange(msg,owner);
    }
    if(action==='status'){
-    return {...(link?{reportExecution:link.state()}:{}),sites:[...slots.values()].map(s=>{
+    return {...(link?{reportExecution:{...link.state(),checkRetry:true}}:{}),sites:[...slots.values()].map(s=>{
      const lease=s.current,savedAt=saved(s);
      const state=!lease?savedAt?'saved':'empty':['manual','waiting'].includes(lease.phase)?lease.phase:'busy';
      const target=state==='waiting'?lease.target:null;
@@ -643,7 +696,7 @@ export function createBrowserService({openSession,clock=Date.now,ttlMs=300000,ma
      else await release(slot,lease).catch(()=>{});
     }
    },
-   async close(){viewer.clear();if(link)link.close();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
+   async close(){checks.clear();viewer.clear();if(link)link.close();await Promise.allSettled([...slots.values()].map(s=>s.current?release(s,s.current):null));}
   };
   const extensionScope={run,checkBrowserStep,reports:()=>reports(true),abandon:scope.abandon,close:scope.close};
   workspaces.set(base,scope);

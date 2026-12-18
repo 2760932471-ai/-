@@ -404,7 +404,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    policy.guidedReports=true;
    policy.maxCalls=bindings.length===3?40:32;
   }
-  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.11。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
+  return '当前插件仅支持旧版上限，请更新并重新加载 Chrome 插件 v1.14.12。本轮最多调用 '+policy.maxCalls+' 次，每站最多操作 12 次。';
  }
  function restartReport(d,g,reason,resume){
   const previous=g.flow;
@@ -424,7 +424,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    const required=reason==='route'?bindings.filter(b=>b.id==='agent-browser-sycm'):bindings;
    if(!required.every(b=>sites.some(s=>s.id===b.id&&s.monitored))){
-    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.11，刷新工作台后再回复「继续」。');return;
+    event(g,why+'请先更新并重新加载 Chrome 插件 v1.14.12，刷新工作台后再回复「继续」。');return;
    }
   }
   if(reason==='recheck'){
@@ -449,7 +449,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   reset(g);sync(g);
   event(g,why+'已保留上轮 '+previous.calls+' 次调用记录，正在按当前授权和执行设置重新规划取数。');
  }
- function validateEvidence(g,d=getData()){
+ function validateEvidence(g,d=getData(),{savedImage=false}={}){
   const dispatch=g.flow?.plan?.dispatch;
   for(const n of g.flow.nodes){
    if(n.status==='skipped'||!n.capability?.startsWith('analysis.custom_')||dispatch?.trial?.id===n.capability)continue;
@@ -461,7 +461,9 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   sources.resolve(g,d);
   const saved=g.flow.plan?.contract;
   const bindings=g.flow.plan?.dispatch?.reportSites;
-  if(bindings?.length&&!studySourcesCurrent({bindings},browserSites(g.id)))fail('报表网站或执行浏览器已变化，请重新规划。');
+  // An existing selection image uses the task's stored source rows.
+  // Live connector versions apply to new reads, decisions and approvals.
+  if(!savedImage&&bindings?.length&&!studySourcesCurrent({bindings},browserSites(g.id)))fail('报表网站或执行浏览器已变化，请重新规划。');
   const contract=saved?.version===goalContractVersion?saved:buildGoalContract(g);
   let cdpContract=contract;
   let requiredReading=contract!==saved?contract:null;
@@ -498,8 +500,8 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   const sku=winner?.sku;
   for(const n of g.flow.nodes){
    if(n.capability==='cdp.preview'&&n.status==='succeeded')assertCdpDelivery(g,n,cdpContract);
-   if((n.marketBrief||n.decisionBrief)&&!studySourcesCurrent(n.marketBrief||n.decisionBrief,browserSites()))fail('调查网站或执行浏览器已变化，请重新核对调查依据。');
-   if(n.retainedChecks&&!reviewSourcesCurrent(d,g,n.retainedChecks))fail('重新判断所引用的原资料授权已变化。');
+   if(!savedImage&&(n.marketBrief||n.decisionBrief)&&!studySourcesCurrent(n.marketBrief||n.decisionBrief,browserSites()))fail('调查网站或执行浏览器已变化，请重新核对调查依据。');
+   if(n.retainedChecks&&!reviewSourcesCurrent(d,g,n.retainedChecks,savedImage))fail('重新判断所引用的原资料授权已变化。');
    if(n.recall)knowledge.assertRecall(n.recall,d);
    if(n.discovery)assertResearch(d,n.discovery);
    if(n.preparation)assertContentEvidence(d,n.preparation);
@@ -2226,13 +2228,13 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
  function readyNodes(g){
   return g.flow.nodes.filter(node=>runnable(g,node)&&dependenciesReady(g.flow.nodes,node));
  }
- function reviewSourcesCurrent(d,g,basis){
+ function reviewSourcesCurrent(d,g,basis,savedImage=false){
   try{
    if(g.initiative&&!initiativeEvidenceCurrent(g.initiative.evidence))return false;
    sources.resolve(g,d);
    const receipt=basis.marketBrief||basis.decisionBrief;
-   if(receipt&&!studySourcesCurrent(receipt,browserSites()))return false;
-   if(basis.retainedChecks&&!reviewSourcesCurrent(d,g,basis.retainedChecks))return false;
+   if(!savedImage&&receipt&&!studySourcesCurrent(receipt,browserSites()))return false;
+   if(basis.retainedChecks&&!reviewSourcesCurrent(d,g,basis.retainedChecks,savedImage))return false;
    if(basis.recall)knowledge.assertRecall(basis.recall,d);
    if(basis.discovery)assertResearch(d,basis.discovery);
    if(basis.preparation)assertContentEvidence(d,basis.preparation);
@@ -2863,9 +2865,9 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   if(verdict?.sameProduct===false||verdict?.dominant===false)return 'mismatch';
   return verdict?.clear===true&&verdict.sameProduct===true&&verdict.dominant===true?'passed':'uncertain';
  }
- function selectionEvidence(g,d){
+ function selectionEvidence(g,d,options){
   assertGrant(g);
-  validateEvidence(g,d);
+  validateEvidence(g,d,options);
   return buildEvidenceChain(g);
  }
  function validForReview(g){

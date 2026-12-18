@@ -30,10 +30,43 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
  const records=new Map(),removed=new Map();
  const fontWarning=()=>state.agentBrowserStatus?.chineseFonts===false?
   '<p role="alert">浏览器中文显示检查未通过，部分文字可能显示为方块。请检查发布包中的 config/fonts 目录并重启工作台。</p>':'';
- const request=(action,fields={},timeout=20000)=>api('browser-sessions',{
+ const send=(action,fields={},timeout=20000)=>api('browser-sessions',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),
   keepalive:action==='cancel',signal:AbortSignal.timeout(timeout)
  });
+ const interrupted=e=>!e.browserHandoffIssue&&([502,503,504].includes(e.status)||e.code==='network_error');
+ let checkRetry=false;
+ // Only status is read-only. A supported server also deduplicates a plugin
+ // check by request ID. Never replay a Chrome action or a task handback.
+ async function request(action,fields={},timeout){
+  const v=view;
+  const check=v?.check&&v.site===fields.site&&
+   (action==='start'&&fields.link&&!fields.goalId||action==='finish'&&v.local?.peer?.link&&fields.sessionId===v.sessionId);
+  if(!check&&action!=='status')return send(action,fields,timeout);
+  const pending=check&&v.pending;
+  const link=check&&(fields.link||v.local.peer.link);
+  if(pending&&(pending.action!==action||pending.fields.link!==link||pending.fields.receipt!==fields.receipt||
+     pending.fields.sessionId!==fields.sessionId))throw Object.assign(Error(reportIssues.lease),{browserHandoffIssue:'lease'});
+  const body=check?pending?.fields||{...fields,link,requestId:crypto.randomUUID()}:fields;
+  // End recovery before the server forgets its 90 s deduplication key.
+  const until=pending?.until||Date.now()+65000;
+  if(check)v.pending=null;
+  for(let attempt=0;;attempt++){
+   if(!active()||check&&(!live(v)||!computer.granted(v.site)||Date.now()>=until))
+    throw Object.assign(Error(reportIssues.lease),{browserHandoffIssue:'lease'});
+   try{
+    return await send(action,body,check?20000:timeout);
+   }catch(error){
+    if(!interrupted(error))throw error;
+    if(attempt>=2){
+     if(check)v.pending={action,fields:body,until};
+     throw error;
+    }
+    if(check&&live(v))v.intro.textContent='工作台连接中断，正在重新确认检查请求（'+(attempt+1)+'/2）…';
+    await new Promise(resolve=>setTimeout(resolve,[400,1000][attempt]));
+   }
+  }
+ }
  const bookmarks=createBrowserBookmarks({state,request,esc,open,toast,update,active});
  const canReport=()=>!!(state.agentBrowser||state.agentBrowserStatus?.reportExtension)&&!state.connectors?.previewOnly;
  const computer=createReportComputer({workspace,workspaceName,request,active,update,toast,canUse:canReport,serverReady:()=>!!state.agentBrowser});
@@ -152,7 +185,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   const status=!enabled?'未启动':failed?'状态暂不可用':plugin&&row?.state==='saved'?'插件已授权':
    plugin&&row?.state==='empty'?computer.granted(site)?'待检查网站':computer.connected()?'待授权':'插件待连接':labels[row?.state]||'正在检测';
   const hint=!enabled?use:
-   failed?'连接暂时中断，正在重试。':
+   failed?'工作台连接暂时中断，正在重试。请确认工作台服务和端口转发正常。':
    waiting&&plugin?reportIssues[row.browserHandoffIssue]||'请回到原任务处理网站访问问题。':
    waiting?'请在原页面完成登录或验证，再继续任务。':
    row?.state==='manual'?'请在已打开的接管窗口中操作。':
@@ -209,6 +242,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   try{
    const result=await request('status',{},10000);
    if(!active())return;
+   checkRetry=result.reportExecution?.checkRetry===true;
    computer.status(result.reportExecution);
    records.clear();removed.clear();
    for(const row of result.optionalSites||[])if(builtin(row.site))removed.set(row.site,{...row,optional:true});
@@ -601,20 +635,22 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
    <button type="button" class="secondary" data-extension-connect hidden>重新连接插件</button>
    <button type="button" class="primary" data-extension-retry hidden>重试</button></footer>`;
   const find=s=>dialog.querySelector(s);
-  const v=view={dialog,site,plugin:true,error:find('[role=alert]')};
+  const v=view={dialog,site,plugin:true,check:!g&&!n&&checkRetry&&!!globalThis.crypto?.randomUUID,
+   intro:find('[data-tab-intro]'),error:find('[role=alert]')};
   const retry=find('[data-extension-retry]'),stop=find('[data-browser-cancel]');
   const connect=find('[data-extension-connect]');
   find('h2').textContent=info.name+' · '+(g?'接管浏览器':'检查网站');
   find('.site-url').textContent=new URL(info.endpoint).hostname;
-  const intro=find('[data-tab-intro]');
+  const {intro}=v;
   intro.textContent='正在连接 Chrome…';
   dialog.oncancel=e=>{e.preventDefault();if(!v.finishing)close(v);};
   stop.onclick=()=>close(v);
   function showIssue(error){
    const issue=error.browserHandoffIssue;
    const reconnect=['grant','pluginPermission','workspace','disconnected','pluginMissing'].includes(issue)||!computer.granted(site);
-   intro.textContent=reconnect?'请检查当前空间的插件连接。':'未能读取'+info.name+'页面。';
-   v.error.textContent=error.message;
+   const offline=interrupted(error);
+   intro.textContent=offline?'工作台连接中断，尚未确认网站检查结果。':reconnect?'请检查当前空间的插件连接。':'未能读取'+info.name+'页面。';
+   v.error.textContent=error.message+(offline?' 请确认工作台服务正在运行、端口转发正常，再重试。':'');
    v.error.hidden=false;
    connect.hidden=!reconnect;
    retry.hidden=reconnect;
@@ -634,7 +670,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
     if(reopen)await session(v,'landing');
     if(!live(v))return;
     intro.textContent=v.local.supervised?'正在查看网站登录状态…':'正在查看可用报表…';
-    const result=await session(v,'auto');
+    const result=v.pending?.action==='finish'?v.pending.fields:await session(v,'auto');
     if(!live(v))return;
     if(!result.receipt){
      if(result.condition==='login'){
@@ -648,6 +684,7 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
     intro.textContent=g?'正在继续原任务…':'正在返回工作台…';
     const answer=await session(v,'finish',{receipt:result.receipt,section:result.section});
     if(!live(v))return;
+    if(!answer?.saved)throw Error('工作台尚未确认本次检查，请核对连接后再试。');
     close(v,true);
     paint();toast(answer.message||'已连接。');update();
    }catch(err){
@@ -659,35 +696,42 @@ export function createBrowserSessions({state,api,esc,currentWorkspace,refresh,to
   }
   retry.onclick=async()=>{
    if(!live(v)||v.acting)return;
+   if(v.pending&&!v.restart)return v.sessionId?resume():begin();
    if(v.sessionId&&!v.restart)return resume(true);
    await close(v);
    if(active())await reopen();
   };
   document.body.append(dialog);dialog.showModal();
-  try{
-   const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
-   const lease=await computer.start(v,task);
-   v.sessionId=lease.sessionId;
-   if(!live(v)){cancel(v);return;}
-   v.timer=setTimeout(()=>{if(live(v)&&!v.finishing){close(v);toast('登录时间已到，请重试。');}},lease.ttlMs||300000);
-   find('[data-tab-note]').textContent=g?'接管结束后，总控会从原任务继续查找资料。':'这里只连接网站。查资料请直接在任务里告诉总控你的目标。';
+  async function begin(){
+   v.acting=true;retry.hidden=v.error.hidden=true;
+   intro.textContent='正在连接 Chrome…';
+   try{
+    const task=g&&n?{goalId:g.id,nodeId:n.id,version:g.version,...(n.runId?{runId:n.runId}:{})}:{};
+    const lease=await computer.start(v,task);
+    v.sessionId=lease.sessionId;
+    if(!live(v)){cancel(v);return;}
+    v.timer=setTimeout(()=>{if(live(v)&&!v.finishing){close(v);toast('登录时间已到，请重试。');}},lease.ttlMs||300000);
+    find('[data-tab-note]').textContent=g?'接管结束后，总控会从原任务继续查找资料。':'这里只连接网站。查资料请直接在任务里告诉总控你的目标。';
+   }catch(err){
+    if(live(v))showIssue(err);
+    return;
+   }finally{v.acting=false;}
    return resume();
-  }catch(err){
-   if(!live(v))return;
-   showIssue(err);
   }
+  return begin();
  }
  async function open(site,g,n,entry='login',server=false){
   if(!validId(site)||!active()||view||clearing||!canOpen(site))return;
   if(site==='tmall'&&skipSelectionTmall(g?.flow?.plan?.dispatch))return;
   // A direct task link can be opened before the workspace site list arrives.
-  if(site==='bi'||!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&!computer.available())await checkSites();
+  if(site==='bi'||!siteInfo(site)||reports[site]&&state.agentBrowserStatus?.siteManagement&&(!computer.available()||!siteInfo(site)?.endpoint||failed))await checkSites();
   if(reports[site])await computer.restore(true);
   if(!active()||view||clearing||!canOpen(site))return;
   const info=siteInfo(site);
   if(!info){toast(failed?'网站列表暂时无法读取，请重试。':'该网站已移除，请检查常用网站。');return;}
   const usePlugin=()=>computer.connectPlugin(site,()=>void open(site,g,n,entry));
   if(reports[site]&&(computer.extension(site)||!state.agentBrowser)){
+   if(!info.endpoint){toast('工作台暂时无法读取网站入口，请检查服务和端口转发后重试。');return;}
    if(!computer.granted(site))return usePlugin();
    return openPlugin(site,g,n,info);
   }

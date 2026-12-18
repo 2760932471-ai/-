@@ -5,7 +5,7 @@ import {runBrowserAgent} from '../src/workforce/browser-agent.js';
 import {analysisEvidence} from '../src/workforce/selection-analysis.js';
 import {selectionSignals} from '../src/workforce/selection-signals.js';
 
-const bi='https://muyajuweiyu.ecbis.cn/workTable/workTableHome';
+const bi='https://muyajuweiyu.ecbis.cn/workTable/newMonitoring';
 const dmp='https://dmp.taobao.com/index_new.html#!/compete/market-rank';
 const tool=(site,action)=>'agent-browser-'+site+'-workbench_browser_'+action;
 const start={entryUrl:bi,sessionId:'s1'};

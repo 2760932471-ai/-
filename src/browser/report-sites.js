@@ -1,6 +1,6 @@
 // Factory defaults for analysis roles. Only an operator may override them in a workspace.
 export const reportSites=[
- {site:'bi',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome',
+ {site:'bi',name:'边界 BI',endpoint:'https://muyajuweiyu.ecbis.cn/workTable/newMonitoring',
   description:'从上新监控选已监控店铺，核对近期上新商品、规格、价格与站内可见的已售量。上新数不等于销量。'},
  {site:'dmp',name:'达摩盘',endpoint:'https://dmp.taobao.com/index_new.html#!/compete/market-rank',
   description:'市场榜单选择宝贝，优先看热销新品。对照上架天数和统计期内成交表现，按需参考搜索热门、销量明星。'},

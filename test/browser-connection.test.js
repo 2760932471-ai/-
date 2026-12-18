@@ -89,7 +89,7 @@ test('general browser sites persist independently of CDP, need no mappings and n
  assert.equal(first.scope,'website.read');assert.equal(first.ready,false);assert.equal(first.status,'needs_browser');
  assert(!('mapping' in first));assert(!('sessionRef' in first));
  await platform.connectors.save(null,{provider:'browser',name:'边界 BI',enabled:true,
-  endpoint:'https://muyajuweiyu.ecbis.cn/workTable/workTableHome'});
+  endpoint:'https://muyajuweiyu.ecbis.cn/workTable/newMonitoring'});
  await platform.connectors.save(null,settings);
  assert.equal(platform.connectors.browserSites().length,2);
  const restored=await createPlatform(directory);

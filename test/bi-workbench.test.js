@@ -5,7 +5,8 @@ import {reportEntries} from '../src/browser/report-sites.js';
 import {createBiSweep} from '../src/workforce/report-bi-sweep.js';
 import {explore} from '../browser-connector/report-explore.js';
 
-const entry=reportEntries.bi;
+// The workbench-card tests model a saved home-page override, not the monitoring page.
+const entry=new URL('/workTable/workTableHome',reportEntries.bi).href;
 const shell='<nav><button>工作台</button></nav><aside>AI助手 帮助您进行数据分析</aside>'+
  '<section class="group"><div>竞争分析</div><div>识别竞争优势 制定有效竞争对策</div><main></main></section>';
 const tile='<div class="module"><div class="application" tabindex="0" style="cursor:pointer" id="target">'+

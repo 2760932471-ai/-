@@ -298,9 +298,9 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
  function current(j){const pinned=models(getData()).find(m=>m.id===(j.config.id||legacyId));if(!pinned?.enabled||pinned.revision!==j.config.revision)fail('生图配置已变更，请重新提交');if(j.reference){const m=reference(j.reference.id);if(m.revision!==j.reference.revision)fail('参考图已变更，请重新核对');}if(j.recall)knowledge.assertRecall(j.recall);assertContentEvidence(getData(),j.contentEvidence);if(j.goalId){const g=getData().goals.find(g=>g.id===j.goalId);if(!g||g.paused||g.version!==j.goalVersion)fail('目标已暂停或更新，本次结果不交付到旧版本');}}
  // Draft artwork is a supplement to a finished text report. It never creates
  // a required flow node, consumes a new research round, or authorizes a retry.
- function exampleTarget(d,g,kind='main'){
+ function exampleTarget(d,g,kind='main',savedImage=false){
   if(!g?.flow?.plan?.dispatch?.muyajuProcess)return;
-  const chain=selectionEvidence(g,d);
+  const chain=selectionEvidence(g,d,{savedImage});
   const base=selectionExampleTarget(g,chain);
   if(!base||!['main','detail'].includes(kind))return;
   const process=g.flow.plan.dispatch.muyajuProcess;
@@ -313,12 +313,18 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
   }
   return {...base,kind};
  }
- function checkExample(d,job){
+ function checkExample(d,job,savedImage=false){
   if(!job.selectionExample)return;
   const goal=d.goals.find(x=>x.id===job.goalId);
   const target=job.selectionExample;
   if(!goal||goal.version!==job.goalVersion||goal.flow?.[exampleSlot(target)]?.jobId!==job.id||
-     !sameSelectionExample(exampleTarget(d,goal,target.kind),target))fail('选品方案已更新或不可用，请核对当前方案。',409);
+     !sameSelectionExample(exampleTarget(d,goal,target.kind,savedImage),target))fail('选品方案已更新或不可用，请核对当前方案。',409);
+  // A stored illustration belongs to a specific deliverable and version.
+  // Never resolve a detached or superseded image via a guessed job ID.
+  if(savedImage&&!goal.artifacts.some(a=>a.goalId===goal.id&&a.version===goal.version&&
+     a.imageJobId===job.id&&sameSelectionExample(a.selectionExample,target)&&!a.partial&&
+     (!target.kind||a.outputKind===target.kind)&&['draft','accepted'].includes(a.status)))
+   fail('选品图片与当前交付物不一致，请核对任务版本。',409);
   if(target.kind){
    const subject=target.reviewId?goal.skillData?.copyBrief?.productName:
     goal.artifacts.find(a=>a.id===target.cardId)?.opportunity?.subject;
@@ -697,7 +703,20 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
   }finally{running=false;}
  }
 
- function assertDelivery(id){const j=find(id);if(j.status!=='succeeded')fail('图片尚未生成或不可用');checkExample(getData(),j);if(j.reference){const m=reference(j.reference.id);if(m.revision!==j.reference.revision)fail('图片引用的素材已变更，暂不提供下载');}if(j.recall)knowledge.assertRecall(j.recall);assertContentEvidence(getData(),j.contentEvidence);return j;}
+ function checkedJob(id,savedImage){
+  const j=find(id);
+  if(j.status!=='succeeded')fail('图片尚未生成或不可用');
+  checkExample(getData(),j,savedImage);
+  if(j.reference){
+   const m=reference(j.reference.id);
+   if(m.revision!==j.reference.revision)fail('图片引用的素材已变更，暂不提供下载');
+  }
+  if(j.recall)knowledge.assertRecall(j.recall);
+  assertContentEvidence(getData(),j.contentEvidence);
+  return j;
+ }
+ // Using an image for execution or acceptance still requires live sources.
+ function assertDelivery(id){return checkedJob(id,false);}
  async function readVerified(job){
   let base64;
   try{base64=await files.read(job.id);}catch{fail('图片文件缺失或暂时无法读取，请恢复文件后重试，或退回修改。',409);}
@@ -720,7 +739,13 @@ export function createImages({getData,submitImage=(_job,work)=>work(),transactio
    }catch(error){fail('「'+file.title+'」'+error.message,409);}
   }
  }
- async function image(id){const base64=await readVerified(assertDelivery(id));const {selectedSkill}=assertDelivery(id);return {mime:'image/png',base64,...(selectedSkill?{selectedSkill}:{})};}
+ async function image(id){
+  // Read-only previews and downloads revalidate the saved version and
+  // workspace permissions before and after the asynchronous file read.
+  const base64=await readVerified(checkedJob(id,true));
+  const {selectedSkill}=checkedJob(id,true);
+  return {mime:'image/png',base64,...(selectedSkill?{selectedSkill}:{})};
+ }
 
  return {view,plan,queueSelectionExample,requestSelectionExample,save,saveModel,setDefault,trial,create,storeOfferPhoto,readProductPhoto,fromUpload,pump,image,test,prepareChat,assertDelivery,verifyArtifacts};
 }

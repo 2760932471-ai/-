@@ -8,6 +8,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createWorkspaceManager,ensureMuyajuWorkspace} from '../src/workspaces.js';
 import {createPlatform} from '../src/platform.js';
+import {createBrowserService} from '../src/browser/browser-sessions.js';
+import {openRuntimeStorage} from '../src/runtime/storage.js';
 import {asUploads,caseFiles,sampleBrief} from '../scripts/fixtures/muyaju/data.mjs';
 import {fixtureModel,sampleReply} from '../scripts/fixtures/muyaju/replay.mjs';
 import {modelRoles} from '../public/model-routing.js';
@@ -30,7 +32,7 @@ function portrait(){
  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(Buffer.concat(lines))),
   chunk('IEND',Buffer.alloc(0))]).toString('base64');
 }
-async function fixture(t,{formal=false,uncertain=false,structured=false,partial=false,vision,failDetail=false,extra=''}={}){
+async function fixture(t,{formal=false,uncertain=false,structured=false,partial=false,vision,failDetail=false,extra='',getBrowser}={}){
  const root=await mkdtemp(join(tmpdir(),'selection-example-'));
  const secretEnv='MODEL_SECRET_SELECTION_EXAMPLE_TEST',saved=process.env[secretEnv];
  process.env[secretEnv]='local-replay';
@@ -77,7 +79,7 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,partial=
   return {message:{content:JSON.stringify(Array.isArray(vision)?vision[checks.length-1]:vision)}};
  };
  const offline=async()=>{throw Error('The selection replay is offline');};
- const factory=(dir,context)=>createPlatform(dir,{...context,modelCall,imageReady:()=>true,
+ const factory=(dir,context)=>createPlatform(dir,{...context,getBrowser,modelCall,imageReady:()=>true,
   offerSearch:offline,searchCall:offline,webPageRead:offline,externalCall:offline,connectorRequest:offline,storeCall:offline,
   imageCall:async(config,request)=>{
    renders.push({model:config.model,request});
@@ -107,13 +109,15 @@ async function fixture(t,{formal=false,uncertain=false,structured=false,partial=
   }
   assert.fail('The selection did not finish in the replay');
  }
- async function restart(){
+ async function restart(prepare){
   await manager.close();
+  if(prepare)await prepare(join(root,'workspaces',space.id));
   manager=await createWorkspaceManager(root,{factory});
   p=await manager.get(space.id);
   await p.pump();
  }
  return {goal,run,restart,calls,renders,checks,png,
+  unbindOwner:()=>manager.save(space.id,{name:space.name,revision:space.revision,employeeBindings:[]}),
   async openStored(){
    const sample={space,goal:goal()};
    await manager.close();manager=null;
@@ -191,6 +195,91 @@ test('主图生成后才用它作参考生成三屏长图，跨重启只产生�
  await f.restart();await f.pumpImages();
  assert.equal(f.renders.length,2);
  assert.deepEqual(done.flow.evidenceChain,g.flow.evidenceChain);
+});
+
+test('边界 BI 更换入口后保留本轮两张 PNG 和含图报告，实时取证仍要求重新核对',async t=>{
+ const service=createBrowserService({openSession:async()=>assert.fail('读取原图不应打开网站')});
+ t.after(()=>service.close());
+ let browser;
+ const f=await fixture(t,{getBrowser:()=>browser,structured:true,vision:{sameProduct:true,dominant:true,clear:true}});
+ const {id}=await f.run();
+ const setEntry=async path=>{
+  const request=(action,input)=>browser.exchange({action,...input},{owner:'operator'});
+  const {name,description,configRevision}=(await request('status')).sites.find(s=>s.site==='bi');
+  await request('editSite',{site:'bi',name,description,configRevision,loginUrl:'',
+   endpoint:'https://muyajuweiyu.ecbis.cn/workTable/'+path});
+ };
+ // The offline replay sources its evidence from attachments. Add a real
+ // BI binding to this stored plan before either image is rendered.
+ await f.restart(async dir=>{
+  browser=service.forWorkspace(dir);
+  await setEntry('workTableHome');
+  const bi=browser.reports().sites().find(s=>s.id==='agent-browser-bi');
+  const store=openRuntimeStorage(dir,{offline:true});
+  try{
+   const data=store.load();
+   data.goals.find(g=>g.id===id).flow.plan.dispatch.reportSites=[bi];
+   store.save(data);
+  }finally{store.close();}
+ });
+ await f.pumpImages();await f.pumpImages();
+ const g=f.goal(),files=g.artifacts.filter(a=>a.selectionExample);
+ assert.deepEqual(files.map(a=>a.outputKind),['main','detail']);
+ const originals=await Promise.all(files.map(a=>f.platform.images.image(a.imageJobId)));
+ await setEntry('newMonitoring');
+ await f.restart();
+ const saved=f.goal();
+ assert.throws(()=>f.platform.flows.selectionEvidence(saved),/报表网站或执行浏览器已变化/);
+ const main=saved.flow.selectionExample;
+ await assert.rejects(f.platform.images.requestSelectionExample({goalId:id,version:saved.version,kind:'main',
+  confirmed:true,cardId:main.cardId,briefId:main.briefId,reviewId:main.reviewId,previousJobId:main.jobId}),/报表网站或执行浏览器已变化/);
+ for(const [i,file] of files.entries()){
+  const image=await f.platform.images.image(file.imageJobId);
+  assert.equal(image.base64,originals[i].base64);
+ }
+ const {html}=await selectionDocument(saved,{api:path=>f.platform.images.image(path.split('/')[2])});
+ for(const image of originals)assert.ok(html.includes('data:image/png;base64,'+image.base64));
+ assert.equal(f.renders.length,2);
+ if(process.env.BROWSER_TEST_PLAYWRIGHT){
+  const {page}=await f.openStored();
+  const card=page.locator('.selection-final');
+  for(const [i,file] of files.entries()){
+   const thumb=card.locator('[data-image-thumbnail="'+file.imageJobId+'"] img');
+   await thumb.waitFor();
+   await thumb.evaluate(img=>img.decode());
+   await card.locator('.text-button[data-image-view="'+file.imageJobId+'"]').click();
+   const [download]=await Promise.all([page.waitForEvent('download'),
+    page.locator('#image-result-dialog[open] .image-download').click()]);
+   assert.ok((await readFile(await download.path())).equals(Buffer.from(originals[i].base64,'base64')));
+   await page.keyboard.press('Escape');
+  }
+ }
+});
+
+test('读取旧选品原图仍检查交付关联、PNG 文件和工作空间岗位授权',async t=>{
+ const f=await fixture(t,{structured:true});
+ await f.run();await f.pumpImages();await f.pumpImages();
+ const {id,flow}=f.goal(),main=flow.selectionExample.jobId,detail=flow.selectionDetail.jobId;
+ const read=job=>f.platform.images.image(job);
+ const original=await read(main);
+ let file;
+ await f.restart(dir=>{
+  file=join(dir,'generated-images',main+'.png');
+  const store=openRuntimeStorage(dir,{offline:true});
+  try{
+   const data=store.load(),goal=data.goals.find(g=>g.id===id);
+   goal.artifacts.find(a=>a.imageJobId===detail).status='superseded';
+   store.save(data);
+  }finally{store.close();}
+ });
+ await assert.rejects(read(detail),/图片与当前交付物不一致/);
+ await writeFile(file,Buffer.from(portrait(),'base64'));
+ await assert.rejects(read(main),/文件损坏或内容与生成记录不一致/);
+ await writeFile(file,Buffer.from(original.base64,'base64'));
+ assert.equal((await read(main)).base64,original.base64);
+ await f.unbindOwner();
+ await assert.rejects(read(main),/选品岗位的工作空间绑定已变化/);
+ assert.equal(f.renders.length,2);
 });
 
 test('讨论直接打开带两张本轮图片的三页报告，PDF 和两个独立 PNG 均可下载',async t=>{
