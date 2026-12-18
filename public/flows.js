@@ -8,7 +8,7 @@ import {currentSelection,selectionDocument,customerSelection,customerDownload} f
 import {installSelectionReader} from './selection-reader.js';
 import {legacyOpenSelection,selectionExampleState} from './selection-example.js';
 import {selectionAction,selectionLead,hasSelectionLead} from './artifact-reviews.js';
-import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,selectionModelBlock,skipSelectionTmall,needsTmallBrowser} from './deliberation.js';
+import {analysisStates,modelCallDetail,analysisStatus,liveStudy,offerComparison,decisionMarkdown,supervisorVersion,currentDecisionReview,legacyMenuStop,interruptedReport,recoverableReportStep,missingResearchRoute,selectionModelBlock,skipSelectionTmall,needsTmallBrowser,selectionGapRetry} from './deliberation.js';
 
 export function hasPartialFlowDelivery(goal){
  return goal.flow?.nodes?.some(n=>['needs_input','needs_capability','failed'].includes(n.status))&&
@@ -174,6 +174,8 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
    step.capability==='research.compare'&&step.status==='succeeded'&&!step.investigation?.observations?.length);
  }
  function nodeIssue(n){
+  if(n.status==='failed'&&n.capability?.startsWith('analysis.')&&n.error==='输出额度耗尽，回复被截断')
+   return '本次回复达到单次输出上限，未得到完整分析。点「从此步继续」可沿用已保存的资料重试这一步。';
   if(n.question&&n.error)return n.error;
   const missing=(n.missing||[]).filter(Boolean);
   if(missing.length)return missing.join('；');
@@ -225,6 +227,13 @@ export function createFlowsUI({browserSessions,tmallBrowser,expandedPanels,readQ
   if(g.flow.calls>=g.flow.policy?.maxCalls)return '<small>本轮调用次数已用完。</small><button class="secondary" data-flow-replan="'+esc(g.id)+'">重新规划</button>';
   const id=esc(n.id),goal=esc(g.id);
   const retry='<button class="secondary" data-flow-retry="'+id+'" data-goal="'+goal+'">从此步继续</button>';
+  const gapRetry=selectionGapRetry(g);
+  if(gapRetry?.failed===n){
+   const saved=gapRetry.keep.map(s=>s.name+' '+gapRetry.report.reportSavedRows[s.name]+' 行').join('、');
+   const gaps=gapRetry.gaps.map(s=>s.name).join('、');
+   return retry+'<button class="primary" data-flow-retry-gaps="'+id+'" data-goal="'+goal+'" data-run="'+esc(n.runId)+'" data-report-run="'+esc(gapRetry.report.runId)+'" data-version="'+esc(String(g.version))+'">仅补查缺站并更新分析</button>'+
+    '<small>从此步继续会直接重试分析。补查会保留'+esc(saved)+'，只访问'+esc(gaps)+'，再更新相关分析，可能增加模型用量。</small>';
+  }
   if(n.error?.includes('绑定')&&g.flow?.plan?.dispatch?.employeeId)return '<button class="primary" data-flow-replan="'+goal+'">重新评估分工</button>';
   if(n.capability.startsWith('planning.')&&n.status==='needs_input')
    return '<button class="primary" data-tab="facts">核对我方产品资料</button>'+retry;
@@ -1236,7 +1245,7 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
  }
  document.addEventListener('submit',async e=>{if(!['flow-settings-form','flow-data-form'].includes(e.target.id))return;e.preventDefault();const f=e.target,b=e.submitter;b.disabled=true;try{const values=Object.fromEntries(new FormData(f));if(f.id==='flow-settings-form')await api('flows/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.flows.settings.revision,modelId:values.modelId,reviewModelId:values.reviewModelId||null,autoPublish:values.autoPublish==='on',framework:true,parallel:Number(values.parallel),maxNodes:Number(values.maxNodes),maxCalls:Number(values.maxCalls),monitorReports:values.monitorReports==='on'})});else await act('inputs',{data:JSON.parse(values.data)},f.dataset.goal);await refresh();toast('已保存');}catch(error){f.querySelector('.form-error').textContent=error.message;}finally{b.disabled=false;}});
  document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template]');
+  const b=e.target.closest('[data-flow-replan],[data-flow-retry],[data-flow-save],[data-flow-template],[data-flow-retry-gaps]');
   if(!b||b.disabled)return;
   b.disabled=true;
   try{
@@ -1246,6 +1255,13 @@ C001,年轻|女性|白领,是</pre><small>英文列名也可使用 id、tags、c
     return;
    }
    const id=b.dataset.flowReplan||b.dataset.flowSave||b.dataset.goal;
+   if(b.dataset.flowRetryGaps){
+    const {version,run,reportRun,flowRetryGaps}=b.dataset;
+    const retry=selectionGapRetry(state.goals.find(g=>g.id===id&&String(g.version)===version));
+    if(id!==state.goal||!retry||retry.failed.id!==flowRetryGaps||run!==retry.failed.runId||reportRun!==retry.report.runId)
+     return toast('任务进度已变化，请查看当前步骤。');
+    return await act('retryReportGaps',{expectedVersion:Number(version),nodeId:flowRetryGaps,runId:run,reportRunId:reportRun},id);
+   }
    if(b.dataset.modelReplanVersion){
     const current=state.goals.find(g=>g.id===id&&String(g.version)===b.dataset.modelReplanVersion);
     if(state.goal!==id||!current||!selectionModelBlock(current))return toast('任务进度已变化，请查看当前步骤。');

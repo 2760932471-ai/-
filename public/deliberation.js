@@ -10,7 +10,7 @@ export const exampleReviewLabel={
 
 // Loaded independently in the server process and the browser. A git pull can
 // change the static files while a long-lived Node process still runs old code.
-export const supervisorVersion='0.57.10';
+export const supervisorVersion='0.57.11';
 export const initialReportGoal='按慕雅居选品流程，初始化花洒近5天的逐日报表数据并增量入库。用达摩盘市场排行、生意参谋搜索需求和边界 BI 竞店上新做交叉分析，逐站说明已覆盖日期和缺口。';
 
 // A retry after fixing the model must re-evaluate assignment and grants.
@@ -106,6 +106,10 @@ export function modelCallDetail(call,{verbose=false}={}){
  const labels=[call.failure,call.diagnostic?.hint,call.failure&&phase?'阶段 '+phase:'',
   t.httpStatus&&!call.diagnostic?'HTTP '+t.httpStatus:'',t.finishReason,t.elapsedMs!=null?(t.elapsedMs/1000).toFixed(2)+' 秒':'',
   t.timeoutMs?'时限 '+t.timeoutMs/1000+' 秒':'',t.tokenParameter,t.instructionRole,t.retries?'兼容重试 '+t.retries+' 次':''];
+ if(call.selectionLengthRetry===true)labels.push('截断后自动重试 1 次');
+ if(t.reasoningEffort==='low')labels.push('推理强度低');
+ if(t.finishReason==='length'&&t.reasoningTokens>0&&t.reasoningTokens===t.completionTokens&&t.maxOutputTokens===t.completionTokens)
+  labels.push('单次输出上限已全部用于推理，未返回正文');
  if(call.roleLabel)labels.push(call.roleLabel,call.plannedModel&&'计划 '+call.plannedModel,'实际 '+call.model,call.fallbackReason,
   call.adoption==='adopted'?'已采用':call.adoption?'未采用':call.status==='returned'?'未单独记录采纳结果':'');
  if(verbose)labels.push(t.headersMs!=null?'收到响应头 '+t.headersMs+' ms':'',
@@ -117,6 +121,44 @@ export function modelCallDetail(call,{verbose=false}={}){
 // Old readers used the same issue for ordinary menus and shop selection.
 export function legacyMenuStop(node){
  return node?.browserHandoffIssue==='ambiguous'&&node.error?.includes('多个候选入口');
+}
+
+// An analysis retry uses the existing evidence. Reopening zero-row stations
+// is a separate, explicit action. The server also validates every receipt.
+export function truncatedSelectionStep(g){
+ const f=g?.flow,d=f?.plan?.dispatch;
+ if(g?.paused||g?.stage==='completed'||f?.status!=='blocked'||f.refreshNodes?.length||
+    d?.employeeId!==selectionOwnerId||!d.muyajuProcess?.research||
+    f.nodes.some(n=>!['succeeded','failed','pending'].includes(n.status)))return;
+ const failed=f.nodes.filter(n=>n.status==='failed');
+ if(failed.length===1&&/^analysis\.(market_trend|market_competition|product_styles|keyword_demand)$/.test(failed[0].capability)&&
+    failed[0].runId&&failed[0].error?.includes('回复被截断'))return failed[0];
+}
+
+export function selectionGapRetry(g){
+ const failed=truncatedSelectionStep(g);
+ if(!failed)return;
+ const {nodes,policy,plan}=g.flow,d=plan.dispatch,bindings=d.reportSites;
+ const reports=nodes.filter(n=>n.capability==='browser.investigate');
+ const n=reports[0],study=n?.reportResearch;
+ if(!policy?.watchReportProgress||!policy.guidedReports||policy.maxCalls!=null||
+    d.savedStudyOnly||d.mixedSourcing||d.reportIssue||d.sources!=='browser'||plan.contract?.decision?.sources==='workspace'||
+    d.muyajuProcess.channelGuide!=='muyaju'||reports.length!==1||n.supplementalSite||n.dependsOn?.length||
+    n.status!=='succeeded'||!n.runId||n.browserHandoff||n.reportResumeRunId||n.reportGapRetry||
+    !failed.dependsOn?.includes(n.id)||study?.mode!=='study'||study.runId!==n.runId||
+    nodes.some(row=>row!==n&&row.status==='succeeded'&&!row.capability.startsWith('analysis.'))||
+    !bindings?.length||study.sites?.length!==bindings.length||new Set(bindings.map(b=>b.id)).size!==bindings.length)return;
+ const keep=[],gaps=[];
+ for(const binding of bindings){
+  const {id,name}=binding;
+  const row=study.sites.find(s=>s.name===name);
+  if(!row||!/^agent-browser-(dmp|sycm|bi|chanmama)$/.test(id)||binding.executorId!==id||
+     !d.muyajuProcess.research.sources?.some(s=>s.id===id))return;
+  if(row.status==='gap'&&row.rows===0&&!n.reportSaved?.includes(name))gaps.push(binding);
+  else if(['done','sample'].includes(row.status)&&row.rows>0&&n.reportSaved?.includes(name)&&n.reportSavedRows?.[name]>0)keep.push(binding);
+  else return;
+ }
+ if(keep.length&&gaps.length)return {failed,report:n,keep,gaps};
 }
 // Only restart an empty first read on an explicit request.
 // Never replace a partially delivered task, a user limit or a login challenge.
@@ -155,7 +197,7 @@ export function recoverableReportStep(g,n){
   const actual=msg=>unbound.size&&msg===n.reportGaps.join(' ')?gaps.join(' '):msg;
   const details=[n.error,...(n.missing||[]),...(gaps||[])].map(actual).join(' ');
   if(/登录|登陆|验证|扫码|权限|未授权|未获授权|(?:请|需要|重新)授权|授权.{0,6}(?:变化|变更|过期|失效|不足|撤销)|账号|账户|选店|(?:选择|切换|多个|确认)店铺|风控|受限|地区限制|无法访问|拒绝访问|接管浏览器|付费|订购|login|captcha|permission|account/i.test(details))return;
-  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
+  if(['0.53.6','0.53.7','0.53.8','0.53.9','0.56.1','0.56.2','0.56.3','0.56.4','0.56.5','0.56.6','0.56.7','0.57.7','0.57.8','0.57.9','0.57.10',supervisorVersion].includes(f.supervisorVersion)&&n.reportRetryable===true&&gaps?.length===bindings.length&&
      n.error===n.reportGaps.join(' '))return 'recheck';
   // A preceding empty site in 0.53.5 records exactly zero verified days.
   // Keep actual or unrecognized coverage out of automatic plan replacement.
@@ -331,7 +373,7 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
   // shop or product identity, browser handle, form value or raw model output.
   for(const step of (p.actions||[]).slice(-36)){
    if(!['达摩盘','生意参谋','边界 BI','蝉妈妈'].includes(step.site))continue;
-   const label=/^(?:分析类目|切换类目|榜单主体 · (?:店铺|宝贝|商品)|热销新品榜?|市场|市场洞察|市场排行|市场榜单|市场分析|商品|交易总量|交易增速|进入后台|进入达摩盘|达摩盘首页|竞争分析|竞争洞察|竞店上新监控|竞店上新|上新监控|店铺上新|近期上新|下一页|向上滚动|向下滚动|类目 · (?:家装主材|卫浴五金|五金卫浴))$/.test(step.label)?step.label:'其他页面操作';
+   const label=/^(?:分析类目|切换类目|榜单主体 · (?:店铺|宝贝|商品)|热销新品榜?|市场|市场洞察|市场排行|市场榜单|市场分析|商品|交易总量|交易增速|进入后台|进入达摩盘|达摩盘首页|竞争分析|竞争洞察|竞店上新监控|竞店上新|工作台|上新监控(?: · 标题)?|店铺上新|近期上新|下一页|向上滚动|向下滚动|类目 · (?:家装主材|卫浴五金|五金卫浴|花洒|淋浴花洒|花洒套装|手持花洒|全部|厨房|水槽单品|水槽套餐))$/.test(step.label)?step.label:'其他页面操作';
    row('分站操作',step.site,({model:'网页模型',guide:'流程规则',replay:'复用操作'})[step.origin]||'未记录来源',label,
     ({unchanged:'页面未变',observed:'已读取更新',blocked:'操作受阻',reobserved:'已重新读取'})[step.status]||'待核对',
     Number.isInteger(step.items)&&step.items>=0?'后续可用入口 '+step.items+' 个':'',

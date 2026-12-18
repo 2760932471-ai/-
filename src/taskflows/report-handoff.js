@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {registerArtifact} from '../artifact-reviews.js';
 import {runBrowserAgent} from '../workforce/browser-agent.js';
+import {reportCheckpoint} from '../workforce/report-checkpoints.js';
 import {selectionStage} from '../workforce/selection-stage.js';
 import {businessBrief} from '../../public/sourcing.js';
 
@@ -25,16 +26,23 @@ export function reportOptions(d,g,n,runId,preview=false){
    if(entry?.projection===projection)return entry;
   }
  };
- const reportCheckpoints=Object.create(null), seen=new Set();
+ const reportCheckpoints=Object.create(null), seen=new Set(),retry=n.reportGapRetry;
  const eligible=r=>r.goalId===g.id&&r.goalVersion===g.version&&r.flowNodeId===n.id&&
   r.purpose==='taskflow'&&r.input?.capability===n.capability&&
-  (['needs_input','interrupted','failed'].includes(r.status)||r.id===n.runId&&r.status==='running');
+  (['needs_input','interrupted','failed'].includes(r.status)||r.id===n.runId&&r.status==='running'||
+   retry?.runId===r.id&&r.status==='succeeded');
  let previous,receipt;
  while(runId&&!seen.has(runId)){
   const run=d.runs.find(r=>r.id===runId);
   if(!run||!eligible(run))break;
   seen.add(runId);
   previous??=run;
+  // A successful study can only contribute its explicitly retained stations.
+  // Do not carry its empty receipts or older parents across this boundary.
+  if(run.status==='succeeded'){
+   for(const id of retry.keep)reportCheckpoints[id]??=run.reportCheckpoints?.[id];
+   break;
+  }
   for(const [site,entry] of Object.entries(run.reportCheckpoints||{})){
    const raw=preview&&entry.finishedEmpty&&run.reportReadings?.[site];
    reportCheckpoints[site]??=raw||entry;
@@ -51,8 +59,28 @@ export function reportOptions(d,g,n,runId,preview=false){
  // A cleanly exhausted study is distinct from a crash during scrolling.
  // Only the former may reuse partial lines without reopening that site.
  const recoverStudyGaps=previous?.status==='needs_input'&&previous.result?.reportRetryable===true;
- return {reportScope,reportCheckpoints,previousProjection,recoverStudyGaps,resumeTrace:(receipt||previous)?.trace,
+ return {reportScope,reportCheckpoints,previousProjection,recoverStudyGaps,...(retry?{reportKeepSites:retry.keep}:{}),resumeTrace:(receipt||previous)?.trace,
   resumeArtifacts:receipt?.result?.artifacts,resumeGaps:receipt?.result?.reportGaps};
+}
+
+// Validate the retained sample before superseding any live deliverables.
+// readReports repeats this validation after the new run acquires its grants.
+export function verifyGapRetry(d,g,{report,keep},sites){
+ const retry={runId:report.runId,keep:keep.map(s=>s.id)};
+ const options=reportOptions(d,g,{...report,reportGapRetry:retry},report.runId);
+ const original=d.runs.find(r=>r.id===report.runId);
+ const {muyajuProcess,reportSites}=g.flow.plan.dispatch;
+ const input={goal:businessBrief(g).split('；使用场景：')[0],muyajuProcess};
+ for(const {id,name} of keep){
+  const ref=sites.find(s=>s.id===id),mission=muyajuProcess.research.sources.find(s=>s.id===id);
+  const read=opts=>reportCheckpoint(ref,reportSites.findIndex(s=>s.id===id),mission,'study',input,opts)?.read();
+  const receipt=read(options),raw=original?.reportReadings?.[id];
+  const snapshot=raw?read({...options,stageOnly:true,reportCheckpoints:{[id]:raw}}):receipt;
+  const count=snapshot?.artifacts?.reduce((total,file)=>total+file.browserObservation.citations.length,0);
+  if(!receipt?.artifacts?.length||count!==report.reportSavedRows[name])
+   throw Error(name+' 的原始记录已过期、范围变化或无法核实。已保留原任务，可点「从此步继续」仅重试分析。');
+ }
+ return retry;
 }
 
 function publish(g,n,files,gaps,explainEmpty=false){
@@ -101,6 +129,11 @@ export function saveStation(d,g,n,entry){
   // Final citations may cover only some of the observed rows. Preserve
   // the original projection separately, never as additional evidence.
   (run.reportReadings??={})[entry.siteId]=old;
+ }else if(n.reportGapRetry?.keep.includes(entry.siteId)){
+  // The retained sample can cite just a subset of the verified raw rows.
+  const prior=d.runs.find(r=>r.id===n.reportGapRetry.runId&&r.goalId===g.id&&r.goalVersion===g.version&&r.flowNodeId===n.id);
+  const raw=prior?.reportReadings?.[entry.siteId];
+  if(raw)(run.reportReadings??={})[entry.siteId]=structuredClone(raw);
  }
  (run.reportCheckpoints??={})[entry.siteId]=entry;
  const saved=dispatch.reportSites.flatMap(s=>{

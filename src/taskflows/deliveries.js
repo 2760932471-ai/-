@@ -83,7 +83,7 @@ export function invalidateBranches(goal,roots,newId,keepSku){
   if(node.imageJobId&&!node.imageUnconfirmed){delete node.imageJobId;node.imageRetryId=newId();}
   const stage=node.stageArtifactId&&goal.artifacts.find(a=>a.id===node.stageArtifactId&&a.status!=='superseded');
   if(stage)supersedeArtifact(goal,stage,'已要求重新取证，等待新的阶段报告');
-  for(const key of ['reportResumeRunId','reportSaved','reportSavedRows','stageArtifactId','selection','offerReview','decisionFinding','appliedDecision','studyProgress','preparation','recall','marketBrief','decisionBrief','investigation','detailDeadline','photoAttempts','nextPhotoTry','decisionCheck'])delete node[key];
+  for(const key of ['reportResumeRunId','reportGapRetry','reportSaved','reportSavedRows','stageArtifactId','selection','offerReview','decisionFinding','appliedDecision','studyProgress','preparation','recall','marketBrief','decisionBrief','investigation','detailDeadline','photoAttempts','nextPhotoTry','decisionCheck'])delete node[key];
   if(node.capability==='cdp.preview'){delete node.browserRequest;delete node.cdpReceipt;}
   Object.assign(node,{status:node.imageUnconfirmed?'failed':'pending',error:node.imageUnconfirmed?node.error:null,missing:[],artifactIds:[]});
  }

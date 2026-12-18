@@ -1,0 +1,2 @@
+a96995fc9ac4e4e352713a03ab8247703ea93e1e086eecc88a45bdc5833f207d  ai-platform-0.57.11.zip
+8cf15fbabe9d7a3344240bdec4da6f4843a250f7b0a7d928a3abb8ea0c471bd7  chrome-connector-1.14.8.zip

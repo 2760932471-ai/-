@@ -389,6 +389,9 @@ async function readReports(input,options,reports){
   }
   const checkpoint=monitored&&reportCheckpoint(ref,i,mission,mode,input,options);
   const completed=checkpoint&&checkpoint.read();
+  // A selective retry must never turn an expired receipt into a live visit.
+  if(!savedOnly&&options.reportKeepSites?.includes(site.id)&&!completed?.artifacts?.length)
+   return stop(analysisBlocked(site.name+' 保存的分站证据无法复用，已暂停补查，未重新访问该站。'));
   const recovered=!completed&&(savedStudyOnly||adaptive&&!mission?.sweep&&options.recoverStudyGaps)&&checkpoint&&checkpoint.clues();
   const saved=completed||(recovered?.artifacts?.length?recovered:null)||
    (!savedOnly&&adaptive&&input.muyajuProcess?.qualitative===true&&research?.qualitative===true&&

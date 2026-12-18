@@ -95,7 +95,7 @@ function jsonError(text){
  try{const data=JSON.parse(text);return data?.error&&typeof data.error==='object'?data.error:null;}
  catch{return null;}
 }
-function unsupportedToken(error,field){
+function unsupportedParameter(error,field){
  if(!error)return false;
  if(error.param&&error.param!==field)return false;
  if(error.param===field&&['unsupported_parameter','unknown_parameter'].includes(error.code))return true;
@@ -164,6 +164,7 @@ export function modelTransportInfo(t){
  const out={protocol:t.protocol};
  if(['max_tokens','max_completion_tokens'].includes(t.tokenParameter))out.tokenParameter=t.tokenParameter;
  if(['system','developer'].includes(t.instructionRole))out.instructionRole=t.instructionRole;
+ if(t.reasoningEffort==='low')out.reasoningEffort='low';
  if(stages.includes(t.stage))out.stage=t.stage;
  if(finishReasons.has(t.finishReason))out.finishReason=t.finishReason;
  if(typeof t.failureCode==='string'&&Object.hasOwn(failureLabels,t.failureCode))out.failureCode=t.failureCode;
@@ -223,17 +224,25 @@ export async function callModel(model,messages,tools=[],options={}){
   const maxOutput=Number.isInteger(options.maxOutputTokens)?Math.max(256,Math.min(4000,options.maxOutputTokens)):1600;
   const testing=options.purpose==='model_test';
   const input=testing?probeMessages:messages;
+  const selection=options.purpose==='supervisor'&&options.selectionAnalysis===true&&!tools.length;
+  const astra=options.purpose==='supervisor'&&model.model==='gpt-6.3-astra';
+  // Only opt in on the direct API. Gateways may expose this model name
+  // without implementing reasoning_effort.
+  let noEffort=cached?.noEffort||false;
+  const lowEffort=selection&&astra&&new URL(model.endpoint).hostname==='api.openai.com';
   let response,tokenRetry=false;
   // Only explicit parameter refusals are retried. All attempts share the same deadline.
-  for(let attempt=0;attempt<3;attempt++){
+  for(let attempt=0;attempt<(lowEffort?4:3);attempt++){
    const payload=developer?input.map(m=>m.role==='system'?{...m,role:'developer'}:m):input;
    // This limit includes reasoning tokens. Reserve room for a structured answer
    // on supervisor calls without changing ordinary chat, probes or legacy APIs.
-   const reserve=options.purpose==='supervisor'&&model.model==='gpt-6.3-astra'&&field==='max_completion_tokens'?4096:0;
+   const modern=field==='max_completion_tokens';
+   const reserve=astra&&modern?(selection?(options.selectionLengthRetry?6144:5120):4096):0;
+   const effort=lowEffort&&modern&&!noEffort?'low':undefined;
    Object.assign(meta,{stage:'headers',retries:attempt,tokenParameter:field,instructionRole:developer?'developer':'system',
-    maxOutputTokens:maxOutput+reserve,clientRequestId:crypto.randomUUID(),httpStatus:undefined,headersMs:undefined,requestId:undefined});
+    maxOutputTokens:maxOutput+reserve,reasoningEffort:effort,clientRequestId:crypto.randomUUID(),httpStatus:undefined,headersMs:undefined,requestId:undefined});
    const headers={'Content-Type':'application/json',Authorization:'Bearer '+key,'X-Client-Request-Id':meta.clientRequestId};
-   const body=JSON.stringify({model:model.model,messages:payload,[field]:meta.maxOutputTokens,...(tools.length?{tools,tool_choice:'auto'}:{})});
+   const body=JSON.stringify({model:model.model,messages:payload,[field]:meta.maxOutputTokens,reasoning_effort:effort,...(tools.length?{tools,tool_choice:'auto'}:{})});
    options.onTransportAttempt?.(attempt+1,modelTransportInfo(meta));
    response=await Promise.race([(options.fetch||fetch)(model.endpoint,{method:'POST',redirect:'error',signal,headers,body}),abort]);
    const id=response.headers?.get?.('x-request-id');
@@ -241,7 +250,12 @@ export async function callModel(model,messages,tools=[],options={}){
    if(response.ok)break;
    const text=await readResponse(response,32768,abort,{truncate:true});
    const detail=response.status===400?jsonError(text):null;
-   if(!tokenRetry&&unsupportedToken(detail,field)){
+   if(effort&&(unsupportedParameter(detail,'reasoning_effort')||
+     detail?.param==='reasoning_effort'&&['unsupported_value','invalid_value'].includes(detail.code))){
+    options.onParameterRetry?.(modelTransportInfo(meta));
+    noEffort=true;continue;
+   }
+   if(!tokenRetry&&unsupportedParameter(detail,field)){
     options.onParameterRetry?.(modelTransportInfo(meta));
     field=field==='max_tokens'?'max_completion_tokens':'max_tokens';tokenRetry=true;continue;
    }
@@ -260,8 +274,8 @@ export async function callModel(model,messages,tools=[],options={}){
   const choice=data?.choices?.[0],message=choice?.message,usage=data?.usage;
   Object.assign(meta,{finishReason:choice?.finish_reason,promptTokens:usage?.prompt_tokens,
    completionTokens:usage?.completion_tokens,reasoningTokens:usage?.completion_tokens_details?.reasoning_tokens});
-  if(['length','content_filter'].includes(meta.finishReason))throw responseError(meta.finishReason);
   if(message?.refusal)throw responseError('refusal');
+  if(['length','content_filter'].includes(meta.finishReason))throw responseError(meta.finishReason);
   if(!message||message.content!=null&&typeof message.content!=='string')throw responseError('invalid_message','模型未返回有效消息或工具调用');
   if(message.tool_calls&&(!Array.isArray(message.tool_calls)||message.tool_calls.length>4))throw responseError('invalid_tools','单轮工具调用超过4个或格式无效');
   if(!message.content?.trim()&&!message.tool_calls?.length)throw responseError('empty_message');
@@ -269,7 +283,7 @@ export async function callModel(model,messages,tools=[],options={}){
    let probe;try{probe=JSON.parse(message.content.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,''));}catch{}
    if(probe?.ok!==true||message.tool_calls?.length)throw responseError('invalid_probe','模型接口已响应，但未通过系统指令与 JSON 回复测试，请检查接口兼容性');
   }
-  profiles.set(cacheId,{field,developer});
+  profiles.set(cacheId,{field,developer,noEffort});
   if(profiles.size>128)profiles.delete(profiles.keys().next().value);
   meta.elapsedMs=Date.now()-start;
   return {message:{role:'assistant',content:message.content||null,...(message.tool_calls?{tool_calls:message.tool_calls}:{})},usage:usage||null,

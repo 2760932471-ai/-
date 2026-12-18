@@ -51,6 +51,7 @@ export function createBiSweep(process,mission,goal=''){
  const position=()=>completed.size||confirmed.size||remembered?{site:'bi',days,day,shops:[...completed],
   checked:[...confirmed],current:remembered,rows:[...received],partial:unverified||unknown||unlinked||missingDate||missingShop}:undefined;
  let day,expected=0,gap='',note='',finish='',pending,expectedShop='',detailPaused=false,missingDate=false,entry=false;
+ let titleAttempted=false;
  let unverified=false,restricted=false,unknown=false,missingShop=false,unlinked=false;
  function progress(){
   if(priceLookup)return '已找到商品标价表。';
@@ -95,6 +96,13 @@ export function createBiSweep(process,mission,goal=''){
   const selecting=names.length||current.length||total;
   const detail=pending;
   pending=undefined;
+  if(!selecting&&!detail&&entry&&!titleAttempted&&mission?.sweep&&!page.tables.length){
+   // Only the reader can issue this alternate ref for the same tile after
+   // its first, ineffective card click. Never replay the previous handle.
+   const entries=buttons.filter(s=>/^(?:竞店|店铺|近期)?上新/.test(s));
+   const action=entries.length===1&&entries[0]==='上新监控·标题'&&pick(entries[0]);
+   if(action){titleAttempted=true;return action;}
+  }
   if(!selecting&&!detail&&!entry&&(!page.tables.length||mission?.sweep||section.includes('竞争分析'))){
    const menus=buttons.filter(s=>/^(?:竞店上新监控|上新监控|竞店上新|店铺上新)(?:·[\u4e00-\u9fff]+)?(?:\(\d+\))?$/.test(s));
    const action=menus.length===1&&!/[·(]/.test(menus[0])&&pick(menus[0]);
@@ -259,6 +267,10 @@ export function createBiSweep(process,mission,goal=''){
    if(!moves.has(key)){
     moves.add(key);return {action:'scroll',value:'down',label:'向下滚动'};
    }
+  }
+  if(!selecting&&!detail&&!entry&&mission?.sweep&&!page.tables.length&&buttons.length===1&&buttons[0]==='工作台'){
+   gap='边界 BI 只识别到「工作台」，未找到可点击的「上新监控」。请核对工作台卡片已加载、当前账号有查看权限，再重试本站。';
+   return;
   }
   if(!visited.size&&!received.size&&!detail&&(entry||mission?.sweep&&
      (section.includes('上新监控')||section.includes('竞争分析')))){

@@ -131,11 +131,29 @@ function dmpSegments(name,roots,visible,label,marked){
     const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
     return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
-   const raised=ink&&parts.some(n=>{
-    const style=getComputedStyle(n);
-    return style.backgroundColor==='rgb(255, 255, 255)'&&
-     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
-   })&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'));
+   const whitePill=style=>style.backgroundColor==='rgb(255, 255, 255)'&&
+    (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
+   // A sliding background can be a separate decorative sibling. Match
+   // only a stationary-looking pill aligned to this exact blue segment.
+   // Never use the colour alone or click the decoration.
+   const alignedPill=()=>{
+    const bounds=node.getBoundingClientRect();
+    if(bounds.width<20||bounds.height<10)return false;
+    return [...node.parentElement.children].some(el=>{
+     if(el===node||el.textContent.trim()||!el.matches('i,span,div,b')||
+        el.matches('a,button,[role=button],[onclick],[mx-click],[tabindex]')||el.children.length)return false;
+     const style=getComputedStyle(el);
+     if(style.position!=='absolute'||style.visibility!=='visible'||style.opacity!=='1'||
+        !whitePill(style)||el.getAnimations().some(a=>a.playState==='running'))return false;
+     const rect=el.getBoundingClientRect();
+     return Math.abs(rect.left+rect.right-bounds.left-bounds.right)<=6&&
+      Math.abs(rect.top+rect.bottom-bounds.top-bounds.bottom)<=6&&
+      rect.width>=bounds.width*.75&&rect.width<=bounds.width*1.25&&
+      rect.height>=bounds.height*.7&&rect.height<=bounds.height*1.3;
+    });
+   };
+   const raised=ink&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'))&&
+    (parts.some(n=>whitePill(getComputedStyle(n)))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.
    const live=parts.filter(n=>getComputedStyle(n).pointerEvents!=='none');
@@ -256,7 +274,26 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   }
   if(safePicker(node))add(node,'分析类目');
  };
+ // DMP mounts its mouse handlers and selection mark on either the menu
+ // row or a nested caption. Follow only a single complete visible label.
+ // A sibling icon, a partial string or a nested action is not a caption.
+ const captionsByRow=new Map();
+ const dmpParts=node=>{
+  if(captionsByRow.has(node))return captionsByRow.get(node);
+  const path=[node],text=label(node);
+  let row=node;
+  while(path.length<6&&!row.matches('button,[mx-click],[onclick],[data-action]')){
+   const matches=[...row.children].filter(child=>child.matches('span,div,strong,b,em')&&
+    visible(child)&&label(child)===text&&getComputedStyle(child).pointerEvents!=='none');
+   if(matches.length!==1)break;
+   row=matches[0];path.push(row);
+  }
+  captionsByRow.set(node,path);
+  return path;
+ };
  const selected=node=>marked(node)||node.matches('[aria-checked=true],[aria-current=date]');
+ const activeRow=node=>sycm?selected(node)||node.matches('[aria-expanded=true]'):
+  dmpParts(node).some(el=>selected(el)||el.matches('[aria-expanded=true]'));
  const groups=new Map();
  const group=(name,root)=>{
   name=canonical(name);
@@ -422,26 +459,39 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
   if(root)breadcrumbs.add(root[1]);
  }
  const menuColumns=groups.has('分析类目')?categoryColumns(categoryPopups,breadcrumbs,visible,label,sycm):{rows:new Map(),previous:new Map()};
+ const activeName=rows=>{
+  // The old kitchen selection can remain highlighted while a different
+  // branch explicitly owns the expanded column.
+  const active=rows.filter(activeRow);
+  if(active.length===1)return rowName(active[0]);
+  if(!sycm&&active.length>1){
+   const expanded=active.filter(node=>dmpParts(node).some(el=>el.matches('[aria-expanded=true]')));
+   if(expanded.length===1)return rowName(expanded[0]);
+  }
+ };
  const ownerName=(node,tree)=>{
   const ancestor=node.parentElement.closest('[role=treeitem],li[aria-expanded=true]');
   if(ancestor&&ancestor.matches('[aria-expanded=true]'))return rowName(ancestor);
   const neighbours=menuColumns.previous.get(tree);
-  if(neighbours){
-   const active=neighbours.filter(el=>selected(el)||el.matches('[aria-expanded=true]'));
-   return active.length===1?rowName(active[0]):undefined;
-  }
+  if(neighbours)return activeName(neighbours);
   const previous=tree?.previousElementSibling;
   if(!previous?.matches(categoryMenu)||!tree.closest('[class*="cascader" i]'))return;
-  const active=[...previous.querySelectorAll(categoryOption)].filter(el=>visible(el)&&
-   (selected(el)||el.matches('[aria-expanded=true]')));
-  if(active.length===1)return rowName(active[0]);
+  return activeName([...previous.querySelectorAll(categoryOption)].filter(visible));
  };
  const categoryMenus=new Map();
  const candidates=new Set(menuColumns.rows.keys());
  for(const node of document.querySelectorAll(option+','+categoryOption+',[role=treeitem] > span,[role=treeitem] > div,[data-date],[role=gridcell][title],td[title]'))candidates.add(node);
  for(const node of candidates){
   if(node.textContent.length>28)continue;
-  const column=menuColumns.rows.get(node);
+  let column=menuColumns.rows.get(node);
+  if(!sycm&&!column&&(menuColumns.rows.size||categoryMenus.size)){
+   // A Magix caption inside an option can itself match the option
+   // selector. Keep the original column and never expose it twice.
+   let row=node.parentElement;
+   for(let i=0;i<6&&row&&!categoryMenus.has(row)&&!menuColumns.rows.has(row);i++)row=row.parentElement;
+   if(categoryMenus.has(row))continue;
+   if(menuColumns.rows.has(row)&&label(row)===label(node))column=menuColumns.rows.get(row);
+  }
   const linked=column||[...categoryPopups].find(panel=>panel.contains(node));
   // Some SYCM leaves are report links. Only accept the same authorized
   // report route with a validated category parameter; no external targets.
@@ -472,6 +522,16 @@ export function dmpMarketControls(visible,label,marked,sycm=false,ranking=false)
    const expanded=node.matches('[aria-expanded=true]')||node.parentElement.matches('[role=treeitem][aria-expanded=true]');
    if(categoryLink&&navigationLabel('类目 · '+name)){
     targets.set(node,{label:'类目 · '+name,selected:selected(node)||expanded,link:anchor,href:anchor.href});
+   }else if(!sycm){
+    const blocked='[data-url],[data-href],[type=submit],[popovertarget],[command],a,[role=link],label[for]';
+    if(node.closest(blocked)||node.querySelector(blocked)||!navigationLabel('类目 · '+name))continue;
+    const parts=dmpParts(node);
+    if(parts.some(part=>['title','aria-label'].some(attr=>{
+     const full=categoryText(part.getAttribute(attr)||'');
+     return full&&full!==path&&!(full.endsWith('/'+path)&&marketFilters({category:full}));
+    })))continue;
+    targets.set(node,{label:'类目 · '+name,selected:activeRow(node)||expanded,
+     click:parts.at(-1),dmpOption:true,cardText:text});
    }else add(node,'类目 · '+name,selected(node)||expanded);
    categoryMenus.set(node,tree);
   }else if(groups.has('分析周期')&&periodName.test(text)&&node.closest(periodMenu)){

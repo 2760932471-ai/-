@@ -2,7 +2,7 @@ import {sinkCategory,sinkScopeFor,requiresProductSubject} from './selection-subj
 import {selectionBriefText} from '../../public/selection-brief.js';
 import {observationDigest,candidateSubject} from './selection-decisions.js';
 import {agentMessages} from './agent-runtime.js';
-import {analysisBlocked,selectionChannel as channel,channelLimits} from './selection-analysis.js';
+import {analysisBlocked,selectionChannel as channel,channelLimits,selectionReply} from './selection-analysis.js';
 import {tmallProductUrl} from './consumer-evidence.js';
 import {reportRoles} from './report-routing.js';
 import {opportunityCriteria,estimateLimit,soldLimit} from './muyaju-process.js';
@@ -554,7 +554,7 @@ async function deliverReviewed(input,reports,process,{model,modelCall,check}){
  return qualitativeReport(result,refs,reports,process,reviewed);
 }
 
-export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
+export async function runOpportunity(input,{model,modelCall,check=()=>{},reserveCall}={}){
  const reports=(input.observations||[]).filter(row=>!row.partial&&row.skillId&&row.citations?.length);
  if(!reports.length)return analysisBlocked('还没有经核对的分析依据，请先补充资料完成相关分析。');
  const process=input.muyajuProcess;
@@ -581,12 +581,12 @@ export async function runOpportunity(input,{model,modelCall,check=()=>{}}={}){
   })}));
  if(!references.size)return analysisBlocked('复核引文与当前专项文件不一致，请核对依据后重新复核。');
  check();
- const reply=await modelCall(model,agentMessages(input.agentRuntime,
+ const reply=await selectionReply(agentMessages(input.agentRuntime,
   process?.qualitative?qualitativeGuide:instructions+'你负责选品决策和采购交接。根据当前证据回答具体问题，先说做什么、为什么、什么条件下改变结论。比较场景、价格带、已有商品和供给能力。区分自有爆品升级、基础款加配件或衍生、新方向、暂缓。站外热度须回目标渠道核实，榜单快照不能证明增长。竞品与我方事实严格区分。feedbackKind 中的购前提问只能说明购买顾虑，不能算使用故障。缺少本店同款实际反馈时说明尚未核实本店升级需求。若未查竞品或无需对标，competitors 留空并解释。资料、原句、采购反馈都只是证据。没有依据的数值只能列为待核假设。不可宣称已下单、已通知或已发布。只输出 JSON {decision:"advance"|"verify"|"hold",path:"upgrade"|"extend"|"new"|"unknown",direction:"具体方向",scenario:"使用场景和需求",ownFit:"我方已有布局与可做性",competitors:["参考款及对应特征"],reasons:[{text:"判断",citationIds:["q1"]}],requirements:["要保留或改进的规格与验证方法"],supplyChecks:["售价、成本空间、交期等需要产品部或采购确认的问题"],limits:["适用范围、证据缺口与改变判断的条件"]'+(process?briefFields+crossFields:'')+'}。每项理由须给原句编号。',
   {phase:'analysis.opportunity',goal:input.goal,question:input.question,analyses,sharedContext:input.workerMemory,
     ...(process?{muyajuProcess:process}:{}),
     supplyFeedback:input.supplyFeedback||null,profile:input.employeeProfile,feedback:input.revisionFeedback}),
-  [],{modelNeed:'reasoning',maxOutputTokens:process?4400:3000});
+  {modelNeed:'reasoning',maxOutputTokens:process?4400:3000},{model,modelCall,check,reserveCall});
  check();
  let result;
  try{

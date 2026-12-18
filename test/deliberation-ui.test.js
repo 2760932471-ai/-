@@ -5,7 +5,7 @@ import {createTmallBrowser} from '../public/tmall-browser.js';
 import {createCloudBrowser} from '../public/cloud-browser.js';
 import {createFlowsUI} from '../public/flows.js';
 import {createTaskBrowserPanel} from '../public/task-browser.js';
-import {decisionMarkdown,missingResearchRoute,recoverableReportStep,selectionModelBlock} from '../public/deliberation.js';
+import {decisionMarkdown,modelCallDetail,missingResearchRoute,recoverableReportStep,selectionModelBlock} from '../public/deliberation.js';
 import {selectionOwnerId} from '../public/employee-categories.js';
 import {sourcingSearch} from '../public/sourcing.js';
 
@@ -321,9 +321,11 @@ test('station progress and diagnostics distinguish saved records from reused rec
   {site:'达摩盘',label:'分析类目',origin:'guide',status:'unchanged'},
   {site:'生意参谋',label:'市场排行',origin:'model',status:'observed'},
   {site:'边界 BI',label:'竞店上新',origin:'guide',status:'unchanged',items:2,rows:0},
+  {site:'边界 BI',label:'上新监控 · 标题',origin:'guide',status:'observed'},
   {site:'边界 BI',label:'敏感店铺名称',origin:'replay',url:'https://secret.example',status:'observed'}]};
- const md=decisionMarkdown(goal,{pluginVersion:'1.14.7'});
- assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.7/);
+ const md=decisionMarkdown(goal,{pluginVersion:'1.14.8'});
+ assert.match(md,/导出时本标签页连接的报表插件 · v1\.14\.8/);
+ assert.match(md,/边界 BI · 流程规则 · 上新监控 · 标题 · 已读取更新/);
  assert.match(md,/边界 BI · 流程规则 · 竞店上新 · 页面未变 · 后续可用入口 2 个 · 筛选后可见 0 行/);
  assert.doesNotMatch(decisionMarkdown(goal,{pluginVersion:'secret.example'}),/secret.example/);
  assert.match(md,/分站操作 · 达摩盘 · 流程规则 · 分析类目 · 页面未变/);
@@ -670,4 +672,11 @@ test('the Tmall relay ignores old selection retries and a late verification call
  await ui.tick();await ui.switchTask(goal,node);
  assert.deepEqual(commands,['status','call','check']);
  assert.deepEqual(events,[]);
+});
+
+test('选品排错记录区分单次推理用完输出与自动重试',()=>{
+ const transport={finishReason:'length',completionTokens:6696,reasoningTokens:6696,maxOutputTokens:6696};
+ assert.match(modelCallDetail({transport}),/单次输出上限已全部用于推理/);
+ assert.doesNotMatch(modelCallDetail({transport:{...transport,reasoningTokens:5624}}),/未返回正文/);
+ assert.match(modelCallDetail({selectionLengthRetry:true,transport:{reasoningEffort:'low'}}),/截断后自动重试 1 次 · 推理强度低/);
 });

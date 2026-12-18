@@ -1100,11 +1100,29 @@ function dmpSegments(name,roots,visible,label,marked){
     const rgb=getComputedStyle(n).color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
     return rgb&&+rgb[3]>+rgb[1]+45&&+rgb[3]>+rgb[2]+25;
    });
-   const raised=ink&&parts.some(n=>{
-    const style=getComputedStyle(n);
-    return style.backgroundColor==='rgb(255, 255, 255)'&&
-     (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
-   })&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'));
+   const whitePill=style=>style.backgroundColor==='rgb(255, 255, 255)'&&
+    (parseFloat(style.borderRadius)>=6||style.boxShadow!=='none');
+   // A sliding background can be a separate decorative sibling. Match
+   // only a stationary-looking pill aligned to this exact blue segment.
+   // Never use the colour alone or click the decoration.
+   const alignedPill=()=>{
+    const bounds=node.getBoundingClientRect();
+    if(bounds.width<20||bounds.height<10)return false;
+    return [...node.parentElement.children].some(el=>{
+     if(el===node||el.textContent.trim()||!el.matches('i,span,div,b')||
+        el.matches('a,button,[role=button],[onclick],[mx-click],[tabindex]')||el.children.length)return false;
+     const style=getComputedStyle(el);
+     if(style.position!=='absolute'||style.visibility!=='visible'||style.opacity!=='1'||
+        !whitePill(style)||el.getAnimations().some(a=>a.playState==='running'))return false;
+     const rect=el.getBoundingClientRect();
+     return Math.abs(rect.left+rect.right-bounds.left-bounds.right)<=6&&
+      Math.abs(rect.top+rect.bottom-bounds.top-bounds.bottom)<=6&&
+      rect.width>=bounds.width*.75&&rect.width<=bounds.width*1.25&&
+      rect.height>=bounds.height*.7&&rect.height<=bounds.height*1.3;
+    });
+   };
+   const raised=ink&&!parts.some(n=>n.matches(':hover,[aria-selected=false],[aria-checked=false],[aria-pressed=false]'))&&
+    (parts.some(n=>whitePill(getComputedStyle(n)))||alignedPill());
    // Frameworks may require event.target to be the actual segmented
    // control. For a plain text shell, retain the live inner text target.
    const live=parts.filter(n=>getComputedStyle(n).pointerEvents!=='none');
@@ -1225,7 +1243,26 @@ function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
   }
   if(safePicker(node))add(node,'分析类目');
  };
+ // DMP mounts its mouse handlers and selection mark on either the menu
+ // row or a nested caption. Follow only a single complete visible label.
+ // A sibling icon, a partial string or a nested action is not a caption.
+ const captionsByRow=new Map();
+ const dmpParts=node=>{
+  if(captionsByRow.has(node))return captionsByRow.get(node);
+  const path=[node],text=label(node);
+  let row=node;
+  while(path.length<6&&!row.matches('button,[mx-click],[onclick],[data-action]')){
+   const matches=[...row.children].filter(child=>child.matches('span,div,strong,b,em')&&
+    visible(child)&&label(child)===text&&getComputedStyle(child).pointerEvents!=='none');
+   if(matches.length!==1)break;
+   row=matches[0];path.push(row);
+  }
+  captionsByRow.set(node,path);
+  return path;
+ };
  const selected=node=>marked(node)||node.matches('[aria-checked=true],[aria-current=date]');
+ const activeRow=node=>sycm?selected(node)||node.matches('[aria-expanded=true]'):
+  dmpParts(node).some(el=>selected(el)||el.matches('[aria-expanded=true]'));
  const groups=new Map();
  const group=(name,root)=>{
   name=canonical(name);
@@ -1391,26 +1428,39 @@ function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
   if(root)breadcrumbs.add(root[1]);
  }
  const menuColumns=groups.has('分析类目')?categoryColumns(categoryPopups,breadcrumbs,visible,label,sycm):{rows:new Map(),previous:new Map()};
+ const activeName=rows=>{
+  // The old kitchen selection can remain highlighted while a different
+  // branch explicitly owns the expanded column.
+  const active=rows.filter(activeRow);
+  if(active.length===1)return rowName(active[0]);
+  if(!sycm&&active.length>1){
+   const expanded=active.filter(node=>dmpParts(node).some(el=>el.matches('[aria-expanded=true]')));
+   if(expanded.length===1)return rowName(expanded[0]);
+  }
+ };
  const ownerName=(node,tree)=>{
   const ancestor=node.parentElement.closest('[role=treeitem],li[aria-expanded=true]');
   if(ancestor&&ancestor.matches('[aria-expanded=true]'))return rowName(ancestor);
   const neighbours=menuColumns.previous.get(tree);
-  if(neighbours){
-   const active=neighbours.filter(el=>selected(el)||el.matches('[aria-expanded=true]'));
-   return active.length===1?rowName(active[0]):undefined;
-  }
+  if(neighbours)return activeName(neighbours);
   const previous=tree?.previousElementSibling;
   if(!previous?.matches(categoryMenu)||!tree.closest('[class*="cascader" i]'))return;
-  const active=[...previous.querySelectorAll(categoryOption)].filter(el=>visible(el)&&
-   (selected(el)||el.matches('[aria-expanded=true]')));
-  if(active.length===1)return rowName(active[0]);
+  return activeName([...previous.querySelectorAll(categoryOption)].filter(visible));
  };
  const categoryMenus=new Map();
  const candidates=new Set(menuColumns.rows.keys());
  for(const node of document.querySelectorAll(option+','+categoryOption+',[role=treeitem] > span,[role=treeitem] > div,[data-date],[role=gridcell][title],td[title]'))candidates.add(node);
  for(const node of candidates){
   if(node.textContent.length>28)continue;
-  const column=menuColumns.rows.get(node);
+  let column=menuColumns.rows.get(node);
+  if(!sycm&&!column&&(menuColumns.rows.size||categoryMenus.size)){
+   // A Magix caption inside an option can itself match the option
+   // selector. Keep the original column and never expose it twice.
+   let row=node.parentElement;
+   for(let i=0;i<6&&row&&!categoryMenus.has(row)&&!menuColumns.rows.has(row);i++)row=row.parentElement;
+   if(categoryMenus.has(row))continue;
+   if(menuColumns.rows.has(row)&&label(row)===label(node))column=menuColumns.rows.get(row);
+  }
   const linked=column||[...categoryPopups].find(panel=>panel.contains(node));
   // Some SYCM leaves are report links. Only accept the same authorized
   // report route with a validated category parameter; no external targets.
@@ -1441,6 +1491,16 @@ function dmpMarketControls(visible,label,marked,sycm=false,ranking=false){
    const expanded=node.matches('[aria-expanded=true]')||node.parentElement.matches('[role=treeitem][aria-expanded=true]');
    if(categoryLink&&navigationLabel('类目 · '+name)){
     targets.set(node,{label:'类目 · '+name,selected:selected(node)||expanded,link:anchor,href:anchor.href});
+   }else if(!sycm){
+    const blocked='[data-url],[data-href],[type=submit],[popovertarget],[command],a,[role=link],label[for]';
+    if(node.closest(blocked)||node.querySelector(blocked)||!navigationLabel('类目 · '+name))continue;
+    const parts=dmpParts(node);
+    if(parts.some(part=>['title','aria-label'].some(attr=>{
+     const full=categoryText(part.getAttribute(attr)||'');
+     return full&&full!==path&&!(full.endsWith('/'+path)&&marketFilters({category:full}));
+    })))continue;
+    targets.set(node,{label:'类目 · '+name,selected:activeRow(node)||expanded,
+     click:parts.at(-1),dmpOption:true,cardText:text});
    }else add(node,'类目 · '+name,selected(node)||expanded);
    categoryMenus.set(node,tree);
   }else if(groups.has('分析周期')&&periodName.test(text)&&node.closest(periodMenu)){
@@ -1714,6 +1774,15 @@ function screenScroll(scan){
    }
   }
   node=[...panes].find(el=>el.scrollHeight-el.clientHeight>el.scrollTop+1)||[...panes][0]||root;
+ }else if(scan?.dmpAnchor?.isConnected){
+  // Before any product rows are visible, a persistent navigation tree
+  // otherwise outweighs the report. Follow the ranking controls' own
+  // scrolling pane. Do not read the table until it enters the viewport.
+  for(let parent=scan.dmpAnchor.parentElement;parent&&parent!==root;parent=parent.parentElement){
+   if(parent.clientHeight>=60&&parent.scrollHeight>parent.clientHeight+1&&
+      /^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)&&
+      screenVisible(parent)&&viewport(parent)){node=parent;break;}
+  }
  }else for(const el of document.querySelectorAll('main,section,article,nav,aside,div,ul,ol,[role=grid],[role=menu],[role=listbox],[role=tree]')){
   if(el.clientHeight<60||el.scrollHeight<=el.clientHeight+1||!screenVisible(el)||!viewport(el)||
      !/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY))continue;
@@ -1756,9 +1825,11 @@ function menuContext(node){
 // Keep both description and destination local for the pre-click check.
 function biWorkCards(entry,groups){
  const cards=[];
- const candidates=surfaceTargets+',article,li,div,span,p,h1,h2,h3,h4,h5,h6,[role=heading]';
+ const headings='h1,h2,h3,h4,h5,h6,div,span,p,strong,b,[role=heading]';
+ const candidates=surfaceTargets+',section,article,li,'+headings;
  const tileClass='[class*="card" i],[class*="tile" i]',itemClass='[class*="item" i]';
  const appLabel=text=>biReportCardLabel(text.replace(/^NEW(?=上新监控)/i,''));
+ const competition=/竞争分析/.test(document.body.innerText);
  for(const node of document.querySelectorAll(candidates)){
   if(node.textContent.trim().length>240||cards.some(card=>card.contains(node))||
      !/上新|监控|竞品/.test(node.textContent)||!screenVisible(node))continue;
@@ -1769,11 +1840,11 @@ function biWorkCards(entry,groups){
    // A decorative frame may itself contain the actual link. Its href
    // must be checked on the link, not inferred from the frame.
    if(node.querySelector(surfaceTargets))continue;
-   const delegated=label==='上新监控'&&text.length>15&&/竞争分析/.test(document.body.innerText);
+   const delegated=label==='上新监控'&&text.length>15&&competition;
    const pointer=getComputedStyle(node).cursor==='pointer';
    if(!pointer&&
       !node.matches('[class*="card" i],[class*="tile" i],[class*="item" i],[class*="module" i],[class*="application" i]')&&
-      !(delegated&&[...node.querySelectorAll('h2,h3,h4,div,span,p,[role=heading]')].some(c=>screenLabel(c)===label)))continue;
+      !(delegated&&[...node.querySelectorAll(headings)].some(c=>screenVisible(c)&&screenLabel(c)===label)))continue;
    // A grid with several app tiles is not one malformed report. Only
    // descend through an inert grid of independently labelled applications.
    if(!label&&!pointer&&node.childElementCount>1&&!node.matches(tileClass)&&
@@ -1789,19 +1860,35 @@ function biWorkCards(entry,groups){
      screenVisible(el)&&screenLabel(el)===text);
     const pointing=el=>getComputedStyle(el).cursor==='pointer';
     const tile=el=>[...el.classList].some(name=>/(?:card|tile)$/i.test(name));
-    owner=surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
+    // Focusable custom cards often sit under an inert .item or .module.
+    // Bind the complete card itself, not the surrounding focus container.
+    const focus=surfaces.filter(el=>el.matches('[tabindex="0"],[tabindex="-1"]'));
+    owner=(focus.length===1&&focus[0])||surfaces.find(el=>pointing(el)&&tile(el))||(!pointer&&surfaces.find(pointing))||
      surfaces.find(tile)||surfaces.find(el=>el.matches(tileClass+','+itemClass))||node;
    }
   }
   cards.push(node);
   if(!label||!navigationLabel(label)||[node,owner].some(el=>getComputedStyle(el).pointerEvents==='none')||
-     node.closest('label,summary,[data-username],[data-nickname],table,[role=table],[role=grid],[download],[form],[formaction],[type=reset],[type=submit],[data-href],[data-url]')||
-     node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[tabindex],[data-href],[data-url]')||
+     owner.closest('label,summary,'+unsafeCard)||
+     node.querySelector(surfaceTargets+',input,select,textarea,form,[contenteditable],[data-href],[data-url]')||
+     [...node.querySelectorAll('[tabindex]')].some(el=>el!==owner)||
      [node,owner].some(el=>['aria-label','title'].some(name=>el.hasAttribute(name)&&el.getAttribute(name).trim()!==label)))continue;
   const link=node.closest('a[href]');
-  if(link&&(!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
+  if(link&&(link.hasAttribute('ping')||!['','_self','_blank'].includes(link.target.toLowerCase())||!navigationUrl(entry,link.href)))continue;
+  // Some BI builds delegate to the title inside the white app card. Only
+  // retain a single non-interactive title in the verified competition tile.
+  // A new view must revalidate both nodes and all text before a retry.
+  let biTitle;
+  if(label==='上新监控'&&competition&&text.length>15&&!link&&!owner.matches(surfaceTargets)){
+   const labels=[...owner.querySelectorAll(headings)].filter(el=>screenVisible(el)&&screenLabel(el)===label);
+   const heading=labels.at(-1);
+   if(heading&&labels.every(el=>el.contains(heading))&&getComputedStyle(heading).pointerEvents!=='none'&&
+      !heading.closest('label,summary,form,[data-url],[data-href],[data-action],[data-username],[data-nickname]')&&
+      !owner.querySelector('label,summary,[data-username],[data-nickname],[aria-label]:not([aria-label="上新监控"]),[title]:not([title="上新监控"])'))
+    biTitle=heading;
+  }
   const list=groups.get(label)||[];
-  list.push({node:owner,label,link,href:link?.href,selected:marked(node)||marked(owner),cardText:text,biEntry:true});
+  list.push({node:owner,label,link,href:link?.href,selected:marked(node)||marked(owner),cardText:text,biEntry:true,biTitle});
   groups.set(label,list);
  }
  return cards;
@@ -2200,6 +2287,17 @@ function screenActions(entry,site,listingAccess,ranking){
   }
  }
  if(filters.biActions){
+  const prior=globalThis.muyajuBiWindow?.entry;
+  if(!filters.monitoring&&prior&&prior.href===location.href&&!prior.retried&&
+     ![...document.querySelectorAll('table,[role=grid],[role=table]')].some(screenVisible)){
+   const entries=items.filter(i=>/^(?:竞店|店铺|近期)?上新/.test(i.label));
+   const item=entries[0];
+   if(entries.length===1&&item.label==='上新监控'&&item.biTitle&&item.biTitle===prior.heading&&
+      item.node===prior.owner&&item.cardText===prior.text){
+    item.label='上新监控 · 标题';
+    item.click=item.biTitle;
+   }
+  }
   // Keep the twelve product slots and pane controls ahead of shops on
   // very wide screens. Previously inspected shops yield to new ones.
   const priority=i=>i.listing||i.picture||i.biLocal||i.biEntry?0:i.biShopSeen===false?1:i.biShopSeen?3:2;
@@ -2468,6 +2566,11 @@ async function observeScreen(site,entry,session,selector,listingAccess=false,ran
  const windowText=study?rankingWindow(site):'';
  const scan={ranking:study?site:'',offset:resume&&!filterPane?previous.scan.offset:0,elements:[],targets:new Set(),inView:viewport,filterPane};
  if(study&&pages?.grid)scan.pagedGrid=pages.grid;
+ if(site==='dmp'&&market&&!portal&&!filterPane){
+  const anchor=items.find(item=>item.segment&&item.label.startsWith('热销新品'))||
+   items.find(item=>item.segment||item.label==='榜单主体 · 宝贝');
+  if(anchor)scan.dmpAnchor=anchor.node;
+ }
  let tables=[];
  if(!portal&&!filterPane){
   const page=await readReport(entry,reportTables,navigationUrl,null,site==='bi',false,{observeOnly:true,viewportScan:scan});
@@ -2572,6 +2675,7 @@ async function observeScreen(site,entry,session,selector,listingAccess=false,ran
  const refs=new Map();
  for(const item of items){
   if(item.selected)continue;
+  if(tables.length&&item.biTitle&&item.click===item.biTitle)continue;
   if(stale&&(item.page||item.biLocal||item.biBatch))continue;
   if(item.listing&&!tables.some(([header,...rows])=>header[4]==='天猫商品ID'&&rows.some(row=>
    row[0]===item.listing.shop&&row[2]===item.listing.day&&row[4]===item.listing.id&&row[5])))continue;
@@ -2617,6 +2721,11 @@ async function observeScreen(site,entry,session,selector,listingAccess=false,ran
  }
  // Local settling hints for the extension. A stable empty shell is
  // different from a report explicitly marked as still loading.
+ // On Boundary BI the workbench navigation paints before the account's
+ // app permissions and competition cards. Give the shell the same bounded
+ // settling time as an empty table.
+ if(site==='bi'&&!tables.length&&!controls.some(c=>/上新|监控店铺/.test(c.label))&&
+    /工作台|竞争分析/.test(document.body.innerText))scan.tableShell=true;
  return {condition:'ok',url,section,controls,tables,portal,scroll,scopeHash,stale:!!stale,...(market?{market}:{}),
   ...(biShops.length?{biShops}:{}),
   ...(scan.pending?{loadingRows:true}:{}),...(scan.tableShell&&!tables.length?{tableShell:true}:{})};
@@ -2646,9 +2755,11 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
   if(state.scroller!==node||!info[scroll]||state.top!==node.scrollTop)return 'changed';
   // Drain the current viewport first. Repeated observations from the
   // worker's stability check must never advance a batch on their own.
-  // On a resumed DMP ranking the first upward command seeks the start
-  // of the selected pane. Subsequent scrolls still overlap the viewport.
-  if(scroll==='up'&&state.market&&info.report&&!state.anchored){
+  // On a resumed ranking or a return from a completed DMP study
+  // branch, seek the controls at the top, never skip a picker column.
+  const returnToFilters=site==='dmp'&&state.scan.ranking==='dmp'&&!info.filter&&
+   (info.report||state.scan.dmpAnchor?.isConnected);
+  if(scroll==='up'&&state.market&&(returnToFilters||info.report&&!state.anchored)){
    state.scan.offset=0;
    node.scrollTo({top:0,behavior:'instant'});
    return 'acted';
@@ -2664,8 +2775,9 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
  const {items,condition,market,marketDay,rank}=screenActions(entry,site,state.listingAccess,state.ranking);
  if(condition)return condition;
  if(JSON.stringify(state.market)!==JSON.stringify(market)||JSON.stringify(state.rank)!==JSON.stringify(rank)||marketDay!==state.marketDay)return 'changed';
- const sameControl=i=>i.node===item.node&&i.label===item.label&&!i.selected&&i.href===item.href&&i.cardText===item.cardText&&
-  i.click===item.click&&i.hoverOnly===item.hoverOnly&&i.image===item.image&&i.biShop===item.biShop;
+ const sameTarget=i=>i.node===item.node&&i.label===item.label&&i.href===item.href&&i.cardText===item.cardText&&
+  i.click===item.click&&i.hoverOnly===item.hoverOnly&&i.image===item.image&&i.biShop===item.biShop&&i.dmpOption===item.dmpOption;
+ const sameControl=i=>!i.selected&&sameTarget(i);
  const current=items.find(sameControl);
  if(expired())return 'loading';
  if(!current)return 'changed';
@@ -2691,7 +2803,7 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
      JSON.stringify(state.market)!==JSON.stringify(fresh.market)||
      !fresh.items.some(i=>i.page===current.page&&sameControl(i)))return 'changed';
  }
- if(coveredControl(current.node))return 'popup';
+ if(coveredControl(current.node)||current.biTitle&&current.click&&coveredControl(current.click))return 'popup';
  if(current.fields){
   // Revalidate the two numeric controls, their radio and the only permitted
   // confirmation before every write. No Enter key, form submission or paste.
@@ -2742,15 +2854,24 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
   // If a submenu appears, give the new choices back before any further click.
   const beforeHover=screenScroll().node;
   const alreadyExpanded=picker&&node.getAttribute('aria-expanded')==='true';
-  const box=node.getBoundingClientRect();
+  const caption=current.dmpOption?current.click:node;
+  if(current.dmpOption&&(!node.contains(caption)||!viewport(caption)||coveredControl(caption)))return 'changed';
+  const box=caption.getBoundingClientRect();
   const mouse={bubbles:true,view:window,clientX:box.x+box.width/2,clientY:box.y+box.height/2};
-  if((picker||categoryItem)&&typeof PointerEvent!=='undefined')node.dispatchEvent(new PointerEvent('pointerover',{...mouse,pointerType:'mouse'}));
-  node.dispatchEvent(new MouseEvent('mouseover',mouse));
-  node.dispatchEvent(new MouseEvent('mouseenter',{...mouse,bubbles:false}));
-  if(picker||categoryItem)node.dispatchEvent(new MouseEvent('mousemove',mouse));
+  // Mouseenter does not bubble. Enter the live row and the caption,
+  // while sending each bubbling event once, from the caption.
+  const path=[caption];
+  while(path[0]!==node)path.unshift(path[0].parentElement);
+  if((picker||categoryItem)&&typeof PointerEvent!=='undefined'){
+   caption.dispatchEvent(new PointerEvent('pointerover',{...mouse,pointerType:'mouse'}));
+   if(current.dmpOption)for(const part of path)part.dispatchEvent(new PointerEvent('pointerenter',{...mouse,pointerType:'mouse',bubbles:false}));
+  }
+  caption.dispatchEvent(new MouseEvent('mouseover',mouse));
+  for(const part of path)part.dispatchEvent(new MouseEvent('mouseenter',{...mouse,bubbles:false}));
+  if(picker||categoryItem)caption.dispatchEvent(new MouseEvent('mousemove',mouse));
   if(node.parentElement?.matches(menuTrigger+',[role=menuitem]')&&node.parentElement.querySelector('[role=menu],ul,ol'))
    node.parentElement.dispatchEvent(new MouseEvent('mouseenter',{view:window}));
-  await new Promise(resolve=>setTimeout(resolve,160));
+  await new Promise(resolve=>setTimeout(resolve,current.dmpOption?360:160));
   if(expired())return 'loading';
   if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
   const afterHover=screenGate(site,entry,session);
@@ -2767,23 +2888,31 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
   // A newly exposed menu on hover/press must not be toggled closed again.
   const opened=list=>!!menu(list)&&menu(list)!==menu(items)||
    !alreadyExpanded&&node.getAttribute('aria-expanded')==='true';
-  if(current.hoverOnly||(picker?opened(next.items):
+  // A DMP row can gain an active class merely by hovering. Wait for
+  // different choices or an applied breadcrumb, not a highlight alone.
+  const dmpChanged=after=>after.market?.category!==market?.category||
+   after.items.filter(i=>i.dmpOption).map(i=>i.cardText).join('|')!==items.filter(i=>i.dmpOption).map(i=>i.cardText).join('|');
+  if(current.hoverOnly||(current.dmpOption?dmpChanged(next):picker?opened(next.items):
      next.items.length>items.length||next.items.some(candidate=>!items.some(i=>
       i.label===candidate.label&&i.href===candidate.href&&i.selected===candidate.selected))||
      screenScroll().node!==beforeHover))return 'acted';
-  if(!next.items.some(sameControl))return 'changed';
-  if(coveredControl(node))return 'popup';
-  if(picker){
+  const stillLive=current.dmpOption?sameTarget:sameControl;
+  if(!next.items.some(stillLive))return 'changed';
+  if(coveredControl(node)||coveredControl(caption))return 'popup';
+  if(picker||current.dmpOption){
    if(expired())return 'loading';
-   node.dispatchEvent(new MouseEvent('mousedown',{...mouse,buttons:1,cancelable:true}));
-   node.dispatchEvent(new MouseEvent('mouseup',mouse));
+   if(current.dmpOption)state.pending=state.pending||state.lastGrid||state.signature;
+   caption.dispatchEvent(new MouseEvent('mousedown',{...mouse,buttons:1,cancelable:true}));
+   if(caption.isConnected&&screenVisible(caption))caption.dispatchEvent(new MouseEvent('mouseup',mouse));
    await new Promise(resolve=>setTimeout(resolve,80));
    if(expired())return 'loading';
    if(state!==globalThis.muyajuScreen||state.href!==location.href)return 'changed';
+   const gate=screenGate(site,entry,session);
+   if(gate)return gate;
    const afterPress=screenActions(entry,site,state.listingAccess,state.ranking);
    if(afterPress.condition)return afterPress.condition;
-   if(opened(afterPress.items))return 'acted';
-   if(!afterPress.items.some(sameControl)||coveredControl(node))return 'changed';
+   if(current.dmpOption?dmpChanged(afterPress):opened(afterPress.items))return 'acted';
+   if(!afterPress.items.some(stillLive)||coveredControl(node)||coveredControl(caption))return 'changed';
   }
  }
  if(expired())return 'loading';
@@ -2792,6 +2921,8 @@ async function interactScreen(site,entry,session,ref,scroll,keepMonitor=false,ex
  const target=link?.getAttribute('target');
  // Keep ordinary links in the task tab even when the page uses noopener.
  if(target?.toLowerCase()==='_blank')link.setAttribute('target','_self');
+ if(site==='bi'&&current.biTitle&&globalThis.muyajuBiWindow?.session===session)
+  globalThis.muyajuBiWindow.entry={owner:node,heading:current.biTitle,text:current.cardText,href:location.href,retried:!!current.click};
  try{(current.click||node).click();}
  finally{if(target?.toLowerCase()==='_blank')link.setAttribute('target',target);}
  // A pager need not reset document scroll. If centering its button moved
