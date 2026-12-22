@@ -9,6 +9,8 @@
 | [SHA-256 校验文件](deliverables/SHA256SUMS-0.57.15.txt) | 核对两个压缩包 |
 | [现场验收与回退](docs/慕雅居选品验收-0.57.15.md) | 核对原任务、交接、真实网站、图片用量和报告 |
 
+**参与开发**　[Spec Kit 中文指南与示例](https://github.com/2760932471-ai/-/blob/main/specs/README.md) · [项目开发章程](https://github.com/2760932471-ai/-/blob/main/.specify/memory/constitution.md)。仅供源码开发使用，现有工作台和插件无需升级。
+
 ## V0.57.15 原图读取与边界 BI 入口
 
 - **边界 BI**　默认直接打开[上新监控](https://muyajuweiyu.ecbis.cn/workTable/newMonitoring)。相较 1.14.11，插件只改默认网址和版本号。已保存这个网址的空间无需再次编辑。其他自定义入口保留，三站的点击、滚动、取数逻辑保持不变。

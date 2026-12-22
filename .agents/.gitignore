@@ -1,0 +1,4 @@
+# Share repository skills. Keep other agent state local.
+/*
+!/.gitignore
+!/skills/

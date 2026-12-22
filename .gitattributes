@@ -6,3 +6,7 @@ muyaju-0572.sh text eol=lf whitespace=-blank-at-eol
 muyaju-0573.sh text eol=lf whitespace=-blank-at-eol
 muyaju-0574.sh text eol=lf whitespace=-blank-at-eol
 muyaju-0575.sh text eol=lf whitespace=-blank-at-eol
+
+# Keep Codex skill and Spec Kit manifest hashes stable across checkouts.
+.agents/skills/speckit-*/SKILL.md text eol=lf
+.specify/** text eol=lf
