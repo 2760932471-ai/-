@@ -1,0 +1,22 @@
+{
+  "name": "workbench-site",
+  "version": "0.57.15",
+  "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "buffer": "6.0.3",
+    "esbuild": "0.25.12",
+    "fast-deep-equal": "3.1.3",
+    "fflate": "0.8.2",
+    "path-browserify": "1.0.1"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node preview.mjs",
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  }
+}

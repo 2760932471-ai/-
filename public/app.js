@@ -196,7 +196,7 @@ function historyParts(){
 function workspaceHome(){
  const {filtersHTML,rowsHTML,count}=historyParts();
  return `<section class="task-history" aria-labelledby="history-title">
-  <header class="history-heading"><div><h1 id="history-title">任务</h1><p>发起新任务，或回到正在推进的工作。</p></div></header>
+  <header class="history-heading"><div><h1 id="history-title">任务</h1><p>发起新任务，或回到正在推进的工作。</p></div>${browserWorkspace()==='sofia'?'<button type="button" data-sofia-studio class="secondary">'+icon('photo')+'素材创作</button>':''}</header>
   <nav class="history-filters" aria-label="按任务状态筛选">${filtersHTML}</nav>
   <section class="history-panel" aria-labelledby="history-list-title"><div class="history-controls">
    <div class="history-count"><h2 id="history-list-title">任务列表</h2><small id="history-visible-count" aria-live="polite">${count} 项</small></div>
@@ -1164,7 +1164,7 @@ const browserSessions=createBrowserSessions({state,api,esc,currentWorkspace:brow
  }
 });
 const browserCards=()=>browserSessions.cards?.()||'<p class="field-hint">静态预览无法启动浏览器。请打开服务端工作台。</p>';
-const switchWorkspace=async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');history.replaceState(null,'','#overview/home');location.reload();};
+const switchWorkspace=async id=>{sessionStorage.setItem('workspaceId',id);sessionStorage.removeItem('selectedGoal');if(id==='sofia'){location.replace('/sofia.html');return;}history.replaceState(null,'','#overview/home');location.reload();};
 const recordUI=createRecordUI({state,api,esc,refresh:()=>{changeEpoch++;return refresh();},toast,go,currentWorkspace:browserWorkspace,switchWorkspace});
 Object.defineProperty(state,'recordsUI',{value:recordUI});
 const setupUI=createSetupUI({browserCards,state,api,esc,badge,toast,refresh,render,currentWorkspace:browserWorkspace,switchWorkspace});
@@ -1181,5 +1181,17 @@ const workforceUI=createWorkforceUI({currentWorkspace:browserWorkspace,browserSe
 const pickBrowser=createPickBrowser({state,act,esc,render,supplyBrowser,hasDraft:()=>sending.size>0||Object.values(drafts).some(Boolean)});
 createRuntimePanel({api,esc,state,refresh,act,toast});
 const flowsUI=createFlowsUI({thumbnail:imagesUI.thumbnail,browserSessions,tmallBrowser,expandedPanels,readQuotes:setupUI.readQuotes,previewCdp:setupUI.previewCdp,cdpReady:setupUI.cdpReady,pickBrowser,state,api,esc,badge,act,receive,refresh,render,toast,openCreate,discussionUI,drafts,currentWorkspace:()=>sessionStorage.getItem('workspaceId')||'default'});
-const initialRoute=applyRoute(location.hash.slice(1)||'overview');if(location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
+const loadedWorkspace=browserWorkspace();
+window.addEventListener('pageshow',event=>{if(event.persisted&&browserWorkspace()!==loadedWorkspace)location.replace('/#overview/home');});
+if(location.hash==='#studio-request'){
+ const raw=sessionStorage.getItem('sofia.task.v1');
+ sessionStorage.removeItem('sofia.task.v1');
+ let draft;
+ try{draft=JSON.parse(raw);}catch{}
+ if(loadedWorkspace==='sofia'&&draft?.workspace==='sofia'&&Math.abs(Date.now()-draft.at)<120000&&typeof draft.text==='string'&&draft.text.length<=2000){
+  history.replaceState({taskRequest:{text:draft.text,kind:'analysis'},taskOrigin:'overview/home'},'','#overview/new');
+ }else history.replaceState(null,'','#overview/home');
+}
+const studioSwitch=location.hash==='#studio-switch';
+const initialRoute=applyRoute(studioSwitch?'overview/home':location.hash.slice(1)||'overview');if(!studioSwitch&&location.hash.slice(1)!==initialRoute)history.replaceState(null,'','#'+initialRoute);
 initializeSelects();await refresh();setInterval(refresh,1800);

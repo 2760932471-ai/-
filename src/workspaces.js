@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {lstatSync} from 'node:fs';
 import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
 import path from 'node:path';
 import {selectionOwnerId} from '../public/employee-categories.js';
@@ -10,8 +11,21 @@ export async function createWorkspaceManager(root,{factory=createPlatform,resour
  const platforms=new Map(),moving=new Set();let chain=Promise.resolve();
  const find=id=>{const row=rows.find(w=>w.id===id);if(!row||row.deletedAt||moving.has(id))throw Object.assign(new Error(row?'工作空间已删除':'工作空间不存在'),{status:404});return row;};
  const get=async(id='default')=>{find(id);if(!platforms.has(id)){const loading=factory(id==='default'?root:path.join(root,'workspaces',id),{resources,workspace:()=>structuredClone(find(id))}).catch(e=>{platforms.delete(id);throw e;});platforms.set(id,loading);}return platforms.get(id);};
- async function save(id,input){
+ // Internal startup path only. Never let a caller choose an arbitrary directory.
+ const sofiaName='索菲亚全屋定制';
+ function ensureSofia(){return saveRow(null,{name:sofiaName},true);}
+ function save(id,input){return saveRow(id,input,false);}
+ async function saveRow(id,input,provisionSofia){
   const op=chain.then(async()=>{
+   if(provisionSofia){
+    const old=rows.find(row=>row.id==='sofia');
+    if(old)return old.deletedAt?null:structuredClone(old);
+    if(rows.some(row=>row.name?.trim()===sofiaName)||rows.filter(row=>!row.deletedAt).length>=20)return null;
+    // A leftover or linked directory is not an invitation to attach its files.
+    const base=path.join(root,'workspaces');
+    const parent=lstatSync(base,{throwIfNoEntry:false});
+    if(parent&&!parent.isDirectory()||lstatSync(path.join(base,'sofia'),{throwIfNoEntry:false}))return null;
+   }
    const old=id?find(id):null;
    if(old&&old.revision!==input.revision)throw new Error('工作空间已更新，请重新打开');
    const name=String(input.name||'').trim();
@@ -25,13 +39,19 @@ export async function createWorkspaceManager(root,{factory=createPlatform,resour
    if(bindings.some(key=>rows.some(w=>!w.deletedAt&&w.id!==id&&w.employeeBindings?.includes(key))))
     throw new Error('这位专属员工已绑定其他工作空间，请先在原空间解除绑定');
    const changed=JSON.stringify(old?.employeeBindings||[])!==JSON.stringify(bindings);
-   const row={id:old?.id||randomUUID(),name,revision:(old?.revision||0)+1,createdAt:old?.createdAt||new Date().toISOString(),
+   const row={id:provisionSofia?'sofia':old?.id||randomUUID(),name,revision:(old?.revision||0)+1,createdAt:old?.createdAt||new Date().toISOString(),
     employeeBindings:[...bindings],bindingRevision:(old?.bindingRevision||0)+Number(changed)};
    const next=old?rows.map(w=>w.id===id?row:w):[...rows,row];
    await writeFile(file+'.tmp',JSON.stringify(next));await rename(file+'.tmp',file);
    rows=next;return structuredClone(row);
   });
   chain=op.catch(()=>{});return op;
+ }
+ // A workspace may not be archived midway through a studio read or save.
+ function withActiveWorkspace(id,work){
+  const op=chain.then(async()=>{await get(id);return work();});
+  chain=op.catch(()=>{});
+  return op;
  }
  function move(id,input,restore=false){
   const op=chain.then(async()=>{
@@ -101,7 +121,7 @@ export async function createWorkspaceManager(root,{factory=createPlatform,resour
  }
  return {
   list:()=>structuredClone(rows.filter(w=>!w.deletedAt)),deleted:()=>structuredClone(rows.filter(w=>w.deletedAt)),
-  remove:(id,input)=>move(id,input),restore:(id,input)=>move(id,input,true),get,save,importMuyajuModels,
+  remove:(id,input)=>move(id,input),restore:(id,input)=>move(id,input,true),get,save,importMuyajuModels,ensureSofia,withActiveWorkspace,
   pumpImages:()=>launch('image',p=>p.images.pump()),
   pumpInitiatives:()=>launch('initiative',p=>p.initiative.pump()),
   pump:options=>launch('work',p=>p.pump(options)),

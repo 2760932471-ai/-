@@ -352,3 +352,7 @@ main :is(.emp-tabs,.history-filters,.config-section-nav,.kb-page-tabs) > :is([ar
 #workspace-form .form-error:empty {display:none}
 #workspace-form #workspace-save {margin-top:14px}
 #workspace-dialog .primary {min-height:36px;padding:7px 14px}
+
+[data-sofia-studio][hidden]{display:none!important}
+.history-heading [data-sofia-studio]{display:inline-flex;align-items:center;gap:7px;flex:none;color:var(--blue,#155bd4)}
+.history-heading [data-sofia-studio] svg{width:18px;height:18px}

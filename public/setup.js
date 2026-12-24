@@ -25,7 +25,7 @@ export function createSetupUI({browserCards,state,api,esc,badge,toast,refresh,re
   search.oninput=workspaceRows;
   $('#workspace-list').innerHTML=(state.workspaces||[]).filter(w=>w.name.toLowerCase().includes(query)).map(w=>{
    const here=w.id===id;
-   return `<div class="workspace-row"><button type="button" class="workspace-choice" data-workspace-switch="${esc(w.id)}" ${here?'aria-current="true"':''}><span>${esc(w.name)}</span>${w.employeeBindings?.includes(selectionOwnerId)?'<small>选品专属</small>':''}${here?'<small>当前空间</small>':''}</button><button type="button" class="text-button" data-workspace-rename="${esc(w.id)}" aria-label="设置 ${esc(w.name)}">设置</button>${state.recordsUI?.remove('workspaces',w)||''}</div>`;
+   return `<div class="workspace-row"><button type="button" class="workspace-choice" data-workspace-switch="${esc(w.id)}" ${here?'aria-current="true"':''}><span>${esc(w.name)}</span>${w.id==='sofia'?'<small>素材创作</small>':''}${w.employeeBindings?.includes(selectionOwnerId)?'<small>选品专属</small>':''}${here?'<small>当前空间</small>':''}</button><button type="button" class="text-button" data-workspace-rename="${esc(w.id)}" aria-label="设置 ${esc(w.name)}">设置</button>${state.recordsUI?.remove('workspaces',w)||''}</div>`;
   }).join('')||'<p class="field-hint">没有匹配的空间。</p>';
  }
  function showWorkspacePicker(){
@@ -61,10 +61,17 @@ export function createSetupUI({browserCards,state,api,esc,badge,toast,refresh,re
   form.elements.name.focus();
  }
  const stockNotices=createStockNotices({state,api,post,esc,toast,currentWorkspace,refresh});
- function update(){stockNotices.update();if($('#workspace-dialog')?.open&&!$('#workspace-picker').hidden&&document.activeElement?.id!=='workspace-search')workspaceRows();const w=state.workspaces?.find(w=>w.id===currentWorkspace());document.querySelectorAll('[data-workspace-name]').forEach(el=>el.textContent=w?.name||'我的工作空间');}
+ function update(){stockNotices.update();
+  const studio=currentWorkspace()==='sofia'&&state.workspaces?.some(w=>w.id==='sofia');
+  document.querySelectorAll('[data-sofia-studio]').forEach(button=>button.hidden=!studio);
+  if(location.hash==='#studio-switch'&&state.workspaces?.length){
+   history.replaceState(null,'','#overview/home');mount();showWorkspacePicker();
+  }
+  if($('#workspace-dialog')?.open&&!$('#workspace-picker').hidden&&document.activeElement?.id!=='workspace-search')workspaceRows();const w=state.workspaces?.find(w=>w.id===currentWorkspace());document.querySelectorAll('[data-workspace-name]').forEach(el=>el.textContent=w?.name||'我的工作空间');}
  function platformHint(){const f=$('#store-form'),p=f.elements.platform.value,official=['taobao','douyin'].includes(p);f.querySelector('[name=driver][value=official]').disabled=!official;if(!official)f.elements.driver.value='gateway';const direct=f.elements.driver.value==='official';$('#store-official-fields').hidden=!direct;$('#store-gateway-fields').hidden=direct;$('#store-domain-hint').textContent='服务器 AGENT_ALLOWED_HOSTS 与网络策略需允许：'+(p==='taobao'?'eco.taobao.com':'openapi-fxg.jinritemai.com');$('#shop-platform-hint').textContent=p==='taobao'?'淘宝 / 天猫：使用淘宝开放平台已授权的应用凭证。店铺 ID 须与平台回查身份一致。':p==='douyin'?'抖店：使用抖店开放平台已授权的应用凭证。需开通商品读取、上架与下架接口权限。':'使用已授权的服务商网关，跨平台铺货需在身份检查中取得 listing.create 权限。';}
  document.addEventListener('change',e=>{if(e.target.matches('#search-config-form [name=provider]'))$('.search-mcp-fields').hidden=e.target.value!=='mcp';if(e.target.matches('#store-form [name=platform], #store-form [name=driver]'))platformHint();});
  document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{
+  if(b.hasAttribute('data-sofia-studio')&&currentWorkspace()==='sofia'){location.assign('/sofia.html');return;}
   if(b.hasAttribute('data-workspaces')){mount();showWorkspacePicker();}
   if(b.dataset.setupClose)$('#'+b.dataset.setupClose).close();
   if(b.dataset.workspaceSwitch){if(b.dataset.workspaceSwitch===currentWorkspace())$('#workspace-dialog').close();else await switchWorkspace(b.dataset.workspaceSwitch);}

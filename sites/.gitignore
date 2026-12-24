@@ -1,0 +1,4 @@
+.openai/
+dist/
+.build-*/
+node_modules/
