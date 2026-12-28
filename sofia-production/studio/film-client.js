@@ -101,11 +101,12 @@ function author(){
   ${dynamic?'':'<p class="note pad"><a href="/sofia-film?view=assets">查看三维资产库 →</a></p>'}
   ${plan.gap?`<p class="warn pad">${esc(plan.gap)}</p>`:''}
   <label class="check"><input type="checkbox" id="script-only" ${scriptOnly||!plan.canFilm?'checked':''} ${!plan.canFilm?'disabled':''}>仅写脚本与建议分镜</label>
-  <div class="line"></div>${dynamic&&!checked?'':scopeNote(plan)}`,tag(dynamic?'81 件 · 按镜头选材':plan.canFilm?cover:'仅分镜'));
+  <div class="line"></div>${dynamic&&!checked?'':scopeNote(plan)}`,tag(dynamic?'81 件原库 · 可自主建模':plan.canFilm?cover:'仅分镜'));
  const submit=section('交给数字员工',`<div class="pad"><strong>${esc(data.employee?.name||'短视频脚本员工未启用')}</strong></div>
   ${model?`<label class="push">已测试的对话模型<select id="model">${opts(data.models,model.id)}</select></label>`:'<p class="warn pad">请先<a href="/sofia-openai">绑定个人凭据</a>并测试对话模型。</p>'}
   ${!scriptOnly&&plan.canFilm?`<div class="flex wrap pad">${station('film')}</div><p class="note">${dynamic?'生成分镜后可在浏览器预演。站外渲染需另行确认费用。':'先审分镜，再单独确认预演和费用。GPU 未就绪时可以保留分镜。'}</p>`:''}
-  <p class="note pad">确认后使用个人绑定，将以上材料、创作要求和岗位说明发给 OpenAI。仅本次写稿会产生 API 费用。</p>
+  <p class="note pad">确认后使用个人绑定，将以上材料、创作要求、可用模型名称和岗位说明发给 OpenAI。${dynamic&&!scriptOnly?'缺件会尝试自动建模并存入本人目录。':''}写稿会产生 API 费用，默认只调用一次。</p>
+  ${dynamic&&!scriptOnly?'<label class="check pad"><input type="checkbox" id="extra-design">若仍缺静物结构，允许总控再调用一次当前模型补设计（额外计费）</label>':''}
   <button id="submit" class="primary large pad" ${modelOk&&!checking&&(!dynamic||checked)&&(!waiting||dynamic&&allowGap)&&(!needs||allowGap)?'':'disabled'}>确认写稿并生成分镜</button>`);
  app.innerHTML=sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting,modelOk});
  sfBindAuthor();
@@ -136,7 +137,7 @@ function author(){
  app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{choice.formula=b.dataset.s;reset()});
  if(waiting)timer=setTimeout(()=>review(false),6500);
  else if(!nextQuestion()&&dynamic&&!checked&&!failed&&!checking&&!busy&&!data.readOnly)timer=setTimeout(()=>review(false),20);
- $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
+ $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,allowDesign:!!$('extra-design')?.checked,scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
 }
 async function review(dispatch){
  if(busy||checking)return;
@@ -229,13 +230,20 @@ function board(j){
  <label class="pad">创意<textarea id="new-idea" maxlength="360">${esc(j.script.idea)}</textarea></label>
  <button type="button" id="edit-heading" class="pad">保存并重新校验</button></details>`:'';
  return section('脚本与分镜',`<div id="sf-board">${headline}</div>
+ ${j.workshop?.events.length?sfCraftNote(j):''}
+ ${j.offerDesign?.length?`<div class="compact pad" id="sf-makeup"><b>只补缺件 · ${esc(j.offerDesign.join('、'))}</b>
+ <p class="note pad">先复查个人目录。仍缺物件时，只发送名称、画面和结构问题。保留口播与原分镜，另存为 v${j.revision+1}。不提交 GPU 制作。</p>
+ <label class="check pad"><input type="checkbox" id="design-fee">允许 ${esc(j.model.model)} 为这些缺件再设计一次，可能产生模型费用</label>
+ <button class="primary pad" id="design-only" disabled>只补缺件，保留原稿</button></div>`:''}
+ ${j.designStatus?`<p class="note pad">${esc(j.designStatus)}${j.designReceipt?` · 输入 ${j.designReceipt.input} / 输出 ${j.designReceipt.output} tokens`:''}</p>`:''}
+ ${j.buildAvailable?`<div class="compact pad"><b>可重新装配</b><p class="note">保留原稿，不调用写稿模型或 GPU。</p><button class="primary pad" data-build>核对模型并另存 v${j.revision+1}</button></div>`:''}
  ${j.recast?`<div class="compact pad" id="sf-refit"><b>已找到可用补件</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>采用补件并另存 v${j.revision+1}</button></div>`:''}
  ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="/sofia-film?view=assets&amp;set=kitchen" target="_blank" rel="noopener">查看厨房补件</a>${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}<p class="pad">${esc(j.script.idea)}</p><div class="compact pad">${esc(j.script.lines.join('　'))}</div>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
 }
 function lineage(j,media){
  const list=(j.changes||[]).slice().reverse();
  if(!list.length)return '';
- return section('保留的版本',list.map(c=>`<details class="pad"><summary>v${c.revision} · ${c.recast?'补件前的原稿':'第 '+c.index+' 镜'} · ${recent(c.at)}</summary>
+ return section('保留的版本',list.map(c=>`<details class="pad"><summary>v${c.revision} · ${c.build?'自主建模前的原稿':c.recast?'补件前的原稿':'第 '+c.index+' 镜'} · ${recent(c.at)}</summary>
   ${c.previous?c.previous.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(s.caption)}</p><p class="note">${esc(s.visual)} · ${esc(s.gap||s.reason)}</p>`).join(''):''}
   ${c.history?`<p class="note pad">${esc(c.history.visual)}</p><p class="note">${assetLinks(c.history.assets)}</p>`:''}
   <p class="pad">${esc(c.caption)}${c.delay?' · 延后 '+c.delay+' 帧':''}</p>
@@ -261,6 +269,7 @@ function reviewPanel(j){
  if(!['draft','failed'].includes(j.state)&&!(j.state==='ready'&&j.stage==='preview'))return '';
  if(!j.plan)return '<p class="note pad">历史分镜保留原样。请从原素材创建新计划，核对资产与费用。</p>';
  if(j.scene.library&&j.plan.canFilm===false)return `<p class="warn pad">${esc(j.plan.gap)}</p><p class="note pad">可在下方核对每镜，调整本镜后另存新版本。尚未发送站外制作。</p>`;
+ if(j.board.shots.some(s=>s.cast?.some(c=>c.mount)))return '<p class="note pad">已核验自建模型。可先在页面预演，站外制作请使用 4090 加密配对。</p>';
  const final=j.stage==='preview'&&j.state==='ready'||j.stage==='master'&&j.state==='failed';
  const q=j.nodes?.film||data.nodes?.film;
  let html=`<div class="line"></div><h3>${final?'制作正式片 · 540 × 960 / 24 fps':'动作预演 · 270 × 480 / 12 fps'}</h3>
@@ -278,6 +287,19 @@ function bindProduction(j){
  const base='jobs/'+j.id+'/';
  const context={revision:j.revision,digest:j.digest,confirmed:true};
  if(j.board?.version===4)sfBindRelay(j,context,base);
+ if(j.offerDesign?.length&&$('design-only')){
+  const consent=$('design-fee'),send=$('design-only');
+  consent.onchange=()=>send.disabled=!consent.checked;
+  send.onclick=()=>{
+   if(!consent.checked||busy)return;
+   send.disabled=true;send.textContent='正在核对目录和结构…';
+   post(base+'design',{...context,allowDesign:true,names:j.offerDesign,model:j.model.id,modelRevision:j.model.revision}).finally(()=>{
+    if(!busy){consent.checked=false;send.textContent='只补缺件，保留原稿';send.disabled=true}
+   });
+  };
+ }
+ if(j.recoverable)app.querySelectorAll('[data-recover]').forEach(el=>el.onclick=()=>post(base+'recover',context));
+ if(j.buildAvailable)app.querySelectorAll('[data-build]').forEach(el=>el.onclick=()=>post(base+'build',context));
  if(j.recast)app.querySelectorAll('[data-refit]').forEach(el=>el.onclick=()=>{
   el.textContent='正在核对本版…';post(base+'recast',context);
  });
@@ -351,7 +373,8 @@ async function detail(id){
  try{
   const path='jobs/'+encodeURIComponent(id);
   const [d,raw]=await Promise.all([api('events'),api(path)]);data=d;
-  const j=raw.pair&&raw.state==='rendering'&&!d.readOnly?await api(path+'/sync',{}):raw;
+  const j=raw.recoverable&&!d.readOnly?await api(path+'/recover',{revision:raw.revision,digest:raw.digest,confirmed:true}):
+   raw.pair&&raw.state==='rendering'&&!d.readOnly?await api(path+'/sync',{}):raw;
   if(j.pair?.phase!=='pair'||sfCurrentPair?.expires<Date.now())sfCurrentPair=null;
  if(j.intake){location.replace(jobPath(j));return}
  if(!busy){$('alert').hidden=true;show(j)}}

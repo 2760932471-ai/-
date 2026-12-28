@@ -62,7 +62,17 @@ async function sfJobDetail(env,row){
  const thread=data.intake?row.id:data.briefId;
  if(thread)data.attempts=await sfPreviousAttempts(env,row.owner,thread);
  const stills=await sfGetStills(env,row,data.digest);
- return sfReply({...data,...(data.board?.version===4?{catalogue:sfCatalogue()}:{}),stills:stills.map(({index,frame})=>({index,frame})),...await sfNodes(env)});
+ const own=data.board?.version===4&&row.owner!==sfProofOwner?await sfModels(env,row.owner).catch(()=>[]):[];
+ const made=[...new Map([...own,...data.workshop?.rows||[]].map(r=>[r.id,r])).values()];
+ if(row.state==='draft'&&!sfReadOnly(env)&&row.owner!==sfProofOwner&&data.board?.version===4&&!data.textOnly&&
+    !data.preview&&!data.pair&&!data.production&&data.intent&&data.board.shots.some(s=>s.gap)&&
+    (data.awaitingStorage||sfAskShapes(data,made,[]).some(n=>!data.workshop?.events.some(e=>e.name===n.name&&e.id)&&
+     n.shots.some(k=>data.board.shots[k-1].gap))))data.buildAvailable=true;
+ if(!data.recast&&!data.buildAvailable&&!sfReadOnly(env)&&row.owner!==sfProofOwner){
+  const names=sfDesignOffer(row,data);
+  if(names.length)data.offerDesign=names;
+ }
+ return sfReply({...data,...(data.board?.version===4?{catalogue:sfCatalogue(made)}:{}),stills:stills.map(({index,frame})=>({index,frame})),...await sfNodes(env)});
 }
 async function sfReadStill(req,env,owner,match){
  const row=await sfCurrent(env,owner,match[1]);

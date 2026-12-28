@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, re, hashlib, math, time, subprocess, signal, os, shutil, uuid
 from pathlib import Path
-from asset_files import pin, member, require, validate_cast, FITS
+from asset_files import pin, member, require, validate_cast, FITS, MADE, checked_shape
 from timeline import render_program,profile
 from link_encode import encode
 sha=lambda b:hashlib.sha256(b).hexdigest()
@@ -14,8 +14,17 @@ def materialize(link,base,book,board,files):
     members={v['id']:v for s in board['shots'] for v in s['cast']}
     for i,code in enumerate(files):
         print('选材',i+1,'/',len(files),code,flush=True)
-        row=book['by_id'][code];entry=book['media'][row['file']]
         data=link.get('file'+str(i))
+        if MADE.fullmatch(code):
+            checked_shape(data,members[code]['sha'])
+            directory=base.parent/'made'
+            directory.mkdir(mode=0o700,exist_ok=True)
+            require(not directory.is_symlink(),'unsafe archive')
+            with (directory/(code+'.glb')).open('xb') as f:
+                f.write(data)
+            member(book,members[code],base)
+            continue
+        row=book['by_id'][code];entry=book['media'][row['file']]
         if 'fit' in members[code]:
             fit=FITS[code]
             require(data and len(data)==fit['bytes'] and sha(data)==fit['sha'],'variant checksum')

@@ -65,6 +65,14 @@ export function sfIndex(rows){
  const seen=new Set();
  return rows.map(row=>{
   const {id,name,dims,sha}=row,series=id.split('.')[0];
+  if(row.made===true){
+   if(!/^MAKE-[a-f0-9]{24}$/.test(id)||seen.has(id)||!name||row.file!=='made/'+id+'.glb'||
+     !Array.isArray(dims)||dims.length!==3||dims.some(v=>!Number.isFinite(v)||v<=0||v>3.61)||
+     !/^[a-f0-9]{64}$/.test(sha)||!['wall','floor','counter'].includes(row.mount))throw Error('自建模型记录不符');
+   seen.add(id);
+   return {made:true,id,name,sha,dims,series:'COMMON',type:'self-'+id,kind:'自主建模',support:row.support,mount:row.mount,inShots:row.inShots,
+    keywords:[...new Set([name,...row.aliases||[]].map(sfNormalize))],rig:'still',motion:'静态示意'};
+  }
   if(!/^[A-Z]+\.[A-Z]\d\d$/.test(id)||seen.has(id)||!name||!Array.isArray(dims)||dims.length!==3||
     dims.some(x=>!Number.isFinite(x)||x<=0||x>10)||!/^([0-9a-f]{64})$/.test(sha)||row.file!=='glb/'+id+'.glb')throw Error('三维文件与目录不符 '+id);
   seen.add(id);
@@ -90,6 +98,16 @@ const sfExplicitMotion=t=>{
  if(/(?:开门|关门|启闭|开合|合拢双门|打开双门|双门联动|(?:拉开|展开|推开|打开|合上|关上|关闭).{0,7}(?:门|高柜|橱柜|衣柜|冰箱|冷藏柜|玄关柜|书柜|酒柜|餐边柜)|(?:门板|柜门|双门|两扇门|侧门|高柜|冰箱门|冷藏柜门).{0,8}(?:转开|展开|打开|弹开|拉开|开启|同开|合拢|关上|关闭|外摆|复位))/.test(text))return 'doors';
  return '';
 };
+function sfMadeHits(index,value){
+ const text=sfInFrame(value);
+ const found=index.filter(r=>r.made).map(row=>({row,word:row.keywords.filter(k=>text.includes(k)).sort((a,b)=>b.length-a.length)[0]})).filter(x=>x.word);
+ return found.filter(x=>!found.some(y=>x!==y&&y.word.length>x.word.length&&y.word.includes(x.word)&&!text.replaceAll(y.word,'').includes(x.word)));
+}
+function sfUnmatched(index,value){
+ let text=sfInFrame(value);
+ for(const {row} of sfMadeHits(index,text))for(const word of [...row.keywords].sort((a,b)=>b.length-a.length))text=text.replaceAll(word,'');
+ return text;
+}
 export function sfRank(index,value,opts={}){
  const text=sfNormalize(value),family=opts.series&&opts.series!=='auto'?opts.series:sfFindFamily(text);
  let words=sfConcepts(text);
@@ -98,10 +116,15 @@ export function sfRank(index,value,opts={}){
  const coffeePair=words.some(w=>w.type==='sideboard')&&/咖啡/.test(text);
  const ids=sfAssetCodes(value),motion=sfExplicitMotion(text);
  const defaults={kitchen:'NOAH.K01',pantry:'FAYVEN.X01',island:'ROYAL.I01',vanity:'CALE.W01',wardrobe:'NOAH.W01'};
- const scores=[];
+ const scores=[],made=sfMadeHits(index,text);
  for(const row of index){
   if(family&&family!=='auto'&&row.series!==family&&row.series!=='COMMON')continue;
   if(opts.type&&row.type!==opts.type)continue;
+  if(row.made){
+   const match=made.find(x=>x.row===row);
+   if(match)scores.push({row,score:(text===match.word?1400:text.startsWith(match.word)?845:170)+match.word.length,reason:'自主建模 · '+match.word});
+   continue;
+  }
   const named=text.includes(sfNormalize(row.name)),byCode=ids.includes(row.id);
   const hit=words.find(w=>w.type===row.type||coffeePair&&row.type==='coffeewall'&&w.type==='sideboard');
   const exact=row.keywords.find(k=>text.includes(k)&&k.length>=2&&!sfTypes.find(c=>c.type===row.type).terms.includes(k));
@@ -157,9 +180,16 @@ function sfBlocking(rows){
   if(!placement){
    if(r.support==='台面')pedestal=z=main.support==='台面'&&rows.length===1?0:735;
    if(r.support==='悬挂')z=rows.length===1?0:1680;
-   if(r.support==='墙面')z=rows.length===1?0:1180;
+   if(r.support==='墙面')z=r.made?Math.max(200,Math.min(1240,2220-h)):rows.length===1?0:1180;
   }
-  at.push({id:r.id,sha:r.sha,at:[Math.round(x),Math.round(y),z],turn,pedestal});
+  at.push({id:r.id,sha:r.sha,...(r.made?{mount:r.mount}:{}),at:[Math.round(x),Math.round(y),z],turn,pedestal});
+ }
+ const mountBase=Math.min(0,...at.map(item=>{
+  const r=rows.find(v=>v.id===item.id);
+  return item.mount==='wall'?0:item.at[1]-r.dims[1]*500-50;
+ }));
+ for(const item of at)if(item.mount==='wall'){
+  item.at[1]=Math.round(mountBase+rows.find(v=>v.id===item.id).dims[1]*500);
  }
  return rows.map(r=>at.find(x=>x.id===r.id));
 }
@@ -175,6 +205,9 @@ function sfOverlap(cast,index){
  });
  return boxes.some((a,i)=>boxes.slice(i+1).some(b=>a.every(([lo,hi],j)=>Math.min(hi,b[j][1])-Math.max(lo,b[j][0])>8)));
 }
+// Bare support surfaces are supplied by the stage. A named table, wall
+// cabinet or shelf still needs an actual object and its usual checks.
+const sfMountWord=w=>({'桌面':'counter','台面':'counter','地面':'floor','地板':'floor','墙面':'wall','墙壁':'wall'})[sfNormalize(w)];
 const sfOtherProduct=/台灯|壁灯|吸顶灯|小夜灯|微波炉|电磁炉|榨汁机|豆浆机|空气炸锅|破壁机|面包机|热水壶|净水器|饮水机|吸尘器|洗地机|洗菜池|洗涤池|洗菜槽|水池|打印机|台式机|显示器|宠物床|跑步机|鱼缸|绿植|盆栽|马桶|洗衣机|洗碗机|洗手盆|浴缸|龙头|花洒|卫浴柜|电视机|宠物窝|鞋柜|浴室柜|钢琴|钢琴凳|投影仪|电饭煲|婴儿床|笔记本电脑|电脑主机|扫地机|电梯|车库|汽车|水槽|洗菜盆|垃圾桶|毛巾架|空调|洗漱台/;
 export function sfMatchShot(index,shot,ctx={}){
  const subject=String(shot.subject||'').trim(),visual=String(shot.visual||'').trim();
@@ -191,17 +224,17 @@ export function sfMatchShot(index,shot,ctx={}){
  if(namedSeries&&namedSeries!=='COMMON'&&namedSeries!==family)return gap('指定系列与画面不一致，请核对。');
  const wanted=sfExplicitMotion(text);
  const rank=(value,hint,series=family)=>sfRank(index,value,{series,previous:prev,hint});
- const unknown=sfInFrame(text).match(sfOtherProduct);
+ const unknown=sfUnmatched(index,text).match(sfOtherProduct);
  let ranked=rank(subject,suggested[0]);
  const direct=rank(text,suggested[0]);
  const concepts=sfConcepts(subject);
- if(!ranked.length||!concepts.length&&!sfAssetCodes(subject).length&&sfConcepts(visual).length)ranked=direct;
+ if(!ranked.length||!ranked[0].row.made&&!concepts.length&&!sfAssetCodes(subject).length&&sfConcepts(visual).length)ranked=direct;
  if(ranked[0]&&direct[0]&&ranked[0].row.type===direct[0].row.type&&
     !sfAssetCodes(subject).length&&!sfNormalize(subject).includes(sfNormalize(ranked[0].row.name)))ranked=direct.filter(x=>x.row.type===ranked[0].row.type);
  if(!sfAssetCodes(subject).length&&!/餐边柜与藏酒格/.test(subject)&&/^餐边柜$/.test(subject)&&/咖啡机/.test([visual,...(shot.props||[])].join('')))
   ranked=rank('餐边柜旁的咖啡机',suggested[0]).filter(x=>['coffeewall','sideboard'].includes(x.row.type));
  const refer=/同一|这个|该柜|刚才|原来|回到|上一镜|延续|这扇|同款|原位|同一件|回看|仍是|继续|复位|镜头拉近|镜头推近|细节|全景|收尾|特写/;
- if(!unknown&&refer.test(text)&&(!ranked.length||prev&&(!concepts.length||concepts.every(c=>['柜门','高柜','衣柜门'].includes(c.word)))&&!codes.length&&!sfConcepts(visual).some(c=>!['柜门','高柜','衣柜门'].includes(c.word)))){
+ if(!unknown&&!ranked[0]?.row.made&&refer.test(text)&&(!ranked.length||prev&&(!concepts.length||concepts.every(c=>['柜门','高柜','衣柜门'].includes(c.word)))&&!codes.length&&!sfConcepts(visual).some(c=>!['柜门','高柜','衣柜门'].includes(c.word)))){
   const current=select(prev);
   if(current&&(!family||current.series===family))ranked=[{row:current,reason:'沿用上镜主体'}];
   else if(!prev)ranked=rank(ctx.goal||'',suggested[0]);
@@ -209,6 +242,9 @@ export function sfMatchShot(index,shot,ctx={}){
  if(!ranked.length&&!unknown&&suggested[0]&&(!subject||refer.test(subject))&&(!family||select(suggested[0]).series===family))
   ranked=[{row:select(suggested[0]),reason:'分镜指定编号'}];
  const selected=manual?select(manual):ranked[0]?.row;
+ if(!wanted&&!selected?.made&&selected?.name!==subject&&/^(玄关|厨房|衣帽间).{1,}/.test(subject)&&
+  !sfConcepts(subject.replace(/^(玄关|厨房|衣帽间)/,'')).length&&concepts.length===1&&['玄关','厨房','衣帽间'].includes(concepts[0].word)&&
+  !/全景|入口|空间|整体|全貌|布局|特写|细节|回看|收纳|视角|场景|动线|区域|全局|全屋/.test(subject))return gap('该空间内缺少「'+subject.slice(0,24)+'」的具体模型。');
  if(!selected||unknown)return gap(unknown?'缺少「'+unknown[0]+'」模型。':'没有匹配到「'+(subject||visual).slice(0,32)+'」的可用模型。');
  if(family&&selected.series!==family&&selected.series!=='COMMON')return gap('指定系列与镜头主件不符。');
  if(manual&&ranked.every(x=>x.row.type!==selected.type)&&!ctx.reframe)return gap('请先核对脚本中的主体，不能直接换成其他种类。');
@@ -223,14 +259,18 @@ export function sfMatchShot(index,shot,ctx={}){
   rows.push(r);extraTypes.add(r.type);
  };
  for(const prop of props){
+  if(selected.made&&sfMountWord(prop)===selected.mount)continue;
   const ordered=rank(prop);
   const candidate=ordered.find(x=>sfNormalize(prop).includes(sfNormalize(x.row.name))||sfAssetCodes(prop).includes(x.row.id))||
    rank(prop,null,family||selected.series)[0]||ordered[0];
-  if(!candidate||sfOtherProduct.test(sfInFrame(prop))||sfAssetCodes(prop).some(id=>id!==candidate.row.id))problems.push('缺少「'+String(prop).slice(0,24)+'」配件。');
+  if(!candidate||sfOtherProduct.test(sfUnmatched(index,prop))||sfAssetCodes(prop).some(id=>id!==candidate.row.id))problems.push('缺少「'+String(prop).slice(0,24)+'」配件。');
   else add(candidate.row);
  }
  // Text determines the shot. Hints cannot silently bring in unrelated objects.
- const relations=sfNormalize(text).replaceAll(sfNormalize(selected.name),'');
+ for(const {row} of sfMadeHits(index,text))add(row);
+ const relations=sfUnmatched(index,text).replaceAll(sfNormalize(selected.name),'');
+ if(rows.some(r=>r.made)&&/喷水|水流喷|出水|流水演示|打开水阀|转动阀|通电|点亮|亮起|按下开关|花洒.{0,6}(?:卸下|拆下|拧开|转动|升降|取下|取出|开关|拉出)|(?:拿起|取下|转动|拿下|打开|放回|握住).{0,6}(?:喷头|花洒|台灯|壁灯)|(?:旋转|打开|拉开|取下|点亮|拧开|开合|按压|折叠|运动)(?:示意)?$/.test(sfInFrame(text).replace(/(?:无需|没有|不|避免)(?:演示|展示|实际)?(?:出水|喷水|流水|通电|点亮)/g,'')))
+  problems.push('自建模型仅支持静态外观和运镜，当前动作需要单独绑定。');
  const combined=sfConcepts(relations);
  const placed=/同框|搭配|旁边|旁的|前的|配上|配一|配套|加一|加上|连同|\+|上放|上摆|放在|摆在|放有|放置|放着|摆放|摆着|置于|配有|上有|摆一|旁放|搭一|旁配|并排/.test(relations);
  if(placed||!props.length&&/上的|从.{0,12}(?:上|拿|移|到|取)|依次|、|与|和|配合|一起|及|靠近|组合/.test(relations)){
@@ -426,11 +466,17 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
  for(const shot of shots){
   const prev=result.at(-1);
   const assembled=kit&&kit(shot,result.length);
-  const cast=assembled||sfMatchShot(index,shot,{goal,series,previous:prev,override:overrides[shot.index]});
+  // Keep aliases local to each shot so different finishes don't become
+  // additional props in both shots. Preserve intentional continuity.
+  const scoped=index.filter(r=>!r.made||!r.inShots||r.inShots.includes(shot.index)||r.id===overrides[shot.index]);
+  const related=prev&&index.find(r=>r.made&&r.id===prev.assets?.[0]);
+  if(related&&!scoped.includes(related)&&!sfMadeHits(scoped,sfFitWords(shot)).length&&
+     /同一|这个|刚才|原来|上一镜|延续|同款|原位|回看|仍是|继续|细节|特写/.test(shot.subject||''))scoped.push(related);
+  const cast=assembled||sfMatchShot(scoped,shot,{goal,series,previous:prev,override:overrides[shot.index]});
   if(!assembled&&hasKitchen&&cast.gap){
    const request=sfFitWords(shot);
    if(sfBasin.test(request)){
-    const other=request.replace(/水槽|洗菜池|洗涤池|洗菜槽|厨房水池|洗菜盆|水龙头|洗涤龙头|龙头/g,'').match(sfOtherProduct);
+    const other=sfUnmatched(scoped,request).replace(/水槽|洗菜池|洗涤池|洗菜槽|厨房水池|洗菜盆|水龙头|洗涤龙头|龙头/g,'').match(sfOtherProduct);
     if(other)cast.gap='厨房水槽已备好，仍缺少「'+other[0]+'」模型。';
     else if(/出水|放水|水流|流水|喷水|(?:打开|转动|拧开|拉出|旋转|开关|关闭|关掉|扳动|摇动).{0,4}龙头|龙头.{0,4}(?:打开|关闭|转动|旋转|开合)/.test(request))
      cast.gap='已有厨房水槽和固定龙头，尚不支持出水或操控龙头。可改拍洗菜区与切配台的位置。';
@@ -503,6 +549,11 @@ export function sfLens(shot,index){
   }
   if(shot.cast[0].id==='CALE.W01'&&/抽屉|滑轨|梳妆/.test(focus)){x=b.x+340;z=770;span=2200;y+=120;pitch=20}
   if(open){span=Math.max(span,2150);x-=330;z=1330}
+ }
+ if(shot.view==='detail'&&shot.cast[0].mount==='wall'&&/花洒|顶喷/.test(focus)){
+  const b=hero,hand=/手持|手喷/.test(focus),low=/混水|阀体|软管/.test(focus);
+  z=b.z+b.h*(low ? .36 : hand ? .66 : .89);y=b.y+b.d*.2;
+  span=Math.max(500,b.w*2.25,b.h*.46);pitch=low?7:hand?3:0;
  }
  if(shot.cast[0].id==='NINI.P08'){span=Math.max(span,265);pitch=43}
  // Wide shots must contain all eight corners, including the swept volume of

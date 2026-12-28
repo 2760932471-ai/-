@@ -16,7 +16,7 @@ if(other)assert.notEqual(root,other);
 const file=readFileSync(resolve(root,'shared.sha256'),'utf8');
 const paths=new Set();
 for(const line of file.trim().split('\n')){
- const m=/^([0-9a-f]{64})  ((?:studio|renderer|tests)\/[a-z0-9_.-]+\.(?:m?js|py|html|css)|renderer\/link-wheels\.json)$/.exec(line);
+ const m=/^([0-9a-f]{64})  ((?:studio|renderer|tests)\/[a-z0-9_.-]+\.(?:m?js|py|html|css)|renderer\/link-wheels\.json|drizzle\/0002_sofia_made\.sql)$/.exec(line);
  assert.ok(m,'无法识别共享清单');
  const [,hash,rel]=m;
  assert.ok(!paths.has(rel),'重复路径');paths.add(rel);
@@ -28,7 +28,7 @@ for(const line of file.trim().split('\n')){
  if(rel.endsWith('.js')||rel.endsWith('.mjs'))execFileSync(process.execPath,['--check',rel],{cwd:root});
  if(rel.endsWith('.py'))execFileSync('python3',['-B','-c','import ast,sys,pathlib; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())',rel],{cwd:root});
 }
-for(const dir of ['studio','renderer','tests'])for(const f of readdirSync(resolve(root,dir))){
+for(const dir of ['studio','renderer','tests','drizzle'])for(const f of readdirSync(resolve(root,dir))){
  if(f==='__pycache__')continue;
  assert.ok(paths.has(dir+'/'+f),'未登记文件 '+dir+'/'+f);
 }
@@ -88,4 +88,4 @@ assert.deepEqual(sfProfile('preview',511),{stage:'preview',width:270,height:480,
 assert.deepEqual(sfProfile('master',511),{stage:'master',width:540,height:960,frames:511,fps:24,samples:10});
 assert.equal(sfProfile('other',511),null);
 console.log('PASS',paths.size,'个共享文件',other?'两仓一致':'公开目录自检','· 清单',sha(file));
-for(const [runtime,a] of [[process.execPath,['check-fittings.mjs']],[process.execPath,['tests/shot-choice.mjs']],[process.execPath,['tests/policy.mjs']],['python3',['-B','tests/cadence.py']]])execFileSync(runtime,a,{cwd:root,stdio:'inherit'});
+for(const [runtime,a] of [[process.execPath,['check-fittings.mjs']],[process.execPath,['tests/workshop-contract.mjs']],[process.execPath,['tests/shot-choice.mjs']],[process.execPath,['tests/policy.mjs']],['python3',['-B','tests/cadence.py']]])execFileSync(runtime,a,{cwd:root,stdio:'inherit'});

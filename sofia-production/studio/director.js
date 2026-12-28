@@ -3,7 +3,10 @@ const sfWords = (v,n=120)=>String(v||'').normalize('NFC').replace(/[\u0000-\u001
 const sfBlocked = /sk-[a-zA-Z0-9_-]{18,}|authorization\s*:|(?:https?|file|javascript):|[<>]|[0-9]{11}|[\w.+-]+@[a-zA-Z0-9-]+\./i;
 function sfBrief(source){
  const obj={id:source.id,revision:source.revision,title:sfWords(source.title),excerpt:sfWords(source.excerpt,480),angle:sfWords(source.angle,240),rights:sfWords(source.rights),platform:sfWords(source.platform,15)};
- if(!obj.title||sfBlocked.test(JSON.stringify(obj)))fail('素材中含有链接、联系方式或敏感信息，请先整理摘录。',422);
+ // A server-generated UUID can end in eleven digits. Only exclude that
+ // validated metadata from the prose check, never the creator's text.
+ const screened=sfBriefId(obj.id)||sfId(obj.id)?{...obj,id:undefined}:obj;
+ if(!obj.title||sfBlocked.test(JSON.stringify(screened)))fail('素材中含有链接、联系方式或敏感信息，请先整理摘录。',422);
  return obj;
 }
 function sfPrompt({skill,source,employee,scene,plan}){

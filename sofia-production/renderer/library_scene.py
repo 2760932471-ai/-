@@ -126,7 +126,7 @@ def trace(s,t):
     return [path,round(u,7)]
 
 def build(board):
-    global library,route
+    global library,route,mount_wall
     book=pin()
     validate_cast(board,book)
     art.init()
@@ -136,6 +136,10 @@ def build(board):
             if o.name.startswith(('Gallery wall','Bat','Shadow line','Wall reveal')):
                 o.location.y-=1.836
     library={}
+    mount_wall=None
+    if any(c.get('mount') for s in board['shots'] for c in s['cast']):
+        grey=art.mat('Limestone studio','73818a',.76)
+        mount_wall=art.box('Studio mount',(0,0,5.95),(30,.056,12),grey,0)
     route=guides() if any(s["camera"].get("path") for s in board["shots"]) else None
     for s in board['shots']:
         for item in s['cast']:
@@ -151,6 +155,13 @@ def build(board):
 
 def pose(s,t):
     active={v['id']:v for v in s['cast']}
+    if mount_wall:
+        backs=[library[c]['size'].y*.5-item['at'][1]/1000 for c,item in active.items() if item.get('mount')=='wall']
+        isolated=all(c.get('mount') for c in active.values())
+        art.SC.view_settings.exposure=-1.02 if isolated else -.10
+        mount_wall.hide_render=not (backs or isolated)
+        if backs:mount_wall.location.y=max(backs)+.0276
+        elif isolated:mount_wall.location.y=max(library[k]['size'].y*.5-v['at'][1]/1000 for k,v in active.items())+.31
     for code,model in library.items():
         if (code in active)!=model['visible']:
             model['visible']=code in active

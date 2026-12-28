@@ -1,7 +1,7 @@
 // Read-only views of the coordinator's approved plan and the director's board.
 // Never let a model provide an image URL or an executable camera expression.
 const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-const photo=id=>'/api/sofia/studio/media/v4r1/thumb/'+encodeURIComponent(id)+'.jpg';
+const photo=id=>/^MAKE-[a-f0-9]{24}$/.test(id)?'/api/sofia/studio/media/made/'+id+'.svg':'/api/sofia/studio/media/v4r1/thumb/'+encodeURIComponent(id)+'.jpg';
 const group={NOAH:'诺亚',CALE:'卡乐',ROYAL:'Royal 皇家',NINI:'NINI 轻法式',FAYVEN:'Fayven Master',COMMON:'通用软装'};
 const motion={still:'静物展示',doors:'双门联动',chair:'拉出餐椅',drawer:'抽屉滑轨',tray:'托盘提放'};
 const makeOptions=(items,selected)=>Object.entries(items).map(([v,n])=>`<option value="${esc(v)}" ${selected===v?'selected':''}>${esc(n)}</option>`).join('');
@@ -29,9 +29,9 @@ export function sfCastingPlan(plan,choice,failed){
  const text=info.unresolved?(info.missing?.length?'缺少可核对的'+esc(info.missing.join('、'))+'原文。':'还缺能支撑本次要求的原文。'):info.need.hard?'已有相关原文，分镜引用须逐条核对。':'可以直接写稿，无需等待调查。';
  const name=plan.series?group[plan.series]:'跨系列';
  return `<p class="sf-decision pad${info.unresolved?' pending':''}">${text}</p>${info.suggestion?`<p class="note pad">${esc(info.suggestion)}</p>`:''}
- <p class="note pad">${first.length?'以下为'+esc(name)+'候选。成稿后按每一镜的主体、配件和动作重新选择。':'委托还没指明具体家具。成稿后逐镜选材，缺少匹配物件时标出缺口。'}</p>
+ <p class="note pad">${first.length?'以下为'+esc(name)+'候选。成稿后按每一镜的主体、配件和动作重新选择。':'成稿后逐镜核对主体和配件。缺少静物时，总控会尝试设计、建模、校验并入库。'}</p>
  ${cards(first,true)}
- <p class="note pad"><a href="/sofia-film?view=assets" target="_blank" rel="noopener">查看全部 81 件重建资产 ↗</a></p>${sfSourceCard(info)}`;
+ <p class="note pad"><a href="/sofia-film?view=assets" target="_blank" rel="noopener">查看全部 81 件重建资产 ↗</a>　<a href="/sofia-film?view=assets&amp;set=made" target="_blank" rel="noopener">自主建模 ↗</a></p>${sfSourceCard(info)}`;
 }
 export function sfPageOptions(info){
  if(!info?.pages?.length||info.need.local)return '';

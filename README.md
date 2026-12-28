@@ -2,11 +2,13 @@
 
 ## 索菲亚全屋定制 · 两种运行方式
 
+**[索菲亚私站 V19 · P11 自主建模](specs/012-sofia-autonomous-assets/quickstart.md)**　在「任务」里描述要拍的物件。总控会查找原库、厨房补件和本人自建目录。缺少静物时，同一次写稿可以提供结构设计，校验通过后自动入库并重选分镜。缺少结构的旧稿也可以在原任务里只补缺件。打开「我的作品 → 三维资产 → 自主建模」可查看、旋转和下载。默认不追加模型调用，站外制作仍要单独确认。见[规格与边界](specs/012-sofia-autonomous-assets/spec.md)和[验收记录](specs/012-sofia-autonomous-assets/release.md)。
+
 **[索菲亚私站 V18 · 从讨论到试拍](specs/011-sofia-video-tasks/quickstart.md)**　从灵感库选素材，或在「任务」发起视频委托。总控在讨论里问渠道和人群。文案员工生成分镜后，系统逐镜核对三维物件和动作。遇到缺件时，在原任务里看可用补件或只修一镜，保留原稿和写稿回执。在「三维资产 → 厨房补件」可查看水槽单件和三款兼容模型，按需下载 F1 补件包。R1 的 81 件保留原编号和独立下载入口。厨房全景按模型边界取景，横移与推进时可看清厨墙两端。可将支持的分镜加密发给已开机的算家云 4090。站内可查看进度、导出排错记录、接收预演和成片。详见 [P10 规格](specs/011-sofia-video-tasks/spec.md) 和 [已验证范围](specs/011-sofia-video-tasks/release.md)。
 
 **[索菲亚私站 V14 · P9 逐镜选材](specs/010-sofia-shot-assets/quickstart.md)**　在索菲亚空间新建“做一条介绍橱柜的视频”，或从灵感库点「写脚本」。普通介绍先核对可用资料，再确认写稿。旧任务停在比较环节时可点「转入视频制作」保留原记录续作。总控按分镜从 81 件重建模型中选主体和配件，逐镜显示理由、动作和缺件。打开「三维资产 → 试选一镜」可先体验。网页预演和审稿无需接通云 GPU。正式制作需要单独授权的站外节点。
 
-**GitHub main**　[制作模块与检查命令](sofia-production/README.md)、[P9 开发规格](specs/010-sofia-shot-assets/spec.md)、[V14 发布核对](specs/010-sofia-shot-assets/release.md)和 [P8 历史发布记录](specs/009-sofia-production/release.md)说明两端共享的代码、原有五套示意场景和验收范围。仓库不含私有模型、贴图、线上数据、密钥或完整私站构建基线。仅克隆此仓库无法部署全部制作能力。
+**GitHub main**　[P11 规格](specs/012-sofia-autonomous-assets/spec.md)、[P11 发布核对](specs/012-sofia-autonomous-assets/release.md)、[制作模块与检查命令](sofia-production/README.md)、[P9 开发规格](specs/010-sofia-shot-assets/spec.md)、[V14 发布核对](specs/010-sofia-shot-assets/release.md)和 [P8 历史发布记录](specs/009-sofia-production/release.md)说明两端共享的代码、原有五套示意场景和验收范围。仓库不含私有模型、贴图、线上数据、密钥或完整私站构建基线。仅克隆此仓库无法部署全部制作能力。
 
 ### 本地工作台与基础站点
 

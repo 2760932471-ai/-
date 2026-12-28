@@ -34,7 +34,7 @@ function sfStepItems(j){
   ['确认渠道与人群',draft&&nextQuestion()?'等待回答':(j?.plan?.platform||choice?.platform||'')+' · '+(j?.plan?.audience||choice?.audience||''),draft&&nextQuestion()?'待确认':'完成'],
   ['数字员工原创脚本',receipt?('模型已返回 · '+receipt.seconds+' 秒'):active==='writing'?'已提交模型，等待完整回复':failed&&!board?j.error:'确认后调用本人绑定的模型',receipt||board?'完成':active==='writing'?'进行中':failed?'需处理':'待开始'],
   ['检查分镜与引用',j?.checks?.[0]?.message||(!board&&receipt&&failed?j.error:board?board.shots.length+' 镜 · '+(board.frames/24).toFixed(1)+' 秒':'检查每镜字幕、画面、动作与依据'),j?.checks?.length||!board&&receipt&&failed?'需处理':board?'完成':'待开始'],
-  ['按镜头匹配三维资产',board?.version===4?matched+' / '+board.shots.length+' 镜已匹配 · 从 81 件中选择'+(gap?' · '+gap:''):board?'历史分镜':'待分镜生成',board?(gap?'需处理':'完成'):'待开始'],
+  ['按镜头匹配三维资产',board?.version===4?matched+' / '+board.shots.length+' 镜已匹配 · 81 件原库与个人目录'+(j.workshop?.rows.length?' · 自建 '+j.workshop.rows.length+' 件':'')+(gap?' · '+gap:''):board?'历史分镜':'待分镜生成',board?(gap?'需处理':'完成'):'待开始'],
   ['云端 Blender 预演',j?.preview?.verified?(j.pair?'预演已回读 · '+j.preview.frames+' 帧':'已保留上版预演'):j?.stage==='preview'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':'确认设备与时限后发送',j?.preview?.verified||j?.stage==='preview'&&outcome?'完成':j?.stage==='preview'?(failed?'需处理':'进行中'):'待开始'],
   ['正式渲染与回传',j?.stage==='master'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':(j?.pair?'预演文件核验后开始':'审阅预演后提交，回传时校验文件'),j?.stage==='master'?(outcome?'完成':failed?'需处理':'进行中'):'待开始']
  ];
@@ -85,7 +85,7 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  const options=`<div class="grid"><div class="stack">${material+methods}</div><div class="stack">${recommendation}</div></div>`;
  const summary=`<strong>${esc(skill.name)}</strong> · ${esc(choice.platform)} · ${esc(choice.audience)}
  <p class="note">${esc(plan.reason)}</p><p class="note">${esc(skill.steps.join(' → '))}</p>
- <p class="note">${choice.automaticAssets?'总控会从 81 件三维资产里逐镜选材。':'按已选预设场景制作。'}</p>
+ <p class="note">${choice.automaticAssets?'总控会逐镜查找原库 81 件模型、补件和个人目录。缺少的静物会尝试建模入库。':'按已选预设场景制作。'}</p>
  ${!checked&&choice.automaticAssets?'<p id="sf-planning" class="note">'+(failedPlan?'规划未完成。请打开创作设置重试。':'正在核对素材与可用依据…')+'</p>':''}
  ${plan.gap?'<p class="warn">'+esc(plan.gap)+'</p>':''}
  ${needs&&!allowGap&&checked?'<p class="warn">请在创作设置中核对来源，或明确选择只写通用草案。</p>':''}
@@ -129,8 +129,21 @@ function sfBindAuthor(){
  field.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();sfSendAnswer(field.value)}};
  if(nextQuestion())$('submit').disabled=true;
 }
+function sfCraftNote(j){
+ const details=j.workshop.events.map(e=>{
+  const name=esc(e.name),where='第 '+e.shots.join('、')+' 镜';
+  const what=e.id?`<a href="/sofia-film?view=assets&amp;set=made&amp;model=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">${name} ↗</a>`:name;
+  const note=(e.retried?'存储已重试 · ':'')+(e.oriented?'朝向校准 '+e.oriented+' 处 · ':'')+(e.reason||((e.adjusted?'贴合后复核 · ':'')+e.origin+' · '+e.pieces+' 个部件'));
+  return `<p class="note pad">${esc(e.action)}　${what} · ${esc(where)} · ${esc(note)}</p>`;
+ }).join('');
+ return `<div class="compact pad"><b>自主建模</b>　<a href="/sofia-film?view=assets&amp;set=made" target="_blank" rel="noopener">查看个人目录</a>${details}<p class="note pad">自建静物用于画面示意，不能作为实物效果依据。</p></div>`;
+}
 function sfFocus(j){
+ if(j.recoverable)return ['已保留原稿','从已保存的分镜继续，不会重新写稿或扣模型费。','恢复选材','sf-board'];
+ if(j.assembling)return [j.assembling==='design'?'补充结构设计':'总控正在装配和校验','原稿已保存，正在逐镜核对。','查看分镜','sf-board'];
  if(j.recast)return ['已找到可用补件 · 第 '+j.recast.fixed.join('、')+' 镜',j.recast.note+'保留原稿、口播与时长，不再调用写稿模型。'+(j.recast.gap?'另有待核对项。':''),'采用补件并另存 v'+(j.revision+1),'sf-refit'];
+ if(j.buildAvailable)return ['可从原稿重新装配','自动核对本人目录及可用组件，保留原稿，不再调用写稿模型。','核对并另存 v'+(j.revision+1),'sf-board'];
+ if(j.offerDesign?.length)return ['可继续补件','原稿已保存。只为「'+j.offerDesign.join('、')+'」补充结构，先查目录，需要调用模型时最多一次。','查看补件与费用','sf-makeup'];
  const issue=j.checks?.[0],gap=j.board?.shots.find(s=>s.gap),old=j.error?.match(/第\s*(\d+)\s*镜/);
  if(issue)return ['等待修正 · '+(issue.index?'第 '+issue.index+' 镜':'标题或创意'),issue.message,'修改并重新校验',issue.index?'edit-'+issue.index:'sf-heading'];
  if(gap)return ['等待选材 · 第 '+gap.index+' 镜',gap.gap,'调整本镜','edit-'+gap.index];
@@ -147,9 +160,9 @@ function sfFocus(j){
 }
 function sfShowConversation(j,work){
  const [label,why,next,id]=sfFocus(j);
- const edits=(j.changes||[]).map(c=>sfBubble(esc(c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。','我',c.at)).join('');
+ const edits=(j.changes||[]).map(c=>sfBubble(esc(c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。','我',c.at)).join('');
  const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>
-  <div class="sf10-answers"><button class="primary" ${j.recast?'data-refit':`data-dive="${id}"`}>${next}</button>
+  <div class="sf10-answers"><button class="primary" ${j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
    ${j.state==='draft'&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&!data.readOnly?'<button data-dive="sf-link">连接算家云 4090</button>':''}
    ${j.state==='failed'&&!j.board?`<a class="btn" href="/sofia-film?${j.briefId?'brief='+encodeURIComponent(j.briefId):'source='+encodeURIComponent(j.source.id)}">返回委托并调整</a>`:''}
   </div>`,'目标总控',j.updated);
@@ -159,9 +172,9 @@ function sfShowConversation(j,work){
  <a href="${route}media/${j.id}-download.mp4">下载原片</a></div>`,'目标总控',j.updated):'';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(label)}</strong><small id="sf-since">更新于 ${recent(j.updated)} · ${esc(j.title)}</small></div>
  <button data-pane="steps">查看步骤详情</button></div>
- <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${focus}${final}${sfAttempts(j)}</div>
+ <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${j.workshop?.events.length?sfBubble(sfCraftNote(j),'目标总控',j.updated):''}${focus}${final}${sfAttempts(j)}</div>
  <div class="sf10-foot"><span>${esc(j.skill.name)} · ${esc(j.model.model||j.employee.name)}</span>
- <button ${j.recast?'data-refit':`data-dive="${id}"`}>${next}</button></div></div>`;
+ <button ${j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button></div></div>`;
  return sfTaskLayout(j,chat,work,j.board?'交付物与分镜':'制作详情');
 }
 function sfKeepAlive(j){
@@ -175,19 +188,20 @@ function sfKeepAlive(j){
 }
 function sfWatch(n){
  const started=Date.now();
- let id='',polling=false;
+ let id='',polling=false,progress='';
  const run=async()=>{
   const target=$('sf-saving');if(!target||!busy)return;
   const t=Math.round((Date.now()-started)/1000);
-  target.textContent=(id?'已创建任务，数字员工正在写稿':'正在核对本次提交')+' · 已等 '+t+' 秒'+(t>=90?'。可以回任务列表继续查看，请勿重复提交。':'');
-  if(!polling&&(!id||t>60)){
+  target.textContent=(progress||(id?'已创建任务，数字员工正在写稿':'正在核对本次提交'))+' · 已等 '+t+' 秒'+(t>=90?'。可以回任务列表继续查看，请勿重复提交。':'');
+  if(!polling){
    polling=true;
    try{
     const r=await api('writes/'+n);
     if(!busy||nonce!==n)return;
     id=r.id;
     if(typeof history!=='undefined')history.replaceState(null,'',jobPath(r));
-    if(r.state!=='writing')go(r);
+    if(r.assembling)progress=r.assembling==='design'?'原稿已保存，正在补设计':'原稿已保存，正在装配并校验';
+    if(r.state!=='writing'||r.recoverable)go(r);
    }catch{}finally{polling=false}
   }
  };
@@ -209,16 +223,18 @@ function sfExportText(j){
  if(j?.receipt)add('写稿回执',j.receipt.finish,j.receipt.seconds+' 秒','输入 '+j.receipt.input,'输出 '+j.receipt.output,j.receipt.sha256);
  logs.push('','## 当前进度','');
  for(const entry of sfStepItems(j))add(...entry);
+ if(j?.designStatus)add('追加结构设计',j.designStatus,j.designReceipt?.request,j.designReceipt?.input,j.designReceipt?.output);
  if(j?.error)add('阻塞原因',j.error);
  if(j?.kind==='film'&&!j.intake)add('下一步',...sfFocus(j).slice(0,3));
  for(const v of j?.checks||[])add('待纠正',v.message);
+ for(const e of j?.workshop?.events||[])add('自主建模',e.name,'第 '+e.shots.join('、')+' 镜',e.action,e.origin,e.oriented?'朝向校准 '+e.oriented+' 处':'',e.retried?'已重试存储':'',e.adjusted?'已贴合并复核':'',e.id,e.pieces?e.pieces+' 个部件':'',e.sha,e.reason);
  if(j?.recast)add('可用补件',j.recast.note,j.recast.gap);
  for(const s of j?.board?.shots||[]){
   add('第 '+s.index+' 镜',s.phase,s.assets?.join(' / '),s.motion,s.gap||s.reason);
   if(s.gap)add('该镜待核对',s.subject,s.props?.join('、'),s.visual);
   if(s.assembly)add('已验证组件',s.cast.filter(c=>c.fit).map(c=>c.id+'@'+c.fit.slice(0,10)).join(' '),s.actor,s.pose);
  }
- for(const x of j?.changes||[])add('修改前 v'+x.revision,stamp(x.at),x.recast?'已补件 · '+x.recast.note:x.meta?'标题与创意':'第 '+x.index+' 镜',x.checks?.map(f=>f.message).join(' '));
+ for(const x of j?.changes||[])add('修改前 v'+x.revision,stamp(x.at),x.build?'自主建模前的原稿':x.recast?'已补件 · '+x.recast.note:x.meta?'标题与创意':'第 '+x.index+' 镜',x.checks?.map(f=>f.message).join(' '));
  for(const a of j?.attempts||[])add('同委托记录',a.id,stamp(a.updated),a.state,a.issue);
  for(const e of j?.timeline||[])add(stamp(e.at),e.step,e.note);
  const device=j?.production?.offer,r=j?.result;

@@ -7,7 +7,7 @@ function sfTopicTerms(t){
  return [...new Set(types.length?types:extra)].filter(x=>!/一个|一条|内容|面向|使用|用户|方案|需要|如何|关于/.test(x)).slice(0,12);
 }
 const sfTopicScore=(s,terms)=>terms.reduce((n,v)=>n+(s.includes(v)?v.length:0),0);
-async function sfResearch(ctx,source,body){
+async function sfResearch(ctx,source,body,made=[]){
  const goal=sfWords(body.goal,180),request=[source.platform==='brief'?source.excerpt:source.title,goal].filter(Boolean).join('，');
  // An inspiration headline supplies a theme. Only the commission can require research.
  const need=sfNeedSources(source.platform==='brief'?request:goal),terms=sfTopicTerms(request);
@@ -17,7 +17,7 @@ async function sfResearch(ctx,source,body){
  const query=terms.join(' ')||request.slice(0,80);
  const routes=[],evidence=[],ideas=[],pages=[],t=Date.now();
  const scope=body.series&&body.series!=='auto'?body.series:sfFindFamily(request);
- const candidates=sfRank(sfIndex(SF_LIBRARY.rows),request,{series:scope}).slice(0,6).map(({row,reason})=>({id:row.id,name:row.name,reason,motion:row.motion}));
+ const candidates=sfRank(sfIndex([...SF_LIBRARY.rows,...made]),request,{series:scope}).slice(0,6).map(({row,reason})=>({id:row.id,name:row.name,reason,motion:row.motion}));
  const take=(prefix,channel,list)=>{
   const candidates=[];
   const seen=new Set();
@@ -119,8 +119,8 @@ function sfProofFields(r,info){
  return info.need.metrics.length?sfFieldMatches(r.text,info.need.metrics):['原文'];
 }
 async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
- const info=await sfResearch(ctx,source,body);
  const book=!!(sfBriefId(source.id)||body.automaticAssets===true);
+ const info=await sfResearch(ctx,source,body,book?await sfModels(env,owner).catch(()=>[]):[]);
  const target={...source,url:info.url};
  const selection={...body,url:info.url,lookup:info.wants,goal:body.goal||(sfBriefId(source.id)?source.excerpt.slice(0,180):'')};
  if(dispatch&&(!info.url||info.need.local))fail('没有已授权的公开详情页，请先核对来源。',403);

@@ -41,11 +41,11 @@ async function sfArchiveAdmin(env,path,{blob,body,digest}){
   return sfArchiveFile(new Request('https://archive.invalid/library'),env,SF_LIBRARY.zip);
  fail('没有这个归档操作。',404);
 }
-async function sfArchiveIndex(env){
+async function sfArchiveIndex(env,owner){
  const {rows,spaces,version,size,digest,zip}=SF_LIBRARY;
  if(!await sfArchiveReady(env))return httpError('整库正在核对，请稍后再打开。',503);
  const catalogue=sfCatalogue();
- return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true,supplement:sfSupplementIndex()});
+ return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true,supplement:sfSupplementIndex(),made:await sfModels(env,owner).catch(()=>[])});
 }
 async function sfArchiveFile(req,env,name){
  const {media,blocks,block,zip,digest,size}=SF_LIBRARY;

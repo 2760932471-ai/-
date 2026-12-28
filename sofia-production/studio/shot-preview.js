@@ -26,8 +26,9 @@ const box=(w,h,d,color)=>{
 };
 async function member(spec,signal){
  const {id}=spec,sha=spec.fit||spec.sha;
- if(!/^[A-Z]{3,10}\.[A-Z]\d\d$/.test(id)||!/^[a-f0-9]{64}$/.test(sha))throw Error('不在三维资产目录');
- const r=await fetch('/api/sofia/studio/media/'+(spec.fit?'fittings/':'v4r1/glb/')+encodeURIComponent(id)+'.glb',{mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'X-Workspace-Id':'sofia'}});
+ const made=/^MAKE-[a-f0-9]{24}$/.test(id)&&!spec.fit&&spec.rig==='still'&&['counter','wall','floor'].includes(spec.mount);
+ if((!made&&!/^[A-Z]{3,10}\.[A-Z]\d\d$/.test(id))||!/^[a-f0-9]{64}$/.test(sha))throw Error('不在三维资产目录');
+ const r=await fetch('/api/sofia/studio/media/'+(made?'made/':spec.fit?'fittings/':'v4r1/glb/')+encodeURIComponent(id)+'.glb',{mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'X-Workspace-Id':'sofia'}});
  if(!r.ok||Number(r.headers.get('content-length'))>16000000)throw Error('三维文件暂时不可读');
  const buffer=await r.arrayBuffer();
  const checksum=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -51,7 +52,7 @@ async function member(spec,signal){
   return {joint,angle:joint.rotation.y,depth:joint.position.z};
  });
  base.visible=false;root.visible=false;
- return {root,base,joints,sha};
+ return {root,base,joints,sha,depth:size.z};
 }
 window.sfStage=function(host){
  const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
@@ -74,6 +75,7 @@ window.sfStage=function(host){
  stage.add(light,fill,new T.HemisphereLight(0xfff6e8,0x806753,.74));
  const floor=box(80,.12,80,0xd1c3b0),back=box(52,12.3,.18,0xe4ded5);
  floor.position.y=-.061;back.position.set(0,6.1,-2.39);
+ const panel=box(30,12,.056,0x73818a);panel.visible=false;stage.add(panel);
  const joinery=new T.Group();stage.add(floor,joinery);joinery.add(back);
  for(const x of [-3.08,3.08]){
   const wood=box(.77,10,.18,0x927058);wood.position.set(x,5,-2.21);joinery.add(wood);
@@ -134,6 +136,9 @@ window.sfStage=function(host){
   }
   const p=smooth(t),mark=s.camera;
   joinery.position.z=s.cast.some(c=>c.fit)?1.836:0;
+  const backs=s.cast.filter(c=>c.mount==='wall'),single=s.cast.every(c=>c.mount);
+  panel.visible=single||!!backs.length;
+  if(panel.visible)panel.position.set(0,5.95,Math.min(...(backs.length?backs:s.cast).map(c=>c.at[1]/1000-assets.get(c.id).depth*.5))-(backs.length?.0276:.31));
   trail(s,t);
   const u=mark.end?smooth((t-(s.action==='doors'?.37:.14))/(s.action==='doors'?.55:.73)):0;
   const [x,y,z]=mark.look.map((v,i)=>(v*(1-u)+(mark.end?.[i]??0)*u)/1000);

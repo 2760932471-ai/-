@@ -48,6 +48,13 @@ def pin(root=ROOT, full=False):
 
 
 def member(book, item, root=ROOT):
+    if MADE.fullmatch(item['id']):
+        require('fit' not in item and item.get('rig')=='still','unexpected rig')
+        folder=Path(root).parent/'made'
+        path=folder/(item['id']+'.glb')
+        require(not folder.is_symlink() and not path.is_symlink() and path.is_file() and
+                path.stat().st_size<=1900000,'missing private geometry')
+        return checked_shape(path.read_bytes(),item['sha'])
     row=book['by_id'].get(item['id'])
     require(row and row['sha']==item['sha'], 'not in pinned library')
     if 'fit' in item:
@@ -104,10 +111,18 @@ def validate_cast(board,book):
                  all('fit' in o for o in shot['cast']))), 'unknown motion marker')
         actors={}
         for item in shot['cast']:
-            require(isinstance(item,dict) and set(item)-{'fit'}=={'id','sha','rig','at','turn','pedestal','from','to'},
+            require(isinstance(item,dict) and set(item)-{'fit','mount'}=={'id','sha','rig','at','turn','pedestal','from','to'},
                     'unknown placement fields')
             code=item['id']
             ref=book['by_id'].get(code)
+            if MADE.fullmatch(code):
+                require('fit' not in item and HEX.fullmatch(item['sha']) and item.get('mount') in ('floor','wall','counter'),
+                        'invalid private placement')
+                binding=(item['sha'],item['mount'])
+                require(editions.setdefault(('made',code),binding)==binding,'private edition changed')
+                ref={'sha':item['sha']}
+            else:
+                require('mount' not in item,'unexpected mount')
             rig=RIG.get(code,'chair' if code in SEATS else 'still')
             if 'fit' in item:
                 require(code in FIT_RIG and FITS.get(code,{}).get('sha')==item['fit'] and
@@ -134,3 +149,64 @@ def validate_cast(board,book):
             require((shot['pose']=='cycle' and b==0) or (shot['pose']=='open' and (a,b)==(0,1))
                     or (shot['pose']=='close' and (a,b)==(1,0)) or (shot['pose']=='hold' and a==b==1),
                     'pose does not match movement')
+
+# The private compiler is the only producer. Treat even decrypted geometry
+# as untrusted input, and accept only its small, inert subset of GLB 2.0.
+MADE=re.compile(r'MAKE-[a-f0-9]{24}')
+def checked_shape(blob, digest):
+    import math
+    require(64<=len(blob)<=1900000 and hashlib.sha256(blob).hexdigest()==digest,'unsealed geometry')
+    magic,v,n,k,tag=struct.unpack_from('<4sIII4s',blob)
+    require(magic==b'glTF' and v==2 and n==len(blob) and k<64000 and k%4==0 and k+28<n
+            and tag==b'JSON','malformed private GLB')
+    size,kind=struct.unpack_from('<I4s',blob,20+k)
+    require(kind==b'BIN\x00' and size+28+k==n and size<=1800000,'unbounded geometry')
+    doc=json.loads(blob[20:20+k])
+    require(set(doc)==set('asset scene scenes nodes meshes buffers materials bufferViews accessors'.split())
+            and doc['asset']=={'version':'2.0','generator':'Sofia Shapes 1'} and doc['scene']==0
+            and doc['scenes']==[{'nodes':[0]}] and doc['nodes']==[{'mesh':0}]
+            and doc['buffers']==[{'byteLength':size}]
+            and len(doc['meshes'])==1 and set(doc['meshes'][0])=={'primitives'}, 'unexpected scene')
+    primitives=doc['meshes'][0]['primitives']
+    require(1<=len(primitives)<=13 and len(doc['materials'])==len(primitives)
+            and len(doc['bufferViews'])==len(doc['accessors'])==3*len(primitives),'unexpected arrays')
+    data=memoryview(blob)[k+28:]
+    def fraction(v):return type(v) in (int,float) and 0<=v<=1
+    cursor=0
+    for i,prim in enumerate(primitives):
+        j=i*3
+        require(prim=={'attributes':{'POSITION':j,'NORMAL':j+1},'indices':j+2,'material':i},'unexpected primitive')
+        mat=doc['materials'][i]
+        require(set(mat)=={'pbrMetallicRoughness'},'unexpected material')
+        pbr=mat['pbrMetallicRoughness']
+        require(set(pbr)=={'baseColorFactor','roughnessFactor','metallicFactor'} and
+                len(pbr['baseColorFactor'])==4 and pbr['baseColorFactor'][-1]==1 and
+                all(map(fraction,pbr['baseColorFactor'])) and fraction(pbr['roughnessFactor']) and
+                fraction(pbr['metallicFactor']),'unsafe material')
+        for kind in range(3):
+            idx=j+kind
+            a=doc['accessors'][idx]
+            count=a['count']
+            require(type(count) is int and 3<=count<=450000, 'bad array length')
+            width=4 if kind==2 else 12
+            length=count*width
+            require(cursor+length<=size and
+                    doc['bufferViews'][idx]==dict(buffer=0,byteOffset=cursor,byteLength=length,
+                    target=34963 if kind==2 else 34962), 'bad buffer extent')
+            attrs=dict(bufferView=idx,count=count,componentType=5125 if kind==2 else 5126,
+                       type='SCALAR' if kind==2 else 'VEC3')
+            view=data[cursor:cursor+length]
+            if kind==2:
+                require(count%3==0 and all(n[0]<vertices for n in struct.iter_unpack('<I',view)), 'out of range index')
+            else:
+                vectors=list(struct.iter_unpack('<fff',view))
+                require(all(math.isfinite(f) and abs(f)<4 for vec in vectors for f in vec), 'invalid vector')
+                if kind==0:
+                    vertices=count
+                    attrs.update(min=[min(a) for a in zip(*vectors)],max=[max(a) for a in zip(*vectors)])
+                else:
+                    require(count==vertices and all(.98<sum(x*x for x in v)<1.02 for v in vectors),'invalid normals')
+            require(a==attrs,'unsupported accessor')
+            cursor+=length
+    require(cursor==size,'extra bytes')
+    return bytes(blob)

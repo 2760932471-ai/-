@@ -87,7 +87,11 @@ async function sfFitBytes(id){
  if(raw.length!==fit.bytes||await sfHash(raw)!==fit.sha)fail('补件版本不匹配，请核对。',422);
  return raw;
 }
-async function sfPairFile(env,id,fit){
+async function sfPairFile(env,id,fit,owner,sha){
+ if(sfMadeID.test(id)){
+  if(fit||!owner||!/^[0-9a-f]{64}$/.test(sha))fail('自建模型版本不符。',422);
+  return sfReadModel(env,owner,id,sha);
+ }
  const row=SF_LIBRARY.rows.find(r=>r.id===id);
  if(!row)fail('未登记的选材。');
  if(fit){
@@ -136,12 +140,14 @@ async function sfPairBegin(req,env,user,owner,row,data,body){
   const runner=sfB64(SF_LINK_RUNNER);
   if(await sfHash(runner)!==p.runner)fail('渲染程序版本错误。',422);
   await link.put('runner',runner);
-  const versions=new Map();
+  const versions=new Map(),digests=new Map();
   for(const item of board.shots.flatMap(s=>s.cast)){
    if(versions.has(item.id)&&versions.get(item.id)!==item.fit)fail('相邻镜头的主件版本不一致。',422);
+   if(digests.has(item.id)&&digests.get(item.id)!==item.sha)fail('模型文件版本不一致。',422);
+   digests.set(item.id,item.sha);
    versions.set(item.id,item.fit);
   }
-  for(let i=0;i<files.length;i++)await link.put('file'+i,await sfPairFile(env,files[i],versions.get(files[i])));
+  for(let i=0;i<files.length;i++)await link.put('file'+i,await sfPairFile(env,files[i],versions.get(files[i]),owner,digests.get(files[i])));
   await link.put('pack',{schema:1,boardText,files,session:p.session,seconds:p.seconds,master:p.master,previewId:p.previewId,
    masterId:p.masterId,runnerProgram:SF_LINK_BUILD.program,digest:data.digest});
   p.phase='pair';

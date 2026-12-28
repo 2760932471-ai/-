@@ -7,7 +7,7 @@ export function trialBoard(book,value,view='wide',move='push'){
  const description=String(value||'').trim().slice(0,220);
  if(!description)throw Error('请先写下想看的家具和画面。');
  if(!['wide','medium','detail'].includes(view)||!['hold','slide','push'].includes(move))throw Error('请重新选择机位。');
- const [shot]=sfCastTimeline(sfIndex(book.rows),[{index:1,start:0,frames:96,view,move,
+ const [shot]=sfCastTimeline(sfIndex([...book.rows,...book.made||[]]),[{index:1,start:0,frames:96,view,move,
    subject:description,visual:description,props:[],phase:'试选镜头',caption:''}]);
  return {fps:24,frames:96,shots:[shot]};
 }
@@ -23,7 +23,7 @@ export function connectTrial(root,book,open){
  <button type="button" class="primary" id="sf-test-run">试选并预演</button></div>
  <p role="status" id="sf-test-hint" class="note pad">可写品名或资产编号。一个镜头最多放三件。</p><div id="sf-test-result"></div></details>`;
  const result=field('result'),desc=field('text'),hint=field('hint');
- const catalogue=book.rows.map(x=>x.casting);
+ const catalogue=[...book.rows.map(x=>x.casting),...sfIndex(book.made||[])];
  let dispose=null;
  function stop(){
   if(dispose){dispose();dispose=null}
@@ -46,8 +46,8 @@ export function connectTrial(root,book,open){
  field('move').onchange=field('view').onchange=clear;
  field('run').onclick=play;
  // These are local motion checks. Resolve each description via the normal matcher.
- area.previewFit=code=>{
-  const spec={
+ area.previewFit=(code,made='')=>{
+  const spec=made?[made,'wide']:{
    'SINK.01':['厨房水槽和水龙头','detail'],
    'FAYVEN.K01':['双炉背光收纳墙，拉开餐具抽屉','medium'],
    'FAYVEN.X02':['双门冷藏柜，两扇门同步开合','medium'],

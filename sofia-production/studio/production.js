@@ -75,15 +75,40 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
  const context=await sfContext(req,env,user);
  const source=await sfSource(env,owner,context,{source:data.source.id,revision:data.source.revision});
  if(!source)fail('素材授权或版本已变化，请重新检查。');
+ const guard=async()=>{
+  const current=await sfCurrent(env,owner,row.id);
+  if(!current||current.state!==row.state||current.updated!==row.updated||current.data!==row.data)fail('分镜版本已变。');
+ };
  if(op==='accept'){
   if(row.state!=='ready'||result?.stage!=='master'||!result.verified||body.sha256!==result.sha256||result.digest!==data.digest)fail('请先核对本次正式片。');
   data.acceptedAt=now;
  }else if(op==='recast'){
   if(row.state!=='draft'||!sfCanRevise(row,data)||data.preview||result)fail('请先核对草稿版本。');
   await sfRecast(data);progress=0;
+ }else if(op==='build'){
+  if(row.state!=='draft'||!sfCanRevise(row,data)||data.preview||result||data.pair||data.production||
+     data.board.version!==4||data.textOnly||data.changes?.length>=48)fail('请先核对草稿版本。');
+  const {plan,scene,board,script,intent,checks,workshop,autoFit,overrides}=structuredClone(data);
+  await sfWorkshop(env,owner,data,[],guard);
+  if(!data.workshop?.events?.length||(!data.workshop.events.some(e=>e.restored)&&
+   JSON.stringify(data.board)===JSON.stringify(board)))fail('没有可新增的装配。请在原镜核对具体物件、动作或结构设计。',422);
+  (data.changes??=[]).push({revision:data.revision,digest:data.digest,at:now,previous:{plan,scene,board,script,intent,checks,workshop,autoFit,overrides},build:true});
+  data.revision++;data.digest=await sfHash(JSON.stringify(sfTake(data.board)));progress=0;
  }else if(op==='revise'){
+  if(data.board.version===4&&body.edit?.asset&&sfMadeID.test(body.edit.asset)&&!data.workshop?.rows.some(r=>r.id===body.edit.asset)){
+   const asset=await sfMadeSelect(env,owner,'id',body.edit.asset);
+   if(!asset)fail('该模型没有登记。',422);
+   (data.workshop??={version:1,rows:[],events:[]}).rows.push(sfMadeRow(asset));
+  }
   await sfReviseData(row,data,body);state='draft';progress=0;savedResult=null;
+  if(data.board.version===4){
+   await sfWorkshop(env,owner,data,[],guard);
+   data.digest=await sfHash(JSON.stringify(sfTake(data.board)));
+   if(body.edit?.asset&&body.edit.asset!=='auto'&&data.board.shots[body.index-1].assets[0]!==body.edit.asset)
+    fail('所选物件与镜头主体或系列不一致。',422);
+  }
  }else{
+  if(data.board?.shots.some(s=>s.cast?.some(c=>sfMadeID.test(c.id))))fail('自建模型请使用 4090 加密配对制作。',422);
   if(data.pair)fail('本轮已结束。请在原记录查看结果，未重新授权节点。');
   if(!data.scene||!data.board||data.plan?.canFilm===false||!['approve','master','retry'].includes(op))fail('当前版本不能提交三维制作。',422);
   const stage=op==='retry'?data.production?.stage||'preview':op==='master'?'master':'preview';
@@ -108,7 +133,7 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
   if(stage==='master')data.preview=preview;
   state='queued';progress=0;savedResult=null;
  }
- sfAudit(data,op,({recast:'保留原稿，逐镜复核并补齐三维部件。未再次调用写稿模型。',revise:body.headline?'修改标题和创意':'修改第 '+body.index+' 镜，已复核选材与引用。',approve:'已授权动作预演',retry:'人工重试本阶段',master:'已确认预演，提交正式片',accept:'已验收成片'})[op],now);
+ sfAudit(data,op,({build:'已从原稿重新核对模型并保留旧版。未再次调用写稿模型。',recast:'保留原稿，逐镜复核并补齐三维部件。未再次调用写稿模型。',revise:body.headline?'修改标题和创意':'修改第 '+body.index+' 镜，已复核选材与引用。',approve:'已授权动作预演',retry:'人工重试本阶段',master:'已确认预演，提交正式片',accept:'已验收成片'})[op],now);
  const saved=await sfQuery(env,'UPDATE sf8_jobs SET state=?,updated=?,progress=?,data=?,result=?,issue=NULL,lease=NULL,until=NULL,retries=0 WHERE id=? AND owner=? AND state=? AND data=? AND updated=?',
    state,now,progress,JSON.stringify(data),savedResult,row.id,owner,row.state,row.data,row.updated).run();
  if(!saved.meta.changes)fail('此操作已经处理，请刷新核对。');
