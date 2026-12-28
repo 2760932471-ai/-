@@ -24,7 +24,7 @@ SF_TEST_ENVELOPE="$CHECK_DIR/ticket.json" node tests/production.mjs --library
 python3 -B tests/cast-guard.py "$CHECK_DIR/ticket.json"
 node tests/scene-loader.mjs "$MODULES"
 python3 -B tests/cadence.py --encode
-for t in order geometry series camera-library
+for t in order geometry series camera-library camera-groups
 do
   "$BLENDER_PYTHON" -B "tests/$t.py"
 done
@@ -33,7 +33,7 @@ done
 ## 本次结果与边界
 
 - 公开测试通过，包含根工作台 13 项索菲亚回归、共享文件对照、Spec Kit 检查和两种编码设置。原工作台、Chrome 插件及其他空间的源码与配置均未调整。私站构建只在索菲亚对应的能力标记和空间内接收视频委托。合成测试核对了跨用户与跨空间拒绝、历史任务、版本冲突、资料和授权失效。
-- 私有文件验收覆盖 81 件独立模型，逐件验证摘要、浏览器端 GLTFLoader 解析、Blender 导入和相机构图。7 件具有审核过的动作，其余 74 件可以布景和运镜。文件来自 R1 重建库，仅供内部演示。旧版场景均保留。
+- 私有文件验收覆盖 81 件独立模型，逐件验证摘要、浏览器端 GLTFLoader 解析、Blender 导入和相机构图。7 件具有审核过的动作，其余 74 件可以布景和运镜。文件来自 R1 重建库，仅供内部演示。旧版场景均保留。另抽查五组同框布局的起始、中间和结束构图，核对三件同框时炖锅与岛台的相对位置。不能识别的物件用词仍需人工核对，新增词表覆盖台灯、洗菜池等常见缺件。滑轨动作和镜头横移分别处理。一个镜头仅支持一个独立动作主体，两种不同动作需分镜。
 - 用隔离测试模型响应驱动五镜离线联调。实际 Blender CPU 渲染并经 FFmpeg 编成 30 秒、270 × 480、12 fps、360 帧 H.264。预演包含厨房、烤箱、岛台和炖锅、储物高柜开门及回看。测试片不进入作品库。用模拟节点验证版本、签名、费用、分阶段回传和验收。没有在生产空间调用付费模型或发出 GPU 任务。
 - 单独的设备自检仅覆盖简单几何体三帧写盘。不能用它估算家具动画速度。浏览器托管预览链路未就绪，界面使用隔离 DOM 和模块测试核对，真实登录界面仍需实机验收。
 

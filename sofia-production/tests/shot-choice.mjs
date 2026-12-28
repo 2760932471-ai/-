@@ -56,6 +56,18 @@ assert.equal(match('餐边柜',{props:['奶白双头咖啡机']}).assets[0],'NOA
 assert.equal(match('餐桌',{props:['粉杏弧背餐椅']}).assets[1],'NINI.X09');
 assert.ok(match('ROYAL.I01',{props:['钢琴']}).gap);
 assert.ok(match('浴缸').gap);
+for(const text of ['沙发旁摆一盏台灯','厨房全景，洗菜池居中','餐边柜摆一台微波炉','书桌旁放一台打印机','餐边柜滑轨拉出来','拉开餐边柜的滑轨','柜门弹开','伸手拉动烤箱门','咖啡机水箱提起','高柜双门打开，随后拉开抽屉']){
+ assert.ok(match(text).gap,text);
+}
+assert.equal(match('沙发旁不摆台灯').gap,'');
+assert.equal(match('梳妆台滑轨缓缓滑出').motion,'drawer');
+assert.equal(match('梳妆台滑轨缓缓滑出').gap,'');
+assert.equal(match('梳妆台，推回滑轨').pose,'close');
+assert.equal(match('梳妆台静置，不要拉出滑轨').motion,'still');
+assert.equal(match('餐边柜，镜头沿滑轨横移').motion,'still');
+assert.ok(match('岛台',{props:['ROYAL.P99 双耳炖锅']}).gap);
+assert.ok(match('储物高柜',{motion:'drawer',visual:'打开柜门'}).gap);
+assert.ok(match('不明物件',{}, {override:'ROYAL.I01'}).gap);
 assert.ok(match('岛台',{visual:'镜头绕到洗碗机'}).gap);
 assert.ok(match('NINI.Z99').gap);
 assert.ok(match('石纹岛台',{assets:['../file.glb']}).gap);
@@ -75,6 +87,20 @@ for(const s of board){
 assert.ok(series([['衣柜','正面展示'],['同一件','打开这扇门']])[1].gap);
 assert.ok(series([['高柜','从外部看'],['高柜','保持','doors','hold']])[1].gap);
 assert.ok(series([['厨房','三件同框','still','show',['岛台','餐桌']]])[0].gap);
+const kitchen=series([['厨房全景','岛台上摆放炖锅','still','show',['石纹岛台']]])[0];
+assert.equal(kitchen.gap,'');
+const counter=kitchen.cast.find(i=>i.id==='ROYAL.I01'),pot=kitchen.cast.find(i=>i.id==='ROYAL.P01');
+assert.equal(pot.pedestal,0);assert.deepEqual(pot.at,[counter.at[0]-620,counter.at[1]+25,920]);
+for(const [description,ids] of [
+ ['皇家岛台上放着双耳炖锅',['ROYAL.I01','ROYAL.P01']],
+ ['皇家石纹岛台+炖锅',['ROYAL.I01','ROYAL.P01']],
+ ['餐边柜上放一台咖啡机',['NOAH.C01','NOAH.X03']],
+ ['书桌配一把办公椅',['CALE.X03','CALE.X04']]
+]){
+ const s=match(description);
+ assert.deepEqual([...s.assets].sort(),ids,description);assert.equal(s.gap,'');
+}
+assert.equal(match('餐椅缓缓向后移').motion,'chair');
 const island=series([['岛台','摆放炖锅']])[0];
 assert.equal(island.gap,'');assert.equal(island.cast[1].at[2],920);
 const cup=series([['咖啡餐边柜','展示外观','still','show',['咖啡机']]])[0];

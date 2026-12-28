@@ -49,8 +49,10 @@ const sfSecondary={
  'CALE.W01':'抽屉 滑轨 衣柜与梳妆区 床尾 梳妆','NOAH.C01':'杯位 咖啡操作面 餐边咖啡角',
  'NINI.P01':'托盘 首饰拿取','ROYAL.S01':'拉椅 椅背','NINI.X03':'餐厅悬浮柜','CALE.E01':'入户收纳'
 };
+// Exclusions describe what should stay out of frame, not extra actors.
+const sfInFrame=v=>sfNormalize(v).replace(/(?:不用|删掉|不要|移除|去掉|无须|无需|不拍|没有|不出现|不展示|不必|避开|不含|略去|不摆|别放|不放|不加|不带|不需要)[^，。；,;.]{1,15}/gu,'');
 function sfConcepts(value){
- const text=sfNormalize(value).replace(/(?:不用|删掉|不要|移除|去掉|无须|无需|不拍|没有|不出现|不展示)[^，。；,;.]{1,15}/gu,'');
+ const text=sfInFrame(value);
  const found=[];
  for(const {type,terms} of sfTypes)for(const word of terms){
   const at=text.indexOf(word);
@@ -76,11 +78,15 @@ export function sfIndex(rows){
 }
 const sfExplicitMotion=t=>{
  const text=t.replace(/(?:双|对|单|侧)开门(?=式|的|衣|橱|高|储|冰|冷|柜|酒|设计|结构)/g,'').replace(/(?:不|无需|避免|禁止|无法|不能|不可)(?:再|要|去|拍|展示|演示)?(?:开门|合门|打开|推拉|拉开|拉出|移动|提起|转动|拆除|安装|关门|开合)/g,'');
- if(/水箱.{0,10}(?:取|上提|抽|拉|注水)|(?:取出|上提|拉出|拿出).{0,6}水箱|(?:拆除|拆掉|拆下|安装|装回|移走).{0,8}(?:门|隔板|柜|板材|垫板)|冲泡咖啡|磨豆|升降台|折叠桌|推拉门.{0,6}(?:滑|开|合)|转动把手|(?:旋转|转动|移走|挪动|升降)(?:这把|一把|整个|这张|这台)?(?:吧椅|柜体|餐桌|岛台|床|椅子)|(?:吧椅|餐桌|床体|岛台|柜体)(?:自己|缓缓|向后|慢慢|向前)?(?:旋转|挪动|升降|平移)|(?:取出|放入|端走|拿起|拿走|挪走)(?:了|一只|两只)?(?:炖锅|咖啡机|咖啡杯|酒瓶|酒杯|手袋|书本|帽子|锅具)/.test(text.replaceAll('浅鞍旋转吧椅','吧椅')))return 'unsupported';
+ // An object moving on a rail needs a rig. The camera moving on a rail does not.
+ const rails=text.replace(/(?:相机|镜头|机位|摄影机)(?:沿着?|通过|使用|跟着|在)?滑轨(?:上|缓缓)?(?:推进|推近|滑动|横移|平移|移动|滑出|拉远)/g,'');
+ if(/(?:拉动|拉开|打开|下翻|推开|关上|合上|拉下|掀开).{0,5}(?:烤箱|烤炉|咖啡机)(?:门|盖)|(?:烤箱门|炉门|水箱盖).{0,6}(?:打开|拉开|拉下|翻开|下翻|合上|关闭|掀开)/.test(rails))return 'unsupported';
+ if(/水箱.{0,10}(?:取|上提|提起|抬起|抽|拉|注水)|(?:取出|上提|拉出|拿出).{0,6}水箱|(?:拆除|拆掉|拆下|安装|装回|移走).{0,8}(?:门|隔板|柜|板材|垫板)|冲泡咖啡|磨豆|升降台|折叠桌|推拉门.{0,6}(?:滑|开|合)|转动把手|(?:旋转|转动|移走|挪动|升降)(?:这把|一把|整个|这张|这台)?(?:吧椅|柜体|餐桌|岛台|床|椅子)|(?:吧椅|餐桌|床体|岛台|柜体)(?:自己|缓缓|向后|慢慢|向前)?(?:旋转|挪动|升降|平移)|(?:取出|放入|端走|拿起|拿走|挪走)(?:了|一只|两只)?(?:炖锅|咖啡机|咖啡杯|酒瓶|酒杯|手袋|书本|帽子|锅具)/.test(text.replaceAll('浅鞍旋转吧椅','吧椅')))return 'unsupported';
  if(/(?:提起|拿起|取出|放回|抬起|端起|托起|归位|上提|拿走|提走|取下).{0,8}(?:首饰盘|托盘)|(?:首饰盘|托盘).{0,9}(?:提起|抬起|放回|落下|归位)/.test(text))return 'tray';
- if(/(?:拉开|拉出|推回|移动|收拢|归位).{0,6}(?:餐椅|椅子)|(?:餐椅|椅子).{0,8}(?:滑动|拉开|拉出|推回|归位)/.test(text))return 'chair';
+ if(/(?:拉开|拉出|推回|移动|收拢|归位).{0,6}(?:餐椅|椅子)|(?:餐椅|椅子).{0,8}(?:滑动|拉开|拉出|推回|归位|向后移|向外移|后撤|后移|移回|向前移)/.test(text))return 'chair';
+ if(/(?:滑轨|抽轨).{0,7}(?:滑出|滑入|拉开|拉出|推回|伸出|收回|复位|合上)|(?:拉出|拉开|推回|伸出|收回|打开|合上).{0,8}(?:滑轨|抽轨)/.test(rails))return 'drawer';
  if(/(?:拉|开|合|关|推).{0,6}抽屉|抽屉.{0,7}(?:滑|拉|打开|合上|关闭|伸|推|开合|复位)/.test(text))return 'drawer';
- if(/(?:开门|关门|启闭|开合|合拢双门|打开双门|双门联动|(?:拉开|展开|推开|打开|合上|关上|关闭).{0,7}(?:门|高柜|橱柜|衣柜|冰箱|冷藏柜|玄关柜|书柜|酒柜|餐边柜)|(?:门板|柜门|双门|侧门|高柜|冰箱门|冷藏柜门).{0,8}(?:转开|展开|打开|合拢|关上|关闭|外摆|复位))/.test(text))return 'doors';
+ if(/(?:开门|关门|启闭|开合|合拢双门|打开双门|双门联动|(?:拉开|展开|推开|打开|合上|关上|关闭).{0,7}(?:门|高柜|橱柜|衣柜|冰箱|冷藏柜|玄关柜|书柜|酒柜|餐边柜)|(?:门板|柜门|双门|两扇门|侧门|高柜|冰箱门|冷藏柜门).{0,8}(?:转开|展开|打开|弹开|拉开|开启|同开|合拢|关上|关闭|外摆|复位))/.test(text))return 'doors';
  return '';
 };
 export function sfRank(index,value,opts={}){
@@ -125,12 +131,15 @@ function sfBlocking(rows){
   'ROYAL.T01':{wineware:[540,0,755],vase:[-510,0,755],books:[40,0,755]},
   'ROYAL.I01':{pot:[-620,25,920]}
  };
- const order=wall?[wall,...rows.filter(r=>r!==wall)]:rows;
+ // Resolve supporting furniture before its props even when the camera
+ // starts with a prop or a third piece forms the room's back wall.
+ const order=[...rows].sort((a,b)=>Number(b===wall)-Number(a===wall)+Number(a.support==='台面')-Number(b.support==='台面'));
  for(const r of order){
   const [w,d,h]=r.dims.map(mm);
-  const placement=wall&&r!==wall?supported[wall.id]?.[r.type]:null;
+  const parent=at.find(p=>supported[p.id]?.[r.type]);
+  const placement=parent?supported[parent.id][r.type]:null;
   let x=0,y=0,z=0,turn=0,pedestal=0;
-  if(placement){[x,y,z]=placement}
+  if(placement){[x,y,z]=placement.map((n,i)=>n+parent.at[i])}
   else if(!at.length){
    right=w/2;left=w/2;
   }else if(wall&&sfChairTypes.has(r.type)&&['table','desk','bar','island'].includes(wall.type)){
@@ -165,7 +174,7 @@ function sfOverlap(cast,index){
  });
  return boxes.some((a,i)=>boxes.slice(i+1).some(b=>a.every(([lo,hi],j)=>Math.min(hi,b[j][1])-Math.max(lo,b[j][0])>8)));
 }
-const sfOtherProduct=/马桶|洗衣机|洗碗机|洗手盆|浴缸|龙头|花洒|卫浴柜|电视机|宠物窝|鞋柜|浴室柜|钢琴|钢琴凳|投影仪|电饭煲|婴儿床|笔记本电脑|电脑主机|扫地机|电梯|车库|汽车|水槽|洗菜盆|垃圾桶|毛巾架|空调|洗漱台/;
+const sfOtherProduct=/台灯|壁灯|吸顶灯|小夜灯|微波炉|电磁炉|榨汁机|豆浆机|空气炸锅|破壁机|面包机|热水壶|净水器|饮水机|吸尘器|洗地机|洗菜池|洗涤池|洗菜槽|水池|打印机|台式机|显示器|宠物床|跑步机|鱼缸|绿植|盆栽|马桶|洗衣机|洗碗机|洗手盆|浴缸|龙头|花洒|卫浴柜|电视机|宠物窝|鞋柜|浴室柜|钢琴|钢琴凳|投影仪|电饭煲|婴儿床|笔记本电脑|电脑主机|扫地机|电梯|车库|汽车|水槽|洗菜盆|垃圾桶|毛巾架|空调|洗漱台/;
 export function sfMatchShot(index,shot,ctx={}){
  const subject=String(shot.subject||'').trim(),visual=String(shot.visual||'').trim();
  const text=[subject,visual].join('，'),before=ctx.previous;
@@ -181,7 +190,7 @@ export function sfMatchShot(index,shot,ctx={}){
  if(namedSeries&&namedSeries!=='COMMON'&&namedSeries!==family)return gap('指定系列与画面不一致，请核对。');
  const wanted=sfExplicitMotion(text);
  const rank=(value,hint,series=family)=>sfRank(index,value,{series,previous:prev,hint});
- const unknown=sfNormalize(text).replace(/(?:无需|不要|不必|没有|不展示|避开|不出现|不拍|不含|略去)[^，,。；;]{0,14}/g,'').match(sfOtherProduct);
+ const unknown=sfInFrame(text).match(sfOtherProduct);
  let ranked=rank(subject,suggested[0]);
  const direct=rank(text,suggested[0]);
  const concepts=sfConcepts(subject);
@@ -201,7 +210,7 @@ export function sfMatchShot(index,shot,ctx={}){
  const selected=manual?select(manual):ranked[0]?.row;
  if(!selected||unknown)return gap(unknown?'缺少「'+unknown[0]+'」模型。':'没有匹配到「'+(subject||visual).slice(0,32)+'」的可用模型。');
  if(family&&selected.series!==family&&selected.series!=='COMMON')return gap('指定系列与镜头主件不符。');
- if(manual&&ranked.length&&ranked.every(x=>x.row.type!==selected.type)&&!ctx.reframe)return gap('请先核对脚本中的主体，不能直接换成其他种类。');
+ if(manual&&ranked.every(x=>x.row.type!==selected.type)&&!ctx.reframe)return gap('请先核对脚本中的主体，不能直接换成其他种类。');
  const rows=[selected],problems=[];
  const extraTypes=new Set(),props=Array.isArray(shot.props)?shot.props.slice(0,3):[];
  const add=r=>{
@@ -216,13 +225,14 @@ export function sfMatchShot(index,shot,ctx={}){
   const ordered=rank(prop);
   const candidate=ordered.find(x=>sfNormalize(prop).includes(sfNormalize(x.row.name))||sfAssetCodes(prop).includes(x.row.id))||
    rank(prop,null,family||selected.series)[0]||ordered[0];
-  if(!candidate||sfOtherProduct.test(String(prop)))problems.push('缺少「'+String(prop).slice(0,24)+'」配件。');
+  if(!candidate||sfOtherProduct.test(sfInFrame(prop))||sfAssetCodes(prop).some(id=>id!==candidate.row.id))problems.push('缺少「'+String(prop).slice(0,24)+'」配件。');
   else add(candidate.row);
  }
  // Text determines the shot. Hints cannot silently bring in unrelated objects.
  const relations=sfNormalize(text).replaceAll(sfNormalize(selected.name),'');
  const combined=sfConcepts(relations);
- if(!props.length&&/同框|搭配|旁边|旁的|前的|放在|摆在|放有|摆放|置于|配有|上有|上的|从.{0,12}(?:上|拿|移|到|取)|依次|、|与|和|配合|一起|并排|及|靠近|组合/.test(relations)){
+ const placed=/同框|搭配|旁边|旁的|前的|配上|配一|配套|加一|加上|连同|\+|上放|上摆|放在|摆在|放有|放置|放着|摆放|摆着|置于|配有|上有|摆一|旁放|搭一|旁配|并排/.test(relations);
+ if(placed||!props.length&&/上的|从.{0,12}(?:上|拿|移|到|取)|依次|、|与|和|配合|一起|及|靠近|组合/.test(relations)){
   for(const part of combined){
    if(part.type===selected.type||selected.type==='coffeewall'&&part.type==='sideboard'||extraTypes.has(part.type)||['厨房','柜门','上柜','下柜','衣帽间'].includes(part.word))continue;
    const picks=direct.filter(x=>x.row.type===part.type);
@@ -233,12 +243,17 @@ export function sfMatchShot(index,shot,ctx={}){
  for(const id of codes)if(id!==selected.id)add(select(id));
  for(const id of suggested.slice(1))if(id!==selected.id&&direct.some(x=>x.row.id===id)&&!rows.some(x=>x.type===select(id).type))add(select(id));
  const explicit=shot.motion;
+ // Only one animated actor per shot. Never silently discard a second request.
+ const directives=text.split(/[，,。;；、]|然后|随后|接着|同时|再把|再将|并且/).map(sfExplicitMotion).filter(Boolean);
+ if(explicit&&explicit!=='show'&&explicit!=='still')directives.push(explicit);
+ if(wanted)directives.push(wanted);
+ if(new Set(directives).size>1)problems.push('同镜动作不一致，请核对或拆成两镜。');
  let motion=wanted||(['drawer','doors','chair','tray'].includes(explicit)?explicit:'still');
  if(explicit&&!['still','drawer','doors','chair','tray','show'].includes(explicit))motion='unsupported';
  const actor=motion==='still'?null:rows.find(x=>x.rig===motion);
  if(motion!=='still'&&!actor)problems.push('缺少'+(sfRigNames[motion]||'对应')+'动作，需调整画面或补充绑定。');
- const pose=motion==='still'?'show':/收回|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(text)?
-  (/打开|拉出|提起|展开|拉开/.test(text)?'cycle':'close'):
+ const pose=motion==='still'?'show':/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(text)?
+  (/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移/.test(text)?'cycle':'close'):
   /保持|停在|静置/.test(text)?'hold':(['cycle','close','hold','open'].includes(shot.pose)?shot.pose:'open');
  const result={assets:rows.map(r=>r.id),cast:sfBlocking(rows),motion,actor:actor?.id||null,pose,
   reason:(manual?'手动复核':ranked[0]?.reason||'镜头主体')+' · '+selected.name+(rows.length>1?' · 同框 '+rows.slice(1).map(r=>r.name).join('、'):''),
