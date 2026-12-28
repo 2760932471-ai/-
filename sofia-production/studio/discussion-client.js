@@ -35,7 +35,7 @@ function sfStepItems(j){
   ['数字员工原创脚本',receipt?('模型已返回 · '+receipt.seconds+' 秒'):active==='writing'?'已提交模型，等待完整回复':failed&&!board?j.error:'确认后调用本人绑定的模型',receipt||board?'完成':active==='writing'?'进行中':failed?'需处理':'待开始'],
   ['检查分镜与引用',j?.checks?.[0]?.message||(!board&&receipt&&failed?j.error:board?board.shots.length+' 镜 · '+(board.frames/24).toFixed(1)+' 秒':'检查每镜字幕、画面、动作与依据'),j?.checks?.length||!board&&receipt&&failed?'需处理':board?'完成':'待开始'],
   ['按镜头匹配三维资产',board?.version===4?matched+' / '+board.shots.length+' 镜已匹配 · 81 件原库与个人目录'+(j.workshop?.rows.length?' · 自建 '+j.workshop.rows.length+' 件':'')+(gap?' · '+gap:''):board?'历史分镜':'待分镜生成',board?(gap?'需处理':'完成'):'待开始'],
-  ['云端 Blender 预演',j?.preview?.verified?(j.pair?'预演已回读 · '+j.preview.frames+' 帧':'已保留上版预演'):j?.stage==='preview'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':'确认设备与时限后发送',j?.preview?.verified||j?.stage==='preview'&&outcome?'完成':j?.stage==='preview'?(failed?'需处理':'进行中'):'待开始'],
+  ['云端 Blender 预演',j?.awaitingDevice?'等待设备配对，暂未收到渲染回执':j?.preview?.verified?(j.pair?'预演已回读 · '+j.preview.frames+' 帧':'已保留上版预演'):j?.stage==='preview'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':'确认设备与时限后发送',j?.preview?.verified||j?.stage==='preview'&&outcome?'完成':j?.stage==='preview'?(failed?'需处理':j.awaitingDevice?'待配对':'进行中'):'待开始'],
   ['正式渲染与回传',j?.stage==='master'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':(j?.pair?'预演文件核验后开始':'审阅预演后提交，回传时校验文件'),j?.stage==='master'?(outcome?'完成':failed?'需处理':'进行中'):'待开始']
  ];
  return rows;
@@ -148,11 +148,14 @@ function sfFocus(j){
  const issue=j.checks?.[0],gap=j.board?.shots.find(s=>s.gap),old=j.error?.match(/第\s*(\d+)\s*镜/);
  if(issue)return ['等待修正 · '+(issue.index?'第 '+issue.index+' 镜':'标题或创意'),issue.message,'修改并重新校验',issue.index?'edit-'+issue.index:'sf-heading'];
  if(gap)return ['等待选材 · 第 '+gap.index+' 镜',gap.gap,'调整本镜','edit-'+gap.index];
+ if(j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly)return ['配对已过期 · 原稿已保存','没有收到制作回执。可恢复原分镜和选材，检查网络后再配对。','恢复原分镜和选材','sf-link'];
+ if(j.state==='draft'&&j.timeline?.at(-1)?.step==='unpaired')return ['已保留第 '+j.revision+' 版分镜',j.timeline.at(-1).note,'查看分镜','sf-board'];
  if(j.state==='failed')return [old?'分镜校验 · 第 '+old[1]+' 镜':j.stage?'站外制作失败':'写稿未完成',
   (j.error||'暂时未收到结果。')+(old&&!j.board?' 旧版本只保留了镜号和失败原因，没有保存当时的原句。':'')+(j.receipt&&!j.board?' 已收到模型回执，再次写稿需要重新确认费用。':''),'查看记录','sf-production'];
  if(j.state==='writing')return ['数字员工正在写稿','等待完整的模型回执。刷新只查询状态，不会重复写稿。','查看进度','sf-production'];
  if(j.state==='queued')return ['等待 GPU 领取任务','分镜已经保存。超过领取时限会显示原因。','查看进度','sf-production'];
- if(j.state==='rendering'&&j.pair)return [j.pair.label+' · '+j.progress+'%',j.pair.phase==='pair'?'打开配对命令，按提示在算家云 WebShell 连接。':'正在核对本次渲染进度。请保持本页打开。',j.pair.phase==='pair'?'查看配对命令':'查看节点','sf-link'];
+ if(j.state==='rendering'&&j.pair?.phase==='pair')return ['等待设备配对','尚未收到设备回执。配对截止于 '+recent(j.pair.created+900000)+'。如遇 403，请先检查连接。','查看配对与网络','sf-link'];
+ if(j.state==='rendering'&&j.pair)return [j.pair.label+' · '+j.progress+'%','正在核对本次渲染进度。请保持本页打开。','查看节点','sf-link'];
  if(j.state==='rendering')return ['正在渲染 · '+(j.progress||0)+'%','已领任务，等待渲染与回传。','查看进度','sf-production'];
  if(j.state==='cancelled')return ['制作已停止','原有记录可继续查阅。','查看记录','sf-production'];
  if(j.state==='ready')return [j.accepted?'成片已验收':j.stage==='preview'?'动作预演已回传':'成片已回传',j.result?.verified?'已核对回传文件，可按分镜播放原片。':'请核对回传记录。','播放原片','player'];
@@ -163,7 +166,8 @@ function sfShowConversation(j,work){
  const [label,why,next,id]=sfFocus(j);
  const edits=(j.changes||[]).map(c=>sfBubble(esc(c.recast?.positionOnly?'总控已复核第 '+c.recast.fixed.join('、')+' 镜，按原稿保持关闭，运镜和口播不变。':c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。',c.recast?.positionOnly?'目标总控':'我',c.at)).join('');
  const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>
-  <div class="sf10-answers"><button class="primary" ${j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
+  <div class="sf10-answers"><button class="primary" ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
+   ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'<button data-dive="sf-link">检查网络</button>':''}
    ${j.state==='draft'&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&!data.readOnly?'<button data-dive="sf-link">连接算家云 4090</button>':''}
    ${j.state==='failed'&&!j.board?`<a class="btn" href="/sofia-film?${j.briefId?'brief='+encodeURIComponent(j.briefId):'source='+encodeURIComponent(j.source.id)}">返回委托并调整</a>`:''}
   </div>`,'目标总控',j.updated);
@@ -175,7 +179,7 @@ function sfShowConversation(j,work){
  <button data-pane="steps">查看步骤详情</button></div>
  <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${j.workshop?.events.length?sfBubble(sfCraftNote(j),'目标总控',j.updated):''}${focus}${final}${sfAttempts(j)}</div>
  <div class="sf10-foot"><span>${esc(j.skill.name)} · ${esc(j.model.model||j.employee.name)}</span>
- <button ${j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button></div></div>`;
+ <button ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button></div></div>`;
  return sfTaskLayout(j,chat,work,j.board?'交付物与分镜':'制作详情');
 }
 function sfKeepAlive(j){

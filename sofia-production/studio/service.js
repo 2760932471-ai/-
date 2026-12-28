@@ -23,10 +23,10 @@ function sfPublic(row,detail=false){
  }
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
- if(data.pair){data.pair={...data.pair,label:sfPairPhases[data.pair.phase]};delete data.pair.session}
+ if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
  return {id:row.id,state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
-  ...(row.kind==='film'?{stage:data.pair?.stage||data.production?.stage||null,accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
+  ...(row.kind==='film'?{stage:data.pair?.stage||data.production?.stage||null,...(data.pair?.phase==='pair'&&row.state==='rendering'&&!expired?{awaitingDevice:true}:{}),accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
   ...(data.intake?{intake:true,former:data.previousGoal?.id}:{}),
   ...(sfConversationId(data)&&!data.intake?{briefId:sfConversationId(data)}:{}),
   title:data.script?.title||data.source?.title||data.url,skillName:data.skill?.name,error:sfWriteExpired(row)?sfTimeoutReason:expired?'节点或费用确认已过期，未自动追加费用。请复核后重试。':row.issue,
@@ -80,7 +80,11 @@ async function sfNodes(env,owner){
  for(const n of (await env.DB.prepare('SELECT kind,build,seen FROM sf8_stations').all()).results)if(n.kind==='read')nodes.read={build:n.build,seen:n.seen,online:t>=n.seen&&t-n.seen<95000};
  const q=await sfGPU(env);
  nodes.film=q?{...q,online:true}:{online:false};
- try{sfLinkBase(env);nodes.film.pairable=!sfReadOnly(env)}catch{}
+ try{
+  const relay=sfLinkBase(env);
+  nodes.film.pairable=!sfReadOnly(env);
+  if(nodes.film.pairable)nodes.film.checkNetwork="curl -sS -m 15 -D - -o /dev/null "+relay+"/health -o /dev/null "+relay+"/client.zip | grep -Ei '^(HTTP/|server:|content-type:|cf-ray:|cf-mitigated:)'";
+ }catch{}
  if(owner&&nodes.film.pairable){
   const active=await sfQuery(env,"SELECT updated, json_extract(data,'$.pair.phase') AS phase FROM sf8_jobs WHERE kind='film' AND owner=? AND state='rendering' AND until>? AND json_extract(data,'$.pair.phase') IS NOT NULL ORDER BY updated DESC LIMIT 1",owner,t).first();
   if(active&&sfPairPhases[active.phase])nodes.film.phase=t-active.updated>135000?'等待状态更新':sfPairPhases[active.phase];
@@ -234,7 +238,7 @@ async function sfVisitor(req,env,ctx,url){
  if(path==='/plan')return sfPlanRequest(req,env,user,owner,body);
  if(path==='/jobs')return sfWrite(req,env,user,owner,body);
  if(path==='/read')return httpError('网页取材由总控根据当前灵感规划，请先选择素材。',409);
- const match=path.match(/^\/jobs\/([\da-f-]+)\/(approve|cancel|retry|master|revise|recast|build|recover|design|accept|pair|pair-code|sync)$/);
+ const match=path.match(/^\/jobs\/([\da-f-]+)\/(approve|cancel|retry|master|revise|recast|build|recover|design|accept|pair|pair-code|withdraw|sync)$/);
  if(match&&sfId(match[1])){
   const [_,id,op]=match;
   await sfExpireGPU(env,Date.now(),owner);
@@ -246,9 +250,10 @@ async function sfVisitor(req,env,ctx,url){
   if(op==='design')return sfSupplementDesign(req,env,user,owner,row,data,body);
   if(op==='pair')return sfPairBegin(req,env,user,owner,row,data,body);
   if(op==='pair-code'){
-   if(row.state!=='rendering'||!data.pair||body.digest!==data.digest||body.revision!==data.revision||body.confirmed!==true)fail('当前没有可使用的配对码。');
+   if(row.state!=='rendering'||!data.pair||body.attempt!==data.pair.previewId||body.digest!==data.digest||body.revision!==data.revision||body.confirmed!==true)fail('当前没有可使用的配对码。');
    return sfPairCommand(env,data.pair,await sfLinks(env,data.pair));
   }
+  if(op==='withdraw')return sfWithdraw(env,row,data,body);
   if(op==='sync'){
    await sfLinkSync(env,row,data);
    return sfJobDetail(env,await sfCurrent(env,owner,row.id));

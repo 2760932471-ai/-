@@ -9,7 +9,7 @@ const elapsed=s=>(s>=3600?Math.floor(s/3600)+' 小时 ':'')+Math.floor((s%3600)/
 const tag=(s,c='')=>`<span class="chip ${c}">${esc(s)}</span>`;
 const jobs=()=>{const list=data.jobs||[],children=new Set(list.map(j=>j.briefId));return list.filter(j=>!j.intake||!children.has(j.id))};
 const jobPath=j=>'/sofia-film?'+(j.intake?'brief':'job')+'='+encodeURIComponent(j.id);
-const filmStatus=j=>j.intake&&j.state==='draft'?'待确认写稿':j.accepted?'已验收':j.kind==='read'&&j.state==='rendering'?'正在读取':j.state==='ready'&&j.stage?(j.stage==='preview'?'动作预演待审':'正式片待验收'):states[j.state];
+const filmStatus=j=>j.awaitingDevice?'等待设备配对':j.intake&&j.state==='draft'?'待确认写稿':j.accepted?'已验收':j.kind==='read'&&j.state==='rendering'?'正在读取':j.state==='ready'&&j.stage?(j.stage==='preview'?'动作预演待审':'正式片待验收'):states[j.state];
 const state=j=>tag(filmStatus(j),j.state==='ready'?'ok':j.state==='failed'?'off':'');
 const selected=(group,what)=>group.find(t=>t.id===what)||group[0];
 const opts=(group,id)=>group.map(s=>`<option value="${esc(s.id)}" ${s.id===id?'selected':''}>${esc(s.title||s.name||s.model)}</option>`).join('');

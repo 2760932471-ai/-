@@ -2,6 +2,8 @@
 
 ## 索菲亚全屋定制 · 两种运行方式
 
+**[索菲亚私站 V21 · P13 恢复未领取的配对](specs/014-sofia-gpu-handoff/quickstart.md)**　配对前可检测健康页和启动包。任务列表单独标出等待配对。之前因未领取而超时的任务可从讨论恢复原稿，沿用原选材，重新派单需本人确认。若出现 Cloudflare 403，请先处理网络访问问题。
+
 **[索菲亚私站 V20 · P12 原稿续作](specs/013-sofia-resume-film/quickstart.md)**　总控按镜复核关闭状态，保留原脚本、运镜和旧版本。任务列表标明旧分析记录。已开机的 4090 可选择 20 或 35 分钟，回传前后核对同一版分镜和文件摘要。
 
 **[索菲亚私站 V19 · P11 自主建模](specs/012-sofia-autonomous-assets/quickstart.md)**　在「任务」里描述要拍的物件。总控会查找原库、厨房补件和本人自建目录。缺少静物时，同一次写稿可以提供结构设计，校验通过后自动入库并重选分镜。缺少结构的旧稿也可以在原任务里只补缺件。打开「我的作品 → 三维资产 → 自主建模」可查看、旋转和下载。默认不追加模型调用，站外制作仍要单独确认。见[规格与边界](specs/012-sofia-autonomous-assets/spec.md)和[验收记录](specs/012-sofia-autonomous-assets/release.md)。
@@ -10,7 +12,7 @@
 
 **[索菲亚私站 V14 · P9 逐镜选材](specs/010-sofia-shot-assets/quickstart.md)**　在索菲亚空间新建“做一条介绍橱柜的视频”，或从灵感库点「写脚本」。普通介绍先核对可用资料，再确认写稿。旧任务停在比较环节时可点「转入视频制作」保留原记录续作。总控按分镜从 81 件重建模型中选主体和配件，逐镜显示理由、动作和缺件。打开「三维资产 → 试选一镜」可先体验。网页预演和审稿无需接通云 GPU。正式制作需要单独授权的站外节点。
 
-**GitHub main**　[P12 规格](specs/013-sofia-resume-film/spec.md)、[P12 发布核对](specs/013-sofia-resume-film/release.md)、[P11 规格](specs/012-sofia-autonomous-assets/spec.md)、[P11 发布核对](specs/012-sofia-autonomous-assets/release.md)、[制作模块与检查命令](sofia-production/README.md)、[P9 开发规格](specs/010-sofia-shot-assets/spec.md)、[V14 发布核对](specs/010-sofia-shot-assets/release.md)和 [P8 历史发布记录](specs/009-sofia-production/release.md)说明两端共享的代码、原有五套示意场景和验收范围。仓库不含私有模型、贴图、线上数据、密钥或完整私站构建基线。仅克隆此仓库无法部署全部制作能力。
+**GitHub main**　[P13 规格](specs/014-sofia-gpu-handoff/spec.md)、[P13 发布核对](specs/014-sofia-gpu-handoff/release.md)、[P12 规格](specs/013-sofia-resume-film/spec.md)、[P12 发布核对](specs/013-sofia-resume-film/release.md)、[P11 规格](specs/012-sofia-autonomous-assets/spec.md)、[P11 发布核对](specs/012-sofia-autonomous-assets/release.md)、[制作模块与检查命令](sofia-production/README.md)、[P9 开发规格](specs/010-sofia-shot-assets/spec.md)、[V14 发布核对](specs/010-sofia-shot-assets/release.md)和 [P8 历史发布记录](specs/009-sofia-production/release.md)说明两端共享的代码、原有五套示意场景和验收范围。仓库不含私有模型、贴图、线上数据、密钥或完整私站构建基线。仅克隆此仓库无法部署全部制作能力。
 
 ### 本地工作台与基础站点
 

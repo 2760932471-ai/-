@@ -15,11 +15,14 @@ const page=`<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="
 const names=/^(pack|runner|file(?:[0-9]|1[0-7])|master-go|halt|device|status|preview|master|preview-ok|master-ok)$/;
 const privateSend=/^(pack|runner|file\d+|master-go|halt)$/;
 const limit=k=>/^file/.test(k)?16777300:/^(preview|master)$/.test(k)?16777248:k==='pack'||k==='runner'?1048576:16384;
+async function purge(env,id){
+ const list=await env.BUCKET.list({prefix:'sealed/'+id+'/',limit:64});
+ if(list.objects.length)await env.BUCKET.delete(list.objects.map(x=>x.key));
+}
 async function clear(env,id){
  // Revoke first. Remove all ciphertext including partially delivered stage files.
  await q(env,'UPDATE relay_sessions SET stopped=1 WHERE id=?',id).run();
- const list=await env.BUCKET.list({prefix:'sealed/'+id+'/',limit:64});
- if(list.objects.length)await env.BUCKET.delete(list.objects.map(x=>x.key));
+ await purge(env,id);
  await q(env,'DELETE FROM relay_sessions WHERE id=? AND stopped=1',id).run();
 }
 async function sweep(env,now){
@@ -50,7 +53,26 @@ async function relay(req,env,ctx){
   const row=await q(env,'INSERT OR IGNORE INTO relay_sessions(id,expires,issued) VALUES(?,?,?)',id,until,now).run();
   return response(row.meta.changes?201:409);
  }
+ if(site&&req.method==='POST'&&name==='withdraw'){
+  // This update and claim are mutually exclusive. The marker allows a lost
+  // response to be retried, without opening a second channel on the same ID.
+  const changed=await q(env,'UPDATE relay_sessions SET stopped=2 WHERE id=? AND expires=? AND expires>? AND stopped=0 AND lease IS NULL',id,until,now).run();
+  if(!changed.meta.changes){
+   const prior=await q(env,'SELECT stopped FROM relay_sessions WHERE id=? AND expires=? AND expires>?',id,until,now).first();
+   if(!prior)return response(410);
+   if(prior.stopped!==2)return response(409);
+  }
+  await purge(env,id);
+  return response(204);
+ }
  const entry=await q(env,'SELECT * FROM relay_sessions WHERE id=? AND expires=? AND stopped=0',id,until).first();
+ // A status poll may race with withdrawal or arrive after its response
+ // was lost. No worker may claim or read a withdrawn envelope. A signed
+ // coordinator poll can safely see an empty status and retry the same CAS.
+ if(!entry&&site&&name==='status'&&req.method==='GET'&&until>now){
+  const closed=await q(env,'SELECT id FROM relay_sessions WHERE id=? AND expires=? AND stopped=2',id,until).first();
+  if(closed)return response(204);
+ }
  if(!entry||entry.expires<=now)return response(410);
  if(site&&req.method==='DELETE'&&name==='drop'){await clear(env,id);return response(204)}
  if(!site){

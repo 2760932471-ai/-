@@ -29,7 +29,7 @@ export async function sfDisplayWorks(ctx,kind,refresh=false){
  if(!visible.length){ctx.tick=undefined;region.innerHTML='';return}
  const lead=visible.find(j=>j.state==='ready');
  const ref=id=>'/sofia-film?job='+encodeURIComponent(id);
- const title=j=>j.accepted?'已验收':j.stage==='preview'&&j.state==='ready'?'动作预演待审':j.stage==='master'&&j.state==='ready'?'正式片待验收':statuses[j.state];
+ const title=j=>j.awaitingDevice?'等待设备配对':j.accepted?'已验收':j.stage==='preview'&&j.state==='ready'?'动作预演待审':j.stage==='master'&&j.state==='ready'?'正式片待验收':statuses[j.state];
  const row=j=>`<a class="sf8-row" href="${ref(j.id)}">
   <div><strong>${esc(j.title)}</strong><small>${j.example?'独立联调 · 云机 Qwen3-8B':esc(j.skillName)} · ${time(j.created)}</small></div>
   <span>${title(j)}${j.state==='rendering'&&j.progress?' '+Math.trunc(j.progress)+'%':''} ↗</span></a>`;

@@ -77,7 +77,7 @@ async function sfTaskFeed(env,owner,cursor){
   const error=sfWriteExpired(r)?sfTimeoutReason:expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
   return {id:r.id,thread:sfConversationId({discussionId:r.discussionId,source:{id:r.source}})||r.id,
    title:r.title||r.script||'视频任务',script:r.script,employee:r.employee||'目标总控',former:r.former,version:r.version,
-   intake:!!r.intake,phase:sfPairPhases[r.phase]||'',answered:r.answered,accepted:!!r.accepted,stage:r.stage,created:r.created,updated:r.updated,
+   intake:!!r.intake,awaitingDevice:r.phase==='pair'&&r.state==='rendering'&&!expired,phase:sfPairPhases[r.phase]||'',answered:r.answered,accepted:!!r.accepted,stage:r.stage,created:r.created,updated:r.updated,
    state:expired||sfWriteExpired(r)?'failed':r.state,progress:r.progress,error:sfWords(error||'',210)};
  });
  const last=jobs.at(-1);

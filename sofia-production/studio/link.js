@@ -35,6 +35,7 @@ async function sfLinks(env,p){
    r=await fetch(base+'/v1/'+k,{method,redirect:'error',headers:{'x-render-ticket':auth,'content-type':'application/octet-stream'},body,signal:AbortSignal.timeout(20000)});
   }catch{fail('加密中转未连接。请核对网络，稍后再同步。',503)}
   if(duplicate&&r.status===409)return null;
+  if(k==='withdraw'&&r.status===409)fail('设备已领取或派单已停止，未重新派单。请同步进度。',409);
   if(!r.ok)fail('加密中转未完成「'+k+'」请求（HTTP '+r.status+'）。',r.status===410?410:503);
   if(method!=='GET'||r.status===204)return null;
   if(+r.headers.get('content-length')>16777244)fail('回传长度超过允许范围。',422);
@@ -114,7 +115,7 @@ const sfPairSave=(env,row,state,data,progress,issue=null,result=null)=>sfQuery(e
  result?JSON.stringify(result):null,state==='rendering'?data.pair.deadline*1000:null,row.id,row.owner,row.state,row.data,row.updated).run();
 async function sfPairBegin(req,env,user,owner,row,data,body){
  if(row.kind!=='film'||data.commission||row.state!=='draft'||data.board?.version!==4||!data.plan?.canFilm||data.checks?.length||
-    data.digest!==body.digest||data.revision!==body.revision||data.pair||data.production||data.acceptedAt)
+    data.digest!==body.digest||data.revision!==body.revision||data.pairGeneration!==body.pairGeneration||data.pair||data.production||data.acceptedAt)
   fail('请先确认最新的分镜、引用和三维选材。',409);
  if(body.confirmed!==true||body.existingOnly!==true||![1200,2100].includes(body.seconds)||body.master!==true||body.autoAfterPreview!==true)
   fail('请明确确认已开设备、20 或 35 分钟程序总时限和预演核验后的正式片。',422);
@@ -261,6 +262,44 @@ async function sfLinkReceive(env,row,data,link,stage,meta){
   queueSeconds:Math.max(0,Math.round(((p.started||p.created)-p.created)/1000)),
   newFrames:meta.newFrames,reused:meta.reused,peakMiB:meta.peakMiB,build:'relay.1'};
 }
+// A missing status alone never establishes that a station did not claim a job.
+// A pre-upgrade timeout has already terminated the pairing window. It can
+// only be restored manually, without issuing a new permit or model request.
+const sfOldPairTimeout='15 分钟内没有设备配对，派单已过期。';
+function sfCanWithdraw(row,data,now=Date.now()){
+ const p=data.pair;
+ if(row.kind!=='film'||!p||p.stage!=='preview'||p.started||p.device||p.released||p.claimConfirmed||row.progress!==0||row.result||
+    data.board?.version!==4||!data.plan?.canFilm||data.preview||data.production||data.acceptedAt||data.commission||data.pendingAssembly||
+    !Number.isSafeInteger(p.created)||!Number.isSafeInteger(p.deadline)||!sfId(p.previewId))return false;
+ if(row.state==='rendering'&&p.phase==='pair')return true;
+ return row.state==='failed'&&p.phase==='failed'&&now>p.created+920000&&
+   (row.issue===sfOldPairTimeout||row.issue==='加密中转授权已到期。不会重复试渲。'&&now>=p.deadline*1000);
+}
+async function sfWithdraw(env,row,data,body,automatic=false){
+ const p=data.pair,now=Date.now();
+ if(!sfCanWithdraw(row,data,now)||!automatic&&(body.attempt!==p.previewId||body.confirmed!==true||
+    body.digest!==data.digest||body.revision!==data.revision))fail('配对或分镜已变化，请刷新本次任务。',409);
+ const legacy=row.state==='failed'&&row.issue===sfOldPairTimeout;
+ const timedOut=now>=p.deadline*1000;
+ if(automatic&&(timedOut||legacy||now<=p.created+920000))fail('尚不能自动收回派单。',409);
+ if(!timedOut){
+  const link=await sfLinks(env,p);
+  try{await link.raw('withdraw','POST')}
+  catch(e){
+   // Old versions removed their mailbox on timeout. Only this exact,
+   // explicitly acknowledged case may lack a mailbox before hard expiry.
+   if(!legacy||e.status!==410||automatic)throw e;
+  }
+ }
+ const note=legacy||timedOut?'旧配对已失效，未收到制作回执。已按本人确认恢复原分镜。':
+  automatic?'15 分钟内没有设备领取。已撤回配对，保留原分镜和选材。':'已撤回未领取的派单，保留原分镜和选材。';
+ delete data.pair;
+ data.pairGeneration=crypto.randomUUID(); // reject delayed authorizations from earlier tabs
+ sfAudit(data,'unpaired',note+'未调用写稿模型，未重新派单。');
+ const saved=await sfPairSave(env,row,'draft',data,0);
+ if(!saved.meta.changes)fail('状态已变化，请刷新。',409);
+ if(!automatic)return sfJobDetail(env,await sfCurrent(env,row.owner,row.id));
+}
 async function sfLinkSync(env,row,data){
  const p=data.pair;
  if(row.state!=='rendering'||!p)return;
@@ -281,7 +320,17 @@ async function sfLinkSync(env,row,data){
  if(p.phase==='packing')return stop('准备文件超时。请核对中转网络。');
  try{
   const status=await link.read('status');
-  if(!status&&now-p.created>920000)return stop('15 分钟内没有设备配对，派单已过期。');
+  if(!status&&now-p.created>920000&&sfCanWithdraw(row,data,now)){
+   try{await sfWithdraw(env,row,data,null,true)}catch(e){
+    // If claim won the race a station may still be downloading. Keep its
+    // lease active until it reports a status or reaches the hard deadline.
+    if(e.status!==409)throw e;
+    p.claimConfirmed=true;
+    phase('assets','设备已领取，尚未收到模型下载回执。');
+    await sfPairSave(env,row,'rendering',data,row.progress);
+   }
+   return;
+  }
   if(status){
    if(!['assets','benchmark','preview','master','failed'].includes(status.phase))fail('设备回执阶段异常。',422);
    if(!p.started&&status.phase!=='failed'){p.started=now;dirty=true}
@@ -347,7 +396,7 @@ async function sfLinkPump(env){
  for(const r of list.results){
   await sfLinkSync(env,r,JSON.parse(r.data));
   const current=await sfCurrent(env,r.owner,r.id),p=JSON.parse(current.data).pair;
-  summaries.push({phase:p.phase,progress:current.progress,card:p.device?.card||null,completed:current.state==='ready'});
+  summaries.push({phase:p?.phase||current.state,progress:current.progress,card:p.device?.card||null,completed:current.state==='ready'});
  }
  return sfReply({summaries});
 }

@@ -25,9 +25,9 @@ document.addEventListener('click',async e=>{
 let sfInboxRows=[],sfInboxSync=null,sfInboxRead=0,sfInboxError='';
 function sfVideoRow(j){
  const group=j.accepted?'done':j.state==='ready'?'review':['writing','queued','rendering'].includes(j.state)?'active':j.state==='cancelled'?'paused':'attention';
- const label={active:'执行中',review:'待验收',done:'已完成',attention:'待处理',paused:'已停止'}[group];
+ const label=j.awaitingDevice?'等待配对':{active:'执行中',review:'待验收',done:'已完成',attention:'待处理',paused:'已停止'}[group];
  const detail=j.intake?(j.answered?'已保存回答，待确认写稿':'等待确认投放渠道和目标人群'):
-  j.error||({writing:'数字员工正在写原创脚本和分镜',queued:'等待云端节点领取',rendering:(j.phase||'正在渲染')+' · '+j.progress+'%',ready:j.accepted?'已验收成片':j.stage==='preview'?'等待核对动作预演':'成片已回传，等待验收',failed:'待核对本次制作',draft:'脚本已保存，待核对分镜和资产',cancelled:'本次制作已停止'})[j.state]||'查看视频任务';
+  j.error||({writing:'数字员工正在写原创脚本和分镜',queued:'等待云端节点领取',rendering:j.awaitingDevice?'等待算家云设备配对，暂未收到渲染进度':(j.phase||'正在渲染')+' · '+j.progress+'%',ready:j.accepted?'已验收成片':j.stage==='preview'?'等待核对动作预演':'成片已回传，等待验收',failed:'待核对本次制作',draft:'脚本已保存，待核对分镜和资产',cancelled:'本次制作已停止'})[j.state]||'查看视频任务';
  return {status:{group,label},detail:'视频 · '+detail,g:{id:j.id,displayTitle:j.title,text:j.title+' '+(j.script||''),
   assignedEmployeeName:j.employee,createdAt:new Date(j.created).toISOString(),updatedAt:new Date(j.updated).toISOString(),
   sfLink:'/sofia-film?'+(j.intake?'brief':'job')+'='+encodeURIComponent(j.id),former:j.former,formerVersion:j.version}};
