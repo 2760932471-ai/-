@@ -36,6 +36,37 @@ if(other){
  for(const name of ['build.mjs','baseline/adapter.mjs','archive/v4r1/manifest.json','renderer/scene.py','renderer/atelier.py','studio/proof.js','studio/node.public','studio/library.public','vendor/shot-stage.js','renderer/fit-index.json','studio/link-worker.zip','archive/fittings/SINK.01.glb']){
   assert.ok(statSync(resolve(other,name)).isFile(),'私有依赖缺失 '+name);
  }
+ // The private ZIP is published separately. Validate byte offsets and model
+ // dependencies too, since the Worker serves slices from a reconstructed ZIP.
+ const get=name=>readFileSync(resolve(other,name));
+ const catalog=JSON.parse(get('archive/v4r1/manifest.json'));
+ const edition=JSON.parse(get('archive/fittings/edition.json'));
+ const pins=JSON.parse(get('renderer/fit-index.json'));
+ assert.equal(catalog.rows.length,81);
+ assert.equal(edition.library,catalog.digest);
+ assert.equal(edition.version,'F1');
+ assert.equal(edition.zip,'Sofia-Kitchen-F1.zip');
+ const archive=get('archive/fittings/Sofia-Kitchen-F1.zip');
+ assert.equal(archive.length,edition.bytes);
+ assert.equal(sha(archive),edition.digest);
+ const entries=['FAYVEN.I01','FAYVEN.K01','FAYVEN.X02','SINK.01'];
+ assert.deepEqual(edition.rows.map(r=>r.source).sort(),entries);
+ for(const r of edition.rows){
+  const id=r.source, glb=get('archive/fittings/'+id+'.glb');
+  assert.equal(r.file,'glb/'+id+'-fit.glb');
+  assert.equal(r.photo,'preview/'+id+'.jpg');
+  assert.equal(sha(glb),pins[id].sha);
+  assert.equal(glb.length,pins[id].bytes);
+  assert.equal(r.sha,pins[id].sha);
+  assert.equal(r.base||null,pins[id].base||null);
+  if(id!=='SINK.01')assert.equal(catalog.rows.find(row=>row.id===id).sha,r.base);
+  for(const [name,digest] of [[r.file,r.sha],[r.photo,r.picture]]){
+   const {at,size}=edition.offsets[name];
+   assert.ok(Number.isSafeInteger(at)&&Number.isSafeInteger(size)&&at>0&&size>0&&at+size<=archive.length);
+   assert.equal(sha(archive.subarray(at,at+size)),digest,name);
+  }
+ }
+ console.log('PASS · R1 原库与 F1 独立包、4 个模型和 4 张预览逐项核对');
 }
 const relayPaths=[];
 for(const line of readFileSync(resolve(root,'relay.sha256'),'utf8').trim().split('\n')){

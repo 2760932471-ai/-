@@ -37,7 +37,18 @@ const invalid=structuredClone(rows);
 invalid[2].fit.base='0'.repeat(64);
 assert.ok(sfCastTimeline(sfIndex(invalid),shots)[0].gap);
 assert.ok(sfCastTimeline(index,shots,{series:'NINI'})[0].gap);
-for(const text of ['浴室水槽','水槽与微波炉','卡乐水槽','水槽旁打开烤箱门','水槽出水']){
+for(const [text,focus,actor] of [
+ ['双炉背光收纳墙，拉开餐具抽屉','drawer',ids[2]],
+ ['双门冷藏柜，两扇门同步开合','cold',ids[0]],
+ ['厨房水槽和水龙头','wash',null],
+ ['从厨房水槽移向浮光格栅岛台切配板','wash',null]
+]){
+ const [s]=sfCastTimeline(index,[{index:1,subject:text,visual:text,props:[],view:'medium',move:'hold'}]);
+ assert.equal(s.gap,'',text);
+ assert.equal(s.assembly.focus,focus,text);
+ assert.equal(s.actor,actor,text);
+}
+for(const text of ['浴室水槽','水槽与微波炉','卡乐水槽','水槽旁打开烤箱门','水槽出水','厨房水槽，打开水龙头','水槽旁的龙头旋转','厨房水槽，下方洗碗机']){
  const [s]=sfCastTimeline(index,[{index:1,subject:text,visual:text,props:[],view:'medium',move:'hold'}]);
  assert.ok(s.gap&&!s.cast.some(c=>c.fit),text);
 }
