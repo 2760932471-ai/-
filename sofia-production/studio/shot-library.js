@@ -347,7 +347,49 @@ function sfKitchenSet(index,shots,{series,goal,overrides}){
 }
 // Coordinates are shared, in millimetres. Track between work zones with an
 // eased centre move. No pivot crosses behind the joinery or through a wall.
-function sfKitchenCamera(s){
+function sfCastBounds(shot,index){
+ return shot.cast.map(item=>{
+  const {dims:[w,d,h]}=index.find(r=>r.id===item.id);
+  const [x,y,z]=item.at;
+  const b={x,y,z,w:w*1000,d:d*1000,h:h*1000};
+  if(item.from||item.to||shot.pose==='cycle'&&item.id===shot.actor){
+   if(item.rig==='chair'){b.d+=400;b.y+=200}
+   if(item.rig==='drawer'){b.d+=425;b.y+=212.5}
+   if(item.rig==='tray')b.h+=187;
+   if(item.rig==='doors'){b.w+=510;b.d+=650;b.y+=325}
+  }
+  return b;
+ });
+}
+function sfWideSpan(shot,bounds,{x,y,z,lens,azimuth,pitch,span}){
+ const rad=Math.PI/180,up=pitch*rad;
+ const range=shot.move==='slide'?[-5,0,5]:[0];
+ for(const offset of range){
+  const a=(azimuth+offset)*rad;
+  for(const b of bounds)for(const i of [-1,1])for(const j of [-1,1])for(const k of [0,1]){
+   const dx=b.x+i*b.w/2-x,dy=b.y+j*b.d/2-y,dz=b.z+k*b.h-z;
+   const right=dx*Math.cos(a)-dy*Math.sin(a),plane=dx*Math.sin(a)+dy*Math.cos(a);
+   const high=dz*Math.cos(up)-plane*Math.sin(up),forward=plane*Math.cos(up)+dz*Math.sin(up);
+   const framing=Math.max(Math.abs(right)*16/9,Math.abs(high))*2/.91;
+   span=Math.max(span,(framing+forward*36/lens)/(shot.move==='push'?.945:1));
+  }
+ }
+ return span;
+}
+// Centre the projected left/right edges, not the origin of the island.
+// The cabinetry is one metre behind the focus and is taller than the island.
+// Use the same portrait gate and swept bounds as other wide library shots.
+function sfKitchenOverview(shot,index,mark){
+ const bounds=sfCastBounds(shot,index);
+ const a=mark.azimuth*Math.PI/180;
+ let [x,y,z]=mark.look;
+ const sides=bounds.flatMap(b=>[-1,1].flatMap(i=>[-1,1].map(j=>
+  b.x+i*b.w/2-(b.y+j*b.d/2-y)*Math.tan(a))));
+ x=Math.round((Math.min(...sides)+Math.max(...sides))/2);
+ const span=Math.ceil(sfWideSpan(shot,bounds,{...mark,x,y,z,span:mark.span}));
+ return {...mark,look:[x,y,z],span};
+}
+function sfKitchenCamera(s,index,frameKitchen){
  const {focus,marker,walk}=s.assembly;
  const level=s.view==='detail'?.78:s.view==='wide'?1.14:1;
  let [x,y,z,span,lens,azimuth,pitch]=({
@@ -373,10 +415,11 @@ function sfKitchenCamera(s){
   if(focus==='room'&&marker==='share'){pitch=74;span=7750;azimuth=6}
   if(focus==='drawer')span=Math.max(span,3110);
  }
- return {look:[x,y,z],span,lens,azimuth,pitch,...extra};
+ const mark={look:[x,y,z],span,lens,azimuth,pitch,...extra};
+ return frameKitchen&&focus==='room'?sfKitchenOverview(s,index,mark):mark;
 }
 
-export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true}={}){
+export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true}={}){
  const kit=fit&&sfKitchenSet(index,shots,{goal,series,overrides});
  const result=[],poses=new Map();
  const hasKitchen=fit&&Object.keys(sfKitRoles).every(id=>index.some(v=>v.id===id&&v.fit));
@@ -419,7 +462,7 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true}={
   if(!cast.gap)for(const item of cast.cast)poses.set(item.id,item.to);
   const projected={...shot,...cast};
   if(!assembled)delete projected.assembly;
-  projected.camera=assembled?sfKitchenCamera(projected):sfLens(projected,index);
+  projected.camera=assembled?sfKitchenCamera(projected,index,frameKitchen):sfLens(projected,index);
   result.push(projected);
  }
  if(kit){
@@ -433,18 +476,7 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true}={
 // Compose in portrait space once. Both viewers consume these bounded,
 // integer camera marks. The angle always stays on the same side of the axis.
 export function sfLens(shot,index){
- const bounds=shot.cast.map(item=>{
-  const {dims:[w,d,h]}=index.find(r=>r.id===item.id);
-  const [x,y,z]=item.at;
-  const b={x,y,z,w:w*1000,d:d*1000,h:h*1000};
-  if(item.from||item.to||shot.pose==='cycle'&&item.id===shot.actor){
-   if(item.rig==='chair'){b.d+=400;b.y+=200}
-   if(item.rig==='drawer'){b.d+=425;b.y+=212.5}
-   if(item.rig==='tray')b.h+=187;
-   if(item.rig==='doors'){b.w+=510;b.d+=650;b.y+=325}
-  }
-  return b;
- });
+ const bounds=sfCastBounds(shot,index);
  if(!bounds.length)return null;
  const hero=bounds[0],focus=shot.subject+' '+shot.visual;
  const left=Math.min(...bounds.map(b=>b.x-b.w/2)),right=Math.max(...bounds.map(b=>b.x+b.w/2));
@@ -476,18 +508,7 @@ export function sfLens(shot,index){
  // Wide shots must contain all eight corners, including the swept volume of
  // a moving object, at both ends of the dolly or lateral arc.
  if(shot.view==='wide'){
-  const rad=Math.PI/180,up=pitch*rad;
-  const range=shot.move==='slide'?[-5,0,5]:[0];
-  for(const offset of range){
-   const a=(azimuth+offset)*rad;
-   for(const b of bounds)for(const i of [-1,1])for(const j of [-1,1])for(const k of [0,1]){
-    const dx=b.x+i*b.w/2-x,dy=b.y+j*b.d/2-y,dz=b.z+k*b.h-z;
-    const right=dx*Math.cos(a)-dy*Math.sin(a),plane=dx*Math.sin(a)+dy*Math.cos(a);
-    const high=dz*Math.cos(up)-plane*Math.sin(up),forward=plane*Math.cos(up)+dz*Math.sin(up);
-    const framing=Math.max(Math.abs(right)*16/9,Math.abs(high))*2/.91;
-    span=Math.max(span,(framing+forward*36/lens)/(shot.move==='push'?.945:1));
-   }
-  }
+  span=sfWideSpan(shot,bounds,{x,y,z,lens,azimuth,pitch,span});
  }
  return {look:[x,y,z].map(Math.round),span:Math.round(span),lens,azimuth,pitch};
 }

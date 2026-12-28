@@ -58,7 +58,7 @@ function sfCompileLibrary(value,task){
    motion:action,pose:s.pose||'show',...ref,assets:hints};
  });
  task.weights=shots.map(s=>s.frames);
- task.autoFit=1;
+ task.autoFit=2;
  const storyboard={version:4,scene:'library',variant:'v4r1',library:SF_LIBRARY.digest,fps:24,shots};
  task.intent=shots.map(({subject,props,assets,motion,pose})=>({subject,props,assets,motion,pose}));
  sfBindBoard(task,storyboard);
@@ -91,7 +91,7 @@ function sfBindBoard(task,board){
  sfShotTiming(task,board);
  const {plan}=task;
  const decisions=sfCastTimeline(sfIndex(SF_LIBRARY.rows),board.shots.map((s,i)=>({...s,...task.intent[i]})),
-  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1});
+  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2});
  board.shots=decisions.map(({motion,pose,...s})=>({...s,motion,pose,action:motion==='still'?'show':motion}));
  for(const s of board.shots)if(s.camera&&(s.camera.span>38000||s.cast.some(m=>m.at.some(v=>Math.abs(v)>10000))))
   s.gap||='同框跨度过大，请拆为两个镜头。';
@@ -163,7 +163,7 @@ function sfRecastOption(task){
  if(task.board?.version!==4||task.autoFit||task.pair||task.production||task.commission||
   task.acceptedAt||!task.plan||!task.intent||!task.script||!task.board.shots.some(s=>s.gap))return;
  const next=structuredClone(task);
- next.autoFit=1;
+ next.autoFit=2;
  sfBindBoard(next,next.board);
  const fixed=next.board.shots.filter((s,i)=>!s.gap&&s.assembly&&task.board.shots[i].gap).map(s=>s.index);
  if(!fixed.length||next.board.shots.some((s,i)=>s.gap&&!task.board.shots[i].gap))return;
