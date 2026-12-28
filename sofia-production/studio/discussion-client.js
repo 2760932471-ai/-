@@ -8,8 +8,14 @@ function sfBubble(text,who='目标总控',when){
  const mine=who==='我';
  return `<article class="sf10-msg ${mine?'mine':''}"><span class="sf10-avatar" aria-hidden="true">${mine?'我':'AI'}</span><div><div class="sf10-by">${who}${when?'　'+recent(when):''}</div><div class="sf10-text">${text}</div></div></article>`;
 }
+function sfDecisionNote(d){
+ return d?[d.reason,d.omitted].filter(Boolean).join(' '):'';
+}
 function sfHistoryText(j,s){
  let html=sfBubble(esc(s.platform==='brief'?s.excerpt:'从灵感库创作 · '+s.title),'我',j?.created);
+ if(j?.continuation)html+=sfBubble('<strong>沿用原委托</strong><p>'+esc(sfDecisionNote(j.continuation))+'</p>');
+ if(j?.plan?.direction)html+=sfBubble('<strong>'+esc(j.skill?.name||'创作方向')+'</strong><p>'+esc(j.plan.direction)+'</p>');
+ if(j?.plan?.decision)html+=sfBubble('<strong>总控判断</strong><p>'+esc(sfDecisionNote(j.plan.decision))+'</p>');
  for(const a of j?.answers||[])html+=sfBubble(esc(a.question))+sfBubble(esc(a.value),'我',a.at);
  if(!j?.answers?.length&&j?.plan)html+=sfBubble(esc([j.plan.platform,j.plan.audience].filter(Boolean).join(' · ')),'我');
  return html;
@@ -30,8 +36,11 @@ function sfStepItems(j){
  const gap=j?.checks?.[0]?.message||j?.plan?.gap;
  const matched=board?.shots.filter(s=>s.assets?.length&&!s.gap).length||0;
  const outcome=j?.result?.verified?'回读通过 · '+j.result.frames+' 帧':null;
+ const judgment=(j?.plan||((!j||j.intake)&&checked))?.decision;
  const rows=[
+  ...(j?.continuation?[['复核原任务',sfDecisionNote(j.continuation),'完成']]:[]),
   ['确认渠道与人群',draft&&nextQuestion()?'等待回答':(j?.plan?.platform||choice?.platform||'')+' · '+(j?.plan?.audience||choice?.audience||''),draft&&nextQuestion()?'待确认':'完成'],
+  ...(judgment?[['判断是否需要补查',sfDecisionNote(judgment),judgment.action==='verify'||judgment.action==='requested'?'需处理':'完成']]:[]),
   ['数字员工原创脚本',receipt?('模型已返回 · '+receipt.seconds+' 秒'):active==='writing'?'已提交模型，等待完整回复':failed&&!board?j.error:'确认后调用本人绑定的模型',receipt||board?'完成':active==='writing'?'进行中':failed?'需处理':'待开始'],
   ['检查分镜与引用',j?.checks?.[0]?.message||(!board&&receipt&&failed?j.error:board?board.shots.length+' 镜 · '+(board.frames/24).toFixed(1)+' 秒':'检查每镜字幕、画面、动作与依据'),j?.checks?.length||!board&&receipt&&failed?'需处理':board?'完成':'待开始'],
   ['按镜头匹配三维资产',board?.version===4?matched+' / '+board.shots.length+' 镜已匹配 · 81 件原库与个人目录'+(j.workshop?.rows.length?' · 自建 '+j.workshop.rows.length+' 件':'')+(gap?' · '+gap:''):board?'历史分镜':'待分镜生成',board?(gap?'需处理':'完成'):'待开始'],
@@ -45,7 +54,7 @@ function sfStepPane(j){
 }
 function sfAttempts(j){
  const history=(j?.attempts||[]).filter(x=>x.id!==j?.id);
- const previous=j?.former?`<a class="btn" href="/#overview/goal/${encodeURIComponent(j.former)}">查看原总控记录</a>`:'';
+ const previous=j?.former?`<a class="btn" href="/?history=${encodeURIComponent(j.former)}#overview/goal/${encodeURIComponent(j.former)}">查看原总控记录</a>`:'';
  return previous+(history.length?`<details class="pad sf10-past"><summary>同一委托的其他记录 · ${history.length}</summary>${history.map(r=>`<a href="${jobPath(r)}">${recent(r.created)} · ${esc(r.issue||filmStatus(r))}</a>`).join('')}</details>`:'');
 }
 function sfTaskLayout(j,chat,work,title){
@@ -83,8 +92,10 @@ function sfBindTask(j){
 function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting,modelOk}){
  const k=nextQuestion(),brief=source.platform==='brief';
  const options=`<div class="grid"><div class="stack">${material+methods}</div><div class="stack">${recommendation}</div></div>`;
- const summary=`<strong>${esc(skill.name)}</strong> · ${esc(choice.platform)} · ${esc(choice.audience)}
+ const summary=`<strong>${plan.autoStory?'建议 · ':''}${esc(skill.name)}</strong> · ${esc(choice.platform)} · ${esc(choice.audience)}
+ ${plan.decision?'<p class="note"><b>总控判断</b>　'+esc(sfDecisionNote(plan.decision))+'</p>':''}
  <p class="note">${esc(plan.reason)}</p><p class="note">${esc(skill.steps.join(' → '))}</p>
+ ${plan.autoStory?'<p class="note">数字员工会结合你的委托选择写法，也可自行编排。要固定写法，请在创作设置中指定。</p>':''}
  <p class="note">${choice.automaticAssets?'总控会逐镜查找原库 81 件模型、补件和个人目录。缺少的静物会尝试建模入库。':'按已选预设场景制作。'}</p>
  ${!checked&&choice.automaticAssets?'<p id="sf-planning" class="note">'+(failedPlan?'规划未完成。请打开创作设置重试。':'正在核对素材与可用依据…')+'</p>':''}
  ${plan.gap?'<p class="warn">'+esc(plan.gap)+'</p>':''}
@@ -95,7 +106,7 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  <div id="sf-saving" role="status"></div>
  ${k?'':submit}
  ${sfAttempts(conversation)}</div>${sfForm(k)}</div>`;
- const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':'补充创作重点'):waiting?'总控正在核对来源':!modelOk?'检查可用模型':'确认计划后交给数字员工';
+ const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':'补充创作重点'):waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':'确认计划后交给数字员工';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong>${next}</strong><small>${brief?'本次委托':'灵感库'} · ${esc(source.title)}</small></div><button type="button" data-dive="source">${conversation?'查看委托':'更换灵感'}</button></div>${stream}`;
  return sfTaskLayout(conversation,chat,options+(k?'<details hidden>'+submit+'</details>':''),'创作设置');
 }
@@ -110,7 +121,16 @@ async function sfSendAnswer(v){
  busy=true;clearTimeout(timer);$('alert').hidden=true;
  const btn=$('send-answer');btn.disabled=true;btn.textContent='保存中…';
  try{
+  if(conversation?.carry){
+   const link=await api('intake',{...conversation.carry,resume:true});
+   if(link.answered||!link.id){location.replace(link.studio);return}
+   candidate.id=link.id;candidate.source='brief-'+link.id;
+  }
   conversation=await api('answer',{...candidate,message:pendingMessage.id});
+  if(!conversation.fromLibrary&&conversation.source.id!==source.id){
+   const old=source;source=conversation.source;
+   data.sources=data.sources.map(s=>s.id===old.id?source:s);
+  }
   pendingMessage=null;question='';Object.assign(choice,answers());
   if(typeof history!=='undefined')history.replaceState(null,'','/sofia-film?brief='+encodeURIComponent(conversation.id));
   checked=null;failedPlan='';allowGap=false;tab='chat';
@@ -222,6 +242,11 @@ function sfExportText(j){
  const stamp=t=>t?new Date(t).toISOString():'';
  const s=j?.source||source||{},p=j?.plan||checked||choice;
  add('任务',j?.id||'尚未提交',j?.state||'讨论中','v'+(j?.revision||1));
+ if(j?.continuation)add('沿用原委托',j.former||j.previousGoal?.id,j.continuation.origin,sfDecisionNote(j.continuation));
+ if(p?.direction)add('创作方向',p.direction);
+ if(p?.decision)add('总控判断',p.decision.action,sfDecisionNote(p.decision));
+ if(p?.research?.unusable)add('未采纳的材料',p.research.unusable);
+ if(p?.check?.error)add('取材结果',p.check.error);
  add('主题',s.title);add('创建',stamp(j?.created));add('最后更新',stamp(j?.updated));
  for(const a of j?.answers||[]){add('总控',a.question);add('回答',a.value,stamp(a.at))}
  add('渠道和人群',p?.platform,p?.audience);add('公式',j?.skill?.name||skill?.name);add('模型',j?.model?.model||model?.model);

@@ -27,7 +27,7 @@ function sfPublic(row,detail=false){
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
  return {id:row.id,state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
   ...(row.kind==='film'?{stage:data.pair?.stage||data.production?.stage||null,...(data.pair?.phase==='pair'&&row.state==='rendering'&&!expired?{awaitingDevice:true}:{}),accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
-  ...(data.intake?{intake:true,former:data.previousGoal?.id}:{}),
+  ...(data.intake?{intake:true,former:data.previousGoal?.id}:data.continuation?{former:data.previousGoal?.id}:{}),
   ...(sfConversationId(data)&&!data.intake?{briefId:sfConversationId(data)}:{}),
   title:data.script?.title||data.source?.title||data.url,skillName:data.skill?.name,error:sfWriteExpired(row)?sfTimeoutReason:expired?'节点或费用确认已过期，未自动追加费用。请复核后重试。':row.issue,
   ...(data.assembling?{assembling:data.assembling,recoverable:data.recoverable}:{}),
@@ -107,7 +107,7 @@ async function sfWrite(req,env,user,owner,body){
  const reuse=row=>{
   const value=JSON.parse(row.data);
   if(row.kind!=='film'||value.intake||value.source.id!==body.source||value.source.revision!==body.revision||
-     value.model?.id!==body.model||value.skill?.id!==body.skill&&body.skill&&body.skill!=='auto')
+     value.model?.id!==body.model||(value.plan?.suggested||value.skill?.id)!==body.skill&&body.skill&&body.skill!=='auto')
    fail('本次请求编号已用于其他内容。请重新核对。');
   return sfReply(sfPublic(row,true));
  };
@@ -130,6 +130,7 @@ async function sfWrite(req,env,user,owner,body){
   if(sfBriefId(source.id))task.source.excerpt=source.excerpt;
  }
  await sfAttachDiscussion(env,owner,body,task);
+ if(plan.decision)sfAudit(task,'assessment',[plan.decision.reason,plan.decision.omitted].filter(Boolean).join(' '));
  const id=crypto.randomUUID(),now=Date.now();
  const done=await sfQuery(env,"INSERT OR IGNORE INTO sf8_jobs(id,owner,kind,state,created,updated,nonce,data) SELECT ?,?,'film','writing',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND state='writing' AND updated>?)",id,owner,now,now,body.nonce,JSON.stringify(task),owner,now-380000).run();
  if(!done.meta.changes){
@@ -177,6 +178,8 @@ async function sfVisitor(req,env,ctx,url){
  if(req.headers.get('x-workspace-id')!=='sofia'&&(!/^\/media\//.test(path)||req.headers.has('x-workspace-id')))return httpError('请切换到索菲亚。',403);
  const owner=await sfOwner(user);
  if(req.method==='GET'||(req.method==='HEAD'&&path.startsWith('/media/'))){
+  const resume=path.match(/^\/continue\/([0-9a-f-]{36})\/([1-9][0-9]{0,8})$/);
+  if(resume)return sfIntake(req,env,user,owner,{goalId:resume[1],version:Number(resume[2])},true,true);
   if(path==='/example'){const example=await sfExample(env);return example?sfReply(sfPublic(example,true)):httpError('还没有联调记录。',404)}
   if(path==='/link-check')return sfReply(await sfPairCheck(env));
   if(path==='/nodes')return sfReply(await sfNodes(env,owner));

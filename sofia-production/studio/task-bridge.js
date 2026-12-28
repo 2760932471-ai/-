@@ -4,10 +4,34 @@ function sfOldVideo(g){
  return sofiaVideoHere()&&sfVideoOrder(g.text)&&g.flow&&(['blocked','needs_input','failed','waiting','paused'].includes(g.flow.status)||
    g.flow.nodes?.some(n=>n.status==='needs_input'));
 }
+function sfContinueUrl(g){
+ return '/sofia-film?continue='+encodeURIComponent(g.id)+'&version='+encodeURIComponent(g.version);
+}
+function sfGoToCreative(g,action){
+ if(!sfOldVideo(g))return false;
+ const next=sfContinueDecision(g);
+ if(!next||action&&action!==next.step)return false;
+ const linked=sfInboxRows.find(r=>r.g.former===g.id&&r.g.formerVersion===g.version);
+ location.replace(linked?.g.sfLink||sfContinueUrl(g));
+ return true;
+}
+function sfArchivedView(g){
+ const historical=new URLSearchParams(location.search).get('history')===g.id;
+ if(historical||!['discussion','tasks'].includes(state.tab)||!sfOldVideo(g)||!sfContinueDecision(g))return;
+ // A normal visit continues the unfinished commission. Viewing the audit
+ // record is an explicit, separate navigation and remains entirely read-only.
+ queueMicrotask(()=>{
+  if(state.view==='overview'&&!state.home&&['discussion','tasks'].includes(state.tab)&&current()?.id===g.id&&
+     current()?.version===g.version&&sofiaVideoHere())sfGoToCreative(current());
+ });
+ return '<section class="workbench"><div class="goal-space">'+sfResumeVideo(g)+'</div></section>';
+}
 function sfResumeVideo(g){
  if(!sfOldVideo(g))return '';
  const linked=sfInboxRows.find(r=>r.g.former===g.id&&r.g.formerVersion===g.version);
  if(linked)return `<div class="sf9-resume"><b>旧分析记录</b><span>视频制作已转入关联任务。这里仅显示当时的分析进度。</span><a class="primary" href="${esc(linked.g.sfLink)}">继续已关联的视频</a></div>`;
+ const next=sfContinueDecision(g);
+ if(next)return `<div class="sf9-resume"><b>可直接继续创作</b><span>${esc(next.reason)} 下方保留旧分析记录。</span><a class="primary" href="${esc(sfContinueUrl(g))}">继续视频任务</a></div>`;
  const reason=g.flow.nodes?.some(n=>n.status==='needs_input'&&n.capability==='analysis.reason')?'旧流程在等比较资料。':'旧流程仍在等待处理。';
  return `<div class="sf9-resume"><b>旧分析记录 · 未启动渲染</b><span>${reason}重试分析不会生成视频。已有分镜请从任务列表打开原视频。转入制作会保留本页，确认前不写稿。</span>
  <button type="button" class="primary" data-sf9-resume="${esc(g.id)}">转入视频制作</button></div>`;
@@ -54,8 +78,13 @@ function sfGroupVideos(jobs){
 function sfJoinInbox(rows){
  if(!sofiaVideoHere())return rows;
  const superseded=new Set(sfInboxRows.filter(a=>a.g.former).map(a=>a.g.former+'/'+a.g.formerVersion));
- return [...rows.filter(({g})=>!superseded.has(g.id+'/'+g.version)).map(r=>sfOldVideo(r.g)?
-  {...r,g:{...r.g,displayTitle:'旧分析 · '+(r.g.displayTitle||r.g.text)},detail:'旧分析记录 · 尚未派发渲染。请进入视频制作，或打开已有分镜。'}:r),...sfInboxRows];
+ return [...rows.filter(({g})=>!superseded.has(g.id+'/'+g.version)).map(r=>{
+  const {g}=r;
+  if(!sfOldVideo(g))return r;
+  if(sfContinueDecision(g))return {...r,g:{...g,displayTitle:g.displayTitle||g.text,sfLink:sfContinueUrl(g),assignedEmployeeName:'目标总控'},
+   status:{group:'attention',label:'待确认'},detail:'视频 · 无需等待备选比较，继续确认渠道和人群'};
+  return {...r,g:{...g,displayTitle:'旧分析 · '+(g.displayTitle||g.text)},detail:'旧分析记录 · 尚未派发渲染。请进入视频制作，或打开已有分镜。'};
+ }),...sfInboxRows];
 }
 function sfHistoryVideo({g,status,detail}){
  return `<li><a class="inbox-row sf10-link" href="${g.sfLink}"><span class="history-title"><span class="history-icon">${icon('file')}</span><span class="history-name"><strong>${esc(g.displayTitle)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span></span></a>

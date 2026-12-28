@@ -10,7 +10,7 @@ const sfTopicScore=(s,terms)=>terms.reduce((n,v)=>n+(s.includes(v)?v.length:0),0
 async function sfResearch(ctx,source,body,made=[]){
  const goal=sfWords(body.goal,180),request=[source.platform==='brief'?source.excerpt:source.title,goal].filter(Boolean).join('，');
  // An inspiration headline supplies a theme. Only the commission can require research.
- const need=sfNeedSources(source.platform==='brief'?request:goal),terms=sfTopicTerms(request);
+ const {need,optional}=sfCommission(source.platform==='brief'?request:goal),terms=sfTopicTerms(request);
  // Query alternate catalogue words when a brief uses a colloquial name.
  const variants={'橱柜':['厨柜','厨房收纳','厨房布局'],'厨柜':['橱柜','厨房收纳'],'餐边柜':['餐边墙','餐厅收纳'],'岛台':['厨房中岛'],'衣橱':['衣柜'],'餐椅':['餐桌椅']};
  for(const word of [...terms])for(const alt of variants[word]||[])if(!terms.includes(alt)&&terms.length<12)terms.push(alt);
@@ -87,7 +87,7 @@ async function sfResearch(ctx,source,body,made=[]){
  const wants=!need.local&&(need.hard||body.lookup===true||source.links?.length>0||!(source.angle||source.excerpt));
  if(body.url&&!need.local)addPage(sfPageURL(body.url),'本次补充');
  const url=need.local?'':body.url?sfPageURL(body.url):(wants?pages[0]?.url||'':'');
- return {need,wants:!!wants,query,terms,routes,evidence,ideas,pages,url,candidates,at:t};
+ return {need,optional,wants:!!wants,query,terms,routes,evidence,ideas,pages,url,candidates,at:t};
 }
 function sfRecentDate(m,info){
  const y=+m[1],month=+m[2]-1,day=+m[3],d=Date.UTC(y,month,day);
@@ -112,6 +112,8 @@ function sfFieldMatches(text,metrics){
 }
 function sfProofFields(r,info){
  if(!r||!sfTopicScore(r.text,info.terms))return [];
+ if(info.need.only==='document'&&r.channel!=='原任务资料'||info.need.only==='knowledge'&&r.channel!=='空间知识库'||
+    info.need.only==='official'&&r.platform!=='索菲亚官网')return [];
  if(info.need.fresh){
   const dates=[...r.text.matchAll(/(20\d\d)[年./-](\d{1,2})[月./-](\d{1,2})/g)];
   if(!dates.some(m=>sfRecentDate(m,info)))return [];
@@ -132,7 +134,7 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  }
  const coverage=new Set();
  info.usable=[];
- for(const e of [...info.evidence,...(plan.evidence?[{text:plan.evidence.text,ref:'P1'}]:[])]){
+ for(const e of [...info.evidence,...(plan.evidence?[{text:plan.evidence.text,ref:'P1',platform:plan.evidence.platform}]:[])]){
   const fields=sfProofFields(e,info);
   if(fields.length)info.usable.push(e.ref);
   fields.forEach(x=>coverage.add(x));
@@ -150,13 +152,21 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  if(info.unresolved&&info.pages.length>1){
   info.alternatives=info.pages.filter(x=>x.url!==info.url);
  }
- info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need]));
+ const explicit=!info.need.local&&(body.lookup===true||dispatch);
+ plan.decision=sfResolveResearch(info,explicit&&!plan.evidence);
+ if(!info.unresolved&&!plan.evidence&&!explicit){
+  plan.browser={mode:'reuse',question:info.query,reason:plan.decision.reason};
+ }
+ info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action]));
  plan.research=info;
  if(sfBriefId(source.id)&&!body.goal)plan.goal=source.excerpt;
  const seconds=Number(plan.goal.match(/(?:^|[^\d])(\d{1,3})\s*秒/)?.[1]);
  if(seconds)plan.lengthSeconds=seconds;
  if(book){
   plan.scene=null;plan.automaticAssets=true;
+  if(body.formula==='auto'){
+   plan.autoStory=true;plan.suggested=plan.formula;
+  }
   const named=sfFindFamily((source.platform==='brief'?source.excerpt:'')+' '+(body.goal||''));
   plan.series=body.series&&body.series!=='auto'?body.series:named||null;
   plan.canFilm=true;plan.gap='';
@@ -168,11 +178,12 @@ async function sfSignedPlan(env,owner,ctx,source,body){
  const info=plan.research;
  if(!body.research||body.research!==info.fingerprint)fail('可用资料或来源有变化，请重新核对总控计划。');
  if((body.evidence||null)!==(plan.evidence?.id||null))fail('原文已更新或授权过期，请核对来源。');
- if(['queued','rendering'].includes(plan.check?.state)&&!body.allowGap)fail('正在核对原文，可以等候或明确选择保留缺口。');
- if(info.unresolved||!plan.evidence&&plan.browser.mode!=='reuse'||info.unusable&&!info.usable.length){
+ if(plan.browser.mode!=='reuse'&&['queued','rendering'].includes(plan.check?.state)&&!body.allowGap)fail('正在核对原文，可以等候或明确选择保留缺口。');
+ if(info.unresolved||!plan.evidence&&plan.browser.mode!=='reuse'){
   if(body.allowGap!==true)fail('请补充来源，或确认仅写不含未核实事实的示意稿。');
   plan.browser.gap=info.unusable||plan.check?.error||'缺可复核的来源，只写创作草案。';
   info.restricted=true;
+  plan.decision={action:'restricted',reason:'你已选择只写通用示意稿。',omitted:'省去无法核实的事实和结论。'};
  }
  if(body.scriptOnly){plan.canFilm=false;plan.gap='仅写脚本。';}
  return plan;

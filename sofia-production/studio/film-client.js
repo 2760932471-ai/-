@@ -78,7 +78,7 @@ function author(){
  skill=sfFormula(plan.formula);
  const modelOk=!!model&&!!data.employee&&!data.readOnly;
  const needs=!!plan.research?.unresolved||plan.browser.mode!=='reuse'&&!plan.evidence;
- const waiting=['queued','rendering'].includes(plan.check?.state);
+ const waiting=plan.browser.mode!=='reuse'&&['queued','rendering'].includes(plan.check?.state);
  const image=/^demo-(\d+)$/.exec(source.id)?.[1],example=source.id.startsWith('studio-');
  const visual=example?'/api/sofia/studio/media/v4r1/proofs/'+source.id.slice(7)+'-1.jpg':PICS[image];
  const material=section(brief?'本次委托':'灵感素材',`<select id="source" aria-label="选择灵感素材">${opts(data.sources,source.id)}</select>
@@ -426,11 +426,13 @@ async function init(){
  if(view==='read'){reader();timer=setInterval(pollReader,19000);return}
  const resume=qs.get('resume')?await api('jobs/'+encodeURIComponent(qs.get('resume'))):null;
  if(resume&&(!resume.link||resume.kind!=='read'))throw Error('找不到关联的取材记录。');
- const requested=qs.get('brief'),wanted=resume?.link.source||(requested?'brief-'+requested:qs.get('source')||'demo-11');
+ const carry=qs.has('continue')?await api('continue/'+encodeURIComponent(qs.get('continue'))+'/'+encodeURIComponent(qs.get('version'))):null;
+ if(carry?.studio){location.replace(carry.studio);return}
+ const requested=carry?.id||qs.get('brief'),wanted=resume?.link.source||(requested?'brief-'+requested:qs.get('source')||'demo-11');
  let brief=null;
  let selectedId=wanted;
  if(wanted.startsWith('brief-')){
-  brief=await api('jobs/'+encodeURIComponent(wanted.slice(6)));
+  brief=carry||await api('jobs/'+encodeURIComponent(wanted.slice(6)));
   if(!brief?.intake||brief.state!=='draft'||!brief.fromLibrary&&brief.source.id!==wanted)throw Error('这条视频委托不可用。');
   conversation=brief;
   if(brief.fromLibrary)selectedId=brief.source.id;

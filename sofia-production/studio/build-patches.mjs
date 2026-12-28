@@ -61,8 +61,39 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
   s=once(s,'function workspaceHome(){\n const {filtersHTML','function workspaceHome(){\n void sfSyncInbox();\n const {filtersHTML');
   s=once(s,'<h2 id="history-list-title">任务列表</h2>',`<h2 id="history-list-title">任务列表</h2>\${sofiaVideoHere()?'<button class="text-button" data-sf10-status>'+(sfInboxError?' · '+sfInboxError+'，点击重试':'')+'</button>':''}`);
   s=once(s,'  void workforceUI.sfRefreshNodes();','  void workforceUI.sfRefreshNodes();\n  if(state.home||!sofiaVideoHere())void sfSyncInbox();');
+  s=once(s,'if(state.home||!g)return workspaceHome();','if(state.home||!g)return workspaceHome();if(sofiaVideoHere()){const handoff=sfArchivedView(g);if(handoff)return handoff}');
+  s=once(s,'async function act(kind,extra={},id=state.goal){const result=await post(',
+   `async function act(kind,extra={},id=state.goal){
+    if(kind==='retry'&&id===state.goal&&current()&&(!extra.expectedVersion||extra.expectedVersion===current().version)&&sfGoToCreative(current(),extra.nodeId))return current();
+    const result=await post(`);
   s=once(s,'<div class="goal-tabs" role="tablist"', '${sfResumeVideo(g)}<div class="goal-tabs" role="tablist"');
   return once(s,'   pickBrowser.arm(g);','   if(g.mode==="sofia-film"){if(browserWorkspace()==="sofia")location.assign("/sofia-film?brief="+encodeURIComponent(g.id));return}\n   pickBrowser.arm(g);');
  });
- return imagesPatch({once,patch,backend});
+ return imagesPatch({once,patch,backend:adaptivePlanning(backend,once)});
+}
+
+// The private runtime is pinned. Fail at build time if any of its anchors change.
+function adaptivePlanning(backend,once){
+ let b=once(backend,'tg(I,I.flow.policy,I.flow.model,ne,s().flowTemplates||[],de,s().employees)',
+  'tg(I,I.flow.policy,I.flow.model,ne,s().flowTemplates||[],de,s().employees,U?.id)');
+ b=once(b,'function tg(e,t,n,s,i=[],r=[],o=[]){','function tg(e,t,n,s,i=[],r=[],o=[],sfWorkspace){');
+ b=once(b,'S=_n(v,GT+b+', 'sfAdvisory=sfFlexibleGoal(sfWorkspace,e,l),S=_n(v,GT+b+');
+ b=once(b,'不要把可用连接器误报为缺少能力。",{goal:l.brief,','不要把可用连接器误报为缺少能力。"+(sfAdvisory?sfCreativeInstruction:""),{goal:l.brief,');
+ b=once(b,'let C=q?.clarification;if(q?.investigateBeforeAction','if(sfAdvisory)q=sfOptionalPlan(q,e.text);let C=q?.clarification;if(q?.investigateBeforeAction');
+ b=once(b,'let w=l===d.contract?d:Ep(l,t);P=ro(l,KT(q',
+  'if(sfAdvisory&&l!==d.contract&&sfDeliveryEvidence(q,e.text))l.decision.deliveryEvidence=true;let w=l===d.contract?d:Ep(l,t);P=ro(l,KT(q');
+ b=once(b,'N=()=>Hl(q()),z=()=>Bi(e()),O=j=>','N=()=>Hl(q()),z=()=>Bi(e()),sfActs=j=>sfFlexibleGoal(e()?.id,j,j.flow?.plan?.contract),O=j=>');
+ b=once(b,'$t=await Bt({priorMethods:bn,suggestedNeed:de,','$t=await Bt({sfAdvisory:!!he&&sfActs(j),priorMethods:bn,suggestedNeed:de,');
+ b=once(b,'"revise_investigation":"design_investigation",\'从这次目标本身','"revise_investigation":"design_investigation",e.sfAdvisory?sfDirectionInstruction:\'从这次目标本身');
+ b=once(b,'o=await r(),a=D6(n,o,e.request,i);','sfDesign=async correction=>{let proposal=await r(correction);return e.sfAdvisory?sfChosenDirection(proposal):proposal},o=await sfDesign(),a=D6(n,o,e.request,i);');
+ b=once(b,'a=D6(n,await r("上次框架未通过校验。','a=D6(n,await sfDesign("上次框架未通过校验。');
+ // Reassess old dependencies before a business prompt can be called.
+ b=once(b,'if(I.capability==="research.compare"){let he=ve.find(Tt=>Tt.capability==="sourcing.1688"',
+  `if((I.capability==="research.compare"||I.capability==="analysis.reason"&&ct||I.capability==="copy.video"&&j.flow.plan.contract?.decision?.inquiry?.remainingDelivery)
+   &&sfActs(j)&&sfResearchOutcome(qt,sfCommission(j.text).optional)){
+   await ue({phase:"creative_reassessment",origin:sfResearchOutcome(qt,sfCommission(j.text).optional),next:"confirm_video_brief"});
+   return Kt(sfHandoffNote)
+  }
+  if(I.capability==="research.compare"){let he=ve.find(Tt=>Tt.capability==="sourcing.1688"`);
+ return b;
 }

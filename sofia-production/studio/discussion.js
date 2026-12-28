@@ -52,6 +52,10 @@ async function sfAttachDiscussion(env,owner,body,task){
  if(!answers.audience||!answers.platform||answers.audience!==task.plan.audience||answers.platform!==task.plan.platform||
     answers.goal&&answers.goal!==task.plan.goal)fail('请先在讨论中确认受众、渠道和主题。',422);
  task.answers=d.answers;task.discussionId=id;
+ if(d.continuation&&d.previousGoal){
+  task.continuation=d.continuation;
+  task.previousGoal={id:d.previousGoal.id,version:d.previousGoal.version};
+ }
 }
 // Thin, allowlisted feed. Documents, instructions, prompts, replies and attachment
 // contents do not enter the inbox. Clients page by the stable created,id tuple.
