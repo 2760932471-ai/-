@@ -27,6 +27,8 @@ async function sfMachine(req,env,url){
  const {type,build,job,lease,blob,digest,body,now}=await sfAuthenticate(req,env,path);
  if(path==='/check')return sfReply({api:2,mode:'sofia',readOnly:sfReadOnly(env),clock:now});
  if(sfReadOnly(env))fail('空间只读。',423);
+ if(type==='film'&&path==='/link-test')return sfReply(await sfPairCheck(env,true));
+ if(type==='film'&&path==='/link-pump')return sfLinkPump(env);
  if(type==='archive')return sfArchiveAdmin(env,path,{blob,body,digest});
  if(path.startsWith('/archive'))fail('此节点不能操作归档。',403);
  if(path==='/preview'||sfFrameRoute.test(path))return sfFrameSession(env,path,{job,lease,body,type,now,blob,digest});

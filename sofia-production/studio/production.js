@@ -42,7 +42,9 @@ function sfCanRevise(row,data){
 }
 async function sfReviseData(row,data,body){
  if(!sfCanRevise(row,data)||!Number.isInteger(body.index)||body.index<1||body.index>data.board.shots.length)fail('此版本暂时不能改镜头。');
+ const meta=body.headline===true?sfReviewTitle(data,body):null;
  let shot=data.board.shots[body.index-1];
+ if(meta){body.caption=shot.caption;body.delay=shot.delay;delete body.edit}
  const history=shot.cast?{intent:data.intent[body.index-1],assets:shot.assets,visual:shot.visual,view:shot.view,move:shot.move}:null;
  const caption=sfWords(body.caption,33),delay=body.delay??0;
  const canDelay=['test','extend','return','convert','lift'].includes(shot.action)&&data.scene;
@@ -50,19 +52,19 @@ async function sfReviseData(row,data,body){
   sfBlocked.test(caption)||!sfContinuity(data.scene,shot.action,caption,shot.visual)||
   data.board.shots.some(s=>s.index!==body.index&&s.caption===caption))fail('请检查字幕完整性、重复内容、画面约束或本镜字数。',422);
  if(!Number.isInteger(delay)||delay<0||delay>Math.min(24,Math.floor(shot.frames/3))||(!canDelay&&delay))fail('动作延迟超出当前镜头允许的范围。',422);
- if(data.scene?.library&&sfClaimProblem(caption,shot.quote))fail('字幕需要相关引用。',422);
+ if(!meta&&data.scene?.library&&sfClaimProblem(caption,shot.quote))fail('字幕里「'+sfClaimFlags(caption,shot.quote)[0].term+'」需要同镜引用。',422);
  const edited=sfAdjustShot(data,shot,body);
  shot=data.board.shots[body.index-1];
- if(!edited&&caption===shot.caption&&delay===(shot.delay||0))fail('本镜没有改动。',422);
+ if(!meta&&!edited&&caption===shot.caption&&delay===(shot.delay||0))fail('本镜没有改动。',422);
  const log=data.changes||[];
  if(log.length>=48)fail('已保留 48 次改动，请另建任务。');
  log.push({revision:data.revision,index:body.index,caption:shot.caption,delay:shot.delay||0,digest:data.digest,
-  ...(history?{history}:{}),at:Date.now(),preview:data.preview||null,output:row.result?JSON.parse(row.result):null});
+  ...(history?{history}:{}),...(meta?{meta}:{}),...(data.checks?.length?{checks:data.checks}:{}),at:Date.now(),preview:data.preview||null,output:row.result?JSON.parse(row.result):null});
  data.changes=log;data.revision++;shot.caption=caption;data.script.lines[body.index-1]=caption;
  if(delay)shot.delay=delay;else delete shot.delay;
  if(data.board.version===4)sfBindBoard(data,data.board);
  data.digest=await sfHash(JSON.stringify(sfTake(data.board)));
- delete data.production;delete data.preview;delete data.acceptedAt;
+ delete data.pair;delete data.production;delete data.preview;delete data.acceptedAt;
 }
 async function sfProduce(req,env,user,owner,row,data,op,body){
  if(row.kind!=='film'||data.commission||!data.board||!data.digest||body.confirmed!==true||body.digest!==data.digest||
@@ -76,9 +78,13 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
  if(op==='accept'){
   if(row.state!=='ready'||result?.stage!=='master'||!result.verified||body.sha256!==result.sha256||result.digest!==data.digest)fail('请先核对本次正式片。');
   data.acceptedAt=now;
+ }else if(op==='recast'){
+  if(row.state!=='draft'||!sfCanRevise(row,data)||data.preview||result)fail('请先核对草稿版本。');
+  await sfRecast(data);progress=0;
  }else if(op==='revise'){
   await sfReviseData(row,data,body);state='draft';progress=0;savedResult=null;
  }else{
+  if(data.pair)fail('本轮已结束。请在原记录查看结果，未重新授权节点。');
   if(!data.scene||!data.board||data.plan?.canFilm===false||!['approve','master','retry'].includes(op))fail('当前版本不能提交三维制作。',422);
   const stage=op==='retry'?data.production?.stage||'preview':op==='master'?'master':'preview';
   if(op==='retry'?row.state!=='failed':op==='approve'?row.state!=='draft':row.state!=='ready'||result?.stage!=='preview')fail('当前制作阶段已变化。');
@@ -102,6 +108,7 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
   if(stage==='master')data.preview=preview;
   state='queued';progress=0;savedResult=null;
  }
+ sfAudit(data,op,({recast:'保留原稿，逐镜复核并补齐三维部件。未再次调用写稿模型。',revise:body.headline?'修改标题和创意':'修改第 '+body.index+' 镜，已复核选材与引用。',approve:'已授权动作预演',retry:'人工重试本阶段',master:'已确认预演，提交正式片',accept:'已验收成片'})[op],now);
  const saved=await sfQuery(env,'UPDATE sf8_jobs SET state=?,updated=?,progress=?,data=?,result=?,issue=NULL,lease=NULL,until=NULL,retries=0 WHERE id=? AND owner=? AND state=? AND data=? AND updated=?',
    state,now,progress,JSON.stringify(data),savedResult,row.id,owner,row.state,row.data,row.updated).run();
  if(!saved.meta.changes)fail('此操作已经处理，请刷新核对。');

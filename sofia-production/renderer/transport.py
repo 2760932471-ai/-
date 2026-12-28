@@ -31,7 +31,7 @@ class PrivateStation:
         if self.kind=='archive':
             if not re.fullmatch(r'/archive(?:-(?:status|seal|download)|(?:-check)?/[0-9]{1,2})',path):
                 raise ValueError('invalid archive action')
-        elif path not in ('/check','/claim','/progress','/upload','/complete','/error','/ping','/proof-start','/proof-finish','/proof-status','/proof-close','/preview') and not re.fullmatch(r'/still/[1-7]/[0-9]{1,4}',path):
+        elif path not in ('/link-test','/link-pump','/check','/claim','/progress','/upload','/complete','/error','/ping','/proof-start','/proof-finish','/proof-status','/proof-close','/preview') and not re.fullmatch(r'/still/[1-7]/[0-9]{1,4}',path):
             raise ValueError('invalid station action')
         raw=payload if isinstance(payload,bytes) else envelope(payload or {})
         stamp=str(int(time.time()*1000)); nonce=str(uuid.uuid4())

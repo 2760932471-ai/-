@@ -39,7 +39,7 @@ export function sfPageOptions(info){
  ${info.pages.map((p,i)=>`<button type="button" data-page="${i}" aria-pressed="${info.url===p.url}" title="${esc(p.url)}">${esc(p.platform)} · ${esc(p.title)}</button>`).join('')}</div>`;
 }
 export function sfShotCard(shot,catalogue){
- const rows=shot.assets.map(id=>catalogue.find(x=>x.id===id)).filter(Boolean);
+ const rows=shot.assets.map(id=>catalogue.find(x=>x.id===id)).filter(Boolean).map(row=>shot.cast?.find(c=>c.id===row.id)?.fit?{...row,motion:row.feature||'已补件'}:row);
  const pose=({show:'',open:'展开',close:'复位',hold:'保持',cycle:'往返'})[shot.pose];
  return `<div class="sf-shot-pick">${cards(rows)}
  ${shot.reason?`<p class="note">选材依据　${esc(shot.reason)}</p>`:''}

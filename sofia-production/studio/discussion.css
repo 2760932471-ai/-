@@ -1,0 +1,76 @@
+/* Discussion inherits the workspace navigation, ink, divider and action colors. */
+.sf10-task .pages,.sf10-task>header nav{display:none}
+.sf10-task{font-size:14px;background:#f3f4f6}
+.sf10-task .bar{margin:0;background:white;padding:15px 30px 9px;align-items:center}
+.sf10-task h1{font-size:23px;line-height:1.45;margin-top:8px;overflow-wrap:anywhere}
+.sf10-task main.frame{padding:0 0 22px;max-width:none}
+.sf10-task .back{font-size:13px}
+.sf10-task .bar>div:first-child{width:100%}
+.sf10-task .bar>div:first-child:before{content:"主办人 · 目标总控";display:inline-block;position:absolute;font-size:13px;color:var(--blue);margin-left:97px}
+.sf10-task #alert{margin:10px 28px}
+.sf10-tabs{display:flex;align-items:center;gap:25px;border-bottom:1px solid var(--line);background:white;padding:7px 30px 0}
+.sf10-tabs button,.sf10-progress button,.sf10-foot button{border:none;background:none;color:#55637b;border-radius:0;padding:9px 0;min-height:0;font-size:14px}
+.sf10-tabs button[aria-pressed=true]{color:var(--blue);border-bottom:2px solid currentColor;font-weight:600}
+.sf10-tabs .sf10-export,.sf10-progress button,.sf10-foot button{margin-left:auto;color:var(--blue)}
+.sf10-tabs button:hover,.sf10-progress button:hover,.sf10-foot button:hover{text-decoration:underline;background:none}
+.sf10-task [data-page-pane]{padding:17px clamp(14px,2vw,32px) 0}
+.sf10-task [hidden]{display:none!important}
+.sf10-task [data-page-pane="chat"]{height:max(506px,calc(100dvh - 229px));display:flex;flex-direction:column;gap:14px}
+.sf10-progress,.sf10-discuss,.sf10-steps{background:white;border-radius:11px;box-shadow:0 3px 18px #12203808;border:1px solid #edf0f5}
+.sf10-progress,.sf10-foot{display:flex;align-items:center;gap:14px;padding:10px 20px}
+.sf10-progress div{flex:1;min-width:0}
+.sf10-progress small,.sf10-text small{display:block;color:#62728c}
+.sf10-progress small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.sf10-dot{background:#175be2;width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 8px #e7efff;margin-inline:6px}
+.sf10-discuss{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#sf-thread{flex:1;overflow:auto;padding:20px max(18px,calc((100% - 872px)/2)) 16px;overscroll-behavior:contain}
+.sf10-msg{display:flex;align-items:flex-start;gap:12px;margin-bottom:22px}
+.sf10-avatar{display:grid;place-items:center;flex:0 0 32px;aspect-ratio:1;color:white;background:#0c54d8;font-size:13px;border-radius:10px;font-weight:600}
+.sf10-msg>div{max-width:min(85%,720px);min-width:0}
+.sf10-by{font-size:12px;color:var(--dim);margin-bottom:6px}
+.sf10-text{font-size:15px;line-height:1.8;background:#f3f4f6;padding:12px 17px;border-radius:4px 12px 12px;white-space:normal;overflow-wrap:anywhere}
+.sf10-text small{margin-top:4px}
+.sf10-text summary{font-size:14px;cursor:pointer;color:var(--blue)}
+.sf10-msg.mine{flex-direction:row-reverse}
+.sf10-msg.mine .sf10-avatar{background:#e3ebfd;color:#315b9c}
+.sf10-msg.mine .sf10-text{background:#eaf1ff;border-radius:12px 4px 12px 12px}
+.sf10-msg.mine .sf10-by{text-align:right}
+.sf10-answers,.sf10-send{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+.sf10-answers button,.sf10-answers a,.sf10-send button{font-size:14px;min-height:35px;padding:6px 13px;line-height:1.5;border-radius:7px}
+.sf10-answers button:not(.primary){border-color:#d8e0f0;background:white;color:#134da9}
+.sf10-answers button:not(.primary):hover{border-color:var(--blue)}
+.sf10-compose,.sf10-foot{margin:8px auto 18px;width:min(calc(100% - 32px),900px);padding:12px 16px;border:1px solid #e1e5ee;border-radius:14px;box-shadow:0 5px 21px #1720340d}
+.sf10-compose:focus-within{border-color:#82adff}
+.sf10-compose textarea,.sf10-task #new-idea{font:inherit;display:block;box-sizing:border-box;width:100%;resize:vertical;border:1px solid var(--line);padding:10px;border-radius:8px}
+.sf10-compose textarea{border:none;outline:none;background:transparent;padding:4px;min-height:42px;max-height:130px}
+.sf10-send{margin-top:5px;justify-content:flex-end;color:var(--dim)}
+.sf10-send small{font-size:12px}
+.sf10-task #submit{width:auto;padding-inline:18px}
+#sf-thread .box{margin-left:44px;max-width:720px;padding:16px;box-shadow:none}
+#sf-thread .box h2{font-size:16px}
+.sf10-foot{justify-content:space-between;color:var(--dim)}
+.sf10-steps{max-width:1050px;margin:auto}
+.sf10-step{border-top:1px solid var(--line);padding:19px 0;display:grid;grid-template-columns:30px 1fr auto;align-items:start;gap:10px}
+.sf10-step:first-of-type{margin-top:16px}
+.sf10-step p{margin-top:4px}
+.sf10-past a{display:block;margin:9px 0}
+#sf-saving:not(:empty){padding:12px 16px;background:#eef4ff;color:#1452b3;border-radius:8px;margin:8px 0 14px}
+@media(max-width:800px){
+ .sf10-task .bar{padding:14px 16px 8px}.sf10-task h1{font-size:19px}
+ .sf10-tabs{padding:0 14px;gap:16px;white-space:nowrap;overflow:auto}
+ .sf10-tabs button{font-size:13px}.sf10-task [data-page-pane]{padding:11px 9px 0}
+ .sf10-task [data-page-pane="chat"]{height:max(460px,calc(100dvh - 215px));gap:9px}
+ .sf10-progress{padding:8px 13px;gap:9px}.sf10-progress button{font-size:12px}
+ #sf-thread .box{margin-left:0}.sf10-text{padding:10px 12px;font-size:14px}
+ .sf10-compose,.sf10-foot{margin:4px auto 10px;width:calc(100% - 20px);padding:9px 12px}
+ .sf10-msg{gap:8px}.sf10-avatar{flex-basis:26px;font-size:11px}
+ .sf10-foot span{font-size:12px;max-width:60%}
+}
+.sf10-relay{margin-top:14px;padding:16px 17px;border-radius:9px;background:#f4f8ff;border:1px solid #d9e5ff}
+.sf10-relay h3{margin-bottom:9px}
+.sf10-relay p,.sf10-relay small,.sf10-relay details{margin-top:9px;display:block;line-height:1.7}
+.sf10-relay summary{cursor:pointer;color:var(--blue)}
+.sf10-relay textarea{width:100%;display:block;overflow-wrap:anywhere}
+.sf10-relay .sf10-actions{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
+.sf10-relay .check input{flex-shrink:0}
+.sf10-task #sf-link:target{outline:2px solid var(--blue)}

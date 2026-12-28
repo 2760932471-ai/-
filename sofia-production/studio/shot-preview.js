@@ -25,9 +25,9 @@ const box=(w,h,d,color)=>{
  o.receiveShadow=true;return o;
 };
 async function member(spec,signal){
- const {id,sha}=spec;
+ const {id}=spec,sha=spec.fit||spec.sha;
  if(!/^[A-Z]{3,10}\.[A-Z]\d\d$/.test(id)||!/^[a-f0-9]{64}$/.test(sha))throw Error('不在三维资产目录');
- const r=await fetch('/api/sofia/studio/media/v4r1/glb/'+encodeURIComponent(id)+'.glb',{mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'X-Workspace-Id':'sofia'}});
+ const r=await fetch('/api/sofia/studio/media/'+(spec.fit?'fittings/':'v4r1/glb/')+encodeURIComponent(id)+'.glb',{mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'X-Workspace-Id':'sofia'}});
  if(!r.ok||Number(r.headers.get('content-length'))>16000000)throw Error('三维文件暂时不可读');
  const buffer=await r.arrayBuffer();
  const checksum=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',buffer)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -74,14 +74,41 @@ window.sfStage=function(host){
  stage.add(light,fill,new T.HemisphereLight(0xfff6e8,0x806753,.74));
  const floor=box(80,.12,80,0xd1c3b0),back=box(52,12.3,.18,0xe4ded5);
  floor.position.y=-.061;back.position.set(0,6.1,-2.39);
- stage.add(floor,back);
+ const joinery=new T.Group();stage.add(floor,joinery);joinery.add(back);
  for(const x of [-3.08,3.08]){
-  const wood=box(.77,10,.18,0x927058);wood.position.set(x,5,-2.21);stage.add(wood);
+  const wood=box(.77,10,.18,0x927058);wood.position.set(x,5,-2.21);joinery.add(wood);
   for(let i=0;i<12;i++){
-   const strip=box(.045,10,.082,0xa18169);strip.position.set(x-.33+.06*i,5,-2.086);stage.add(strip);
+   const strip=box(.045,10,.082,0xa18169);strip.position.set(x-.33+.06*i,5,-2.086);joinery.add(strip);
   }
  }
  const assets=new Map(),pending=new Map(),abort=new AbortController();
+ const walk=new T.Group(),spots=[];
+ const points=[[-1.55,.986],[-1.085,.812],[-.41,.76],[-.48,1.054],[.207,.838],[.64,.91],[.731,1.096]];
+ for(let j=1;j<points.length;j++){
+  const [x,z]=points[j-1],[u,v]=points[j],n=Math.max(1,Math.floor(Math.hypot(u-x,v-z)/.128));
+  for(let i=0;i<n;i++){
+   const t=(i+.5)/n,dash=box(.08,.004,.022,0xfff7e8);
+   dash.position.set(x+(u-x)*t,.006,z+(v-z)*t);dash.rotation.y=-Math.atan2(v-z,u-x);walk.add(dash);
+  }
+ }
+ for(const ink of [0x167772,0xd78232]){
+  const mark=new T.Group();
+  for(const [inside,r,y,c] of [[0,.18,.015,ink],[.152,.168,.024,0xfff7e8],[0,.037,.025,0xfff7e8],[.229,.245,.013,ink]]){
+   const o=new T.Mesh(new T.RingGeometry(inside,r,48),new T.MeshBasicMaterial({color:c,side:T.DoubleSide}));
+   o.rotation.x=-Math.PI/2;o.position.y=y;mark.add(o);
+  }
+  spots.push(mark);walk.add(mark);
+ }
+ stage.add(walk);walk.visible=false;
+ function trail(s,t){
+  const path=s.camera.path;walk.visible=!!path;
+  if(!path)return;
+  const u=path==='share'&&s.action==='drawer'?4+smooth(t)*1.64:smooth((t-.07)/.80)*(points.length-1);
+  const i=Math.min(points.length-2,Math.floor(u)),r=u-i;
+  const [x,y]=points[i],[a,b]=points[i+1];
+  spots[0].position.set(x+(a-x)*r,0,y+(b-y)*r);
+  spots[1].visible=path==='share';spots[1].position.set(1.191,0,.983);
+ }
  let closed=false;
  function load(spec){
   if(pending.has(spec.id))return pending.get(spec.id);
@@ -91,7 +118,7 @@ window.sfStage=function(host){
   }).catch(e=>{pending.delete(spec.id);throw e});
   pending.set(spec.id,promise);return promise;
  }
- const ready=s=>s.cast.every(item=>assets.get(item.id)?.sha===item.sha);
+ const ready=s=>s.cast.every(item=>assets.get(item.id)?.sha===(item.fit||item.sha));
  function draw(s,t){
   if(closed||!ready(s)||renderer.getContext().isContextLost())throw Error('当前镜头无法预演');
   for(const {root,base} of assets.values())root.visible=base.visible=false;
@@ -106,7 +133,10 @@ window.sfStage=function(host){
    if(spec.rig==='tray')root.position.y+=.187*u;
   }
   const p=smooth(t),mark=s.camera;
-  const [x,y,z]=mark.look.map(v=>v/1000);
+  joinery.position.z=s.cast.some(c=>c.fit)?1.836:0;
+  trail(s,t);
+  const u=mark.end?smooth((t-(s.action==='doors'?.37:.14))/(s.action==='doors'?.55:.73)):0;
+  const [x,y,z]=mark.look.map((v,i)=>(v*(1-u)+(mark.end?.[i]??0)*u)/1000);
   const az=radians(mark.azimuth+(s.move==='slide'?(p-.5)*10:0)),pitch=radians(mark.pitch);
   const distance=mark.span*.001*mark.lens/36*(s.move==='push'?1.05-.105*p:1);
   cam.fov=2*Math.atan(18/mark.lens)*180/Math.PI;

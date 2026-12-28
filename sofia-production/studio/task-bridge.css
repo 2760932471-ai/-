@@ -1,11 +1,6 @@
-.sf9-resume,[data-sf9-inbox]:not(:empty){margin:10px 0;padding:13px 16px;border:1px solid #d7e4ff;border-radius:9px;color:#253c62;font-size:14px;background:#f6f9ff}
-.sf9-resume,.sf9-in-title,.sf9-in-job{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sf9-resume{margin:10px 0;padding:13px 16px;border:1px solid #d7e4ff;border-radius:9px;color:#253c62;font-size:14px;background:#f6f9ff;display:flex;align-items:center;gap:12px;flex-wrap:wrap;flex-shrink:0}
 .sf9-resume span{flex:1 1 260px;line-height:1.6}
-.sf9-in-title,.sf9-in-job{justify-content:space-between}
-.sf9-in-job{padding:9px 0 4px;text-decoration:none;color:#182339}
-.sf9-in-title a,.sf9-in-job strong{color:#074ec1;font-weight:500}
-.sf9-in-job span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.sf9-in-job:hover span{text-decoration:underline}
-
-[data-sf9-inbox]:empty{display:none}
-.sf9-resume{flex-shrink:0}
+.history-rows a.sf10-link{text-decoration:none;color:inherit;min-width:0;cursor:pointer}
+.history-rows a.sf10-link:hover strong{color:#0455ce}
+[data-sf10-status]:empty{display:none}
+[data-sf10-status]{color:#a34908;font-size:12px;padding:0 4px}

@@ -85,13 +85,58 @@ def stage():
     art.SC.collection.objects.link(art.camera);art.SC.camera=art.camera
     return plaster
 
+# Motion cues are real geometry. Two distinguishable space reservations show
+# where the cook would have to give way to an open drawer, without people.
+TRAIL=[(-1.55,.986),(-1.085,.812),(-.41,.76),(-.48,1.054),(.207,.838),(.64,.91),(.731,1.096)]
+def guides():
+    ink=art.mat('Walking route','fff7e8',.45,0,0,1.4)
+    teal=art.mat('Cook','167772',.29,.05,.1,.22)
+    gold=art.mat('Second place','d78232',.31,.04,.08,.20)
+    dashes=[]
+    for (x,y),(u,v) in zip(TRAIL,TRAIL[1:]):
+        count=max(1,int(math.hypot(u-x,v-y)/.128))
+        for i in range(count):
+            t=(i+.5)/count
+            dashes.append(art.box('Dash',(x+(u-x)*t,-y-(v-y)*t,.006),(.080,.022,.004),ink,.002,rot=(0,0,-math.atan2(v-y,u-x))))
+    marks=[]
+    for color in [teal,gold]:
+        p=art.empty('Position')
+        art.cyl('Target',(0,0,.013),.18,.012,color,p,b=.002,n=56)
+        art.loop('Target edge',(0,0,.020),.16,.009,ink,p)
+        art.cyl('Dot',(0,0,.023),.037,.008,ink,p,b=.001,n=24)
+        art.loop('Clearance',(0,0,.013),.237,.009,color,p)
+        marks.append(p)
+    return dashes,marks
+
+def trace(s,t):
+    if not route:return None
+    path=s['camera'].get('path')
+    dashes,(first,second)=route
+    for o in dashes:o.hide_render=not path
+    for o in first.children:o.hide_render=not path
+    for o in second.children:o.hide_render=path!='share'
+    if not path:return None
+    stop=path=='share' and s['action']=='drawer'
+    u=blend((t-.07)/.80)*(len(TRAIL)-1)
+    if stop:u=4+blend(t)*1.64
+    i=min(int(u),len(TRAIL)-2);r=u-i
+    (x,y),(a,b)=TRAIL[i:i+2]
+    first.location=(x+(a-x)*r,-y-(b-y)*r,0)
+    second.location=(1.191,-.983,0)
+    return [path,round(u,7)]
+
 def build(board):
-    global library
+    global library,route
     book=pin()
     validate_cast(board,book)
     art.init()
     plaster=stage()
+    if any(c.get('fit') for s in board['shots'] for c in s['cast']):
+        for o in list(bpy.data.objects):
+            if o.name.startswith(('Gallery wall','Bat','Shadow line','Wall reveal')):
+                o.location.y-=1.836
     library={}
+    route=guides() if any(s["camera"].get("path") for s in board["shots"]) else None
     for s in board['shots']:
         for item in s['cast']:
             code=item['id']
@@ -130,8 +175,12 @@ def pose(s,t):
         if item['rig']=='tray':ob.location.z+=.187*u
     mark=s['camera']
     x,y,z=(i/1000 for i in mark['look'])
-    target=Vector((x,-y,z))
     phase=blend(t)
+    if 'end' in mark:
+        u=blend((t-(.37 if s['action']=='doors' else .14))/(.55 if s['action']=='doors' else .73))
+        x,y,z=[a*(1-u)+b*u/1000 for a,b in zip((x,y,z),mark['end'])]
+    target=Vector((x,-y,z))
+    track=trace(s,t)
     azimuth=math.radians(mark['azimuth']+((phase-.5)*10 if s['move']=='slide' else 0))
     pitch=math.radians(mark['pitch'])
     distance=mark['span']*.001*mark['lens']/36*(1.05-.105*phase if s['move']=='push' else 1)
@@ -140,4 +189,4 @@ def pose(s,t):
     cam.location=target+direction*distance
     cam.data.lens=mark['lens']
     cam.rotation_euler=(-direction).to_track_quat('-Z','Y').to_euler()
-    return [s['cast'],s['camera'],s['action'],[round(amount(item,s,t),7) for item in s['cast']]]
+    return [s['cast'],s['camera'],s['action'],track,[round(amount(item,s,t),7) for item in s['cast']]]

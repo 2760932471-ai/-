@@ -26,7 +26,7 @@ def validate(t,offer):
         if set(b)!={'version','scene','variant','library','fps','frames','shots'}:raise ValueError('unknown board fields')
         for shot in b['shots']:
             if set(shot)-{'index','start','frames','view','move','caption','cast','pose','actor','action','camera','delay'}:raise ValueError('unknown shot fields')
-            if set(shot['camera'])!={'look','span','lens','azimuth','pitch'}:raise ValueError('unknown camera fields')
+            if set(shot['camera'])-{'path','end'}!={'look','span','lens','azimuth','pitch'}:raise ValueError('unknown camera fields')
         book=pin()
         if not offer.get('library')==p.get('assetDigest')==book['digest']:raise ValueError('station library mismatch')
         validate_cast(b,book)

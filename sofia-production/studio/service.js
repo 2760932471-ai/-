@@ -12,12 +12,13 @@ function sfPublic(row,detail=false){
  const data=JSON.parse(row.data);
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
- const expired=p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
- return {id:row.id,state:expired?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
-  ...(row.kind==='film'?{stage:data.production?.stage||null,accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
+ if(data.pair){data.pair={...data.pair,label:sfPairPhases[data.pair.phase]};delete data.pair.session}
+ const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
+ return {id:row.id,state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
+  ...(row.kind==='film'?{stage:data.pair?.stage||data.production?.stage||null,accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
   ...(data.intake?{intake:true,former:data.previousGoal?.id}:{}),
-  ...(sfBriefId(data.source?.id)&&!data.intake?{briefId:data.source.id.slice(6)}:{}),
-  title:data.script?.title||data.source?.title||data.url,skillName:data.skill?.name,error:expired?'节点或费用确认已过期，未自动追加费用。请复核后重试。':row.issue,
+  ...(sfConversationId(data)&&!data.intake?{briefId:sfConversationId(data)}:{}),
+  title:data.script?.title||data.source?.title||data.url,skillName:data.skill?.name,error:sfWriteExpired(row)?sfTimeoutReason:expired?'节点或费用确认已过期，未自动追加费用。请复核后重试。':row.issue,
   ...(detail?{...data,result:row.result?JSON.parse(row.result):null}:{})};
 }
 async function sfPayload(req,limit=8192){
@@ -61,22 +62,27 @@ async function sfContext(req,env,user){
  }
  return {runtime,read,attached,models,rows,employee:employee&&{id:employee.id,name:sfWords(employee.name,40),revision:employee.revision,duty:sfWords(employee.instructions,280)}};
 }
-async function sfNodes(env){
+async function sfNodes(env,owner){
  const t=Date.now();
  const nodes={};
  for(const n of (await env.DB.prepare('SELECT kind,build,seen FROM sf8_stations').all()).results)if(n.kind==='read')nodes.read={build:n.build,seen:n.seen,online:t>=n.seen&&t-n.seen<95000};
  const q=await sfGPU(env);
  nodes.film=q?{...q,online:true}:{online:false};
+ try{sfLinkBase(env);nodes.film.pairable=!sfReadOnly(env)}catch{}
+ if(owner&&nodes.film.pairable){
+  const active=await sfQuery(env,"SELECT updated, json_extract(data,'$.pair.phase') AS phase FROM sf8_jobs WHERE kind='film' AND owner=? AND state='rendering' AND until>? AND json_extract(data,'$.pair.phase') IS NOT NULL ORDER BY updated DESC LIMIT 1",owner,t).first();
+  if(active&&sfPairPhases[active.phase])nodes.film.phase=t-active.updated>135000?'等待状态更新':sfPairPhases[active.phase];
+ }
  return {readOnly:sfReadOnly(env),nodes};
 }
 async function sfEvents(env,owner){
  const jobs=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? ORDER BY created DESC LIMIT 36',owner).all();
  const example=await sfExample(env);
- return {...await sfNodes(env),example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row))};
+ return {...await sfNodes(env,owner),example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row))};
 }
 function sfCatalogue(){
- return sfIndex(SF_LIBRARY.rows).map(({id,name,type,series,motion,rig,support,keywords},i)=>({
-  id,name,type,series,motion,rig,support,keywords,space:SF_LIBRARY.rows[i].kind
+ return sfIndex(SF_LIBRARY.rows).map(({id,name,type,series,motion,rig,support,keywords,fit},i)=>({
+  id,name,type,series,motion,rig,support,keywords,...(fit?{feature:fit.label}:{}),space:SF_LIBRARY.rows[i].kind
  }));
 }
 async function sfWrite(req,env,user,owner,body){
@@ -107,8 +113,9 @@ async function sfWrite(req,env,user,owner,body){
   task.textOnly=!!body.scriptOnly;
   if(sfBriefId(source.id))task.source.excerpt=source.excerpt;
  }
+ await sfAttachDiscussion(env,owner,body,task);
  const id=crypto.randomUUID(),now=Date.now();
- const done=await sfQuery(env,"INSERT OR IGNORE INTO sf8_jobs(id,owner,kind,state,created,updated,nonce,data) SELECT ?,?,'film','writing',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND state='writing' AND updated>?)",id,owner,now,now,body.nonce,JSON.stringify(task),owner,now-360000).run();
+ const done=await sfQuery(env,"INSERT OR IGNORE INTO sf8_jobs(id,owner,kind,state,created,updated,nonce,data) SELECT ?,?,'film','writing',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND state='writing' AND updated>?)",id,owner,now,now,body.nonce,JSON.stringify(task),owner,now-380000).run();
  if(!done.meta.changes){
   const old=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND nonce=?',owner,body.nonce).first();
   if(old)return reuse(old);
@@ -123,11 +130,14 @@ async function sfWrite(req,env,user,owner,body){
    if(job?.state!=='writing')fail('任务已停止。');
   }},vars(env,req));
   await runtime.binding(req,env,user,false);
+  sfAudit(task,'writing','已向数字员工提交原创写稿请求。',now);
   const r=await runtime.studioChat(model,library?sfShotPrompt(task):sfPrompt(task)),t=r.transport||{};
   if(!r.message?.content||r.message.tool_calls?.length||t.httpStatus!==200||t.finishReason!=='stop'||(!t.requestId&&!t.clientRequestId))fail('模型没有返回可核验的完整结果，已停止制作。',422,'SF_SHOTS');
   task.receipt={request:t.requestId||null,client:t.clientRequestId,seconds:Math.round((Date.now()-now)/100)/10,input:t.promptTokens||0,output:t.completionTokens||0,finish:t.finishReason,sha256:await sfHash(r.message.content)};
+  sfAudit(task,'script','已收到完整模型回执，开始检查原稿及逐镜引用。');
   Object.assign(task,sfCompile(r.message.content,task));
   task.digest=await sfHash(JSON.stringify(sfTake(task.board)));
+  sfAudit(task,'cast',task.plan.gap||'脚本与分镜已保存，逐镜选材完成。');
   state='draft';
  }catch(e){
   if(e.code==='SF_SHOTS')issue=e.message;
@@ -137,6 +147,7 @@ async function sfWrite(req,env,user,owner,body){
     (e.code==='SF_BIND'?'个人绑定已变化，请重新测试对话模型。':/截断|长度|输出额度/.test(e.message)?'模型回复被截断，已停止制作。':'模型请求未完整返回，请检查已绑定的模型和服务状态。');
   }
  }
+ if(issue)sfAudit(task,'failed',issue);
  const save=await sfQuery(env,"UPDATE sf8_jobs SET state=?,updated=?,data=?,issue=? WHERE id=? AND owner=? AND state='writing'",state,Date.now(),JSON.stringify(task),issue,id,owner).run();
  if(!save.meta.changes)fail('本次写稿已停止。');
  return sfReply(sfPublic(await sfCurrent(env,owner,id),true));
@@ -148,7 +159,10 @@ async function sfVisitor(req,env,ctx,url){
  const owner=await sfOwner(user);
  if(req.method==='GET'||(req.method==='HEAD'&&path.startsWith('/media/'))){
   if(path==='/example'){const example=await sfExample(env);return example?sfReply(sfPublic(example,true)):httpError('还没有联调记录。',404)}
-  if(path==='/nodes')return sfReply(await sfNodes(env));
+  if(path==='/link-check')return sfReply(await sfPairCheck(env));
+  if(path==='/nodes')return sfReply(await sfNodes(env,owner));
+  if(path==='/tasks'||path.startsWith('/tasks/'))return sfTaskFeed(env,owner,path.slice(7));
+  if(path.startsWith('/writes/'))return sfFindWrite(env,owner,path.slice(8));
   if(path==='/events')return sfReply(await sfEvents(env,owner));
   if(path==='/options'){
    const {models,employee,rows}=await sfContext(req,env,user);
@@ -156,6 +170,13 @@ async function sfVisitor(req,env,ctx,url){
     sources:rows.map(s=>({id:s.id,revision:s.revision,title:s.title,platform:s.platform,excerpt:sfWords(s.excerpt,480),angle:sfWords(s.angle,240),rights:s.rights,url:sfAllowedLink(s),scene:sfScene(s)?.name||null,favorite:!!s.favorite})),...await sfEvents(env,owner)});
   }
   if(path==='/archive')return sfArchiveIndex(env);
+  const accessory=path.match(/^\/media\/fittings\/([A-Z]+\.[A-Z]?\d\d)\.glb$/);
+  if(accessory){
+   const buf=await sfFitBytes(accessory[1]);
+   return new Response(req.method==='HEAD'?null:buf,{headers:{'Content-Length':String(buf.length),
+    'Content-Type':'model/gltf-binary','Cache-Control':'private, no-store','Content-Disposition':'attachment; filename="'+accessory[1]+'-fit.glb"',
+    'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox"}});
+  }
   if(path.startsWith('/media/v4r1/'))return sfArchiveFile(req,env,path.slice('/media/v4r1/'.length));
   const original=path.match(/^\/media\/brief\/([a-f\d-]+)\/([a-f\d-]+)$/);
   if(original)return sfReadBriefFile(req,env,owner,original[1],original[2]);
@@ -170,17 +191,28 @@ async function sfVisitor(req,env,ctx,url){
  if(req.method!=='POST'||req.headers.get('origin')!==url.origin||!['same-origin',null].includes(req.headers.get('sec-fetch-site')))return httpError('请从本站提交。',403);
  if(sfReadOnly(env))return httpError('当前空间只读。',423);
  const body=await sfPayload(req);
+ if(path==='/answer')return sfAnswer(req,env,user,owner,body);
  if(path==='/intake')return sfIntake(req,env,user,owner,body,true);
  if(path==='/plan')return sfPlanRequest(req,env,user,owner,body);
  if(path==='/jobs')return sfWrite(req,env,user,owner,body);
  if(path==='/read')return httpError('网页取材由总控根据当前灵感规划，请先选择素材。',409);
- const match=path.match(/^\/jobs\/([\da-f-]+)\/(approve|cancel|retry|master|revise|accept)$/);
+ const match=path.match(/^\/jobs\/([\da-f-]+)\/(approve|cancel|retry|master|revise|recast|accept|pair|pair-code|sync)$/);
  if(match&&sfId(match[1])){
   const [_,id,op]=match;
   await sfExpireGPU(env,Date.now(),owner);
   const row=await sfCurrent(env,owner,id);
   if(!row)fail('没有找到该记录。',404);
   const data=JSON.parse(row.data);
+  if(op==='pair')return sfPairBegin(req,env,user,owner,row,data,body);
+  if(op==='pair-code'){
+   if(row.state!=='rendering'||!data.pair||body.digest!==data.digest||body.revision!==data.revision||body.confirmed!==true)fail('当前没有可使用的配对码。');
+   return sfPairCommand(env,data.pair,await sfLinks(env,data.pair));
+  }
+  if(op==='sync'){
+   await sfLinkSync(env,row,data);
+   return sfJobDetail(env,await sfCurrent(env,owner,row.id));
+  }
+  if(op==='cancel'&&data.pair&&row.state==='rendering')return sfLinkStop(env,row,data);
   if(op!=='cancel')return sfProduce(req,env,user,owner,row,data,op,body);
   if(!['writing','draft','queued','rendering'].includes(row.state))fail('当前记录不可执行这个操作。');
   const saved=await sfQuery(env,"UPDATE sf8_jobs SET state='cancelled',updated=?,lease=NULL,until=NULL,issue=NULL WHERE id=? AND owner=? AND state=? AND data=?",Date.now(),id,owner,row.state,row.data).run();

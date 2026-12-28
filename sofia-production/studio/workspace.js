@@ -6,6 +6,9 @@ function sfNodeText(kind){
  if(!snap)return ['核对中','pending'];
  if(!snap.value)return ['状态待核对','pending'];
  if(snap.value.readOnly)return ['空间只读','pending'];
+ const current=snap.value.nodes?.[kind];
+ if(kind==='film'&&current?.phase)return [current.phase,'pending'];
+ if(kind==='film'&&current?.pairable&&!current.online)return ['按任务配对','pending'];
  return snap.value.nodes?.[kind]?.online?['站外在线','good']:['等待连接','pending'];
 }
 function sfNodeLabel(kind){
@@ -39,7 +42,7 @@ function sfStudioConnectors(){
   <div><strong>浏览器执行智能体　${sfNodeLabel('read')}</strong><a class="staff-link" href="/sofia-film?view=read">检查读取工具 →</a></div>
   <p>由总控按需调用。仅访问已授权的官网产品页、抖音视频或小红书笔记的公开正文。</p>
   <div><strong>独立云 GPU · Blender　${sfNodeLabel('film')}</strong><a class="staff-link" href="/sofia-film?view=works">查看制作记录 →</a></div>
-  <p>先看动作预演，确认后再出正式片。节点离线时可保存分镜，连接后再试拍。</p>
+  <p>分镜和选材通过后，在视频任务中连接已开机的 4090。配对前不会占用设备。</p>
  </div></section>`;
 }
 function sfAuthorEnabled(e){

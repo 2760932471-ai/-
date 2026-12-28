@@ -16,21 +16,79 @@ document.addEventListener('click',async e=>{
   if(sofiaVideoHere()&&current()?.id===g.id&&r.mode==='sofia-film')location.assign('/sofia-film?brief='+encodeURIComponent(r.id));
  }catch(err){toast(err.message)}finally{b.disabled=false}
 });
-function sfVideoInbox(){
- if(!sofiaVideoHere())return '';
- queueMicrotask(async()=>{
-  const region=document.querySelector('[data-sf9-inbox]');
-  if(!region||!sofiaVideoHere())return;
-  try{
-   const result=await api('sofia/studio/events');
-   if(!region.isConnected||!sofiaVideoHere())return;
-   const done=new Set(result.jobs.map(j=>j.briefId).filter(Boolean));
-   const list=result.jobs.filter(j=>j.kind==='film'&&j.state!=='cancelled'&&!(j.intake&&done.has(j.id))).slice(0,4);
-   if(!list.length)return;
-   const stateTitle=j=>j.intake?'待确认写稿':j.accepted?'已验收':({draft:'核对分镜',writing:'正在写稿',queued:'已排队',rendering:'正在制作',failed:'需处理',ready:'查看回传'})[j.state]||'查看';
-   region.innerHTML=`<div class="sf9-in-title"><b>视频制作</b><a href="/sofia-film?view=works">全部制作记录</a></div>${list.map(j=>
-    `<a class="sf9-in-job" href="/sofia-film?${j.intake?'brief':'job'}=${encodeURIComponent(j.id)}"><span>${esc(j.title)}</span><strong>${stateTitle(j)}</strong></a>`).join('')}`;
-  }catch{if(region.isConnected&&sofiaVideoHere())region.innerHTML='<a href="/sofia-film?view=works">查看我的视频任务</a>'}
- });
- return '<div data-sf9-inbox></div>';
+let sfInboxRows=[],sfInboxSync=null,sfInboxRead=0,sfInboxError='';
+function sfVideoRow(j){
+ const group=j.accepted?'done':j.state==='ready'?'review':['writing','queued','rendering'].includes(j.state)?'active':j.state==='cancelled'?'paused':'attention';
+ const label={active:'执行中',review:'待验收',done:'已完成',attention:'待处理',paused:'已停止'}[group];
+ const detail=j.intake?(j.answered?'已保存回答，待确认写稿':'等待确认投放渠道和目标人群'):
+  j.error||({writing:'数字员工正在写原创脚本和分镜',queued:'等待云端节点领取',rendering:(j.phase||'正在渲染')+' · '+j.progress+'%',ready:j.accepted?'已验收成片':j.stage==='preview'?'等待核对动作预演':'成片已回传，等待验收',failed:'待核对本次制作',draft:'脚本已保存，待核对分镜和资产',cancelled:'本次制作已停止'})[j.state]||'查看视频任务';
+ return {status:{group,label},detail:'视频 · '+detail,g:{id:j.id,displayTitle:j.title,text:j.title+' '+(j.script||''),
+  assignedEmployeeName:j.employee,createdAt:new Date(j.created).toISOString(),updatedAt:new Date(j.updated).toISOString(),
+  sfLink:'/sofia-film?'+(j.intake?'brief':'job')+'='+encodeURIComponent(j.id),former:j.former,formerVersion:j.version}};
 }
+function sfGroupVideos(jobs){
+ const map=new Map();
+ for(const item of jobs){
+  const key=item.thread||item.id;
+  if(!map.has(key))map.set(key,{});
+  const group=map.get(key);
+  if(item.intake)group.root=item;
+  else if(!group.newest||item.created>group.newest.created)group.newest=item;
+ }
+ const rows=[];
+ for(const {root,newest} of map.values()){
+  const revise=root&&newest&&root.updated>newest.created;
+  const job=revise?root:newest||root;
+  if(job.state==='cancelled'&&root?.state!=='draft')continue;
+  const current=job.state==='cancelled'?root:job;
+  rows.push(sfVideoRow({...current,former:root?.former,version:root?.version,created:root?.created||current.created}));
+ }
+ return rows;
+}
+function sfJoinInbox(rows){
+ if(!sofiaVideoHere())return rows;
+ const superseded=new Set(sfInboxRows.filter(a=>a.g.former).map(a=>a.g.former+'/'+a.g.formerVersion));
+ return [...rows.filter(({g})=>!superseded.has(g.id+'/'+g.version)),...sfInboxRows];
+}
+function sfHistoryVideo({g,status,detail}){
+ return `<li><a class="inbox-row sf10-link" href="${g.sfLink}"><span class="history-title"><span class="history-icon">${icon('file')}</span><span class="history-name"><strong>${esc(g.displayTitle)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span></span></a>
+ <span class="history-owner">${esc(g.assignedEmployeeName)}</span>
+ <a class="history-open sf10-link" href="${g.sfLink}" aria-label="${esc(g.displayTitle+' · '+status.label)}"><span class="history-state ${status.group}">${esc(status.label)}</span></a>
+ <div class="history-time record-time"><time datetime="${esc(g.updatedAt)}">${date(g.updatedAt)}</time></div></li>`;
+}
+function sfSyncInbox(force=false){
+ if(!sofiaVideoHere()){
+  sfInboxRows=[];sfInboxRead=0;sfInboxError='';sfInboxSync=null;return;
+ }
+ if(sfInboxSync||!force&&Date.now()-sfInboxRead<12000)return sfInboxSync;
+ sfInboxSync=Promise.resolve().then(async()=>{
+  const turn=sfInboxSync,rows=[];
+  try{
+   let next='';
+   const seen=new Set();
+   do{
+    const result=await api('sofia/studio/tasks'+(next?'/'+encodeURIComponent(next):''));
+    if(!sofiaVideoHere()||turn!==sfInboxSync)return;
+    rows.push(...result.jobs);next=result.next;
+    if(next&&seen.has(next))throw Error('重复分页');
+    seen.add(next);
+   }while(next);
+   sfInboxRows=sfGroupVideos(rows);
+   sfInboxError='';
+  }catch{if(turn===sfInboxSync)sfInboxError='暂时无法更新视频任务'}
+  finally{
+   if(turn===sfInboxSync){
+    sfInboxSync=null;sfInboxRead=Date.now();
+    if(sofiaVideoHere()){
+     const note=document.querySelector('[data-sf10-status]');
+     if(note)note.textContent=sfInboxError?' · '+sfInboxError+'，点击重试':'';
+     if(document.querySelector('.history-filters')&&document.querySelector('#history-result'))filterHistory(historySearch);
+     renderSidebarRecent();
+    }
+   }
+  }
+ });
+ return sfInboxSync;
+}
+document.addEventListener('click',e=>{if(e.target.closest('[data-sf10-status]'))void sfSyncInbox(true)});
+window.addEventListener('pageshow',()=>{if(sofiaVideoHere())void sfSyncInbox(true)});

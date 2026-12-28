@@ -73,7 +73,8 @@ export function sfIndex(rows){
   const rig=({'FAYVEN.X01':'doors','CALE.W01':'drawer','NINI.P01':'tray'})[id]||(type==='chair'?'chair':'still');
   const keywords=[name,...(sfSecondary[id]||'').split(' '),...sfTypes.find(x=>x.type===type).terms].filter(Boolean);
   const support=sfAccessory.has(type)?'台面':type==='light'||type==='rack'?'悬挂':type==='mirror'?'墙面':'地面';
-  return {id,name,series,type,kind:row.kind,keywords,support,rig,motion:sfRigNames[rig],dims,sha};
+  const fit=row.fit?.base===sha&&sfKitRoles[id]&&/^[a-f0-9]{64}$/.test(row.fit.sha)?{sha:row.fit.sha,label:({'FAYVEN.I01':'切配板','FAYVEN.X02':'联动双门与冷藏内胆','FAYVEN.K01':'水槽、龙头与餐具抽屉'})[id]}:null;
+  return {id,name,series,type,kind:row.kind,keywords,support,rig,motion:sfRigNames[rig],dims,sha,...(fit?{fit}:{})};
  });
 }
 const sfExplicitMotion=t=>{
@@ -167,7 +168,7 @@ function sfOverlap(cast,index){
   let [x,y,z]=item.at;
   const [w,d,h]=index.find(x=>x.id===item.id).dims.map(v=>v*1000);
   const active=item.from||item.to||item.cycle;
-  const dx=active&&item.rig==='doors'?255:0;
+  const dx=active&&item.rig==='doors'?(item.fit?85:255):0;
   const dy=active?({doors:650,drawer:425,chair:400}[item.rig]||0):0;
   const dz=active&&item.rig==='tray'?187:0;
   return [[x-w/2-dx,x+w/2+dx],[y-d/2,y+d/2+dy],[item.pedestal?0:z,z+h+dz]];
@@ -260,13 +261,122 @@ export function sfMatchShot(index,shot,ctx={}){
   gap:[...new Set(problems)].join(' '),alternatives:ranked.filter(x=>x.row.type===selected.type&&x.row.id!==selected.id).slice(0,4).map(x=>x.row.id)};
  return result;
 }
-export function sfCastTimeline(index,shots,{goal,series,overrides={}}={}){
+
+// An assembly is supplemental geometry keyed to the hash of an existing
+// member. It does not change that member or make the same rig available on
+// every cabinet. Missing/other families continue through the normal matcher.
+const sfKitRoles={'FAYVEN.X02':'doors','FAYVEN.I01':'still','FAYVEN.K01':'drawer'};
+const sfBasin=/水槽|洗涤池|洗菜槽|洗菜池|洗菜盆|厨房水池|水龙头|洗菜区|洗涤区/;
+const sfFitWords=shot=>[shot.subject,...(shot.props||[]),shot.visual].filter(Boolean).map(sfInFrame).join('，');
+function sfKitchenSet(index,shots,{series,goal,overrides}){
+ const compatible=index.filter(r=>sfKitRoles[r.id]&&r.fit);
+ if(compatible.length!==3||series&&series!=='auto'&&series!=='FAYVEN')return;
+ const find=id=>compatible.find(r=>r.id===id);
+ const [cold,prep,wall]=['FAYVEN.X02','FAYVEN.I01','FAYVEN.K01'].map(find);
+ const texts=shots.map(sfFitWords);
+ const compatibleText=t=>!sfFamilies.some(([f,rx])=>f!=='FAYVEN'&&rx.test(t))&&
+  !index.some(x=>!find(x.id)&&t.includes(sfNormalize(x.name)))&&
+  !sfAssetCodes(t).some(code=>!find(code));
+ const valid=texts.map((v,i)=>compatibleText(v)&&!sfOtherProduct.test(v.replace(/水槽|洗菜池|洗涤池|洗菜槽|厨房水池|洗菜盆|水龙头|洗涤龙头/g,''))&&
+  !/卫浴|卫生间|洗漱|阳台|淋浴|茶水间|客厅|衣帽|浴室|出水|水流|放水|拆卸|拆除|旋转龙头|打开龙头|拆下|推拉门/.test(v)&&
+  (!overrides?.[shots[i].index]||find(overrides[shots[i].index]))&&
+  !(shots[i].assets||[]).some(code=>!find(code)));
+ const signal=texts.filter((t,i)=>valid[i]).join('，');
+ const wash=sfBasin.test(signal);
+ const coldWork=/(冰箱|冷藏柜)/.test(signal)&&shots.some((s,i)=>valid[i]&&(s.motion==='doors'||sfExplicitMotion(texts[i])==='doors'));
+ const slide=/(双炉背光收纳墙|浮光格栅岛台|双门冷藏柜|FAYVEN\.[IKX]0[12])/i.test(signal)&&
+  shots.some((s,i)=>valid[i]&&(s.motion==='drawer'||sfExplicitMotion(texts[i])==='drawer'));
+ if(!wash&&!coldWork&&!slide)return;
+ if(!/岛台|备菜|洗菜|水槽|冷藏柜|冰箱|厨|FAYVEN\./i.test(signal))return;
+ const island=/岛台|中岛|砧板|菜板|切配|切菜|FAYVEN\.I01/i.test(signal);
+ const fridge=/冷藏柜|冰箱|FAYVEN\.X02/i.test(signal);
+ const hasWall=wash||slide||/厨墙|灶台|炉灶|双炉|炉墙|FAYVEN\.K01/i.test(signal);
+ const walk=island&&fridge&&hasWall&&/动线|路线|过道|通道|让路|占位|走位|走一遍|路径|碰头|交错|错身/.test(signal+goal);
+ const layout={'FAYVEN.X02':[-1550,0,0],'FAYVEN.K01':[540,0,0],'FAYVEN.I01':[-35,1950,0]};
+ const actors=[...(fridge?[cold]:[]),...(hasWall?[wall]:[]),...(island?[prep]:[])];
+ const identify=t=>{
+  if(!t)return;
+  const exact=compatible.find(r=>t.includes(sfNormalize(r.name))||sfAssetCodes(t).includes(r.id));
+  if(exact)return exact;
+  if(/冷藏柜|冰箱|冷藏区|取菜/.test(t))return cold;
+  if(/岛台|中岛|砧板|切菜板|案板|菜板|切配/.test(t))return prep;
+  if(sfBasin.test(t)||/灶|抽屉|厨房|厨墙|烹饪台|厨柜|橱柜|操作台|炉墙|双炉|备菜台|洗菜/.test(t))return wall;
+ };
+ if(!actors.length)return;
+ return (shot,i)=>{
+  const t=texts[i],subject=sfNormalize(shot.subject);
+  if(!valid[i]||!identify(t)||!actors.includes(identify(t)))return;
+  if(sfConcepts(t).some(c=>!['kitchen','fridge','island'].includes(c.type)))return;
+  if((shot.props||[]).some(v=>!identify(sfNormalize(v))))return;
+  const manual=find(overrides?.[shot.index]),hero=manual||identify(subject)||identify(t);
+  if(!actors.includes(hero)||manual&&identify(subject)&&manual!==identify(subject))return;
+  const directives=t.split(/[，,。;；、]|然后|随后|接着|同时/).map(sfExplicitMotion).filter(Boolean);
+  const explicit=shot.motion||'still';
+  if(explicit!=='show'&&explicit!=='still')directives.push(explicit);
+  if(new Set(directives).size>1||directives.some(d=>!['doors','drawer'].includes(d)))return;
+  let motion=directives[0]||'still';
+  const actor=motion==='doors'?cold:motion==='drawer'?wall:null;
+  if(actor&&!actors.includes(actor)||motion==='doors'&&!/冷藏|冰箱|FAYVEN\.X02/i.test(t))return;
+  if(motion==='drawer'&&/岛台(?:的|上|旁的)?抽屉|冰箱抽屉|冷藏柜抽屉/.test(t)&&!/厨墙|双炉|炉墙|地柜/.test(t))return;
+  const position=motion==='still'?'show':/收回|归位|复位|合上|关闭|关上|推回/.test(t)?
+    (/打开|拉出|拉开|滑出|伸出|开启/.test(t)?'cycle':'close'):
+    ['cycle','hold','close','open'].includes(shot.pose)?shot.pose:/保持打开/.test(t)?'hold':'cycle';
+  const rows=[hero,...actors.filter(a=>a!==hero)];
+  const cast=rows.map(r=>({id:r.id,sha:r.sha,fit:r.fit.sha,rig:sfKitRoles[r.id],turn:0,pedestal:0,at:layout[r.id]}));
+  const evidence=rows.map(r=>r.name+'（'+r.fit.label+'）');
+  const detail=sfBasin.test(t)||sfBasin.test(shot.caption||'');
+  const overview=shot.view==='wide'&&(!actor||/回看|全景|全貌/.test(t))||/全景|俯视全局/.test(subject);
+  const route=walk&&/动线|路线|虚线|过道|通道|让路|占位|走位|路径|碰头|脚印|站位|错身|两人|第二个|二人|两个人|交错|会车/.test(t+(shot.caption||''));
+  let focus=overview?'room':motion==='doors'?'cold':motion==='drawer'?'drawer':detail?'wash':hero===cold?'cold':hero===prep?'prep':'hob';
+  if(motion==='drawer')focus='drawer';
+  if(motion==='doors')focus='cold';
+  if(!actor&&walk&&i===shots.length-1&&route)focus='room';
+  const marker=route?(/让路|占位|会车|两人|两个人|第二个|二人|碰头|错身|交错|另一个/.test(t+(shot.caption||''))?'share':'trail'):'';
+  return {assets:rows.map(r=>r.id),cast,motion,actor:actor?.id||null,pose:position,
+   reason:'按原稿自动补件 · '+evidence.join('、')+(marker?'。地面标识为动线示意。':'。')+'示意模型，不作为实物配置依据。',
+   gap:'',alternatives:[],assembly:{focus,marker,walk}};
+ };
+}
+// Coordinates are shared, in millimetres. Track between work zones with an
+// eased centre move. No pivot crosses behind the joinery or through a wall.
+function sfKitchenCamera(s){
+ const {focus,marker,walk}=s.assembly;
+ const level=s.view==='detail'?.78:s.view==='wide'?1.14:1;
+ let [x,y,z,span,lens,azimuth,pitch]=({
+  room:[-30,1005,720,8840,46,7,68],
+  cold:[-1495,300,1080,3680,54,12,20],
+  wash:[-390,91,920,2200,55,17,43],
+  prep:[-535,1830,850,2490,49,11,49],
+  drawer:[1045,807,596,2780,52,8,72],
+  hob:[361,83,976,2530,55,12,39]
+ })[focus];
+ const extra={};
+ if(focus!=='room')span=Math.round(span*level);
+ if(focus==='drawer'||focus==='cold')span=Math.max(span,focus==='drawer'?2630:3530);
+ if(focus==='room'&&s.cast.length===1){[x,y]=s.cast[0].at;span=s.cast[0].id==='FAYVEN.X02'?3700:6700;pitch=29}
+ const text=s.visual+' '+s.caption;
+ if(focus==='wash'&&/切配|砧板|切菜|菜板|转到|拿到|到岛台|移向岛台/.test(text)&&s.cast.some(c=>c.id==='FAYVEN.I01')){
+  extra.end=[-507,1840,883];span=Math.max(span,2780);pitch=54;
+ }else if(focus==='cold'&&sfBasin.test(text)&&s.cast.some(c=>c.id==='FAYVEN.K01')){
+  extra.end=[-562,137,996];span=Math.max(span,3680);pitch=30;
+ }
+ if(walk&&marker){
+  extra.path=marker;
+  if(focus==='room'&&marker==='share'){pitch=74;span=7750;azimuth=6}
+  if(focus==='drawer')span=Math.max(span,3110);
+ }
+ return {look:[x,y,z],span,lens,azimuth,pitch,...extra};
+}
+
+export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true}={}){
+ const kit=fit&&sfKitchenSet(index,shots,{goal,series,overrides});
  const result=[],poses=new Map();
  for(const shot of shots){
   const prev=result.at(-1);
-  const cast=sfMatchShot(index,shot,{goal,series,previous:prev,override:overrides[shot.index]});
+  const assembled=kit&&kit(shot,result.length);
+  const cast=assembled||sfMatchShot(index,shot,{goal,series,previous:prev,override:overrides[shot.index]});
   for(const item of cast.cast){
-   const rig=index.find(x=>x.id===item.id).rig;
+   const rig=item.fit?item.rig:index.find(x=>x.id===item.id).rig;
    const initial=poses.get(item.id)??(cast.actor===item.id&&['close','hold'].includes(cast.pose)?1:0);
    const end=cast.actor===item.id?(cast.pose==='open'||cast.pose==='hold'?1:0):initial;
    item.rig=rig;item.from=initial;item.to=end;
@@ -286,8 +396,14 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={}}={}){
   }
   if(!cast.gap)for(const item of cast.cast)poses.set(item.id,item.to);
   const projected={...shot,...cast};
-  projected.camera=sfLens(projected,index);
+  if(!assembled)delete projected.assembly;
+  projected.camera=assembled?sfKitchenCamera(projected):sfLens(projected,index);
   result.push(projected);
+ }
+ if(kit){
+  const fitted=new Set(result.flatMap(s=>s.cast.filter(x=>x.fit).map(x=>x.id)));
+  for(const s of result)if(s.cast.some(c=>fitted.has(c.id)&&!c.fit))
+   s.gap||='相邻镜头需要同一版组件，请核对这一镜的主体、配件与动作。';
  }
  return result;
 }

@@ -1,0 +1,44 @@
+// Standalone synthetic test. The shared check also runs this without the private archive.
+import {strict as assert} from 'node:assert';
+import {sfIndex,sfCastTimeline} from './studio/shot-library.js';
+const names=['双门冷藏柜','浮光格栅岛台','双炉背光收纳墙'];
+const ids=['FAYVEN.X02','FAYVEN.I01','FAYVEN.K01'];
+const rows=ids.map((id,i)=>({
+ id,name:names[i],file:'glb/'+id+'.glb',kind:'示意样本',dims:[[.83,.73,1.9],[1.96,.8,.89],[2.94,.66,2.15]][i],
+ sha:String(i+1).repeat(64),fit:{base:String(i+1).repeat(64),sha:String(i+6).repeat(64)}
+}));
+const index=sfIndex(rows);
+const take=(n,visual,props=[],motion='still',view='medium')=>({
+ subject:names[n],props:props.map(i=>names[i]),visual,view,move:'hold',motion,pose:motion==='still'?'show':'cycle'
+});
+const shots=[
+ take(2,'厨房全景，水槽旁用虚线示意路线',[1,0],'still','wide'),
+ take(0,'冰箱双门打开后合上',[2],'doors'),
+ take(2,'从洗菜池转到岛台切配',[1],'still','detail'),
+ take(2,'厨墙下方拉开抽屉，看两人错身的位置',[1],'drawer'),
+ take(1,'回看过道和两个人的站位',[0,2],'still','wide')
+].map((x,i)=>({...x,index:i+1}));
+const original=structuredClone(shots);
+const old=sfCastTimeline(index,shots,{fit:false});
+assert.ok(old[0].gap&&old[1].gap&&old[2].gap&&old[3].gap);
+const assembled=sfCastTimeline(index,shots);
+assert.deepEqual(shots,original);
+assert.deepEqual(assembled.map(s=>s.gap),['','','','','']);
+assert.deepEqual(assembled.map(s=>s.assembly.focus),['room','cold','wash','drawer','room']);
+assert.equal(assembled[1].actor,ids[0]);
+assert.equal(assembled[3].actor,ids[2]);
+assert.ok(assembled[2].camera.end);
+assert.equal(assembled[4].camera.path,'share');
+for(const [i,id] of ids.entries()){
+ const cast=assembled.map(s=>s.cast.find(c=>c.id===id));
+ for(const c of cast){assert.equal(c.fit,rows[i].fit.sha);assert.equal(c.sha,rows[i].sha);assert.deepEqual(c.at,cast[0].at)}
+}
+const invalid=structuredClone(rows);
+invalid[2].fit.base='0'.repeat(64);
+assert.ok(sfCastTimeline(sfIndex(invalid),shots)[0].gap);
+assert.ok(sfCastTimeline(index,shots,{series:'NINI'})[0].gap);
+for(const text of ['浴室水槽','水槽与微波炉','卡乐水槽','水槽旁打开烤箱门','水槽出水']){
+ const [s]=sfCastTimeline(index,[{index:1,subject:text,visual:text,props:[],view:'medium',move:'hold'}]);
+ assert.ok(s.gap&&!s.cast.some(c=>c.fit),text);
+}
+console.log('PASS · 补件摘要和版本、原稿保留、跨镜站位、门和抽屉动作、系列冲突与未支持需求');

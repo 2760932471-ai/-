@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent / 'archive' / 'v4r1'
 KEY = re.compile(r'[A-Z]{3,10}\.[A-Z]\d\d')
 HEX = re.compile('[0-9a-f]{64}')
 RIG = {'FAYVEN.X01':'doors','CALE.W01':'drawer','NINI.P01':'tray'}
+FITS = json.loads(Path(__file__).with_name('fit-index.json').read_bytes())
+FIT_RIG={'FAYVEN.K01':'drawer','FAYVEN.I01':'still','FAYVEN.X02':'doors'}
 SEATS = {'ROYAL.S01','ROYAL.X06','NINI.X09','CALE.X06'}
 
 
@@ -48,6 +50,12 @@ def pin(root=ROOT, full=False):
 def member(book, item, root=ROOT):
     row=book['by_id'].get(item['id'])
     require(row and row['sha']==item['sha'], 'not in pinned library')
+    if 'fit' in item:
+        entry=FITS.get(row['id'],{})
+        require(row['id'] in FIT_RIG and row['sha']==entry['base'] and item['fit']==entry['sha'],'unapproved variant')
+        path=Path(root).parent/'fittings'/(row['id']+'.glb')
+        require(not path.is_symlink() and path.is_file() and path.stat().st_size==entry['bytes'],'missing variant')
+        return checked_blob(path.read_bytes(),entry['sha'])
     entry=book['media'][row['file']]
     cursor,remaining=entry['offset'],entry['bytes']
     blob=bytearray()
@@ -62,7 +70,11 @@ def member(book, item, root=ROOT):
         blob.extend(b)
         cursor+=len(b)
         remaining-=len(b)
-    require(hashlib.sha256(blob).hexdigest()==row['sha'],'model checksum')
+    return checked_blob(blob,row['sha'])
+
+
+def checked_blob(blob,digest):
+    require(hashlib.sha256(blob).hexdigest()==digest,'model checksum')
     magic,v,n,size,tag=struct.unpack_from('<4sIII4s',blob)
     require(magic==b'glTF' and v==2 and n==len(blob) and tag==b'JSON','invalid GLB')
     doc=json.loads(blob[20:20+size])
@@ -78,21 +90,30 @@ def ints(v,limit):
 def validate_cast(board,book):
     require(board.get('version')==4 and board.get('scene')=='library' and board.get('variant')=='v4r1'
             and board.get('library')==book['digest'], 'wrong library edition')
-    last={}
+    last={};editions={}
     for shot in board['shots']:
         require(not shot.get('gap') and isinstance(shot.get('cast'),list) and
                 1<=len(shot['cast'])<=3, 'shot needs review')
         mark=shot['camera']
         require(ints(mark['look'],12000) and all(type(mark.get(k)) is int and lo<=mark[k]<=hi
-                for k,lo,hi in [('span',50,38000),('lens',32,85),('azimuth',4,30),('pitch',0,60)]),
+                for k,lo,hi in [('span',50,38000),('lens',32,85),('azimuth',4,30),('pitch',0,78)]),
                 'unsafe camera')
+        require(not (set(mark)-{'look','span','lens','pitch','azimuth','path','end'}) and
+                ('end' not in mark or ints(mark['end'],12000)) and
+                ('path' not in mark or (mark['path'] in ['trail','share'] and len(shot['cast'])==3 and
+                 all('fit' in o for o in shot['cast']))), 'unknown motion marker')
         actors={}
         for item in shot['cast']:
-            require(isinstance(item,dict) and set(item)=={'id','sha','rig','at','turn','pedestal','from','to'},
+            require(isinstance(item,dict) and set(item)-{'fit'}=={'id','sha','rig','at','turn','pedestal','from','to'},
                     'unknown placement fields')
             code=item['id']
             ref=book['by_id'].get(code)
             rig=RIG.get(code,'chair' if code in SEATS else 'still')
+            if 'fit' in item:
+                require(code in FIT_RIG and FITS.get(code,{}).get('sha')==item['fit'] and
+                        ref and FITS[code]['base']==ref['sha'],'unknown fitted part')
+                rig=FIT_RIG[code]
+            require(editions.setdefault(code,item.get('fit'))==item.get('fit'),'variant changed between cuts')
             require(ref and code not in actors and item['sha']==ref['sha'] and item['rig']==rig,'incorrect casting')
             require(ints(item['at'],10000) and item['at'][2]>=0 and type(item['turn']) is int and
                     item['turn'] in (0,180) and type(item['pedestal']) is int and item['pedestal'] in (0,735), 'unsupported placement')

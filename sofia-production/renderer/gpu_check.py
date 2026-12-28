@@ -33,11 +33,34 @@ def validate_record(probe):
     if not 0<=int(time.time())-probe.get('created',0)<86400:raise ValueError('expired proof')
     if probe.get('backend') not in ('OPTIX','CUDA') or probe.get('probeMs',0)<=0:raise ValueError('unverified device')
     return True
-def active_gpu_mib():
+def visible_device_mib():
+    """Only count a dedicated GPU heap delta when CUDA PIDs are namespaced."""
+    try:
+        raw=subprocess.check_output(['nvidia-smi','--query-gpu=memory.used','--format=csv,noheader,nounits'],timeout=6,text=True)
+        readings=raw.strip().splitlines()
+        if len(readings)==1 and readings[0].strip().isdigit():return int(readings[0])
+    except (OSError,subprocess.SubprocessError):
+        pass
+    return None
+
+def active_gpu_mib(baseline=None):
     text=subprocess.check_output(['nvidia-smi','--query-compute-apps=pid,used_memory','--format=csv,noheader,nounits'],timeout=9,text=True)
+    own={str(os.getpid())}
+    status=Path('/proc/self/status')
+    if status.is_file():
+        for line in status.read_text().splitlines():
+            if line.startswith('NSpid:'):own.update(line.split()[1:])
     for line in text.splitlines():
+        if ',' not in line:continue
         pid,mem=line.split(',',1)
-        if pid.strip()==str(os.getpid()) and mem.strip().isdigit():return int(mem)
+        if pid.strip() in own and mem.strip().isdigit():return int(mem)
+    if baseline is not None:
+        # Isolated 4090 instances may expose host CUDA PIDs to nvidia-smi only.
+        # Require a cold idle device, a new process if visible and a heap delta.
+        after=visible_device_mib()
+        count=len([r for r in text.splitlines() if r.strip()])
+        if after is not None and baseline<256 and after-baseline>=64 and count<=1:
+            return after-baseline
     return 0
 def benchmark(boardfile,dest):
     import scene as a

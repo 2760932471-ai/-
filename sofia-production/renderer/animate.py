@@ -61,7 +61,8 @@ def valid(path,w,h):
             sig.read_text()==hashlib.sha256(raw).hexdigest())
 def animate(folder):
     from timeline import render_program,profile,project,cache_scope
-    from gpu_check import gpu,active_gpu_mib
+    from gpu_check import gpu,active_gpu_mib,visible_device_mib
+    baseline=visible_device_mib() if (folder/'dedicated').is_file() else None
     board=json.loads((folder/'board.json').read_bytes())
     p=json.loads((folder/'production.json').read_bytes())
     expected=profile(p['stage'],board['frames'])
@@ -73,6 +74,12 @@ def animate(folder):
         library_scene.build(board)
     else:art.build(scene)
     device=gpu(art.bpy,p['offer'])
+    if (folder/'dedicated').is_file() and device['backend']=='OPTIX':
+        try:
+            art.SC.cycles.denoiser='OPTIX'
+            art.SC.cycles.use_denoising=True
+        except (AttributeError,TypeError):
+            pass
     device.update(slot=p['offer']['slot'],program=p['offer']['program'])
     output=project(board,p['fps']);width=p['width'];samples=p['samples']
     engine='.'.join(map(str,art.bpy.app.version))
@@ -92,7 +99,7 @@ def animate(folder):
             tmp=dest/'working.png'
             if art.SC.cycles.device!='GPU':raise RuntimeError('GPU required')
             art.render_frame(tmp,width,samples)
-            if made==0 or not j%20:peak=max(peak,active_gpu_mib())
+            if made==0 or not j%20:peak=max(peak,active_gpu_mib(baseline))
             if not peak:raise RuntimeError('GPU use not verified')
             tmp.replace(slot)
             write_state(slot.with_suffix('.sha256'),hashlib.sha256(slot.read_bytes()).hexdigest())

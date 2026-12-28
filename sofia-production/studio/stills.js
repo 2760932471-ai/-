@@ -55,6 +55,12 @@ async function sfGetStills(env,row,digest){
 }
 async function sfJobDetail(env,row){
  const data=sfPublic(row,true);
+ if(row.state==='draft'&&!sfReadOnly(env)&&row.owner!==sfProofOwner){
+  const suggestion=sfRecastOption(data);
+  if(suggestion)data.recast=suggestion.summary;
+ }
+ const thread=data.intake?row.id:data.briefId;
+ if(thread)data.attempts=await sfPreviousAttempts(env,row.owner,thread);
  const stills=await sfGetStills(env,row,data.digest);
  return sfReply({...data,...(data.board?.version===4?{catalogue:sfCatalogue()}:{}),stills:stills.map(({index,frame})=>({index,frame})),...await sfNodes(env)});
 }

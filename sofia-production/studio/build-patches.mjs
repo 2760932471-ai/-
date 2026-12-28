@@ -52,7 +52,15 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
  patch('app.js',s=>once(s,'  await videoUI?.tick();','  await videoUI?.tick();\n  void workforceUI.sfRefreshNodes();'));
  patch('app.js',source=>{
   let s=once(source,'function workspaceHome(){',read('intent.js').replace(/^export /gm,'')+'\n'+read('task-bridge.js')+'\nfunction workspaceHome(){');
-  s=once(s,'<nav class="history-filters"', '${sfVideoInbox()}<nav class="history-filters"');
+  s=once(s,'function historyRow({g,status,detail}){','function historyRow({g,status,detail}){\n if(g.sfLink&&sofiaVideoHere())return sfHistoryVideo({g,status,detail});');
+  s=once(s,'function historyParts(){\n const rows=state.goals.map(g=>{','function historyParts(){\n const rows=sfJoinInbox(state.goals.map(g=>{');
+  s=once(s,' });\n const filters=inboxFilters.filter',' }));\n const filters=inboxFilters.filter');
+  s=once(s,'const recent=[...state.goals].sort','const recent=sfJoinInbox(state.goals.map(g=>({g}))).map(x=>x.g).sort');
+  s=once(s,'const selected=state.view===\'overview\'&&!state.home&&state.goal===g.id;',`if(g.sfLink&&sofiaVideoHere())return \`<a class="rail-recent-item" href="\${g.sfLink}" title="\${esc(g.displayTitle)}">\${icon('chat')}<span>\${esc(g.displayTitle)}</span></a>\`;
+  const selected=state.view==='overview'&&!state.home&&state.goal===g.id;`);
+  s=once(s,'function workspaceHome(){\n const {filtersHTML','function workspaceHome(){\n void sfSyncInbox();\n const {filtersHTML');
+  s=once(s,'<h2 id="history-list-title">任务列表</h2>',`<h2 id="history-list-title">任务列表</h2>\${sofiaVideoHere()?'<button class="text-button" data-sf10-status>'+(sfInboxError?' · '+sfInboxError+'，点击重试':'')+'</button>':''}`);
+  s=once(s,'  void workforceUI.sfRefreshNodes();','  void workforceUI.sfRefreshNodes();\n  if(state.home||!sofiaVideoHere())void sfSyncInbox();');
   s=once(s,'<div class="goal-tabs" role="tablist"', '${sfResumeVideo(g)}<div class="goal-tabs" role="tablist"');
   return once(s,'   pickBrowser.arm(g);','   if(g.mode==="sofia-film"){if(browserWorkspace()==="sofia")location.assign("/sofia-film?brief="+encodeURIComponent(g.id));return}\n   pickBrowser.arm(g);');
  });
