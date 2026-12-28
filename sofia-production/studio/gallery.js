@@ -6,23 +6,24 @@ window.sfGallery=function sfGallery(root,book,offline=false){
  const path=x=>scope+x.split('/').map(encodeURIComponent).join('/');
  const link=(name,title,s='')=>`<a class="${s}" href="${path(name)}" download>${esc(title)}</a>`;
  const codes={'NINI':'NINI','ROYAL':'Royal','CALE':'卡乐','NOAH':'诺亚','FAYVEN':'Fayven Master','COMMON':'通用'};
- const sets={all:'全部模型',new:'V4 新增',motion:'动作场景用件',spaces:'组合场景'};
+ const castable=book.rows.some(x=>x.casting),sets={all:'全部模型',...(castable?{dynamic:'可做指定动作'}:{}),new:'V4 新增',motion:'动作场景用件',spaces:'组合场景'};
  const tabs=(list,current)=>Object.entries(list).map(([k,v])=>`<button type="button" data-pick="${k}" aria-pressed="${current===k}">${esc(v)}</button>`).join('');
  let series=Object.hasOwn(codes,qs.get('series'))?qs.get('series'):'all';
  let set=Object.hasOwn(sets,qs.get('set'))?qs.get('set'):'all';
  let selection=[],interact=null,serial=0,mode='3d',last,alive=null;
  const rows=[...book.spaces,...book.rows];
- const rowsFor=k=>k==='spaces'?book.spaces:book.rows.filter(x=>k==='new'?x.new:k==='motion'?x.action:true);
+ const rowsFor=k=>k==='spaces'?book.spaces:book.rows.filter(x=>k==='new'?x.new:k==='motion'?x.action:k==='dynamic'?x.casting?.rig!=='still':true);
  const byId=id=>rows.find(x=>x.id===id);
- const card=x=>`<button type="button" class="sg-item" data-card="${esc(x.id)}"><img src="${path(x.photo)}" alt="" loading="lazy" decoding="async"><b>${esc(x.name)}</b><span>${esc(x.id)}<i>${x.action?'有场景演示':x.space?'组合 · 6 项':esc(x.kind)}</i></span></button>`;
+ const card=x=>`<button type="button" class="sg-item" data-card="${esc(x.id)}"><img src="${path(x.photo)}" alt="" loading="lazy" decoding="async"><b>${esc(x.name)}</b><span>${esc(x.id)}<i>${x.casting?esc(x.casting.motion):x.action?'有场景演示':x.space?'组合 · 6 项':esc(x.kind)}</i></span></button>`;
  const quota=book.online?`${link(book.zip,'下载整库 · '+(book.size/1e6).toFixed(1)+' MB','sg-main')}`:'';
  root.innerHTML=`<div class="sg"><section class="sg-head">
   <div class="sg-wrap"><div><span class="sg-kicker">SOFIA　/　V4 · 重建版 R1</span><h2>81 件模型，5 个系列</h2>
-  <p class="sg-mute">含 3 件通用软装。另有两套组合场景、五份 Blender 动作工程。</p></div><div class="sg-links">${quota}${link('comparison.csv','逐件核对表')}</div></div>
+  <p class="sg-mute">${castable?'全部可逐镜选用和运镜，7 件可做指定动作。':'含 3 件通用软装。'}另有两套组合场景、五份 Blender 动作工程。</p></div><div class="sg-links">${quota}${link('comparison.csv','逐件核对表')}</div></div>
   <div class="sg-rule sg-wrap"><span class="sg-title">沿用历史编号。81 件均为重建示意，原文件待找回。仅供内部预览和动作测试。</span>${link('review.txt','查看对照结论')}</div>
  </section>
+ ${!offline&&castable?'<div id="sf-trial"></div>':''}
  <section class="sg-body"><div class="sg-tabs" id="sg-set">${tabs(Object.fromEntries(Object.entries(sets).map(([k,v])=>[k,v+' '+rowsFor(k).length])),set)}</div>
- <div class="sg-wrap sg-filter"><div class="sg-tabs" id="sg-family"></div><input type="search" id="sg-query" placeholder="搜索名称、类别或编号" aria-label="搜索名称、类别或编号" maxlength="80"></div>
+ <div class="sg-wrap sg-filter"><div class="sg-tabs" id="sg-family"></div><input type="search" id="sg-query" placeholder="搜索品名、动作或编号" aria-label="搜索品名、动作或编号" maxlength="80"></div>
  <div class="sg-wrap sg-rule"><span id="sg-count" class="sg-title" role="status"></span><a href="#sg-archive">核对旧文件 ↓</a></div>
  <p class="sg-mute" id="sg-hint"></p>
  <div id="sg-items" class="sg-grid sg-rule"></div></section>
@@ -43,9 +44,9 @@ window.sfGallery=function sfGallery(root,book,offline=false){
  const updateTabs=(group,key)=>group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick===key));
  function measure(){
   const needle=el('query').value.toLowerCase().trim();
-  selection=rowsFor(set).filter(x=>(series==='all'||series===x.code)&&[x.id,x.name,x.kind,x.series].join(' ').toLowerCase().includes(needle));
+  selection=rowsFor(set).filter(x=>(series==='all'||series===x.code)&&[x.id,x.name,x.kind,x.series,x.casting?.motion,...(x.casting?.keywords||[])].join(' ').toLowerCase().includes(needle));
   el('count').textContent=sets[set]+'　/　'+selection.length+' 项';
-  el('hint').textContent=({motion:'这 10 件模型参与了五个动作场景。打开卡片可看起止画面、下载 Blender 工程。',spaces:'组合场景可整体旋转。Royal 默认为正交视图，悬吊架与餐椅可独立隐藏。',new:'沿用 V4 登记的新增组，共 35 项。点开卡片可旋转模型。'})[set]||'点开卡片可旋转查看。动作场景用件包含固定家具及运动部件。';
+  el('hint').textContent=({dynamic:'含 4 把可拉出的餐椅、联动高柜、抽屉和首饰盘。其他模型可用镜头运动展示。',motion:'这 10 件模型参与了五个动作场景。打开卡片可看起止画面、下载 Blender 工程。',spaces:'组合场景可整体旋转。Royal 默认为正交视图，悬吊架与餐椅可独立隐藏。',new:'沿用 V4 登记的新增组，共 35 项。点开卡片可旋转模型。'})[set]||'点开卡片可旋转查看。动作场景用件包含固定家具及运动部件。';
   el('items').className=(set==='spaces'?'sg-scenes':'sg-grid')+' sg-rule';
   el('items').innerHTML=selection.map(card).join('')||'<p class="sg-empty">没有找到匹配项。<button data-clear>清空筛选</button></p>';
   updateTabs(el('set'),set);
@@ -127,7 +128,7 @@ window.sfGallery=function sfGallery(root,book,offline=false){
   <div class="sg-cmd" id="sg-parts" hidden><button data-op="shelf" aria-pressed="true">悬吊架</button><button data-op="chairs" aria-pressed="true">餐椅</button></div>
   <span class="sg-foot" id="sg-note" role="status"></span></section><section class="sg-details">
   <span class="sg-kicker">${esc(x.id)}　/　${esc(x.series)}</span>
-  <p>${esc(x.note)}</p>
+  <p>${x.casting?'可按分镜自动选用。'+esc(x.kind)+' · '+esc(x.casting.support)+' · '+esc(x.casting.motion)+'。'+(x.casting.rig==='still'?'可展示不同机位，不做部件开合。':'仅支持已核验的动作。'):esc(x.note)}</p>
   <div class="sg-links">${link(x.file,'下载 GLB','sg-main')}${link(x.photo,'渲染图')}${x.space?link(x.blend,'场景工程'):''}</div>
   ${study?`<div class="sg-rule"><h3>${esc(study.name)}</h3><div class="sg-proof">${study.stills.map((f,i)=>`<a href="${path(f)}" target="_blank" rel="noopener"><img alt="${i?'观察状态':'初始状态'}" src="${path(f)}">第 ${i?study.frame:1} 帧</a>`).join('')}</div><p>${esc(study.text)}</p><div class="sg-links">${link(study.blend,'下载动作工程')}${offline?'':`<a href="/sofia-film?source=studio-${study.id}">用这个选题写脚本 →</a>`}</div></div>`:''}
   <p class="sg-mute sg-rule">模型包围盒约 ${d} mm，按照片估算，不作产品尺寸。${x.pieces} 个网格对象。</p>

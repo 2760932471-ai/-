@@ -10,7 +10,8 @@ export function sfDevice(offer){
   !Number.isInteger(offer.limit)||offer.limit<120||offer.limit>10800||
   !/^[a-f\d]{64}$/.test(offer.program)||offer.currency!=='USD'||offer.gpuOnly!==true)return null;
  const {card,backend,slot,memory,probeMs,samples,hourCents,reserveCents,limit,program,currency}=offer;
- return {card,backend,slot,memory,probeMs,samples,hourCents,reserveCents,limit,program,currency,gpuOnly:true};
+ return {card,backend,slot,memory,probeMs,samples,hourCents,reserveCents,limit,program,currency,gpuOnly:true,
+  ...(/^[a-f0-9]{64}$/.test(offer.library||'')?{library:offer.library}:{})};
 }
 export function sfBudget(offer){
  return Math.ceil(offer.hourCents*offer.limit/3600)+offer.reserveCents;
@@ -41,20 +42,25 @@ function sfCanRevise(row,data){
 }
 async function sfReviseData(row,data,body){
  if(!sfCanRevise(row,data)||!Number.isInteger(body.index)||body.index<1||body.index>data.board.shots.length)fail('此版本暂时不能改镜头。');
- const shot=data.board.shots[body.index-1];
+ let shot=data.board.shots[body.index-1];
+ const history=shot.cast?{intent:data.intent[body.index-1],assets:shot.assets,visual:shot.visual,view:shot.view,move:shot.move}:null;
  const caption=sfWords(body.caption,33),delay=body.delay??0;
  const canDelay=['test','extend','return','convert','lift'].includes(shot.action)&&data.scene;
- if(typeof body.caption!=='string'||caption!==body.caption.trim()||!/\p{Script=Han}/u.test(caption)||caption.length>Math.min(32,Math.floor(shot.frames/24*6.3+.5))||
+ if(typeof body.caption!=='string'||caption!==body.caption.trim()||!/\p{Script=Han}/u.test(caption)||caption.length>(data.scene?.library?32:Math.min(32,Math.floor(shot.frames/24*6.3+.5)))||
   sfBlocked.test(caption)||!sfContinuity(data.scene,shot.action,caption,shot.visual)||
   data.board.shots.some(s=>s.index!==body.index&&s.caption===caption))fail('请检查字幕完整性、重复内容、画面约束或本镜字数。',422);
  if(!Number.isInteger(delay)||delay<0||delay>Math.min(24,Math.floor(shot.frames/3))||(!canDelay&&delay))fail('动作延迟超出当前镜头允许的范围。',422);
- if(caption===shot.caption&&delay===(shot.delay||0))fail('本镜没有改动。',422);
+ if(data.scene?.library&&sfClaimProblem(caption,shot.quote))fail('字幕需要相关引用。',422);
+ const edited=sfAdjustShot(data,shot,body);
+ shot=data.board.shots[body.index-1];
+ if(!edited&&caption===shot.caption&&delay===(shot.delay||0))fail('本镜没有改动。',422);
  const log=data.changes||[];
  if(log.length>=48)fail('已保留 48 次改动，请另建任务。');
  log.push({revision:data.revision,index:body.index,caption:shot.caption,delay:shot.delay||0,digest:data.digest,
-  at:Date.now(),preview:data.preview||null,output:row.result?JSON.parse(row.result):null});
+  ...(history?{history}:{}),at:Date.now(),preview:data.preview||null,output:row.result?JSON.parse(row.result):null});
  data.changes=log;data.revision++;shot.caption=caption;data.script.lines[body.index-1]=caption;
  if(delay)shot.delay=delay;else delete shot.delay;
+ if(data.board.version===4)sfBindBoard(data,data.board);
  data.digest=await sfHash(JSON.stringify(sfTake(data.board)));
  delete data.production;delete data.preview;delete data.acceptedAt;
 }
@@ -64,8 +70,9 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
  const result=row.result?JSON.parse(row.result):null;
  const now=Date.now();
  let state=row.state,progress=row.progress,savedResult=row.result;
- const {rows}=await sfContext(req,env,user);
- if(!rows.some(r=>r.id===data.source.id&&r.revision===data.source.revision))fail('素材授权或版本已变化，请重新检查。');
+ const context=await sfContext(req,env,user);
+ const source=await sfSource(env,owner,context,{source:data.source.id,revision:data.source.revision});
+ if(!source)fail('素材授权或版本已变化，请重新检查。');
  if(op==='accept'){
   if(row.state!=='ready'||result?.stage!=='master'||!result.verified||body.sha256!==result.sha256||result.digest!==data.digest)fail('请先核对本次正式片。');
   data.acceptedAt=now;
@@ -84,12 +91,14 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
     !data.scene.assets.every(id=>SF_LIBRARY.rows.some(x=>x.id===id&&x.action?.id===data.scene.id))||!await sfArchiveReady(env))
     fail('请先确认当前示意资产及内部预览范围。');
   }
+  if(data.scene.library)await sfValidateShoot(data,env,context,source,body);
   const quote=await sfGPU(env);
+  if(data.scene.library&&quote&&quote.offer.library!==SF_LIBRARY.digest)fail('该节点尚未核对本版三维文件。');
   if(!quote)fail('独立云 GPU 未就绪，已保留脚本和分镜。不会转到本机或 CPU。',409);
   if(body.quote!==quote.id||!Number.isInteger(body.maxCents)||body.maxCents!==quote.maxCents||body.allowCost!==true)
    fail('请根据当前节点和本次费用上限重新确认。',409);
   data.production={...sfProfile(stage,data.board.frames),offer:quote.offer,quote:quote.id,maxCents:quote.maxCents,
-   authorized:now,expires:now+300000,attempt:crypto.randomUUID(),revision:data.revision,assetDigest:data.scene.rebuilt?SF_LIBRARY.digest:null};
+   authorized:now,expires:now+300000,attempt:crypto.randomUUID(),revision:data.revision,assetDigest:(data.scene.rebuilt||data.scene.library)?SF_LIBRARY.digest:null};
   if(stage==='master')data.preview=preview;
   state='queued';progress=0;savedResult=null;
  }

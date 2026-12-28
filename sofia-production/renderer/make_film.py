@@ -29,7 +29,7 @@ Style: Plate,Arial,36,&H28211B12,&H00000000,&Hff000000,&Hff000000,0,0,0,0,100,10
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""]
     def add(style,text,i,j,layer=1):
         lines.append(f'Dialogue: {layer},{asstime(i,board["fps"])},{asstime(j,board["fps"])},{style},,0,0,0,,{text}')
-    scene={'coffee':'餐边柜  /  咖啡角','wardrobe':'衣柜  /  抽屉分格','royal':'皇家  /  餐厨通道','cale':'卡乐  /  梳妆抽屉','fayven':'高柜  /  双门联动','nini':'首饰  /  中岛取放','noah':'诺亚  /  咖啡台面'}[board['scene']]
+    scene={'library':'空间设计  /  示意','coffee':'餐边柜  /  咖啡角','wardrobe':'衣柜  /  抽屉分格','royal':'皇家  /  餐厨通道','cale':'卡乐  /  梳妆抽屉','fayven':'高柜  /  双门联动','nini':'首饰  /  中岛取放','noah':'诺亚  /  咖啡台面'}[board['scene']]
     add('Plate',r'{\pos(52,82)\p1\1c&H241C13&\1a&H42&}m 0 0 l 417 0 417 68 0 68',0,board['frames'],0)
     add('Plate',r'{\pos(52,82)\p1\1c&H9FCFE3&\1a&H00&}m 0 0 l 7 0 7 68 0 68',0,board['frames'],1)
     for s in board['shots']:

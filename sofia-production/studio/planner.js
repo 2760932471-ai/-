@@ -25,7 +25,7 @@ async function sfCoordinator(env,owner,source,body,dispatch=false){
  if(plan.browser.mode!=='read')return plan;
  const fingerprint=await sfHash(JSON.stringify([source.id,source.revision,url,plan.browser.question]));
  const old=await sfQuery(env,"SELECT * FROM sf8_jobs WHERE owner=? AND kind='read' AND json_extract(data,'$.link.key')=? AND updated>? ORDER BY created DESC LIMIT 1",owner,fingerprint,Date.now()-21600000).first();
- const link={url,key:fingerprint,source:source.id,revision:source.revision,choice,question:plan.browser.question,platform:sfOriginLabel(url)};
+ const link={url,key:fingerprint,source:source.id,revision:source.revision,choice:{...choice,automaticAssets:body.automaticAssets===true||sfBriefId(source.id)},question:plan.browser.question,platform:sfOriginLabel(url)};
  if(old){
   plan.check=sfPublic(old);
   if(old.state==='ready'&&old.result){
@@ -46,9 +46,10 @@ async function sfCoordinator(env,owner,source,body,dispatch=false){
  return plan;
 }
 async function sfPlanRequest(req,env,user,owner,body){
- const {rows}=await sfContext(req,env,user);
- const src=rows.find(v=>v.id===body.source&&v.revision===body.revision);
+ const context=await sfContext(req,env,user);
+ const src=await sfSource(env,owner,context,body);
  if(!src)fail('素材授权或版本已变化，请按最新素材重新规划。');
+ if(sfBriefId(src.id)||body.automaticAssets===true)return sfReply(await sfDirectPlan(env,owner,context,src,body,!!body.dispatch));
  return sfReply(await sfCoordinator(env,owner,src,body,!!body.dispatch));
 }
 async function sfWritingPlan(env,owner,source,body){

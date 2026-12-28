@@ -54,6 +54,7 @@ function sfContinuity(scene,action,caption,visual){
 function sfCompile(content,task){
  let value;
  try{value=JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,''))}catch{}
+ if(task.plan?.automaticAssets)return sfCompileLibrary(value,task);
  const {skill,scene}=task;
  const bad=()=>fail('模型返回的脚本不符合拍摄规范，已停止制作。不会自动重写或扣第二次费用。',422,'SF_SHOTS');
  if(!value||!Array.isArray(value.shots)||value.shots.length!==skill.steps.length)bad();
@@ -93,6 +94,7 @@ function sfCompile(content,task){
  return {script,board:{version:scene?.rebuilt?3:2,...(scene?.rebuilt?{variant:scene.revision}:{}),scene:scene?.id||'script',fps:24,frames:start,shots}};
 }
 function sfTake(board){
+ if(board.version===4)return sfTakeLibrary(board);
  return {version:board.version,...(board.variant?{variant:board.variant}:{}),scene:board.scene,fps:board.fps,frames:board.frames,
   shots:board.shots.map(({index,start,frames,action,view,move,caption,delay})=>({index,start,frames,action,view,move,caption,...(delay?{delay}:{})}))};
 }

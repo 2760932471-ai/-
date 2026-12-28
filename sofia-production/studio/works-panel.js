@@ -21,7 +21,7 @@ export async function sfDisplayWorks(ctx,kind,refresh=false){
   return;
  }
  if(!ctx.current())return;
- const films=d.jobs.filter(x=>x.kind==='film'&&Object.hasOwn(statuses,x.state)&&(kind!=='video'||x.state!=='draft'));
+ const films=d.jobs.filter(x=>x.kind==='film'&&!x.intake&&Object.hasOwn(statuses,x.state)&&(kind!=='video'||x.state!=='draft'));
  const sample=d.example&&Object.hasOwn(statuses,d.example.state)?{...d.example,example:true}:null;
  const visible=films.slice(0,3);
  if(sample)visible.push(sample);

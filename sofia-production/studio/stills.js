@@ -56,7 +56,7 @@ async function sfGetStills(env,row,digest){
 async function sfJobDetail(env,row){
  const data=sfPublic(row,true);
  const stills=await sfGetStills(env,row,data.digest);
- return sfReply({...data,stills:stills.map(({index,frame})=>({index,frame})),...await sfNodes(env)});
+ return sfReply({...data,...(data.board?.version===4?{catalogue:sfCatalogue()}:{}),stills:stills.map(({index,frame})=>({index,frame})),...await sfNodes(env)});
 }
 async function sfReadStill(req,env,owner,match){
  const row=await sfCurrent(env,owner,match[1]);

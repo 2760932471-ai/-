@@ -6,7 +6,7 @@ SERIES={'royal','cale','fayven','nini','noah'}
 ROOT=Path(__file__).parent
 def render_program():
     h=hashlib.sha256()
-    for name in ('scene.py','atelier.py','animate.py','timeline.py','gpu_check.py','make_film.py'):
+    for name in ('scene.py','atelier.py','animate.py','timeline.py','gpu_check.py','make_film.py','asset_files.py','library_scene.py'):
         p=ROOT/name
         if not p.is_file():raise RuntimeError('private scene implementation is missing')
         h.update(name.encode());h.update(p.read_bytes())

@@ -41,6 +41,7 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
  });
  patch('sofia-video/style.css',s=>s+'\n.sv .sf8-examples{margin:0 0 17px;color:var(--muted);font-size:14px}.sv .sf8-examples summary{cursor:pointer;display:list-item;margin-bottom:9px}\n');
  patch('sofia-video/style.css',s=>s+'\n'+read('works-panel.css'));
+ patch('style.css',s=>s+'\n'+read('task-bridge.css'));
  patch('sofia-video/works.js',s=>{
   s=once(s,"heading('我的作品',link('inspiration/discover'","heading('我的作品','<a href=\"/sofia-film?view=works\" class=\"sv-btn\">制作记录</a> '+link('inspiration/discover'");
   s=once(s,'<section class="sv-card">\n <div class="sv-row"><h2>已收录','<div data-studio-shots></div><section class="sv-card">\n <div class="sv-row"><h2>已收录');
@@ -49,5 +50,11 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
  });
  patch('app.js',s=>once(s,'${recordUI.bin()}<button class="primary" data-new>',`\${browserWorkspace()==='sofia'&&state.agentBrowserStatus?.sofiaConnection?.runtime==='sites'?'<a class="staff-link" href="/sofia-film">短视频任务</a> <a class="staff-link" href="/sofia-film?view=works">制作记录</a>':''}\${recordUI.bin()}<button class="primary" data-new>`));
  patch('app.js',s=>once(s,'  await videoUI?.tick();','  await videoUI?.tick();\n  void workforceUI.sfRefreshNodes();'));
+ patch('app.js',source=>{
+  let s=once(source,'function workspaceHome(){',read('intent.js').replace(/^export /gm,'')+'\n'+read('task-bridge.js')+'\nfunction workspaceHome(){');
+  s=once(s,'<nav class="history-filters"', '${sfVideoInbox()}<nav class="history-filters"');
+  s=once(s,'<div class="goal-tabs" role="tablist"', '${sfResumeVideo(g)}<div class="goal-tabs" role="tablist"');
+  return once(s,'   pickBrowser.arm(g);','   if(g.mode==="sofia-film"){if(browserWorkspace()==="sofia")location.assign("/sofia-film?brief="+encodeURIComponent(g.id));return}\n   pickBrowser.arm(g);');
+ });
  return imagesPatch({once,patch,backend});
 }

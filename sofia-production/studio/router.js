@@ -2,7 +2,13 @@ export default {
  async fetch(req,env,ctx){
   const url=new URL(req.url),p=url.pathname;
   const human=p.startsWith(sfRoot+'/'),machine=p.startsWith(sfNode+'/'),front=p==='/sofia-film';
-  if(!human&&!machine&&!front)return prior.fetch(req,env,ctx);
+  if(!human&&!machine&&!front){
+   if(p==='/api/goals'&&req.method==='POST'&&req.headers.get('x-workspace-id')==='sofia'){
+    try{const response=await sfGoalBridge(req,env,url);if(response)return response}
+    catch(e){return e.code==='SITE_STORAGE'?httpError(e.message,e.status||409):httpError('视频任务未提交，请重新核对。',503)}
+   }
+   return prior.fetch(req,env,ctx);
+  }
   if(env.SOFIA_VIDEO_MODE!=='demo'||url.protocol!=='https:'||env.SOFIA_SITE_TRIALS!=='fayven-v4')return httpError('当前站点未启用索菲亚试拍。',404);
   if(front){
    if(!['GET','HEAD'].includes(req.method))return httpError('仅允许查看。',405);

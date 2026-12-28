@@ -33,7 +33,7 @@ for(const dir of ['studio','renderer','tests'])for(const f of readdirSync(resolv
  assert.ok(paths.has(dir+'/'+f),'未登记文件 '+dir+'/'+f);
 }
 if(other){
- for(const name of ['build.mjs','baseline/adapter.mjs','archive/v4r1/manifest.json','renderer/scene.py','renderer/atelier.py','studio/proof.js','studio/node.public','studio/library.public']){
+ for(const name of ['build.mjs','baseline/adapter.mjs','archive/v4r1/manifest.json','renderer/scene.py','renderer/atelier.py','studio/proof.js','studio/node.public','studio/library.public','vendor/shot-stage.js']){
   assert.ok(statSync(resolve(other,name)).isFile(),'私有依赖缺失 '+name);
  }
 }
@@ -46,4 +46,4 @@ assert.deepEqual(sfProfile('preview',511),{stage:'preview',width:270,height:480,
 assert.deepEqual(sfProfile('master',511),{stage:'master',width:540,height:960,frames:511,fps:24,samples:10});
 assert.equal(sfProfile('other',511),null);
 console.log('PASS',paths.size,'个共享文件',other?'两仓一致':'公开目录自检','· 清单',sha(file));
-for(const [runtime,a] of [[process.execPath,['tests/policy.mjs']],['python3',['-B','tests/cadence.py']]])execFileSync(runtime,a,{cwd:root,stdio:'inherit'});
+for(const [runtime,a] of [[process.execPath,['tests/shot-choice.mjs']],[process.execPath,['tests/policy.mjs']],['python3',['-B','tests/cadence.py']]])execFileSync(runtime,a,{cwd:root,stdio:'inherit'});

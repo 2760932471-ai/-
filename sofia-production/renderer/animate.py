@@ -13,6 +13,13 @@ def motion_signature(scene):
     group=[art.camera]+([art.machine,art.oldbase,art.outer,art.inner,art.pivot,art.tray,art.tank] if scene=='coffee' else art.dynamic)
     values=[position(x) for x in group]+[[art.camera.data.lens,art.camera.data.dof.focus_distance,art.camera.data.dof.aperture_fstop,art.camera.data.dof.use_dof]]
     return json.dumps(values,separators=(',',':'))
+def apply_pose(scene,shot,t):
+    if scene=='library':
+        import library_scene
+        key=library_scene.pose(shot,t)
+        return json.dumps([key,position(art.camera),art.camera.data.lens],separators=(',',':'),sort_keys=True)
+    art.pose(scene,shot,t)
+    return motion_signature(scene)
 def render_order(board,plan):
     # A shot's chosen frame may sit in a hold, including one shared across
     # cuts. Prioritise its actual transform and publish its requested index.
@@ -38,8 +45,7 @@ def prepare(board,output,scope):
     scene=board['scene']
     cache={};plan=[];keys={}
     for order,s,t in sequence(board,output):
-        art.pose(scene,s,t)
-        signature=motion_signature(scene)
+        signature=apply_pose(scene,s,t)
         if signature not in cache:
             cache[signature]=order
             keys[order]=slot(scope,signature)
@@ -61,7 +67,11 @@ def animate(folder):
     expected=profile(p['stage'],board['frames'])
     if not all(p.get(k)==v for k,v in expected.items()) or p['offer']['program']!=render_program():raise ValueError('wrong render settings')
     if folder.parent.name!='runs' or folder.name!=p['attempt']:raise ValueError('invalid task path')
-    scene=board['scene'];art.build(scene)
+    scene=board['scene']
+    if scene=='library':
+        import library_scene
+        library_scene.build(board)
+    else:art.build(scene)
     device=gpu(art.bpy,p['offer'])
     device.update(slot=p['offer']['slot'],program=p['offer']['program'])
     output=project(board,p['fps']);width=p['width'];samples=p['samples']
@@ -78,7 +88,7 @@ def animate(folder):
     for j,((idx,ref,s,t),previews) in enumerate(unique):
         slot=shared/(keys[idx]+'.png')
         if not valid(slot,width,p['height']):
-            art.pose(scene,s,t)
+            apply_pose(scene,s,t)
             tmp=dest/'working.png'
             if art.SC.cycles.device!='GPU':raise RuntimeError('GPU required')
             art.render_frame(tmp,width,samples)

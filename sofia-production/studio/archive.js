@@ -44,7 +44,8 @@ async function sfArchiveAdmin(env,path,{blob,body,digest}){
 async function sfArchiveIndex(env){
  const {rows,spaces,version,size,digest,zip}=SF_LIBRARY;
  if(!await sfArchiveReady(env))return httpError('整库正在核对，请稍后再打开。',503);
- return sfReply({version,rows,spaces,size,digest,zip,online:true});
+ const catalogue=sfCatalogue();
+ return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true});
 }
 async function sfArchiveFile(req,env,name){
  const {media,blocks,block,zip,digest,size}=SF_LIBRARY;

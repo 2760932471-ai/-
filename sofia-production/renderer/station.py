@@ -6,25 +6,35 @@ from transport import load,RequestFailed,sha,envelope
 from preview_push import sync as preview_frames
 from timeline import profile,SERIES
 from gpu_check import validate_record
+from asset_files import ROOT as LIBRARY_ROOT, pin, validate_cast
 BASE=Path(__file__).resolve().parent
 def validate(t,offer):
     for k in ('ticket','lease'):
         if str(uuid.UUID(t[k]))!=t[k]:raise ValueError('bad ticket')
     b=t['board']
     series=b.get('scene') in SERIES
-    if sha(envelope(b))!=t['digest'] or not (series or b['scene'] in ('coffee','wardrobe')) or b['fps']!=24:raise ValueError('bad board')
-    if series and (b['version']!=3 or b.get('variant')!='demo-1') or not series and b['version']!=2:raise ValueError('asset mismatch')
+    dynamic=b.get('scene')=='library'
+    if sha(envelope(b))!=t['digest'] or not (dynamic or series or b['scene'] in ('coffee','wardrobe')) or b['fps']!=24:raise ValueError('bad board')
+    if series and (b['version']!=3 or b.get('variant')!='demo-1') or not (dynamic or series) and b['version']!=2:raise ValueError('asset mismatch')
     p=t.get('production')
     if not p or not offer or offer!=p['offer'] or sha(envelope(offer))!=p['quote']:raise ValueError('no verified capacity')
     if str(uuid.UUID(p['attempt']))!=p['attempt'] or int(time.time()*1000)>p['expires']:raise ValueError('authorization expired')
     if (offer['limit']*offer['hourCents']+3599)//3600+offer['reserveCents']!=p['maxCents']:raise ValueError('budget mismatch')
     if any(p[k]!=v for k,v in profile(p['stage'],b['frames']).items()):raise ValueError('bad output format')
     if not 3<=len(b['shots'])<=7:raise ValueError('bad shot count')
+    if dynamic:
+        if set(b)!={'version','scene','variant','library','fps','frames','shots'}:raise ValueError('unknown board fields')
+        for shot in b['shots']:
+            if set(shot)-{'index','start','frames','view','move','caption','cast','pose','actor','action','camera','delay'}:raise ValueError('unknown shot fields')
+            if set(shot['camera'])!={'look','span','lens','azimuth','pitch'}:raise ValueError('unknown camera fields')
+        book=pin()
+        if not offer.get('library')==p.get('assetDigest')==book['digest']:raise ValueError('station library mismatch')
+        validate_cast(b,book)
     n=0
     for i,s in enumerate(b['shots']):
-        if s['start']!=n or s['index']!=i+1 or not 45<=s['frames']<=148:raise ValueError('bad timing')
+        if type(s['frames']) is not int or s['start']!=n or s['index']!=i+1 or not 45<=s['frames']<=(432 if dynamic else 148):raise ValueError('bad timing')
         if s['move'] not in ('push','slide','hold') or s['view'] not in ('wide','medium','detail'):raise ValueError('bad camera')
-        if s['action'] not in ['old','obstruct','remove','install','convert','test','after','extend','lift','return']:raise ValueError('bad action')
+        if not dynamic and s['action'] not in ['old','obstruct','remove','install','convert','test','after','extend','lift','return']:raise ValueError('bad action')
         if series and (s['action'] in ('remove','install') or s['view']!='wide' or s['move']!='hold'):raise ValueError('outside signed action profile')
         if not isinstance(s.get('delay',0),int) or not 0<=s.get('delay',0)<=min(24,s['frames']//3):raise ValueError('bad delay')
         if not 1<=len(s['caption'])<=32 or set(s['caption']).intersection('\r\n\\{}<>'):raise ValueError('bad caption')
@@ -144,6 +154,7 @@ def main():
         if opts.get('operatorApproved') is not True or opts.get('currency')!='USD':raise SystemExit('operator approval required')
         # Order is identical to sfDevice() for the cross-runtime quote fingerprint.
         args.offer={k:proof[k] if k in proof else opts[k] for k in ('card','backend','slot','memory','probeMs','samples','hourCents','reserveCents','limit','program','currency','gpuOnly')}
+        if (LIBRARY_ROOT/'manifest.json').is_file():args.offer['library']=pin(full=True)['digest']
     node=load(args.kind)
     if node.send('/check').get('api')!=2:raise SystemExit('station inactive')
     info('online',args.kind)
