@@ -230,7 +230,7 @@ function board(j){
  <button type="button" id="edit-heading" class="pad">保存并重新校验</button></details>`:'';
  return section('脚本与分镜',`<div id="sf-board">${headline}</div>
  ${j.recast?`<div class="compact pad" id="sf-refit"><b>已找到可用补件</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>采用补件并另存 v${j.revision+1}</button></div>`:''}
- ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a></p>`:''}<p class="pad">${esc(j.script.idea)}</p><div class="compact pad">${esc(j.script.lines.join('　'))}</div>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
+ ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="/sofia-film?view=assets&amp;set=kitchen" target="_blank" rel="noopener">查看厨房补件</a>${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}<p class="pad">${esc(j.script.idea)}</p><div class="compact pad">${esc(j.script.lines.join('　'))}</div>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
 }
 function lineage(j,media){
  const list=(j.changes||[]).slice().reverse();

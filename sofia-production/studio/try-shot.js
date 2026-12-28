@@ -45,6 +45,19 @@ export function connectTrial(root,book,open){
  desc.oninput=clear;
  field('move').onchange=field('view').onchange=clear;
  field('run').onclick=play;
+ // These are local motion checks. Resolve each description via the normal matcher.
+ area.previewFit=code=>{
+  const spec={
+   'SINK.01':['厨房水槽和水龙头','detail'],
+   'FAYVEN.K01':['双炉背光收纳墙，拉开餐具抽屉','medium'],
+   'FAYVEN.X02':['双门冷藏柜，两扇门同步开合','medium'],
+   'FAYVEN.I01':['从厨房水槽移向浮光格栅岛台切配板','medium']
+  }[code];
+  if(!spec)return;
+  area.querySelector('details').open=true;
+  desc.value=spec[0];field('view').value=spec[1];field('move').value='push';
+  play();area.scrollIntoView({block:'start'});
+ };
  area.querySelector('details').ontoggle=e=>{if(!e.target.open&&dispose)clear()};
  window.addEventListener('pagehide',stop,{once:true});
 }

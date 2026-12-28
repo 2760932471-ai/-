@@ -45,7 +45,7 @@ async function sfArchiveIndex(env){
  const {rows,spaces,version,size,digest,zip}=SF_LIBRARY;
  if(!await sfArchiveReady(env))return httpError('整库正在核对，请稍后再打开。',503);
  const catalogue=sfCatalogue();
- return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true});
+ return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true,supplement:sfSupplementIndex()});
 }
 async function sfArchiveFile(req,env,name){
  const {media,blocks,block,zip,digest,size}=SF_LIBRARY;
@@ -85,4 +85,38 @@ async function sfArchiveFile(req,env,name){
   }
  });
  return new Response(stream,{status,headers});
+}
+
+// F1 is a separate, read-only supplement. Never replace or repack R1.
+function sfSupplementIndex(){
+ const {zip,version,rows,digest,bytes}=SF_KITCHEN;
+ return {zip,version,rows,digest,bytes};
+}
+async function sfSupplementFile(req,name){
+ const {zip,rows,bytes,digest,offsets,pieces,off,last}=SF_KITCHEN;
+ const photo=rows.find(r=>r.photo==='preview/'+name);
+ if(name!==zip&&!photo)return httpError('该文件未登记。',404);
+ const size=photo?offsets[photo.photo].size:bytes,sha=photo?photo.picture:digest;
+ const headers={'Content-Length':String(size),'Cache-Control':'private, no-store','ETag':'"'+sha+'"',
+   'Content-Type':photo?'image/jpeg':'application/zip',
+   'Content-Disposition':(photo?'inline':'attachment')+'; filename="'+name+'"',
+   'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'};
+ if(req.method==='HEAD')return new Response(null,{headers});
+ let data;
+ if(photo){
+  const begin=offsets[photo.photo].at-off;
+  data=sfB64(last).slice(begin,begin+size);
+ }else{
+  data=new Uint8Array(bytes);
+  let at=0;
+  for(let i=0;i<rows.length;i++){
+   const head=sfB64(pieces[i]),model=await sfFitBytes(rows[i].source);
+   data.set(head,at);at+=head.length;
+   data.set(model,at);at+=model.length;
+  }
+  if(at!==off)fail('补件包长度不符，请核对归档。',503);
+  data.set(sfB64(last),off);
+ }
+ if(data.length!==size||await sfHash(data)!==sha)fail('补件文件校验失败，未下载。',503);
+ return new Response(data,{headers});
 }

@@ -177,6 +177,7 @@ async function sfVisitor(req,env,ctx,url){
     'Content-Type':'model/gltf-binary','Cache-Control':'private, no-store','Content-Disposition':'attachment; filename="'+accessory[1]+'-fit.glb"',
     'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'none'; sandbox"}});
   }
+  if(path.startsWith('/media/fittings/'))return sfSupplementFile(req,path.slice('/media/fittings/'.length));
   if(path.startsWith('/media/v4r1/'))return sfArchiveFile(req,env,path.slice('/media/v4r1/'.length));
   const original=path.match(/^\/media\/brief\/([a-f\d-]+)\/([a-f\d-]+)$/);
   if(original)return sfReadBriefFile(req,env,owner,original[1],original[2]);

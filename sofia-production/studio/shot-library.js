@@ -267,7 +267,9 @@ export function sfMatchShot(index,shot,ctx={}){
 // every cabinet. Missing/other families continue through the normal matcher.
 const sfKitRoles={'FAYVEN.X02':'doors','FAYVEN.I01':'still','FAYVEN.K01':'drawer'};
 const sfBasin=/水槽|洗涤池|洗菜槽|洗菜池|洗菜盆|厨房水池|水龙头|洗菜区|洗涤区/;
-const sfFitWords=shot=>[shot.subject,...(shot.props||[]),shot.visual].filter(Boolean).map(sfInFrame).join('，');
+const sfFitTerms=t=>sfInFrame(t).replace(/\bsink\.01\b/gi,'厨房水槽')
+ .replace(/fayven\.([ikx]\d\d)-f1\b/gi,(_,c)=>({'k01':'双炉背光收纳墙带水槽','i01':'浮光格栅岛台切配板','x02':'双门冷藏柜带内胆'})[c]||_);
+const sfFitWords=shot=>[shot.subject,...(shot.props||[]),shot.visual].filter(Boolean).map(sfFitTerms).join('，');
 function sfKitchenSet(index,shots,{series,goal,overrides}){
  const compatible=index.filter(r=>sfKitRoles[r.id]&&r.fit);
  if(compatible.length!==3||series&&series!=='auto'&&series!=='FAYVEN')return;
@@ -277,7 +279,12 @@ function sfKitchenSet(index,shots,{series,goal,overrides}){
  const compatibleText=t=>!sfFamilies.some(([f,rx])=>f!=='FAYVEN'&&rx.test(t))&&
   !index.some(x=>!find(x.id)&&t.includes(sfNormalize(x.name)))&&
   !sfAssetCodes(t).some(code=>!find(code));
- const valid=texts.map((v,i)=>compatibleText(v)&&!sfOtherProduct.test(v.replace(/水槽|洗菜池|洗涤池|洗菜槽|厨房水池|洗菜盆|水龙头|洗涤龙头/g,''))&&
+ // Water fixtures are static. A kitchen basin may include a matching faucet,
+ // but its presence cannot satisfy a request to show flow or a moving tap.
+ const withoutFixtures=v=>v.replace(/水槽|洗菜池|洗涤池|洗菜槽|厨房水池|洗菜盆|水龙头|洗涤龙头|龙头/g,'');
+ const unsupportedTap=/(?:打开|转动|拧开|拉出|旋转|开关|关闭|关掉|扳动|摇动|开合).{0,4}龙头|龙头.{0,4}(?:打开|关闭|转动|旋转|开合|喷水|流水|放水)/;
+ const valid=texts.map((v,i)=>compatibleText(v)&&!sfOtherProduct.test(withoutFixtures(v))&&
+  !unsupportedTap.test(v)&&(!v.includes('龙头')||sfBasin.test(v)||/厨|洗菜|洗涤|双炉/.test(v))&&
   !/卫浴|卫生间|洗漱|阳台|淋浴|茶水间|客厅|衣帽|浴室|出水|水流|放水|拆卸|拆除|旋转龙头|打开龙头|拆下|推拉门/.test(v)&&
   (!overrides?.[shots[i].index]||find(overrides[shots[i].index]))&&
   !(shots[i].assets||[]).some(code=>!find(code)));
@@ -286,8 +293,9 @@ function sfKitchenSet(index,shots,{series,goal,overrides}){
  const coldWork=/(冰箱|冷藏柜)/.test(signal)&&shots.some((s,i)=>valid[i]&&(s.motion==='doors'||sfExplicitMotion(texts[i])==='doors'));
  const slide=/(双炉背光收纳墙|浮光格栅岛台|双门冷藏柜|FAYVEN\.[IKX]0[12])/i.test(signal)&&
   shots.some((s,i)=>valid[i]&&(s.motion==='drawer'||sfExplicitMotion(texts[i])==='drawer'));
- if(!wash&&!coldWork&&!slide)return;
- if(!/岛台|备菜|洗菜|水槽|冷藏柜|冰箱|厨|FAYVEN\./i.test(signal))return;
+ const explicitFit=shots.some((s,i)=>valid[i]&&/fayven\.(?:k01|i01|x02)-f1\b/i.test([s.subject,...(s.props||[]),s.visual].join(' ')));
+ if(!wash&&!coldWork&&!slide&&!explicitFit)return;
+ if(!/岛台|备菜|洗菜|水槽|洗涤池|洗涤区|冷藏柜|冰箱|厨|双炉背光收纳墙|FAYVEN\./i.test(signal))return;
  const island=/岛台|中岛|砧板|菜板|切配|切菜|FAYVEN\.I01/i.test(signal);
  const fridge=/冷藏柜|冰箱|FAYVEN\.X02/i.test(signal);
  const hasWall=wash||slide||/厨墙|灶台|炉灶|双炉|炉墙|FAYVEN\.K01/i.test(signal);
@@ -300,14 +308,14 @@ function sfKitchenSet(index,shots,{series,goal,overrides}){
   if(exact)return exact;
   if(/冷藏柜|冰箱|冷藏区|取菜/.test(t))return cold;
   if(/岛台|中岛|砧板|切菜板|案板|菜板|切配/.test(t))return prep;
-  if(sfBasin.test(t)||/灶|抽屉|厨房|厨墙|烹饪台|厨柜|橱柜|操作台|炉墙|双炉|备菜台|洗菜/.test(t))return wall;
+  if(sfBasin.test(t)||hasWall&&/龙头/.test(t)||/灶|抽屉|厨房|厨墙|烹饪台|厨柜|橱柜|操作台|炉墙|双炉|备菜台|洗菜/.test(t))return wall;
  };
  if(!actors.length)return;
  return (shot,i)=>{
-  const t=texts[i],subject=sfNormalize(shot.subject);
+  const t=texts[i],subject=sfFitTerms(shot.subject);
   if(!valid[i]||!identify(t)||!actors.includes(identify(t)))return;
   if(sfConcepts(t).some(c=>!['kitchen','fridge','island'].includes(c.type)))return;
-  if((shot.props||[]).some(v=>!identify(sfNormalize(v))))return;
+  if((shot.props||[]).some(v=>!identify(sfFitTerms(v))))return;
   const manual=find(overrides?.[shot.index]),hero=manual||identify(subject)||identify(t);
   if(!actors.includes(hero)||manual&&identify(subject)&&manual!==identify(subject))return;
   const directives=t.split(/[，,。;；、]|然后|随后|接着|同时/).map(sfExplicitMotion).filter(Boolean);
@@ -371,10 +379,24 @@ function sfKitchenCamera(s){
 export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true}={}){
  const kit=fit&&sfKitchenSet(index,shots,{goal,series,overrides});
  const result=[],poses=new Map();
+ const hasKitchen=fit&&Object.keys(sfKitRoles).every(id=>index.some(v=>v.id===id&&v.fit));
  for(const shot of shots){
   const prev=result.at(-1);
   const assembled=kit&&kit(shot,result.length);
   const cast=assembled||sfMatchShot(index,shot,{goal,series,previous:prev,override:overrides[shot.index]});
+  if(!assembled&&hasKitchen&&cast.gap){
+   const request=sfFitWords(shot);
+   if(sfBasin.test(request)){
+    const other=request.replace(/水槽|洗菜池|洗涤池|洗菜槽|厨房水池|洗菜盆|水龙头|洗涤龙头|龙头/g,'').match(sfOtherProduct);
+    if(other)cast.gap='厨房水槽已备好，仍缺少「'+other[0]+'」模型。';
+    else if(/出水|放水|水流|流水|喷水|(?:打开|转动|拧开|拉出|旋转|开关|关闭|关掉|扳动|摇动).{0,4}龙头|龙头.{0,4}(?:打开|关闭|转动|旋转|开合)/.test(request))
+     cast.gap='已有厨房水槽和固定龙头，尚不支持出水或操控龙头。可改拍洗菜区与切配台的位置。';
+    else if(/卫浴|浴室|洗漱|洗手间|卫生间|淋浴|阳台/.test(request))
+     cast.gap='当前水槽为厨房组件，不能代替本镜的洁具。';
+    else if(/缺少「(?:洗菜池|洗涤池|洗菜槽|水池|龙头|水槽|洗菜盆)」/.test(cast.gap))
+     cast.gap='已有厨房水槽，需与兼容的双炉厨墙搭配。请核对系列、同框配件和动作。';
+   }
+  }
   for(const item of cast.cast){
    const rig=item.fit?item.rig:index.find(x=>x.id===item.id).rig;
    const initial=poses.get(item.id)??(cast.actor===item.id&&['close','hold'].includes(cast.pose)?1:0);

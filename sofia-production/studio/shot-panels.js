@@ -10,8 +10,8 @@ const $=id=>document.getElementById(id);
 const format=t=>new Date(t).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 function cards(rows,compact=false){
  if(!rows?.length)return '';
- return `<div class="sf-cast${compact?' candidates':''}">${rows.map(x=>`<a href="${link(x.id)}" target="_blank" rel="noopener">
- <img src="${photo(x.id)}" width="84" height="68" loading="lazy" decoding="async" alt=""><div><b>${esc(x.name||x.id)}</b><small>${esc(x.id)} · ${esc(x.motion)}</small></div></a>`).join('')}</div>`;
+ return `<div class="sf-cast${compact?' candidates':''}">${rows.map(x=>`<a href="${x.fitted?link(x.id+'-F1')+'&amp;set=kitchen':link(x.id)}" target="_blank" rel="noopener">
+ <img src="${x.fitted?'/api/sofia/studio/media/fittings/'+encodeURIComponent(x.id)+'.jpg':photo(x.id)}" width="84" height="68" loading="lazy" decoding="async" alt=""><div><b>${esc(x.name||x.id)}</b><small>${esc(x.id)} · ${esc(x.motion)}</small></div></a>`).join('')}</div>`;
 }
 export function sfSourceCard(info){
  if(!info)return '';
@@ -39,7 +39,7 @@ export function sfPageOptions(info){
  ${info.pages.map((p,i)=>`<button type="button" data-page="${i}" aria-pressed="${info.url===p.url}" title="${esc(p.url)}">${esc(p.platform)} · ${esc(p.title)}</button>`).join('')}</div>`;
 }
 export function sfShotCard(shot,catalogue){
- const rows=shot.assets.map(id=>catalogue.find(x=>x.id===id)).filter(Boolean).map(row=>shot.cast?.find(c=>c.id===row.id)?.fit?{...row,motion:row.feature||'已补件'}:row);
+ const rows=shot.assets.map(id=>catalogue.find(x=>x.id===id)).filter(Boolean).map(row=>shot.cast?.find(c=>c.id===row.id)?.fit?{...row,fitted:true,motion:row.feature||'已补件'}:row);
  const pose=({show:'',open:'展开',close:'复位',hold:'保持',cycle:'往返'})[shot.pose];
  return `<div class="sf-shot-pick">${cards(rows)}
  ${shot.reason?`<p class="note">选材依据　${esc(shot.reason)}</p>`:''}
