@@ -1,0 +1,8 @@
+{
+  "name": "sofia-production",
+  "private": true,
+  "version": "0.8.0",
+  "type": "module",
+  "scripts": {"test": "node check.mjs"},
+  "engines": {"node": ">=22.13.0"}
+}

@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {SF_SKILLS,SF_SERIES,SF_BRIEFS,sfPlan,sfScene,sfAction,sfFormula,sfAssetList} from '../studio/registry.js';
+
+assert.equal(SF_SKILLS.length,5);
+assert.deepEqual(SF_SKILLS.map(x=>x.origin.type),['user','hypothesis','hypothesis','hypothesis','hypothesis']);
+assert.equal(SF_SKILLS.filter(x=>x.verified).length,0);
+assert.equal(SF_SERIES.length,5);
+assert.equal(sfFormula('script.remodel').id,'remodel');
+assert.equal(sfFormula('invalid'),null);
+assert.equal(sfScene({title:'升级小户型入户鞋柜'}),null);
+assert.equal(sfScene({title:'空餐边柜的柜门'}),null);
+assert.equal(sfPlan({title:'NINI 软床',excerpt:'看看软床床品'}).canFilm,false);
+assert.equal(sfPlan({title:'皇家餐桌',excerpt:'坐下看过道'},{goal:'换成衣柜抽屉'}).canFilm,false);
+assert.equal(sfPlan({title:'升级小户型入户鞋柜',excerpt:'一处需要现场核实的新需求'}).canFilm,false);
+for(const row of SF_BRIEFS){
+ const plan=sfPlan(row,{});
+ assert.equal(plan.source.id,row.id);
+ assert.equal(plan.browser.mode,'reuse');
+ assert.equal(plan.scene.id,row.scene);
+ assert.ok(plan.scene.rebuilt);
+ assert.equal(plan.canFilm,true,plan.gap);
+ assert.ok(plan.reason);
+ for(const phase of sfFormula(plan.formula).actions)for(const id of phase)assert.ok(sfAction(plan.scene,id));
+ const forced=sfPlan(row,{formula:'remodel'});
+ assert.equal(forced.formula,'remodel');
+ assert.equal(forced.canFilm,false);
+ assert.match(forced.gap,/拆装/);
+}
+const royal=SF_BRIEFS.find(x=>x.scene==='royal');
+assert.equal(sfPlan(royal).formula,'compare');
+assert.equal(sfPlan(royal,{formula:'check'}).formula,'check');
+assert.equal(sfPlan(royal,{series:'NOAH'}).canFilm,false);
+assert.equal(sfPlan(royal,{goal:'核对最新官网参数'}).browser.mode,'missing');
+assert.equal(sfPlan({...royal,url:'https://www.sfygroup.com/products/newProducts/15.html'},{goal:'核对最新官网参数'}).browser.mode,'read');
+assert.equal(sfPlan(royal,{goal:'需要实测净宽'}).canFilm,false);
+assert.equal(sfPlan({title:'NOAH 咖啡机水箱上提'}).canFilm,false);
+assert.equal(sfPlan({title:'NOAH 咖啡机水箱上提'}).scene?.id,'noah');
+assert.equal(sfPlan({title:'咖啡角换水',excerpt:'空间整理'},{}).scene.id,'coffee');
+assert.equal(sfAssetList([{series:'ROYAL',id:'ROYAL.I01',kind:'岛台',name:'测试',sha256:'should-never-send'}])[0].original,'缺原件');
+assert.ok(!JSON.stringify(sfAssetList([{series:'ROYAL',id:'ROYAL.I01',sha256:'should-never-send'}])).includes('should-never-send'));
+console.log('PASS · one skill, five origins, old links, five opt-in scene briefs, neutral fallback, evidence gaps');

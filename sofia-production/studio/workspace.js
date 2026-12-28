@@ -1,0 +1,74 @@
+// Included in the workforce controller. Reuse its workspace, render lifecycle
+// and access checks. Never fetch customer projects just to show availability.
+let sfNodeMemo, sfNodeUpdate;
+function sfNodeText(kind){
+ const snap=sfNodeMemo;
+ if(!snap)return ['核对中','pending'];
+ if(!snap.value)return ['状态待核对','pending'];
+ if(snap.value.readOnly)return ['空间只读','pending'];
+ return snap.value.nodes?.[kind]?.online?['站外在线','good']:['等待连接','pending'];
+}
+function sfNodeLabel(kind){
+ if(!sofiaStudioEnabled())return '';
+ const [label,tone]=sfNodeText(kind);
+ queueMicrotask(sfRefreshNodes);
+ return `<span class="ability-status ${tone}" data-studio-node="${kind}">${label}</span>`;
+}
+async function sfRefreshNodes(){
+ if(!sofiaStudioEnabled()){sfNodeMemo=null;return}
+ if(document.hidden||!document.querySelector('[data-studio-node]'))return;
+ if(sfNodeUpdate)return sfNodeUpdate;
+ if(sfNodeMemo&&Date.now()-sfNodeMemo.at<(sfNodeMemo.value?20000:6500))return;
+ sfNodeUpdate=Promise.resolve().then(async()=>{
+  let value=null;
+  try{value=await api('sofia/studio/nodes',{signal:AbortSignal.timeout(7500)})}catch{}
+  if(!sofiaStudioEnabled()){sfNodeMemo=null;return}
+  sfNodeMemo={value,at:Date.now()};
+  for(const node of document.querySelectorAll('[data-studio-node]')){
+   const [label,tone]=sfNodeText(node.dataset.studioNode);
+   node.textContent=label;
+   node.className='ability-status '+tone;
+  }
+ }).finally(()=>{sfNodeUpdate=null});
+ return sfNodeUpdate;
+}
+function sfStudioConnectors(){
+ if(!sofiaStudioEnabled())return '';
+ return `<section class="panel" aria-label="索菲亚站外服务">
+ <div class="sf-model-path">
+  <div><strong>浏览器执行智能体　${sfNodeLabel('read')}</strong><a class="staff-link" href="/sofia-film?view=read">检查读取工具 →</a></div>
+  <p>由总控按需调用。仅访问已授权的官网产品页、抖音视频或小红书笔记的公开正文。</p>
+  <div><strong>独立云 GPU · Blender　${sfNodeLabel('film')}</strong><a class="staff-link" href="/sofia-film?view=works">查看制作记录 →</a></div>
+  <p>先看动作预演，确认后再出正式片。节点离线时可保存分镜，连接后再试拍。</p>
+ </div></section>`;
+}
+function sfAuthorEnabled(e){
+ return Boolean(e?.enabled&&e.skillIds?.includes('copy.video'));
+}
+function sfMethodStatus(){
+ if(!sfAuthorEnabled(data().employees.find(e=>e.id==='employee-copy-video')))return '待启用岗位';
+ return data().models.some(m=>m.enabled!==false&&m.provider==='api'&&m.endpoint==='https://api.openai.com/v1/chat/completions'&&m.secretEnv==='MODEL_SECRET_PRIMARY'&&m.credentialConfigured&&m.lastTest?.status==='succeeded'&&m.lastTest?.revision===m.revision&&m.lastTest?.bindingVersion)?'可调用':'待连接模型';
+}
+function sfEmployeeFormulas(e){
+ if(!sofiaStudioEnabled()||e.id!=='employee-copy-video')return '';
+ return `<section class="emp-section staff-overview-card">
+ <div class="staff-overview-heading"><h3>短视频脚本 · 脚本公式</h3><a class="staff-link" href="/sofia-film?view=works">制作记录 →</a></div>
+ <p class="emp-muted">${sfAuthorEnabled(e)?'选择叙事方式，再选一条有使用权的灵感。确认写稿后才会调用模型。':'请先启用本岗位并装配短视频脚本技能。可以先查看各公式的步骤。'}</p>
+ <div class="emp-actions"><a class="staff-link" href="/sofia-film">自动推荐 →</a>${sfFormulas.map(s=>`<a class="staff-link" href="${sfAuthorEnabled(e)?esc(s.href):'#ai-config/skills/'+esc(s.id)}">${esc(s.name)} →</a>`).join('')}</div>
+ </section>`;
+}
+
+// Only the existing employee capability appears in the directory.
+const sfVideoSkill={id:'copy.video',type:'builtin',studio:true,name:'短视频脚本',categories:['内容创作'],
+ description:'脚本公式 · 自动推荐，或选择'+sfFormulas.map(f=>f.name).join('、')+'。',guidance:sfFormulas.map(f=>f.name)};
+function sfFormulaPage(old){
+ const menu=old?[old,...sfFormulas.filter(f=>f!==old)]:sfFormulas;
+ return head('短视频脚本','一项岗位技能，五种叙事写法。由总控结合选题、证据和动作推荐。')+
+ '<a class="capability-back" href="#ai-config/skills">← 返回能力目录</a>'+
+ `<article class="panel"><h2>脚本公式</h2>
+ <p>自动推荐会解释理由。手选后沿用你的选择，确认写稿后才会调用模型。</p>
+ <a href="/sofia-film" class="staff-link">选择灵感，自动推荐 →</a>
+ ${menu.map(s=>`<section class="emp-section"><div class="staff-overview-heading"><h3>${esc(s.name)} · v${s.revision}</h3><a class="staff-link" href="${esc(s.href)}">使用此写法 →</a></div>
+ <p>${esc(s.guidance.join(' → '))}</p><p>${esc(s.methods[0])} ${esc(s.contra)}</p>
+ <p class="emp-muted">来源　${esc(s.origin.label)} · ${esc(s.origin.evidence)}</p></section>`).join('')}</article>`;
+}

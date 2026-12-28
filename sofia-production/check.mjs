@@ -1,0 +1,49 @@
+// A read-only release check for the code shared with a private checkout.
+// No tenant endpoints or online state are required.
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {readFileSync,statSync,realpathSync,readdirSync} from 'node:fs';
+import {resolve,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {strict as assert} from 'node:assert';
+import {sfProfile,sfBudget,sfDevice} from './studio/production.js';
+const root=realpathSync(fileURLToPath(new URL('.',import.meta.url)));
+const sha=buf=>createHash('sha256').update(buf).digest('hex');
+const args=process.argv.slice(2);
+assert.ok(args.length===0||args.length===2&&args[0]==='--private','Use node check.mjs [--private /path/to/checkout]');
+const other=args.length?realpathSync(args[1]):null;
+if(other)assert.notEqual(root,other);
+const file=readFileSync(resolve(root,'shared.sha256'),'utf8');
+const paths=new Set();
+for(const line of file.trim().split('\n')){
+ const m=/^([0-9a-f]{64})  ((?:studio|renderer|tests)\/[a-z0-9_.-]+\.(?:m?js|py|html|css))$/.exec(line);
+ assert.ok(m,'无法识别共享清单');
+ const [,hash,rel]=m;
+ assert.ok(!paths.has(rel),'重复路径');paths.add(rel);
+ for(const tree of [root,other].filter(Boolean)){
+  const f=realpathSync(resolve(tree,rel));
+  assert.ok(f.startsWith(tree+sep)&&statSync(f).isFile());
+  assert.equal(sha(readFileSync(f)),hash,'版本差异 '+rel);
+ }
+ if(rel.endsWith('.js')||rel.endsWith('.mjs'))execFileSync(process.execPath,['--check',rel],{cwd:root});
+ if(rel.endsWith('.py'))execFileSync('python3',['-B','-c','import ast,sys,pathlib; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())',rel],{cwd:root});
+}
+for(const dir of ['studio','renderer','tests'])for(const f of readdirSync(resolve(root,dir))){
+ if(f==='__pycache__')continue;
+ assert.ok(paths.has(dir+'/'+f),'未登记文件 '+dir+'/'+f);
+}
+if(other){
+ for(const name of ['build.mjs','baseline/adapter.mjs','archive/v4r1/manifest.json','renderer/scene.py','renderer/atelier.py','studio/proof.js','studio/node.public','studio/library.public']){
+  assert.ok(statSync(resolve(other,name)).isFile(),'私有依赖缺失 '+name);
+ }
+}
+const q={card:'NVIDIA TEST',backend:'OPTIX',slot:'test-slot-01',memory:8192,hourCents:130,reserveCents:5,limit:3600,probeMs:42000,program:'1'.repeat(64),samples:24,currency:'USD',gpuOnly:true};
+assert.equal(sfBudget(sfDevice(q)),135);
+for(const patch of [{backend:'CPU'},{gpuOnly:false},{samples:1},{hourCents:-1},{currency:'XYZ'},{probeMs:0},{limit:0}]){
+ assert.equal(sfDevice({...q,...patch}),null);
+}
+assert.deepEqual(sfProfile('preview',511),{stage:'preview',width:270,height:480,frames:256,fps:12,samples:4});
+assert.deepEqual(sfProfile('master',511),{stage:'master',width:540,height:960,frames:511,fps:24,samples:10});
+assert.equal(sfProfile('other',511),null);
+console.log('PASS',paths.size,'个共享文件',other?'两仓一致':'公开目录自检','· 清单',sha(file));
+for(const [runtime,a] of [[process.execPath,['tests/policy.mjs']],['python3',['-B','tests/cadence.py']]])execFileSync(runtime,a,{cwd:root,stdio:'inherit'});

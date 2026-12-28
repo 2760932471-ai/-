@@ -1,0 +1,413 @@
+import {sfFormula,sfPlan,SF_SERIES} from './studio-skills.js';
+import {PICS} from './sofia-assets.js';
+const $=id=>document.getElementById(id),app=$('screen'),qs=new URLSearchParams(location.search);
+const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const route='/api/sofia/studio/', states={writing:'员工写稿中',queued:'等待接单',rendering:'制作中',draft:'分镜待确认',ready:'已回传',failed:'未完成',cancelled:'已取消'};
+const recent=t=>new Date(t).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const elapsed=s=>(s>=3600?Math.floor(s/3600)+' 小时 ':'')+Math.floor((s%3600)/60)+' 分 '+s%60+' 秒';
+const tag=(s,c='')=>`<span class="chip ${c}">${esc(s)}</span>`;
+const filmStatus=j=>j.accepted?'已验收':j.kind==='read'&&j.state==='rendering'?'正在读取':j.state==='ready'&&j.stage?(j.stage==='preview'?'动作预演待审':'正式片待验收'):states[j.state];
+const state=j=>tag(filmStatus(j),j.state==='ready'?'ok':j.state==='failed'?'off':'');
+const selected=(group,what)=>group.find(t=>t.id===what)||group[0];
+const opts=(group,id)=>group.map(s=>`<option value="${esc(s.id)}" ${s.id===id?'selected':''}>${esc(s.title||s.name||s.model)}</option>`).join('');
+const go=j=>location.assign('/sofia-film?job='+encodeURIComponent(j.id));
+const warn=s=>{const el=$('alert');el.hidden=!s;el.textContent=s;el.scrollIntoView({block:'nearest'})};
+let data,busy=false,source,skill,model,nonce=crypto.randomUUID(),timer;
+async function api(path,body){
+ const r=await fetch(route+path,{method:body?'POST':'GET',mode:'same-origin',redirect:'error',credentials:'same-origin',cache:'no-store',headers:{'x-workspace-id':'sofia',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw Object.assign(Error(d.error||'请在本人登录的私站查看，稍后再试。'),{status:r.status});
+ return d;
+}
+function nav(id,title){
+ const area=id==='works'||id==='assets'?'works':id==='read'?'inspiration/discover':'overview';
+ document.querySelectorAll('[data-rail]').forEach(a=>a.classList.toggle('active',a.dataset.rail===area));
+ if($('recents'))$('recents').innerHTML=(data.jobs||[]).slice(0,4).map(j=>`<a href="/sofia-film?job=${esc(j.id)}">${esc(j.title)}</a>`).join('')||'<a href="/#inspiration/discover">从灵感库开始 →</a>';
+ $(id).className='on';$('head').textContent=title;document.title=title+' · 索菲亚'}
+function station(k){
+ const m=data.nodes[k];
+ return tag((k==='film'?'云 GPU':'浏览器')+(data.readOnly?' · 空间只读':m?.online?' · 在线':' · 等待连接'),m?.online&&!data.readOnly?'ok':'off');
+}
+function section(title,body,extra=''){return `<div class="box"><div class="flex between wrap"><h2>${title}</h2>${extra}</div>${body}</div>`}
+function historyCard(limit=36){
+ const list=data.jobs.slice(0,limit);
+ const sample=data.example;
+ if(sample&&limit===36)list.unshift({...sample,skillName:'独立联调 · 云机 Qwen3-8B'});
+ return section('制作记录',list.length?list.map(j=>`<a class="job" href="/sofia-film?job=${esc(j.id)}"><div><strong>${esc(j.title)}</strong><small>${esc(j.skillName||'浏览器取材')} · ${recent(j.created)}</small></div>${state(j)}</a>`).join(''):'<p class="muted pad">还没有制作记录。</p>',limit<36?'<a href="/sofia-film?view=works">全部 →</a>':'');
+}
+let choice,checked,allowGap=false,scriptOnly=false,checking=false;
+function resetChoice(formula='auto'){
+ choice={formula,series:'auto',platform:source?.platform==='xhs'?'小红书':'抖音',goal:'',audience:'',url:source?.url||'',lookup:false};
+ checked=null;allowGap=false;scriptOnly=false;nonce=crypto.randomUUID();
+}
+const taskPlan=()=>({source:source.id,revision:source.revision,...choice,goal:choice.goal.trim(),url:choice.url.trim(),audience:choice.audience.trim()});
+function field(k,label,n,placeholder){
+ return `<label class="pad">${label}<input id="${k}" maxlength="${n}" placeholder="${esc(placeholder)}" value="${esc(choice[k])}"></label>`
+}
+function assetLinks(ids){
+ return (ids||[]).map(id=>`<a href="/sofia-film?view=assets&amp;model=${encodeURIComponent(id)}">${esc(data.inventory?.find(r=>r.id===id)?.name||id)}</a>`).join(' · ');
+}
+function scopeNote(plan){
+ const needs=plan.browser.mode!=='reuse',ev=plan.evidence,check=plan.check,waiting=['queued','rendering'].includes(check?.state);
+ return `<h3 class="pad">网页取材</h3><p class="note">${esc(plan.browser.reason)}</p>
+ <label class="check"><input id="lookup" type="checkbox" ${choice.lookup?'checked':''}>需要核对公开原文</label>
+ ${needs?`${field('url','公开详情页',480,'索菲亚官网产品、抖音视频或小红书笔记')}
+ <p class="note pad">待核对　${esc(plan.browser.question)}</p>
+ ${ev?`<p class="note">P1 · ${esc(ev.platform)}　${recent(ev.readAt)}　<a href="${esc(ev.url)}" rel="noreferrer" target="_blank">查看来源 ↗</a></p><details class="pad"><summary>核对回传的文字</summary><p>${esc(ev.text)}</p></details>`:`
+ ${check?`<p class="note"><a href="/sofia-film?job=${esc(check.id)}">查看取材记录</a> · ${esc(check.error||states[check.state])}</p>`:''}
+ <div class="flex wrap pad">${station('read')}<button id="verify" ${!choice.url||waiting||checking||data.readOnly?'disabled':''}>${waiting?'正在核对':check?'授权重试此页':'授权总控核对此页'}</button></div>
+ <label class="check"><input type="checkbox" id="gap" ${allowGap?'checked':''} ${waiting?'disabled':''}>保留缺口，只使用已有授权材料写稿</label>`}`:''}`;
+}
+function author(){
+ clearTimeout(timer);nav('create','从灵感写脚本');
+ if(!source){app.innerHTML=section('选择素材','<p class="pad">请先在<a href="/#inspiration/discover">灵感库</a>加入一条可用素材。</p>');return}
+ const plan=checked||sfPlan(source,{...choice,goal:choice.goal.trim(),url:choice.url.trim()});
+ skill=sfFormula(plan.formula);
+ const modelOk=!!model&&!!data.employee&&!data.readOnly;
+ const needs=plan.browser.mode!=='reuse'&&!plan.evidence;
+ const waiting=['queued','rendering'].includes(plan.check?.state);
+ const image=/^demo-(\d+)$/.exec(source.id)?.[1],example=source.id.startsWith('studio-');
+ const visual=example?'/api/sofia/studio/media/v4r1/proofs/'+source.id.slice(7)+'-1.jpg':PICS[image];
+ const material=section('灵感素材',`<select id="source" aria-label="选择灵感素材">${opts(data.sources,source.id)}</select>
+  <div class="flex pad">${visual?`<img class="cover" alt="" src="${esc(visual)}">`:''}<div><p>${esc(source.excerpt)}</p><small>${esc(source.rights)}</small></div></div>
+  <details class="pad"><summary>本次发给模型的参考内容</summary><p class="note">${esc([source.title,source.excerpt,source.angle].join(' · '))}</p></details>
+  ${field('goal','本条想讲什么',180,source.title)}
+  <div class="sf-choice">${field('audience','观众',48,'正在做家居决策的用户')}
+  <label class="pad">目标平台<select id="platform">${opts(['抖音','小红书'].map(id=>({id,name:id})),choice.platform)}</select></label></div>`,tag(example?'内部选题':source.favorite?'我的收藏':'灵感库'));
+ const methods=section('短视频脚本',`<div class="options">
+  ${[{id:'auto',name:'自动推荐'},...data.skills].map(s=>`<button data-s="${s.id}" class="${choice.formula===s.id?'active':''}" aria-pressed="${choice.formula===s.id}">${esc(s.name)}</button>`).join('')}</div>
+  <h3 class="pad">${plan.manual?'已选':'推荐'} · ${esc(skill.name)}</h3><p class="muted">${esc(plan.reason)}</p>
+  <ol class="steps pad">${skill.steps.map((p,i)=>`<li><span>${i+1}</span>${esc(p)}</li>`).join('')}</ol>
+  <p class="note pad">${esc(skill.instructions)}</p>
+  <p class="note pad">来源　${esc(skill.origin.label)}。${esc(skill.origin.evidence)}。</p><p class="note">${esc(skill.contra)}</p>`,tag('脚本公式 · v'+skill.version));
+ const scene=plan.scene,cover=scene?.rebuilt?'仅内部示意 · R1':'已验证场景';
+ const recommendation=section('总控计划',`<label class="pad">三维系列<select id="series"><option value="auto">按素材匹配</option>${opts(SF_SERIES.map(s=>({id:s.series,name:s.name})),choice.series)}</select></label>
+  <p class="pad">${esc(scene?.name||'缺匹配资产')}</p>
+  ${scene?`<p class="note">${esc(scene.fix)}</p>`:''}
+  ${scene?.rebuilt?`<p class="note pad">${assetLinks(scene.assets)}</p><p class="note">R1 按参考图重建，尺寸待实物复核。</p>`:''}
+  <p class="note pad"><a href="/sofia-film?view=assets">查看三维资产库 →</a></p>
+  ${plan.gap?`<p class="warn pad">${esc(plan.gap)}</p>`:''}
+  <label class="check"><input type="checkbox" id="script-only" ${scriptOnly||!plan.canFilm?'checked':''} ${!plan.canFilm?'disabled':''}>仅写脚本与建议分镜</label>
+  <div class="line"></div>${scopeNote(plan)}`,tag(plan.canFilm?cover:'仅分镜'));
+ const submit=section('交给数字员工',`<div class="pad"><strong>${esc(data.employee?.name||'短视频脚本员工未启用')}</strong></div>
+  ${model?`<label class="push">已测试的对话模型<select id="model">${opts(data.models,model.id)}</select></label>`:'<p class="warn pad">请先<a href="/sofia-openai">绑定个人凭据</a>并测试对话模型。</p>'}
+  ${!scriptOnly&&plan.canFilm?`<div class="flex wrap pad">${station('film')}</div><p class="note">先审分镜，再单独确认预演和费用。GPU 未就绪时可以保留分镜。</p>`:''}
+  <p class="note pad">确认后使用个人绑定，将以上材料、创作要求和岗位说明发给 OpenAI。仅本次写稿会产生 API 费用。</p>
+  <button id="submit" class="primary large pad" ${modelOk&&!checking&&!waiting&&(!needs||allowGap)?'':'disabled'}>确认写稿并生成分镜</button>`);
+ app.innerHTML=`<div class="grid"><div class="stack">${material+methods}</div><div class="stack">${recommendation+submit}</div></div>`;
+ const reset=()=>{checked=null;allowGap=false;author()};
+ $('source').onchange=e=>{source=selected(data.sources,e.target.value);resetChoice(choice.formula);author()};
+ if(model)$('model').onchange=e=>{model=selected(data.models,e.target.value)};
+ for(const k of ['platform','series','lookup'])$(k).onchange=e=>{choice[k]=k==='lookup'?e.target.checked:e.target.value;reset()};
+ for(const k of ['goal','audience',...(plan.browser.mode==='reuse'?[]:['url'])]){
+  const input=$(k);
+  input.oncompositionstart=()=>{clearTimeout(timer)};
+  input.oncompositionend=()=>input.oninput();
+  input.oninput=e=>{
+   if(e?.isComposing)return;
+   choice[k]=input.value;checked=null;allowGap=false;
+   $('submit').disabled=true;
+   clearTimeout(timer);
+   timer=setTimeout(()=>{if(busy||checking)return;const editing=document.activeElement===input,start=input.selectionStart,end=input.selectionEnd;
+    author();if(editing&&$(k)){$(k).focus({preventScroll:true});$(k).setSelectionRange(start,end)}},370);
+  };
+ }
+ $('script-only').onchange=e=>{scriptOnly=e.target.checked;author()};
+ if(needs)$('gap').onchange=e=>{allowGap=e.target.checked;author()};
+ if(needs)$('verify').onclick=()=>review(true);
+ app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{choice.formula=b.dataset.s;reset()});
+ if(waiting)timer=setTimeout(()=>review(false),6500);
+ $('submit').onclick=()=>post('jobs',{...taskPlan(),scriptOnly,allowGap,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
+}
+async function review(dispatch){
+ if(busy||checking)return;
+ checking=true;clearTimeout(timer);$('alert').hidden=true;
+ const before=JSON.stringify(taskPlan());
+ if($('verify'))$('verify').disabled=true;
+ if($('submit'))$('submit').disabled=true;
+ try{
+  const plan=await api('plan',{...taskPlan(),dispatch,allowRead:dispatch,retry:!!checked?.check,nonce:crypto.randomUUID()});
+  if(JSON.stringify(taskPlan())===before){checked=plan;allowGap=false}
+ }catch(e){warn(e.message)}
+ finally{checking=false;author()}
+}
+async function post(path,body,text){
+ if(busy)return;
+ busy=true;const fields=[...app.querySelectorAll('button,input,select')].filter(b=>!b.disabled);fields.forEach(b=>b.disabled=true);
+ const previous=$('submit')?.textContent;
+ if($('submit'))$('submit').textContent=text;
+ try{const j=await api(path,body);go(j)}catch(e){
+  if(e.status>=400&&e.status<500){
+   busy=false;fields.forEach(b=>b.disabled=false);
+   if($('submit'))$('submit').textContent=previous;
+   warn(e.message);return;
+  }
+  warn(e.message+' 请先查看制作记录。网络中断后，本次可能已创建任务。');
+  const a=document.createElement('a');a.href='/sofia-film?view=works';a.className='btn';a.textContent='查看制作记录';$('alert').append(a);
+  const back=document.createElement('button');back.type='button';back.onclick=()=>location.reload();back.textContent='刷新并核对';$('alert').append(back);
+ }
+}
+function contact(j){
+ const stills=j.stills||[];
+ if(!j.board||!stills.length)return '';
+ return section('本次实渲画面',`<div class="contact">${stills.map(v=>{
+  const s=j.board.shots[v.index-1],url=route+'media/'+j.id+'/'+v.index+'.png';
+  return `<a target="_blank" rel="noopener noreferrer" href="${url}" aria-label="查看第 ${v.index} 镜原图">
+  <img width="540" height="960" src="${url}" alt="${esc(s.caption)}"><span>${('0'+v.index).slice(-2)}　${esc(s.phase)}</span>
+  <small>${(v.frame/24).toFixed(1)} 秒 · 查看原图 ↗</small></a>`
+ }).join('')}</div><p class="note pad">本次 Blender 分镜的原始画面，未叠字幕。成片完成后可在本页播放。</p>`,tag(stills.length+' / '+j.board.shots.length+' 镜'));
+}
+let displaySignature='';
+function updateProduction(j,active){
+ const signature=[j.id,j.kind,j.state,j.stills?.length||0].join('/');
+ if(active&&displaySignature===signature&&$('meter')){
+  if(j.state==='rendering')$('meter').value=j.progress;
+  $('progress-text').textContent=j.progress?j.progress+'%':'状态自动刷新';
+  $('node-live').innerHTML=station(j.kind);
+  timer=setTimeout(()=>detail(j.id),11000);
+  return true;
+ }
+ displaySignature=signature;
+ return false;
+}
+const cost=v=>Number.isInteger(v)?'US$'+(v/100).toFixed(2):'未报价';
+function board(j){
+ const editable=!j.commission&&!data.readOnly&&!j.accepted&&j.plan&&['draft','ready','failed'].includes(j.state);
+ const shots=j.board.shots.map(s=>{
+  const canDelay=['test','extend','return','convert','lift'].includes(s.action)&&j.scene;
+  const max=Math.min(32,Math.floor(s.frames/24*6.3+.5)),limit=Math.min(24,Math.floor(s.frames/3));
+  return `<div class="timing"><span class="seq">${s.index}</span><div>
+  <small>${(s.start/24).toFixed(1)}–${((s.start+s.frames)/24).toFixed(1)} 秒　${esc(s.phase)} · ${({wide:'全景',medium:'中景',detail:'特写'})[s.view]} · ${({hold:'固定',slide:'横移',push:'推进'})[s.move]}</small>
+  <h3>${esc(s.caption)}</h3><p>${esc(s.visual)}</p>
+  ${s.basis?`<p class="note pad">${s.basis==='P1'?'P1 · 网页原文「'+esc(s.quote)+'」':'S1 · 当前灵感与创作示意'}${s.delay?' · 动作延后 '+s.delay+' 帧':''}</p>`:''}
+  ${editable?`<details class="pad"><summary>调整本镜</summary>
+   <label class="pad">字幕 · ≤ ${max} 字<input id="cap-${s.index}" maxlength="${max}" value="${esc(s.caption)}"></label>
+   ${canDelay?`<label class="pad">动作延后帧数 · 0 至 ${limit} 帧（24 帧/秒）<input type="number" min="0" max="${limit}" step="1" id="delay-${s.index}" value="${s.delay||0}"></label>`:''}
+   <p class="note pad">仅保存改动，保留旧版记录。新版本须重新审片，不会自动写稿或排队。</p>
+   <button type="button" class="pad" data-revise="${s.index}">另存为第 ${j.revision+1} 版</button></details>`:''}</div></div>`;
+ }).join('');
+ return section('脚本与分镜',`<p class="pad">${esc(j.script.idea)}</p><div class="compact pad">${esc(j.script.lines.join('　'))}</div>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
+}
+function lineage(j,media){
+ const list=(j.changes||[]).slice().reverse();
+ if(!list.length)return '';
+ return section('保留的版本',list.map(c=>`<details class="pad"><summary>v${c.revision} · 第 ${c.index} 镜 · ${recent(c.at)}</summary>
+  <p class="pad">${esc(c.caption)}${c.delay?' · 延后 '+c.delay+' 帧':''}</p>
+  ${[c.preview,c.output].filter(r=>r?.stage).map(r=>`<a class="btn pad" href="${media}-v${c.revision}-${esc(r.stage)}.mp4" target="_blank" rel="noopener">${r.stage==='preview'?'动作预演':'正式片'} ↗</a>`).join('')}
+  <p class="note pad">分镜校验值</p><code class="digest">${esc(c.digest)}</code></details>`).join(''));
+}
+function explainPlan(j){
+ const p=j.plan;if(!p)return '';
+ const e=p.evidence,s=p.scene;
+ return section('总控计划',`<p class="pad">${esc(p.goal)}</p><p class="note">${esc([p.platform,p.audience].filter(Boolean).join(' · '))}</p>
+ <p class="pad">${esc(j.skill.name)}</p><p class="note">${esc(p.reason)}</p>
+ <p class="note">${esc(j.skill.origin?.label)} · ${esc(j.skill.origin?.evidence)}</p>
+ <div class="line"></div><p>${esc(s?.name||'仅建议分镜')}</p>
+ ${s?.assets?`<p class="note pad">${assetLinks(s.assets)}</p><p class="note">R1 重建资产 · 限内部示意，尺寸待核对</p>`:''}
+ ${p.gap?`<p class="warn pad">${esc(p.gap)}</p>`:''}
+ <p class="note pad">S1 · ${esc(j.source.title)}</p>
+ ${e?`<details class="pad"><summary>P1 · ${esc(e.platform)} · ${recent(e.readAt)}</summary><p class="note">${esc(e.text)}</p><a class="readurl" href="${esc(e.url)}" rel="noreferrer" target="_blank">查看原文 ↗</a></details>`:`<p class="note">${esc(p.browser?.gap?'未核实网页 · '+p.browser.gap:p.browser?.reason)}</p>`}`);
+}
+function reviewPanel(j){
+ if(!j.scene||!j.board||j.commission||data.readOnly||j.accepted)return '';
+ const master=j.state==='ready'&&j.stage==='master';
+ if(master)return `<p class="note pad">核对本版字幕、镜头和完整原片后，可在站内验收。不会发布或投放。</p><button id="accept" class="pad">确认已审完本版正式片</button>`;
+ if(!['draft','failed'].includes(j.state)&&!(j.state==='ready'&&j.stage==='preview'))return '';
+ if(!j.plan)return '<p class="note pad">历史分镜保留原样。请从原素材创建新计划，核对资产与费用。</p>';
+ const final=j.stage==='preview'&&j.state==='ready'||j.stage==='master'&&j.state==='failed';
+ const q=j.nodes?.film||data.nodes?.film;
+ let html=`<div class="line"></div><h3>${final?'制作正式片 · 540 × 960 / 24 fps':'动作预演 · 270 × 480 / 12 fps'}</h3>
+ <p class="note pad">仅发送分镜、动作参数和字幕。每次单独确认，不再调用写稿模型。</p>`;
+ if(!q?.online||!q.offer)return html+'<p class="warn pad">独立云 GPU 未连接，本次未排队。当前内容已保留，连接后请刷新本页。</p><button id="refresh-quote" class="pad">检查节点</button>';
+ const d=q.offer;
+ return html+`<p class="pad">${esc(d.card)} · ${esc(d.backend)}</p><p class="note">24 帧基准耗时 ${(d.probeMs/1000).toFixed(1)} 秒。每小时 ${cost(d.hourCents)}，本阶段限时 ${elapsed(d.limit)}，预留费用 ${cost(d.reserveCents)}。账单以服务商为准。</p>
+ ${j.scene.rebuilt?'<label class="check"><input type="checkbox" id="demo-accept">已核对示意模型，仅用于内部预览</label>':''}
+ ${final?'<label class="check"><input type="checkbox" id="reviewed">已审阅本版动作预演，确认进入正式制作</label>':''}
+ <label class="check"><input type="checkbox" id="cost-accept">同意本阶段预算上限 ${cost(q.maxCents)}</label>
+ <button class="primary large pad" id="approve" disabled>${j.state==='failed'?'重新提交':'确认提交'}${final?'正式片':'动作预演'}</button>`;
+}
+function bindProduction(j){
+ const base='jobs/'+j.id+'/';
+ const context={revision:j.revision,digest:j.digest,confirmed:true};
+ app.querySelectorAll('[data-revise]').forEach(button=>button.onclick=()=>{
+  const index=Number(button.dataset.revise);
+  const caption=$('cap-'+index).value.trim(),delay=$('delay-'+index);
+  if(!caption||delay&&(!delay.value||!delay.checkValidity()))return warn('请核对本镜字幕和帧数。');
+  post(base+'revise',{...context,index,caption,delay:Number(delay?.value||0)});
+ });
+ if($('refresh-quote'))$('refresh-quote').onclick=()=>detail(j.id);
+ if($('accept'))$('accept').onclick=()=>{if(confirm('确认已审完这版正式片？验收后保留本版本。'))post(base+'accept',{...context,sha256:j.result.sha256})};
+ if(!$('approve'))return;
+ const demo=$('demo-accept'),reviewed=$('reviewed'),allow=$('cost-accept'),q=j.nodes?.film||data.nodes?.film;
+ const checks=[demo,reviewed,allow].filter(Boolean);
+ const enabled=()=>checks.every(c=>c.checked)&&q?.online;
+ for(const c of checks)c.onchange=()=>{$('approve').disabled=!enabled()};
+ $('approve').onclick=()=>{
+  if(!enabled())return;
+  const op=j.state==='draft'?'approve':j.state==='ready'?'master':'retry';
+  post(base+op,{...context,allowCost:allow.checked,quote:q.id,maxCents:q.maxCents,
+   demoAccepted:!!demo?.checked,reviewed:!!reviewed?.checked,sha256:reviewed?(j.preview||j.result)?.sha256:undefined});
+ };
+}
+function show(j){
+ const film=j.kind==='film',active=['writing','queued','rendering'].includes(j.state);
+ const ready=j.state==='ready',reload=active&&(!busy);
+ if(updateProduction(j,reload))return;
+ nav('works',j.title);
+ const result=j.result;
+ const media=route+'media/'+j.id;
+ let panel=j.error?`<div class="warn pad">${esc(j.error)}</div>`:'';
+ if(film&&ready)panel+=`<video id="player" class="pad" aria-label="本次试拍原片" controls playsinline preload="metadata" ${j.stills?.length?'poster="'+media+'/'+j.stills[0].index+'.png"':''} src="${media}.mp4"></video>
+  <div class="audition pad" role="group" aria-label="按镜头播放原片">${j.board.shots.map(s=>`<button type="button" data-seek="${s.index}" aria-label="播放第 ${s.index} 镜，${esc(s.phase)}"><b>${String(s.index).padStart(2,'0')}</b> ${esc(s.phase)}</button>`).join('')}</div>
+  <p class="note pad" id="play-note">选择镜号，从这一镜开始播放。</p>
+  <a class="btn primary large pad" href="${media}-download.mp4">下载 MP4 原片</a>
+  <p class="note pad">Blender ${esc(result.blender)} · ${result.width} × ${result.height} · ${result.fps} fps · ${result.frames} 帧<br>${j.accepted?'已验收 · 仅供内部使用':j.stage==='preview'?'低清动作预演 · 待审片':'内部设计示意，待本人审片'}</p>
+  ${result.verified?`<details class="pad"><summary>原片校验通过 · 查看回执</summary>
+   <p class="note">站外制作耗时 ${elapsed(result.seconds)}<br>片长 ${(result.frames/result.fps).toFixed(2)} 秒 · ${result.bytes.toLocaleString('zh-CN')} 字节</p>
+   <p class="note pad">站点回读的 SHA-256 与上传原片一致</p><code class="digest">${esc(result.sha256)}</code></details>`:''}`;
+ if(active)panel+=`<p class="muted pad">${j.state==='writing'?'数字员工正在撰写原创脚本。':j.state==='queued'?'等待站外节点领取任务，可关闭本页。':film?'正在根据这次分镜制作动画。':'正在核对页面可见内容。'}</p><progress id="meter" class="pad" ${j.state==='rendering'?'value="'+j.progress+'"':''} max="100"></progress><div class="end pad"><span id="node-live">${station(j.kind)}</span><small id="progress-text">${j.progress?j.progress+'%':'状态自动刷新'}</small></div>`;
+ if(film&&j.preview?.verified)panel+=`<a class="btn pad" href="${media}-preview.mp4" target="_blank" rel="noopener">回看本版动作预演 ↗</a>`;
+ if(film&&j.acceptedAt)panel+=`<p class="note pad">已在站内验收 · ${recent(j.acceptedAt)}</p>`;
+ if(film&&result?.device)panel+=`<p class="note pad">${esc(result.device)} · ${esc(result.backend)}<br>排队 ${elapsed(result.queueSeconds)} · 制作 ${elapsed(result.seconds)}<br>新渲染 ${result.newFrames} 帧 · 复用 ${result.reused} 帧<br>估算 ${cost(result.estimateCents)} · 授权上限 ${cost(result.maxCents)}。实际账单以服务商为准。</p>`;
+ if(film)panel+=reviewPanel(j);
+ if(!film&&j.link)panel+=`<p class="note pad">${esc(j.link.question)}</p><a href="/sofia-film?resume=${esc(j.id)}" class="btn pad">返回原创作计划 →</a>`;
+ if(!j.commission&&(active||j.state==='draft'))panel+='<button class="push" id="cancel">停止本次任务</button>';
+ if(film&&!j.scene&&j.board)panel+='<p class="muted pad">该素材没有匹配的三维资产，已保存脚本与分镜。</p>';
+ if(j.commission)panel='<p class="note pad">独立联调 · 使用云机 Qwen3-8B 现场写稿，仅用灵感库演示素材，未使用个人绑定。</p>'+panel;
+ let proof=film?section('创作依据',`<p class="pad">${esc(j.source.title)}</p><p class="note smalltop">${esc(j.source.rights)}</p><div class="line"></div><p>${esc(j.employee.name)}</p><p class="note">${esc(j.skill.name)} v${j.skill.version} · ${esc(j.model.model)}</p>
+  ${j.receipt?`<details class="pad"><summary>模型回执与用量</summary><p class="note">${j.receipt.engine?esc(j.receipt.engine)+' · 本地模型推理<br>':''}${j.receipt.input} 输入 · ${j.receipt.output} 输出 tokens<br>${j.receipt.seconds} 秒 · ${esc(j.receipt.finish)}<br>${j.receipt.request?'请求编号':'任务编号'}　${esc(j.receipt.request||j.receipt.client)}<br>文稿 SHA-256　${esc(j.receipt.sha256)}<br>分镜 SHA-256　${esc(j.digest)}<br>${result?.sha256?'成片 SHA-256　'+esc(result.sha256):''}</p></details>`:''}`):section('页面来源',`<a class="readurl" target="_blank" rel="noopener noreferrer" href="${esc(j.url)}">${esc(j.url)}</a>`);
+ let primary=film&&j.board?contact(j)+board(j):!film&&ready?section(esc(result.title),`<p class="pad">${esc(result.text)}</p><p class="note pad">${recent(result.readAt)} · 已滚动 ${result.scrolls} 次 · 仅保留公开正文</p>`):proof;
+ app.innerHTML=`<div class="grid ${film&&ready?'preview-first':''}"><div class="stack">${primary}${historyCard(4)}</div><div class="stack">${section(film?'本次制作':'读取进度',panel,state(j))}${film?explainPlan(j)+lineage(j,media):''}${primary===proof?'':proof}</div></div>`;
+ if(film&&ready)attachPlayer(j.board);
+ if(!film&&!data.readOnly&&['ready','failed'].includes(j.state)&&/https:\/\/www\.(?:douyin|xiaohongshu)\.com\//.test(j.url))sourceForm(j);
+ if(film)bindProduction(j);
+ if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
+ if(reload)timer=setTimeout(()=>detail(j.id),11000);
+}
+async function detail(id){
+ try{const [d,j]=await Promise.all([api('events'),api('jobs/'+encodeURIComponent(id))]);data=d;if(!busy){$('alert').hidden=true;show(j)}}
+ catch(e){warn(e.message);if(data?.jobs?.some(j=>j.id===id&&['writing','queued','rendering'].includes(j.state)))timer=setTimeout(()=>detail(id),15000)}
+}
+async function pollReader(){
+ if(busy||document.visibilityState==='hidden')return;
+ try{
+  Object.assign(data,await api('nodes'));
+  if($('read-state'))$('read-state').innerHTML=station('read');
+ }catch{if($('read-state'))$('read-state').innerHTML=tag('节点状态暂不可用','off')}
+}
+function reader(){
+ nav('read','总控取材记录');
+ const list=data.jobs.filter(j=>j.kind==='read');
+ app.innerHTML=`<div class="grid"><div class="stack">${section('浏览器执行智能体',`<p class="muted pad">总控先检查灵感摘录。需要核对原文时，会列明要查的内容和公开网址，经你授权后再读取。</p>
+ <p class="note pad">支持索菲亚官网产品页、抖音视频和小红书笔记详情页。站外浏览器仅读取可见文字。登录、验证或访问受限时停止，不使用本机账号。</p>
+ <a href="/#inspiration/discover" class="btn primary pad">从灵感库开始 →</a> <a class="btn pad" href="/sofia-film?check=1">规划一次取材</a>`,'<span id="read-state">'+station('read')+'</span>')}</div>
+ <div>${section('近期网页核对',list.map(j=>`<a class="job" href="/sofia-film?job=${esc(j.id)}"><div><strong>${esc(j.title)}</strong><small>${recent(j.created)}</small></div>${state(j)}</a>`).join('')||'<p class="muted pad">尚无网页核对记录。</p>')}</div></div>`;
+}
+async function init(){
+ const view=qs.get('view'),job=qs.get('job');
+ if(job)return detail(job);
+ if(view==='assets'){
+  data={jobs:[]};nav('assets','三维资产库');
+  const [book]=await Promise.all([api('archive'),import('./studio-gallery.js')]);
+  window.sfGallery(app,book);return;
+ }
+ data=await api(view==='works'||view==='read'||view==='example'?'events':'options');
+ if(view==='example'){const current=await api('example');return detail(current.id)}
+ if(view==='works'){nav('works','制作记录');app.innerHTML=historyCard();watchHistory();return}
+ if(view==='read'){reader();timer=setInterval(pollReader,19000);return}
+ const resume=qs.get('resume')?await api('jobs/'+encodeURIComponent(qs.get('resume'))):null;
+ if(resume&&(!resume.link||resume.kind!=='read'))throw Error('找不到关联的取材记录。');
+ const wanted=resume?.link.source||qs.get('source')||'demo-11';
+ source=data.sources.find(row=>row.id===wanted);
+ if(!source||resume&&source.revision!==resume.link.revision){
+  nav('create','选择灵感');app.innerHTML=section('原素材不可用','<p class="pad">素材或授权已变化，请<a href="/#inspiration/discover">返回灵感库</a>重新选择。</p>');return;
+ }
+ model=data.models[0];resetChoice(sfFormula(qs.get('skill'))?.id||'auto');
+ if(qs.get('check')==='1')choice.lookup=true;
+ if(resume){
+  Object.assign(choice,resume.link.choice,{url:resume.url});
+  checked=await api('plan',taskPlan());
+ }
+ author();
+}
+init().catch(e=>{app.textContent='';warn(e.message+' 请返回索菲亚工作台，核对登录后刷新。')});
+
+function watchHistory(){
+ if(!data.jobs.some(j=>['writing','queued','rendering'].includes(j.state)))return;
+ timer=setTimeout(async()=>{
+  if(!document.hidden)try{
+   const next=await api('events');
+   if(JSON.stringify(data.jobs)!==JSON.stringify(next.jobs)){
+    const focus=app.contains(document.activeElement)&&document.activeElement.getAttribute('href');
+    data=next;
+    nav('works','制作记录');app.innerHTML=historyCard();
+    if(focus)[...app.querySelectorAll('a')].find(a=>a.getAttribute('href')===focus)?.focus({preventScroll:true});
+   }
+  }catch{/* Keep the previous links available through transient errors. */}
+  watchHistory();
+ },16000);
+}
+
+function sourceForm(j){
+ const url=new URL(j.url),platform=url.hostname==='www.douyin.com'?'douyin':'xhs';
+ const target=app.querySelector('.stack');
+ let pending;
+ const html=section('核对后导入灵感库',`<p class="note pad">${platform==='douyin'?'抖音':'小红书'} · 仅录入有使用权的标题和摘录。请删除联系方式、个人信息和无关内容。</p>
+  <label class="pad">素材标题<input id="source-title" maxlength="80" required value="${esc(j.result?.title||'')}"></label>
+  <label class="pad">已授权摘录<textarea id="source-text" rows="5" maxlength="2400" placeholder="也可以从本人已授权的页面补录原文">${esc(j.result?.text||'')}</textarea></label>
+  <label class="pad">授权说明<input id="rights" maxlength="320" placeholder="授权方、范围和使用条件"></label>
+  <label class="pad">授权截止日期（可选）<input type="date" id="expires"></label>
+  <button id="keep" class="primary pad">确认授权，导入素材</button>`);
+ const holder=document.createElement('div');holder.innerHTML=html;
+ target.insertBefore(holder,target.children[1]||null);
+ $('keep').onclick=async()=>{
+  const source={platform,origin:'authorized',title:$('source-title').value.trim(),excerpt:$('source-text').value.trim(),rights:$('rights').value.trim(),url:url.href,expiresAt:$('expires').value};
+  if(!source.title||!source.excerpt||!source.rights)return warn('请核对标题、摘录和授权说明。');
+  if(/sk-[A-Za-z0-9_-]{18,}|[\d -]{10,}|[\w.+-]+@[\w.-]+\./.test([source.title,source.excerpt,source.rights].join(' ')))return warn('请先移除可能的个人信息或凭据。');
+  if($('keep').disabled)return;
+  $('keep').disabled=true;
+  const payload=JSON.stringify(source);
+  // If the first response is lost, replay the same operation instead of
+  // importing the material twice. An edit is a new authorization.
+  if(pending?.payload!==payload)pending={payload,key:crypto.randomUUID()};
+  try{
+   const response=await fetch('/api/sofia/video/sources',{method:'POST',mode:'same-origin',redirect:'error',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Workspace-Id':'sofia','Idempotency-Key':pending.key},body:payload});
+   const saved=await response.json();
+   if(!response.ok||!saved.sourceId)throw Error(saved.error||'导入未完成，请回到灵感库核对。');
+   holder.innerHTML=section('素材已导入','<a class="btn primary pad" href="/sofia-film?source='+encodeURIComponent(saved.sourceId)+'">选择公式写脚本</a>');
+  }catch(e){warn(e.message);$('keep').disabled=false}
+ };
+}
+
+// Each jump reuses the original media element. Do not request a new render
+// or start playback on arrival, focus, or the automatic progress refresh.
+function attachPlayer({shots,fps}){
+ const player=$('player'),note=$('play-note'),buttons=[...app.querySelectorAll('[data-seek]')];
+ const mark=()=>{
+  const frame=Math.floor(Math.max(0,player.currentTime*fps)+1e-6);
+  const current=shots.find(s=>frame>=s.start&&frame<s.start+s.frames)??shots.at(-1);
+  for(const b of buttons){
+   const active=Number(b.dataset.seek)===current.index;
+   if(active&&!b.hasAttribute('aria-current'))b.setAttribute('aria-current','true');
+   if(!active&&b.hasAttribute('aria-current'))b.removeAttribute('aria-current');
+  }
+ };
+ let intent=0;
+ player.ontimeupdate=player.onseeked=mark;
+ player.onerror=()=>{note.textContent='播放器暂时无法读取原片，请重新登录查看，或下载 MP4。'};
+ for(const b of buttons)b.onclick=async()=>{
+  const shot=shots.find(s=>s.index===Number(b.dataset.seek));
+  if(!shot)return;
+  const click=++intent;
+  try{
+   // Aim at the centre of the first frame to avoid displaying the previous shot.
+   player.currentTime=(shot.start+0.5)/fps;
+   mark();
+   note.textContent='选择镜号，从这一镜开始播放。';
+   await player.play();
+  }catch{
+   if(intent===click&&!player.error)note.textContent='请点播放器的播放键继续。';
+  }
+ };
+ mark();
+}

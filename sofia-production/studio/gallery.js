@@ -1,0 +1,181 @@
+// The offline and the authenticated editions use the same catalogue and viewer.
+window.sfGallery=function sfGallery(root,book,offline=false){
+ const qs=new URLSearchParams(location.search),scope=offline?'./':'/api/sofia/studio/media/v4r1/';
+ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const el=id=>root.querySelector('#sg-'+id);
+ const path=x=>scope+x.split('/').map(encodeURIComponent).join('/');
+ const link=(name,title,s='')=>`<a class="${s}" href="${path(name)}" download>${esc(title)}</a>`;
+ const codes={'NINI':'NINI','ROYAL':'Royal','CALE':'卡乐','NOAH':'诺亚','FAYVEN':'Fayven Master','COMMON':'通用'};
+ const sets={all:'全部模型',new:'V4 新增',motion:'动作场景用件',spaces:'组合场景'};
+ const tabs=(list,current)=>Object.entries(list).map(([k,v])=>`<button type="button" data-pick="${k}" aria-pressed="${current===k}">${esc(v)}</button>`).join('');
+ let series=Object.hasOwn(codes,qs.get('series'))?qs.get('series'):'all';
+ let set=Object.hasOwn(sets,qs.get('set'))?qs.get('set'):'all';
+ let selection=[],interact=null,serial=0,mode='3d',last,alive=null;
+ const rows=[...book.spaces,...book.rows];
+ const rowsFor=k=>k==='spaces'?book.spaces:book.rows.filter(x=>k==='new'?x.new:k==='motion'?x.action:true);
+ const byId=id=>rows.find(x=>x.id===id);
+ const card=x=>`<button type="button" class="sg-item" data-card="${esc(x.id)}"><img src="${path(x.photo)}" alt="" loading="lazy" decoding="async"><b>${esc(x.name)}</b><span>${esc(x.id)}<i>${x.action?'有场景演示':x.space?'组合 · 6 项':esc(x.kind)}</i></span></button>`;
+ const quota=book.online?`${link(book.zip,'下载整库 · '+(book.size/1e6).toFixed(1)+' MB','sg-main')}`:'';
+ root.innerHTML=`<div class="sg"><section class="sg-head">
+  <div class="sg-wrap"><div><span class="sg-kicker">SOFIA　/　V4 · 重建版 R1</span><h2>81 件模型，5 个系列</h2>
+  <p class="sg-mute">含 3 件通用软装。另有两套组合场景、五份 Blender 动作工程。</p></div><div class="sg-links">${quota}${link('comparison.csv','逐件核对表')}</div></div>
+  <div class="sg-rule sg-wrap"><span class="sg-title">沿用历史编号。81 件均为重建示意，原文件待找回。仅供内部预览和动作测试。</span>${link('review.txt','查看对照结论')}</div>
+ </section>
+ <section class="sg-body"><div class="sg-tabs" id="sg-set">${tabs(Object.fromEntries(Object.entries(sets).map(([k,v])=>[k,v+' '+rowsFor(k).length])),set)}</div>
+ <div class="sg-wrap sg-filter"><div class="sg-tabs" id="sg-family"></div><input type="search" id="sg-query" placeholder="搜索名称、类别或编号" aria-label="搜索名称、类别或编号" maxlength="80"></div>
+ <div class="sg-wrap sg-rule"><span id="sg-count" class="sg-title" role="status"></span><a href="#sg-archive">核对旧文件 ↓</a></div>
+ <p class="sg-mute" id="sg-hint"></p>
+ <div id="sg-items" class="sg-grid sg-rule"></div></section>
+ <details class="sg-registry" id="sg-archive"><summary>核对旧文件和版本记录</summary>
+ <p class="sg-mute">Dot 的目录和私站旧登记逐条一致。选取已解压的文件，可用原始 SHA-256 检查是否找回原件。只在本机比对，不会上传或替换文件。</p>
+ <input type="file" multiple id="sg-compare" aria-label="选择解压后的本机模型"><p id="sg-result" role="status"></p>
+ <div class="sg-links sg-rule">${link('catalog/v4.csv','历史目录')}${link('components.csv','R1 部件索引')}${link('SHA256SUMS.txt','包内校验清单')}</div>
+ ${book.digest?`<p class="sg-mute">整包 SHA-256</p><code>${esc(book.digest)}</code>`:''}
+ </details>
+ <dialog class="sg-modal" aria-labelledby="sg-name" id="sg-dialog"></dialog></div>`;
+ const dialog=el('dialog');
+ function sync(id){
+  const url=new URL(location.href);
+  for(const [key,val] of Object.entries({model:id,series:series==='all'?null:series,set:set==='all'?null:set}))
+   if(val)url.searchParams.set(key,val);else url.searchParams.delete(key);
+  try{history.replaceState(null,'',url)}catch{/* Some file URLs cannot change their query. */}
+ }
+ const updateTabs=(group,key)=>group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick===key));
+ function measure(){
+  const needle=el('query').value.toLowerCase().trim();
+  selection=rowsFor(set).filter(x=>(series==='all'||series===x.code)&&[x.id,x.name,x.kind,x.series].join(' ').toLowerCase().includes(needle));
+  el('count').textContent=sets[set]+'　/　'+selection.length+' 项';
+  el('hint').textContent=({motion:'这 10 件模型参与了五个动作场景。打开卡片可看起止画面、下载 Blender 工程。',spaces:'组合场景可整体旋转。Royal 默认为正交视图，悬吊架与餐椅可独立隐藏。',new:'沿用 V4 登记的新增组，共 35 项。点开卡片可旋转模型。'})[set]||'点开卡片可旋转查看。动作场景用件包含固定家具及运动部件。';
+  el('items').className=(set==='spaces'?'sg-scenes':'sg-grid')+' sg-rule';
+  el('items').innerHTML=selection.map(card).join('')||'<p class="sg-empty">没有找到匹配项。<button data-clear>清空筛选</button></p>';
+  updateTabs(el('set'),set);
+  el('family').hidden=set==='spaces';
+  const total=rowsFor(set);
+  const families=Object.entries(codes).map(([k,name])=>[k,name,total.filter(x=>x.code===k).length]).filter(([,_,n])=>n);
+  el('family').innerHTML=tabs({all:'全部系列',...Object.fromEntries(families.map(([k,v,n])=>[k,v+' '+n]))},series);
+ }
+ el('set').onclick=e=>{if(e.target.dataset.pick){set=e.target.dataset.pick;series='all';el('query').value='';measure();sync()}};
+ el('family').onclick=e=>{if(e.target.dataset.pick){series=e.target.dataset.pick;measure();sync();el('family').querySelector('[aria-pressed=true]')?.focus({preventScroll:true})}};
+ el('query').oninput=measure;
+ el('items').onclick=e=>{
+  if(e.target.hasAttribute('data-clear')){el('query').value='';series='all';measure();sync();return}
+  const id=e.target.closest('[data-card]')?.dataset.card;if(id)open(byId(id))
+ };
+ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ el('compare').onchange=async e=>{
+  const result=el('result'),input=e.currentTarget,list=[...input.files],found=[],again=[],other=[];
+  input.disabled=true;
+  try{
+   for(let i=0;i<list.length;i++){
+    result.textContent='正在本机核对 '+(i+1)+' / '+list.length;
+    if(list[i].size>128*1024*1024){other.push(list[i].name+'（超过 128MB）');continue}
+    const hash=await digest(await list[i].arrayBuffer()),exact=book.rows.find(x=>x.original===hash),copy=rows.find(x=>x.sha===hash);
+    if(exact)found.push(exact.id);else if(copy)again.push(copy.id);else other.push(list[i].name);
+   }
+   result.textContent='命中原登记 '+found.length+' 件 '+found.join('、')+'。匹配 R1 '+again.length+' 件 '+again.join('、')+'。其余 '+other.length+' 件 '+other.slice(0,6).join('、');
+  }catch{result.textContent='当前浏览器不支持本地校验。可下载核对表，使用系统工具核对 SHA-256。'}
+  finally{input.disabled=false}
+ };
+ el('archive').previousElementSibling.querySelector('a[href="#sg-archive"]').onclick=()=>{el('archive').open=true};
+ const load=url=>new Promise((ok,bad)=>{
+  const s=document.createElement('script');s.onload=()=>{s.remove();ok()};s.onerror=()=>{s.remove();bad(Error('查看器文件缺失'))};
+  s.src=url;document.head.appendChild(s)
+ });
+ let engine=null;
+ async function bundle(row,signal){
+  let buf;
+  if(!offline){
+   const r=await fetch(path(row.file),{credentials:'same-origin',redirect:'error',mode:'same-origin',signal});
+   if(!r.ok)throw Error('模型暂时无法读取，请检查私站登录状态');
+   buf=await r.arrayBuffer();
+  }else{
+   window.sfPacked??=Object.create(null);
+   await load('./offline/'+row.id+'.js');
+   const raw=window.sfPacked[row.id];delete window.sfPacked[row.id];
+   if(!raw)throw Error('离线资源不完整');
+   const decoded=atob(raw),bytes=new Uint8Array(decoded.length);
+   for(let i=0;i<decoded.length;i++)bytes[i]=decoded.charCodeAt(i);
+   buf=bytes.buffer;
+  }
+  if(!crypto.subtle||await digest(buf)!==row.sha)throw Error('文件校验未通过');
+  return buf;
+ }
+ function stop(){
+  serial++;alive?.abort();alive=null;interact?.dispose();interact=null
+ }
+ function close(){
+  stop();dialog.replaceChildren();sync();root.querySelector('[data-card="'+last?.id+'"]')?.focus({preventScroll:true})
+ }
+ dialog.onclose=close;
+ dialog.oncancel=e=>{e.preventDefault();dialog.close()};
+ function shift(n){
+  const group=selection.includes(last)?selection:rows;
+  open(group[(group.indexOf(last)+n+group.length)%group.length]);
+ }
+ async function open(x,chosen='3d'){
+  if(!x)return;
+  stop();last=x;mode=chosen;sync(x.id);
+  const id=serial,ctrl=new AbortController();alive=ctrl;
+  const study=x.action,cam=x.code==='ROYAL';
+  const d=x.dims.map(t=>Math.round(t*1000)).join(' × ');
+  dialog.innerHTML=`<div class="sg-wrap sg-modal-head"><h2 id="sg-name">${esc(x.name)}</h2><div class="sg-tabs">
+   <button data-op="prev" aria-label="上一件">←</button><button data-op="next" aria-label="下一件">→</button><button data-op="close">关闭</button></div></div>
+  <div class="sg-panel"><section><div class="sg-canvas" id="sg-canvas"></div>
+  <div class="sg-cmd"><button data-op="mode">${mode==='3d'?'看渲染图':'查看三维'}</button>
+  <button data-op="rotate" hidden>转 45°</button><button data-op="zoom" hidden>放大</button><button data-op="swap" hidden>${cam?'切到透视':'切到正交'}</button>
+  <button data-op="reset" hidden>复位</button></div>
+  <div class="sg-cmd" id="sg-parts" hidden><button data-op="shelf" aria-pressed="true">悬吊架</button><button data-op="chairs" aria-pressed="true">餐椅</button></div>
+  <span class="sg-foot" id="sg-note" role="status"></span></section><section class="sg-details">
+  <span class="sg-kicker">${esc(x.id)}　/　${esc(x.series)}</span>
+  <p>${esc(x.note)}</p>
+  <div class="sg-links">${link(x.file,'下载 GLB','sg-main')}${link(x.photo,'渲染图')}${x.space?link(x.blend,'场景工程'):''}</div>
+  ${study?`<div class="sg-rule"><h3>${esc(study.name)}</h3><div class="sg-proof">${study.stills.map((f,i)=>`<a href="${path(f)}" target="_blank" rel="noopener"><img alt="${i?'观察状态':'初始状态'}" src="${path(f)}">第 ${i?study.frame:1} 帧</a>`).join('')}</div><p>${esc(study.text)}</p><div class="sg-links">${link(study.blend,'下载动作工程')}${offline?'':`<a href="/sofia-film?source=studio-${study.id}">用这个选题写脚本 →</a>`}</div></div>`:''}
+  <p class="sg-mute sg-rule">模型包围盒约 ${d} mm，按照片估算，不作产品尺寸。${x.pieces} 个网格对象。</p>
+  ${x.space?`<p>使用模型　${esc(x.members.join('、'))}</p>`:''}
+  <details><summary>版本与文件校验</summary>
+  ${x.original?`<p>V4 原登记 · 待找回</p><code>${x.original}</code>`:''}
+  R1 · 重建 GLB<code>${x.sha}</code></details>
+  </section></div>`;
+  if(!dialog.open)dialog.showModal();
+  dialog.scrollTop=0;
+  const canvas=el('canvas'),note=el('note');
+  const image=()=>{canvas.innerHTML=`<img src="${path(x.photo)}" alt="${esc(x.name)} 的重建渲染图">`};
+  if(mode!=='3d'){image();note.textContent='本帧来自重建模型。';return}
+  note.textContent='正在核验并载入三维模型…';image();
+  try{
+   const pending=engine??=(window.sfDisplayGLB?Promise.resolve():load(offline?'./offline/engine.js':'/studio-engine.js').catch(e=>{engine=null;throw e}));
+   const [buf]=await Promise.all([bundle(x,ctrl.signal),pending]);
+   if(serial!==id)return;
+   const current=await window.sfDisplayGLB(canvas,buf,cam);
+   if(serial!==id){current?.dispose();return}
+   if(!current)throw Error('无法初始化三维模型');
+   interact=current;
+   for(const op of ['rotate','zoom','swap','reset'])dialog.querySelector('[data-op="'+op+'"]').hidden=false;
+   if(x.id==='ROYAL-dining')el('parts').hidden=false;
+   note.textContent='拖动旋转，滚轮或双指缩放。'+(cam?'Royal 默认正交视图。':'');
+  }catch(e){
+   if(id!==serial)return;
+   image();note.textContent=(e.message?.includes('校验')?'模型校验未通过。':'暂时无法打开三维视图，请使用支持 WebGL 2 的浏览器。')+'已显示重建渲染图。';
+   mode='photo';dialog.querySelector('[data-op="mode"]').textContent='重试三维';
+  }
+ }
+ dialog.onclick=e=>{
+  const b=e.target.closest('[data-op]');if(!b)return;
+  const op=b.dataset.op;
+  if(op==='close')dialog.close();
+  if(op==='prev'||op==='next')shift(op==='prev'?-1:1);
+  if(op==='mode')open(last,mode==='3d'?'photo':'3d');
+  if(!interact)return;
+  if(op==='rotate')interact.rotate(Math.PI/4);
+  if(op==='zoom')interact.zoom(1.22);
+  if(op==='reset')interact.reset();
+  if(op==='swap')b.textContent=interact.swap()?'切到透视':'切到正交';
+  if(op==='shelf'||op==='chairs'){
+   const visible=b.getAttribute('aria-pressed')!=='true';
+   interact.group(op==='shelf'?'ROYAL.H01':'ROYAL.S01',visible);
+   b.setAttribute('aria-pressed',String(visible));
+  }
+ };
+ measure();if(qs.has('model'))open(byId(qs.get('model')),qs.get('photo')==='1'?'photo':'3d');
+ window.addEventListener('pagehide',stop,{once:true})
+};
