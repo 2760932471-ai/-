@@ -84,7 +84,8 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
   data.acceptedAt=now;
  }else if(op==='recast'){
   if(row.state!=='draft'||!sfCanRevise(row,data)||data.preview||result)fail('请先核对草稿版本。');
-  await sfRecast(data);progress=0;
+  if(body.positionOnly&&await sfHash(JSON.stringify(sfTake(data.board)))!==data.digest)fail('分镜校验未通过，请核对保存版本。',409);
+  await sfRecast(data,!!body.positionOnly);progress=0;
  }else if(op==='build'){
   if(row.state!=='draft'||!sfCanRevise(row,data)||data.preview||result||data.pair||data.production||
      data.board.version!==4||data.textOnly||data.changes?.length>=48)fail('请先核对草稿版本。');
@@ -133,7 +134,7 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
   if(stage==='master')data.preview=preview;
   state='queued';progress=0;savedResult=null;
  }
- sfAudit(data,op,({build:'已从原稿重新核对模型并保留旧版。未再次调用写稿模型。',recast:'保留原稿，逐镜复核并补齐三维部件。未再次调用写稿模型。',revise:body.headline?'修改标题和创意':'修改第 '+body.index+' 镜，已复核选材与引用。',approve:'已授权动作预演',retry:'人工重试本阶段',master:'已确认预演，提交正式片',accept:'已验收成片'})[op],now);
+ sfAudit(data,op,({build:'已从原稿重新核对模型并保留旧版。未再次调用写稿模型。',recast:data.changes?.at(-1)?.recast?.positionOnly?'按原稿保持关闭，已重新检查跨镜动作。未调用模型或 GPU。':'保留原稿，逐镜复核并补齐三维部件。未再次调用写稿模型。',revise:body.headline?'修改标题和创意':'修改第 '+body.index+' 镜，已复核选材与引用。',approve:'已授权动作预演',retry:'人工重试本阶段',master:'已确认预演，提交正式片',accept:'已验收成片'})[op],now);
  const saved=await sfQuery(env,'UPDATE sf8_jobs SET state=?,updated=?,progress=?,data=?,result=?,issue=NULL,lease=NULL,until=NULL,retries=0 WHERE id=? AND owner=? AND state=? AND data=? AND updated=?',
    state,now,progress,JSON.stringify(data),savedResult,row.id,owner,row.state,row.data,row.updated).run();
  if(!saved.meta.changes)fail('此操作已经处理，请刷新核对。');

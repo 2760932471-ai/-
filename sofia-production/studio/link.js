@@ -116,8 +116,8 @@ async function sfPairBegin(req,env,user,owner,row,data,body){
  if(row.kind!=='film'||data.commission||row.state!=='draft'||data.board?.version!==4||!data.plan?.canFilm||data.checks?.length||
     data.digest!==body.digest||data.revision!==body.revision||data.pair||data.production||data.acceptedAt)
   fail('请先确认最新的分镜、引用和三维选材。',409);
- if(body.confirmed!==true||body.existingOnly!==true||body.seconds!==1200||body.master!==true||body.autoAfterPreview!==true)
-  fail('请明确确认已开设备、20 分钟程序总时限和预演核验后的正式片。',422);
+ if(body.confirmed!==true||body.existingOnly!==true||![1200,2100].includes(body.seconds)||body.master!==true||body.autoAfterPreview!==true)
+  fail('请明确确认已开设备、20 或 35 分钟程序总时限和预演核验后的正式片。',422);
  const ctx=await sfContext(req,env,user);
  const source=await sfSource(env,owner,ctx,{source:data.source.id,revision:data.source.revision});
  if(!source)fail('来源授权已变化。');
@@ -128,8 +128,8 @@ async function sfPairBegin(req,env,user,owner,row,data,body){
  if(files.length<1||files.length>18||board.shots.length>6||board.shots.length<2)fail('本轮最多 6 镜、18 件选材。',422);
  const start=Date.now();
  const p=data.pair={created:start,session:sfHex(crypto.getRandomValues(new Uint8Array(16))),deadline:Math.floor(start/1000)+3300,
-  phase:'packing',seconds:1200,master:true,previewId:crypto.randomUUID(),masterId:crypto.randomUUID(),files,stage:'preview',runner:SF_LINK_BUILD.runner};
- sfAudit(data,'authorised','仅用已开 4090，基准、预演和正式片共用 20 分钟。预演通过回读核验后才允许进入正式片。');
+  phase:'packing',seconds:body.seconds,master:true,previewId:crypto.randomUUID(),masterId:crypto.randomUUID(),files,stage:'preview',runner:SF_LINK_BUILD.runner};
+ sfAudit(data,'authorised','仅用已开 4090，基准、预演和正式片共用 '+(p.seconds/60)+' 分钟。预演通过回读核验后才允许进入正式片。');
  const reserved=await sfPairSave(env,row,'rendering',data,0);
  if(!reserved.meta.changes)fail('此任务已更新，未重复派单。');
  const fresh=await sfCurrent(env,owner,row.id);

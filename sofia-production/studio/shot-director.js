@@ -61,7 +61,7 @@ function sfCompileLibrary(value,task){
    motion:action,pose:s.pose||'show',...ref,assets:hints};
  });
  task.weights=shots.map(s=>s.frames);
- task.autoFit=2;
+ task.autoFit=2;task.positionPolicy=1;
  const storyboard={version:4,scene:'library',variant:'v4r1',library:SF_LIBRARY.digest,fps:24,shots};
  task.intent=shots.map(({subject,props,assets,motion,pose})=>({subject,props,assets,motion,pose}));
  sfBindBoard(task,storyboard);
@@ -94,7 +94,7 @@ function sfBindBoard(task,board){
  sfShotTiming(task,board);
  const {plan}=task;
  const decisions=sfCastTimeline(sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]),board.shots.map((s,i)=>({...s,...task.intent[i]})),
-  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2});
+  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2,positionAware:task.positionPolicy===1});
  board.shots=decisions.map(({motion,pose,...s})=>({...s,motion,pose,action:motion==='still'?'show':motion}));
  for(const s of board.shots)if(s.camera&&(s.camera.span>38000||s.cast.some(m=>m.at.some(v=>Math.abs(v)>10000))))
   s.gap||='同框跨度过大，请拆为两个镜头。';
@@ -142,6 +142,7 @@ function sfAdjustShot(task,shot,body){
  if(!changed)return false;
  if(choice==='auto')delete task.overrides[index];else task.overrides[index]=choice;
  task.intent[index-1]={...next,assets:[]};
+ task.positionPolicy=1;
  shot.visual=visual;shot.move=edit.move??shot.move;shot.view=edit.view??shot.view;
  sfBindBoard(task,task.board);
  if(choice!=='auto'&&task.board.shots[index-1].assets[0]!==choice)fail('所选物件与镜头主体或系列不一致，请一并修改画面说明。',422);
@@ -165,27 +166,46 @@ async function sfValidateShoot(task,env,ctx,source,body){
 // Rebinding runs against the owner's saved plan, not an incoming script.
 // A read only describes what could be repaired. Saving keeps the old take.
 function sfRecastOption(task){
- if(task.board?.version!==4||task.autoFit||task.pair||task.production||task.commission||
+ if(task.board?.version!==4||task.pair||task.production||task.commission||task.preview||task.textOnly||task.pendingAssembly||task.changes?.length>=48||
   task.acceptedAt||!task.plan||!task.intent||!task.script||!task.board.shots.some(s=>s.gap))return;
+ const positionOnly=!!task.autoFit;
+ if(positionOnly&&(task.positionPolicy===1||task.autoFit!==2||
+  !task.board.shots.every((s,i)=>!s.gap||(
+   s.gap==='此物件已在原位，请核对复位动作。'&&s.pose==='close'&&
+   ['doors','drawer'].includes(s.motion)&&task.intent[i]?.motion==='still'&&
+   sfPositionWords(s.visual)!==s.visual))))return;
  const next=structuredClone(task);
- next.autoFit=2;
+ next.autoFit=2;next.positionPolicy=1;
  sfBindBoard(next,next.board);
- const fixed=next.board.shots.filter((s,i)=>!s.gap&&s.assembly&&task.board.shots[i].gap).map(s=>s.index);
+ const fixed=next.board.shots.filter((s,i)=>!s.gap&&(s.assembly||positionOnly)&&task.board.shots[i].gap).map(s=>s.index);
+ if(positionOnly){
+  if(!next.plan.canFilm||!fixed.length||next.checks?.length||next.board.frames!==task.board.frames)return;
+  const before=sfTakeLibrary(task.board),after=sfTakeLibrary(next.board);
+  for(const [i,s] of next.board.shots.entries()){
+   const old=task.board.shots[i];
+   if(!old.gap){
+    if(JSON.stringify(before.shots[i])!==JSON.stringify(after.shots[i]))return;
+   }else if(s.motion!=='still'||s.pose!=='show'||s.actor||s.cast.some(o=>o.from!==o.to)||
+     old.start!==s.start||old.frames!==s.frames||old.view!==s.view||old.move!==s.move||
+     old.visual!==s.visual||old.caption!==s.caption||JSON.stringify(old.assets)!==JSON.stringify(s.assets))return;
+  }
+  return {next,summary:{fixed,positionOnly:true,note:'保持关闭是静止状态。已核对上一镜门板或抽屉的位置，保留原文、时长和运镜。',gap:'',remaining:[]}};
+ }
  if(!fixed.length||next.board.shots.some((s,i)=>s.gap&&!task.board.shots[i].gap))return;
  const models=next.board.shots.flatMap(s=>s.cast).filter(c=>c.fit).map(c=>c.id);
  const features=[...new Set(models)].map(id=>({'FAYVEN.K01':'左侧水槽和右侧餐具抽屉','FAYVEN.X02':'冷藏柜双门与内胆','FAYVEN.I01':'岛台切配板'})[id]);
  const note=features.join('、')+'。'+(next.board.shots.some(s=>s.camera?.path)?'用地面标记演示通行动线。':'');
  return {next,summary:{fixed,note,gap:next.plan.gap||'',remaining:next.board.shots.filter(s=>s.gap).map(s=>({index:s.index,reason:s.gap}))}};
 }
-async function sfRecast(task){
+async function sfRecast(task,onlyPosition=false){
  const option=sfRecastOption(task);
- if(!option||task.changes?.length>=48)fail('当前没有可采用的补件。请刷新查看分镜。');
+ if(!option||onlyPosition&&!option.summary.positionOnly||task.changes?.length>=48)fail('当前没有可采用的补件。请刷新查看分镜。');
  const {next,summary}=option;
  const changes=task.changes??=[];
  changes.push({revision:task.revision,digest:task.digest,at:Date.now(),recast:summary,previous:{
-  script:task.script,intent:task.intent,board:task.board,scene:task.scene,plan:task.plan,overrides:task.overrides,checks:task.checks
+  script:task.script,intent:task.intent,board:task.board,scene:task.scene,plan:task.plan,overrides:task.overrides,checks:task.checks,autoFit:task.autoFit,positionPolicy:task.positionPolicy
  }});
- for(const key of ['plan','scene','board','autoFit','checks'])task[key]=next[key];
+ for(const key of ['plan','scene','board','autoFit','positionPolicy','checks'])task[key]=next[key];
  task.revision++;
  task.digest=await sfHash(JSON.stringify(sfTake(task.board)));
 }

@@ -51,8 +51,8 @@ def execute(link,home,blender,font):
     board=json.loads(spec['boardText'])
     require(sha(spec['boardText'].encode())==spec['digest'],'board changed')
     require(board['scene']=='library' and board['fps']==24 and 2<=len(board['shots'])<=6,'unexpected storyboard')
-    require(spec['seconds'] in (300,600,1200) and spec['schema']==1 and type(spec['master']) is bool,'invalid time limit')
-    require(spec['master'] is False or spec['seconds']==1200,'master permit')
+    require(type(spec['seconds']) is int and spec['seconds'] in (300,600,1200,2100) and spec['schema']==1 and type(spec['master']) is bool,'invalid time limit')
+    require(spec['master'] is False or spec['seconds'] in (1200,2100),'master permit')
     require(spec['session']==link.channel and spec['runnerProgram']==render_program(),'program mismatch')
     frames=0
     for i,shot in enumerate(board['shots']):
@@ -72,6 +72,7 @@ def execute(link,home,blender,font):
     materialize(link,base,book,board,spec['files'])
     start=time.monotonic()
     deadline=start+spec['seconds']
+    print('本次程序总时限',spec['seconds']//60,'分钟，基准、预演和正式片共用。',flush=True)
     def seconds_left():
         remain=math.floor(deadline-time.monotonic())
         if remain<8:

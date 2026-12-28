@@ -141,6 +141,7 @@ function sfCraftNote(j){
 function sfFocus(j){
  if(j.recoverable)return ['已保留原稿','从已保存的分镜继续，不会重新写稿或扣模型费。','恢复选材','sf-board'];
  if(j.assembling)return [j.assembling==='design'?'补充结构设计':'总控正在装配和校验','原稿已保存，正在逐镜核对。','查看分镜','sf-board'];
+ if(j.recast?.positionOnly)return ['核对静止位置 · 第 '+j.recast.fixed.join('、')+' 镜',j.positionNotice||j.recast.note,'重新核对动作','sf-refit'];
  if(j.recast)return ['已找到可用补件 · 第 '+j.recast.fixed.join('、')+' 镜',j.recast.note+'保留原稿、口播与时长，不再调用写稿模型。'+(j.recast.gap?'另有待核对项。':''),'采用补件并另存 v'+(j.revision+1),'sf-refit'];
  if(j.buildAvailable)return ['可从原稿重新装配','自动核对本人目录及可用组件，保留原稿，不再调用写稿模型。','核对并另存 v'+(j.revision+1),'sf-board'];
  if(j.offerDesign?.length)return ['可继续补件','原稿已保存。只为「'+j.offerDesign.join('、')+'」补充结构，先查目录，需要调用模型时最多一次。','查看补件与费用','sf-makeup'];
@@ -160,7 +161,7 @@ function sfFocus(j){
 }
 function sfShowConversation(j,work){
  const [label,why,next,id]=sfFocus(j);
- const edits=(j.changes||[]).map(c=>sfBubble(esc(c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。','我',c.at)).join('');
+ const edits=(j.changes||[]).map(c=>sfBubble(esc(c.recast?.positionOnly?'总控已复核第 '+c.recast.fixed.join('、')+' 镜，按原稿保持关闭，运镜和口播不变。':c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。',c.recast?.positionOnly?'目标总控':'我',c.at)).join('');
  const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>
   <div class="sf10-answers"><button class="primary" ${j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
    ${j.state==='draft'&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&!data.readOnly?'<button data-dive="sf-link">连接算家云 4090</button>':''}
@@ -234,7 +235,7 @@ function sfExportText(j){
   if(s.gap)add('该镜待核对',s.subject,s.props?.join('、'),s.visual);
   if(s.assembly)add('已验证组件',s.cast.filter(c=>c.fit).map(c=>c.id+'@'+c.fit.slice(0,10)).join(' '),s.actor,s.pose);
  }
- for(const x of j?.changes||[])add('修改前 v'+x.revision,stamp(x.at),x.build?'自主建模前的原稿':x.recast?'已补件 · '+x.recast.note:x.meta?'标题与创意':'第 '+x.index+' 镜',x.checks?.map(f=>f.message).join(' '));
+ for(const x of j?.changes||[])add('修改前 v'+x.revision,stamp(x.at),x.build?'自主建模前的原稿':x.recast?.positionOnly?'已校正静止状态 · '+x.recast.fixed.join('、'):x.recast?'已补件 · '+x.recast.note:x.meta?'标题与创意':'第 '+x.index+' 镜',x.checks?.map(f=>f.message).join(' '));
  for(const a of j?.attempts||[])add('同委托记录',a.id,stamp(a.updated),a.state,a.issue);
  for(const e of j?.timeline||[])add(stamp(e.at),e.step,e.note);
  const device=j?.production?.offer,r=j?.result;

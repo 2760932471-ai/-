@@ -1,9 +1,15 @@
 // Renders in the pre-existing home and goal screens. No task is copied on GET.
 const sofiaVideoHere=()=>browserWorkspace()==='sofia'&&state.agentBrowserStatus?.sofiaConnection?.runtime==='sites';
+function sfOldVideo(g){
+ return sofiaVideoHere()&&sfVideoOrder(g.text)&&g.flow&&(['blocked','needs_input','failed','waiting','paused'].includes(g.flow.status)||
+   g.flow.nodes?.some(n=>n.status==='needs_input'));
+}
 function sfResumeVideo(g){
- if(!sofiaVideoHere()||!sfVideoOrder(g.text)||!g.flow||!['blocked','needs_input','failed','waiting','paused'].includes(g.flow.status)&&
-  !g.flow.nodes?.some(n=>n.status==='needs_input'))return '';
- return `<div class="sf9-resume"><b>这是视频创作任务</b><span>保留本页记录，按原委托重新规划分镜。确认写稿前不调用模型。</span>
+ if(!sfOldVideo(g))return '';
+ const linked=sfInboxRows.find(r=>r.g.former===g.id&&r.g.formerVersion===g.version);
+ if(linked)return `<div class="sf9-resume"><b>旧分析记录</b><span>视频制作已转入关联任务。这里仅显示当时的分析进度。</span><a class="primary" href="${esc(linked.g.sfLink)}">继续已关联的视频</a></div>`;
+ const reason=g.flow.nodes?.some(n=>n.status==='needs_input'&&n.capability==='analysis.reason')?'旧流程在等比较资料。':'旧流程仍在等待处理。';
+ return `<div class="sf9-resume"><b>旧分析记录 · 未启动渲染</b><span>${reason}重试分析不会生成视频。已有分镜请从任务列表打开原视频。转入制作会保留本页，确认前不写稿。</span>
  <button type="button" class="primary" data-sf9-resume="${esc(g.id)}">转入视频制作</button></div>`;
 }
 document.addEventListener('click',async e=>{
@@ -48,7 +54,8 @@ function sfGroupVideos(jobs){
 function sfJoinInbox(rows){
  if(!sofiaVideoHere())return rows;
  const superseded=new Set(sfInboxRows.filter(a=>a.g.former).map(a=>a.g.former+'/'+a.g.formerVersion));
- return [...rows.filter(({g})=>!superseded.has(g.id+'/'+g.version)),...sfInboxRows];
+ return [...rows.filter(({g})=>!superseded.has(g.id+'/'+g.version)).map(r=>sfOldVideo(r.g)?
+  {...r,g:{...r.g,displayTitle:'旧分析 · '+(r.g.displayTitle||r.g.text)},detail:'旧分析记录 · 尚未派发渲染。请进入视频制作，或打开已有分镜。'}:r),...sfInboxRows];
 }
 function sfHistoryVideo({g,status,detail}){
  return `<li><a class="inbox-row sf10-link" href="${g.sfLink}"><span class="history-title"><span class="history-icon">${icon('file')}</span><span class="history-name"><strong>${esc(g.displayTitle)}</strong><small title="${esc(detail)}">${esc(detail)}</small></span></span></a>

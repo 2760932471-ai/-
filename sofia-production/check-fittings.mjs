@@ -87,3 +87,20 @@ for(const text of ['浴室水槽','水槽与微波炉','卡乐水槽','水槽旁
  assert.ok(s.gap&&!s.cast.some(c=>c.fit),text);
 }
 console.log('PASS · 补件摘要和版本、原稿保留、跨镜站位、门和抽屉动作、系列冲突与未支持需求');
+
+// Distinguish a stationary part from a command to close it. The camera can
+// travel, even if the first view already established a closed door.
+const second=(visual,opt={})=>sfCastTimeline(index,[shots[0],{
+ ...take(0,visual,[1]),index:2,caption:'查看到水槽的路径',move:'slide'
+},shots[2]],opt)[1];
+const locked='镜头横移，柜门保持关闭，标出通往水槽的路线';
+assert.match(second(locked,{positionAware:false}).gap,/已在原位/);
+const still=second(locked);
+assert.equal(still.gap,'');assert.equal(still.motion,'still');assert.equal(still.pose,'show');
+assert.equal(still.actor,null);assert.equal(still.assembly.focus,'cold');
+assert.ok(still.camera.end);assert.equal(still.move,'slide');
+assert.ok(still.cast.every(c=>!c.from&&!c.to));
+assert.match(second('关闭冰箱门').gap,/已在原位/);
+assert.equal(second('柜门保持关闭，同时拉开厨墙抽屉').motion,'drawer');
+assert.equal(second('抽屉保持关闭，打开冰箱门').motion,'doors');
+console.log('PASS · 静止位置与真实复位区分，镜头起点、跨镜状态和同框动作独立');

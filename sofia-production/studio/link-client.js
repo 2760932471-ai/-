@@ -9,7 +9,8 @@ function sfRelayPanel(j){
   return `<div class="sf10-relay" id="sf-link">
   <h3>连接算家云 4090</h3><p class="note">只用你已开机的实例。将本次分镜、选中的 ${j.scene.assets.length} 件模型和受信渲染程序加密传给一台设备。不传账号或模型密钥。</p>
   <p class="note">先渲染 24 帧基准，再做低清预演。私站校验预演后，自动制作同版 540 × 960 正式片，并回传任务。请保持任务页打开。</p>
-  <label class="check"><input type="checkbox" id="sf-permit">我已核对本版示意分镜，同意本次内部试拍。程序总时限 20 分钟，实例按开机时间另行计费，结束后我会手动关机。</label>
+  <label>本次程序总时限<select id="sf-minutes"><option value="1200">20 分钟</option><option value="2100">35 分钟</option></select></label>
+  <label class="check"><input type="checkbox" id="sf-permit">我已核对本版分镜和所选时限，同意本次内部试拍。实例按开机时间计费，结束后我会手动关机。</label>
   <button class="primary pad" id="sf-enrol" disabled>生成一次性配对码</button><small id="sf-link-hint" role="status"></small></div>`;
  }
  const waiting=p.phase==='pair'&&j.state==='rendering';
@@ -27,6 +28,7 @@ function sfRelayPanel(j){
  </div>`;
 }
 function sfBindRelay(j,context,base){
+ if($('sf-minutes'))$('sf-minutes').onchange=()=>{$('sf-permit').checked=false;$('sf-enrol').disabled=true};
  if($('sf-permit'))$('sf-permit').onchange=()=>$('sf-enrol').disabled=!$('sf-permit').checked;
  const requestPair=async restart=>{
   if(busy||!restart&&!$('sf-permit')?.checked)return;
@@ -34,7 +36,7 @@ function sfBindRelay(j,context,base){
   busy=true;button.disabled=true;clearTimeout(timer);
   if($('sf-link-hint'))$('sf-link-hint').textContent='正在检查网络并加密本次分镜和选材…';
   try{
-   const result=await api(base+(restart?'pair-code':'pair'),{...context,existingOnly:true,demoAccepted:true,master:true,autoAfterPreview:true,seconds:1200});
+   const result=await api(base+(restart?'pair-code':'pair'),{...context,existingOnly:true,demoAccepted:true,master:true,autoAfterPreview:true,seconds:restart?j.pair.seconds:Number($('sf-minutes').value)});
    sfCurrentPair={...result,job:j.id};
    tab='work';busy=false;await detail(j.id);
    $('sf-link')?.scrollIntoView({block:'center'});
@@ -64,6 +66,6 @@ function sfBindRelay(j,context,base){
  }
 }
 function sfTaskDeviceLine(j){
- return j.pair?'本次 GPU 程序已用 '+elapsed(j.result.elapsed)+'，限时 20 分钟。实例费用以算家云为准。':
+ return j.pair?'本次 GPU 程序已用 '+elapsed(j.result.elapsed)+'，限时 '+(j.pair.seconds/60)+' 分钟。实例费用以算家云为准。':
   '估算 '+cost(j.result.estimateCents)+' · 授权上限 '+cost(j.result.maxCents)+'。实际账单以服务商为准。';
 }

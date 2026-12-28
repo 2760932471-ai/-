@@ -85,6 +85,14 @@ export function sfIndex(rows){
   return {id,name,series,type,kind:row.kind,keywords,support,rig,motion:sfRigNames[rig],dims,sha,...(fit?{fit}:{})};
  });
 }
+// Keep the object for catalogue lookup. Only strip the state predicate from
+// action detection, never from the script, the evidence or the render notes.
+function sfPositionWords(text,closed=new Set()){
+ return String(text||'').replace(/(冰箱门|冷藏柜门|门板|柜门|双门|两扇门|侧门|抽屉|门)(?:始终|全程|一直|依然|仍然|继续|仍|都|均)?(?:保持(?:在|为)?|维持(?:在)?|处于|仍处于|一直|始终|仍然)(?:完全|紧密)?(?:关闭|关着|闭合|关好|合拢|合上|关上)(?:的?状态)?/gu,(_,part)=>{
+  closed.add(part==='抽屉'?'drawer':'doors');
+  return part;
+ });
+}
 const sfExplicitMotion=t=>{
  const text=t.replace(/(?:双|对|单|侧)开门(?=式|的|衣|橱|高|储|冰|冷|柜|酒|设计|结构)/g,'').replace(/(?:不|无需|避免|禁止|无法|不能|不可)(?:再|要|去|拍|展示|演示)?(?:开门|合门|打开|推拉|拉开|拉出|移动|提起|转动|拆除|安装|关门|开合)/g,'');
  // An object moving on a rail needs a rig. The camera moving on a rail does not.
@@ -222,7 +230,8 @@ export function sfMatchShot(index,shot,ctx={}){
  const namedSeries=sfFindFamily(subject)||sfFindFamily(visual);
  const family=ctx.series&&ctx.series!=='auto'?ctx.series:namedSeries;
  if(namedSeries&&namedSeries!=='COMMON'&&namedSeries!==family)return gap('指定系列与画面不一致，请核对。');
- const wanted=sfExplicitMotion(text);
+ const actionWords=ctx.positionAware===false?text:sfPositionWords(text);
+ const wanted=sfExplicitMotion(actionWords);
  const rank=(value,hint,series=family)=>sfRank(index,value,{series,previous:prev,hint});
  const unknown=sfUnmatched(index,text).match(sfOtherProduct);
  let ranked=rank(subject,suggested[0]);
@@ -285,7 +294,7 @@ export function sfMatchShot(index,shot,ctx={}){
  for(const id of suggested.slice(1))if(id!==selected.id&&direct.some(x=>x.row.id===id)&&!rows.some(x=>x.type===select(id).type))add(select(id));
  const explicit=shot.motion;
  // Only one animated actor per shot. Never silently discard a second request.
- const directives=text.split(/[，,。;；、]|然后|随后|接着|同时|再把|再将|并且/).map(sfExplicitMotion).filter(Boolean);
+ const directives=actionWords.split(/[，,。;；、]|然后|随后|接着|同时|再把|再将|并且/).map(sfExplicitMotion).filter(Boolean);
  if(explicit&&explicit!=='show'&&explicit!=='still')directives.push(explicit);
  if(wanted)directives.push(wanted);
  if(new Set(directives).size>1)problems.push('同镜动作不一致，请核对或拆成两镜。');
@@ -293,9 +302,9 @@ export function sfMatchShot(index,shot,ctx={}){
  if(explicit&&!['still','drawer','doors','chair','tray','show'].includes(explicit))motion='unsupported';
  const actor=motion==='still'?null:rows.find(x=>x.rig===motion);
  if(motion!=='still'&&!actor)problems.push('缺少'+(sfRigNames[motion]||'对应')+'动作，需调整画面或补充绑定。');
- const pose=motion==='still'?'show':/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(text)?
-  (/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移/.test(text)?'cycle':'close'):
-  /保持|停在|静置/.test(text)?'hold':(['cycle','close','hold','open'].includes(shot.pose)?shot.pose:'open');
+ const pose=motion==='still'?'show':/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(actionWords)?
+  (/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移/.test(actionWords)?'cycle':'close'):
+  /保持|停在|静置/.test(actionWords)?'hold':(['cycle','close','hold','open'].includes(shot.pose)?shot.pose:'open');
  const result={assets:rows.map(r=>r.id),cast:sfBlocking(rows),motion,actor:actor?.id||null,pose,
   reason:(manual?'手动复核':ranked[0]?.reason||'镜头主体')+' · '+selected.name+(rows.length>1?' · 同框 '+rows.slice(1).map(r=>r.name).join('、'):''),
   gap:[...new Set(problems)].join(' '),alternatives:ranked.filter(x=>x.row.type===selected.type&&x.row.id!==selected.id).slice(0,4).map(x=>x.row.id)};
@@ -310,12 +319,12 @@ const sfBasin=/水槽|洗涤池|洗菜槽|洗菜池|洗菜盆|厨房水池|水�
 const sfFitTerms=t=>sfInFrame(t).replace(/\bsink\.01\b/gi,'厨房水槽')
  .replace(/fayven\.([ikx]\d\d)-f1\b/gi,(_,c)=>({'k01':'双炉背光收纳墙带水槽','i01':'浮光格栅岛台切配板','x02':'双门冷藏柜带内胆'})[c]||_);
 const sfFitWords=shot=>[shot.subject,...(shot.props||[]),shot.visual].filter(Boolean).map(sfFitTerms).join('，');
-function sfKitchenSet(index,shots,{series,goal,overrides}){
+function sfKitchenSet(index,shots,{series,goal,overrides,positionAware}){
  const compatible=index.filter(r=>sfKitRoles[r.id]&&r.fit);
  if(compatible.length!==3||series&&series!=='auto'&&series!=='FAYVEN')return;
  const find=id=>compatible.find(r=>r.id===id);
  const [cold,prep,wall]=['FAYVEN.X02','FAYVEN.I01','FAYVEN.K01'].map(find);
- const texts=shots.map(sfFitWords);
+ const texts=shots.map(s=>positionAware?sfPositionWords(sfFitWords(s)):sfFitWords(s));
  const compatibleText=t=>!sfFamilies.some(([f,rx])=>f!=='FAYVEN'&&rx.test(t))&&
   !index.some(x=>!find(x.id)&&t.includes(sfNormalize(x.name)))&&
   !sfAssetCodes(t).some(code=>!find(code));
@@ -378,6 +387,8 @@ function sfKitchenSet(index,shots,{series,goal,overrides}){
   let focus=overview?'room':motion==='doors'?'cold':motion==='drawer'?'drawer':detail?'wash':hero===cold?'cold':hero===prep?'prep':'hob';
   if(motion==='drawer')focus='drawer';
   if(motion==='doors')focus='cold';
+  // A destination named in the caption is not the start of a tracking shot.
+  if(positionAware&&hero===cold&&!actor&&!overview&&sfPositionWords(shot.visual)!==shot.visual)focus='cold';
   if(!actor&&walk&&i===shots.length-1&&route)focus='room';
   const marker=route?(/让路|占位|会车|两人|两个人|第二个|二人|碰头|错身|交错|另一个/.test(t+(shot.caption||''))?'share':'trail'):'';
   return {assets:rows.map(r=>r.id),cast,motion,actor:actor?.id||null,pose:position,
@@ -459,8 +470,8 @@ function sfKitchenCamera(s,index,frameKitchen){
  return frameKitchen&&focus==='room'?sfKitchenOverview(s,index,mark):mark;
 }
 
-export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true}={}){
- const kit=fit&&sfKitchenSet(index,shots,{goal,series,overrides});
+export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true,positionAware=true}={}){
+ const kit=fit&&sfKitchenSet(index,shots,{goal,series,overrides,positionAware});
  const result=[],poses=new Map();
  const hasKitchen=fit&&Object.keys(sfKitRoles).every(id=>index.some(v=>v.id===id&&v.fit));
  for(const shot of shots){
@@ -472,7 +483,9 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
   const related=prev&&index.find(r=>r.made&&r.id===prev.assets?.[0]);
   if(related&&!scoped.includes(related)&&!sfMadeHits(scoped,sfFitWords(shot)).length&&
      /同一|这个|刚才|原来|上一镜|延续|同款|原位|回看|仍是|继续|细节|特写/.test(shot.subject||''))scoped.push(related);
-  const cast=assembled||sfMatchShot(scoped,shot,{goal,series,previous:prev,override:overrides[shot.index]});
+  const cast=assembled||sfMatchShot(scoped,shot,{goal,series,previous:prev,override:overrides[shot.index],positionAware});
+  const closed=new Set();
+  if(positionAware)sfPositionWords(shot.visual,closed);
   if(!assembled&&hasKitchen&&cast.gap){
    const request=sfFitWords(shot);
    if(sfBasin.test(request)){
@@ -491,6 +504,10 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
    const initial=poses.get(item.id)??(cast.actor===item.id&&['close','hold'].includes(cast.pose)?1:0);
    const end=cast.actor===item.id?(cast.pose==='open'||cast.pose==='hold'?1:0):initial;
    item.rig=rig;item.from=initial;item.to=end;
+   if(closed.has(rig)&&cast.cast.filter(v=>v.rig===rig).length===1){
+    if(item.id===cast.actor&&cast.pose!=='close')cast.gap||='同一部件要求保持关闭又要展开，请核对动作。';
+    if(item.id!==cast.actor&&initial)cast.gap||='上一镜部件仍展开，本镜要求保持关闭，请先安排复位。';
+   }
    if(item.id===cast.actor&&cast.pose==='hold'&&!initial)cast.gap||='上一镜动作尚未展开，请先安排展开动作。';
    if(item.id===cast.actor&&cast.pose==='close'&&!initial)cast.gap||='此物件已在原位，请核对复位动作。';
    if(item.id===cast.actor&&cast.pose==='open'&&initial)cast.pose='hold';

@@ -237,7 +237,7 @@ function board(j){
  <button class="primary pad" id="design-only" disabled>只补缺件，保留原稿</button></div>`:''}
  ${j.designStatus?`<p class="note pad">${esc(j.designStatus)}${j.designReceipt?` · 输入 ${j.designReceipt.input} / 输出 ${j.designReceipt.output} tokens`:''}</p>`:''}
  ${j.buildAvailable?`<div class="compact pad"><b>可重新装配</b><p class="note">保留原稿，不调用写稿模型或 GPU。</p><button class="primary pad" data-build>核对模型并另存 v${j.revision+1}</button></div>`:''}
- ${j.recast?`<div class="compact pad" id="sf-refit"><b>已找到可用补件</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>采用补件并另存 v${j.revision+1}</button></div>`:''}
+ ${j.recast?`<div class="compact pad" id="sf-refit"><b>${j.recast.positionOnly?'可复核静止位置':'已找到可用补件'}</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>${j.recast.positionOnly?'复核动作':'采用补件'}并另存 v${j.revision+1}</button></div>`:''}
  ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="/sofia-film?view=assets&amp;set=kitchen" target="_blank" rel="noopener">查看厨房补件</a>${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}<p class="pad">${esc(j.script.idea)}</p><div class="compact pad">${esc(j.script.lines.join('　'))}</div>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
 }
 function lineage(j,media){
@@ -373,8 +373,20 @@ async function detail(id){
  try{
   const path='jobs/'+encodeURIComponent(id);
   const [d,raw]=await Promise.all([api('events'),api(path)]);data=d;
+  // On an opened draft only, continue a proven state correction. The server
+  // rechecks the original digest, ownership, intent and every unchanged shot.
+  let current=raw;
+  if(raw.recast?.positionOnly&&raw.state==='draft'&&!d.readOnly&&!busy){
+   try{
+    await api(path+'/recast',{revision:raw.revision,digest:raw.digest,confirmed:true,positionOnly:true});
+    current=await api(path);
+   }catch(e){
+    current=await api(path).catch(()=>raw);
+    if(current.revision===raw.revision)current.positionNotice=e.message;
+   }
+  }
   const j=raw.recoverable&&!d.readOnly?await api(path+'/recover',{revision:raw.revision,digest:raw.digest,confirmed:true}):
-   raw.pair&&raw.state==='rendering'&&!d.readOnly?await api(path+'/sync',{}):raw;
+   raw.pair&&raw.state==='rendering'&&!d.readOnly?await api(path+'/sync',{}):current;
   if(j.pair?.phase!=='pair'||sfCurrentPair?.expires<Date.now())sfCurrentPair=null;
  if(j.intake){location.replace(jobPath(j));return}
  if(!busy){$('alert').hidden=true;show(j)}}
