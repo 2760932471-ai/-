@@ -1,0 +1,118 @@
+// The only handlers that can submit a revision or start production are
+// explicit user actions. Reloading and exporting cannot grant permission.
+let sfDelegate=false;
+function sfIdeaChoices(){
+ const angle=SF_ANGLES.find(a=>a.id===choice.angle);
+ return `<h3>创作角度</h3><p class="note">先决定观众为什么想看。角度和叙事结构可以分别选择。</p>
+ <div class="options sf15-angle">${[{id:'auto',name:'总控选择'},...SF_ANGLES,{id:'custom',name:'自由切入'}].map(a=>
+ `<button type="button" data-angle="${a.id}" class="${choice.angle===a.id?'active':''}" aria-pressed="${choice.angle===a.id}">${esc(a.name)}</button>`).join('')}</div>
+ <p class="note">${esc(angle?.method||(choice.angle==='custom'?'按照这次委托写，不限定切入方式。':'参考目标人群、渠道和近期同空间作品，避免照搬上一条。'))}</p>
+ <label class="check pad"><input type="checkbox" id="sf-sequel" ${choice.sequel?'checked':''}>延续系列风格，说明本集新增内容</label><div class="line"></div><h3>叙事结构</h3>`;
+}
+function sfIdeaSummary(plan){
+ const angle=SF_ANGLES.find(a=>a.id===choice.angle);
+ const name=choice.free?'自由叙事':plan.manual?skill.name:'总控选择结构';
+ return `<strong>${esc(angle?.name||(choice.angle==='custom'?'自由切入':'总控选择角度'))} · ${esc(name)}</strong>
+ <p>${esc(choice.platform)} · ${esc(choice.audience)}</p>
+ <p class="note"><b>总控判断</b>　${esc(sfDecisionNote(plan.decision)||'结合你提供的素材和要求原创。')} ${choice.sequel?'沿用系列风格，保留本集新意。':''}</p>
+ <p class="note">先交标题、创意和完整口播。${scriptOnly?'交稿即结束。':'定稿后再拆分镜、匹配 81 件原库和个人资产、校验动作。'}</p>`;
+}
+function sfDraftActions(plan){
+ return `<div class="sf15-choice">
+ <label class="check"><input id="sf-only" type="checkbox" ${scriptOnly?'checked':''}>只要脚本</label>
+ ${!scriptOnly?`<label class="check"><input id="sf-delegate" type="checkbox" ${sfDelegate?'checked':''}>本次由总控定稿并继续制作</label>`:''}
+ <p class="note">使用私站已绑定的模型。提交本次材料、渠道、人群和本人近期作品摘要，用于创作和避免重复。${sfDelegate&&!scriptOnly?'最多 2 次计费调用，写稿和拆镜各 1 次，总控仅代审本条。':'本次仅调用 1 次写稿。'}不会自动启用付费渲染或对外发布。</p>
+ </div>`;
+}
+function sfBindChoices(reset){
+ app.querySelectorAll('[data-angle]').forEach(b=>b.onclick=()=>{choice.angle=b.dataset.angle;reset()});
+ if($('sf-sequel'))$('sf-sequel').onchange=e=>{choice.sequel=e.target.checked;reset()};
+ if($('sf-only'))$('sf-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;author()};
+ if($('sf-delegate'))$('sf-delegate').onchange=e=>{sfDelegate=e.target.checked;author()};
+}
+function sfIdeaContent(j){
+ const d=j.editorial,script=j.script;
+ if(!script)return '';
+ const seconds=d?.seconds||j.board?.frames/(j.board?.fps||24);
+ const prior=d?.rounds?.at(-1);
+ const edits=prior?.diff,changed=edits?[edits.title?'标题':'',edits.idea?'创意':'',edits.changed.length?'第 '+edits.changed.join('、')+' 段':''].filter(Boolean).join('、'):'';
+ return `<article class="sf15-script"><small>脚本 v${d?.revision||j.revision}　·　约 ${esc(seconds)} 秒　·　${esc(d?.angleName||'原稿')} / ${esc(j.skill.name)}</small>
+ <h3>${esc(script.title)}</h3><p class="note">${esc(script.idea)}</p>
+ ${d?.newPart?'<p>本集新增　'+esc(d.newPart)+'</p>':''}
+ <div class="sf15-lines">${script.lines.map((t,i)=>`<p class="${edits?.changed.includes(i+1)?'sf15-diff':''}">${esc(t)}</p>`).join('')}</div>
+ ${changed?`<p class="sf15-note">本轮只改了${esc(changed)}。保留 v${prior.revision}。</p>`:''}
+ ${d?.checked?`<small>已核对本人近期 ${d.checked} 篇作品。${d.repeated?'已排除近似稿。':''}</small>`:''}
+ ${d?.citations?.length?`<details><summary>引用依据</summary>${d.citations.map(c=>`<p>第 ${c.line} 段 · ${esc(c.basis)}　${esc(c.quote)}</p>`).join('')}</details>`:''}
+ ${d?.rounds?.length?`<details><summary>查看历史脚本</summary>${d.rounds.slice().reverse().map(r=>
+ `<section><strong>v${r.revision} · ${esc(r.script.title)}</strong><p>${esc(r.script.idea)}</p><p>${esc(r.script.lines.join(''))}</p><small>当次意见　${esc(r.feedback)}</small></section>`).join('')}</details>`:''}</article>`;
+}
+function sfOpinion(j){
+ return `<details class="sf15-opinion"><summary>说说修改意见</summary>
+ <div class="sf15-form"><label>希望调整的范围<select id="sf-scope">${[['title','只改标题'],['idea','只改创意说明'],
+ ...j.script.lines.map((s,i)=>['line:'+(i+1),'只改第 '+(i+1)+' 段 · '+s.slice(0,16)]),['all','按意见修改整稿']].map(([value,t])=>`<option value="${value}">${esc(t)}</option>`).join('')}</select></label>
+ <label>修改意见<textarea maxlength="500" rows="2" placeholder="例如，把提问改成更自然的一句对话" id="sf-opinion"></textarea></label>
+ <small>调用模型 1 次。只调整所选范围，保留旧稿。新稿需要重新确认。</small>
+ <button type="button" data-draft="feedback" class="primary">发送修改意见</button></div></details>`;
+}
+function sfEditorialSteps(j,rows){
+ const status=j.taskStatus,d=j.editorial;
+ if(!status)return rows;
+ const state=['working','review','script_done','unsupported','reconcile'].includes(status.code);
+ const first=rows.slice(0,rows.findIndex(r=>r[0]==='检查分镜与引用'));
+ if(j.script&&first.length)first[first.length-1]=['数字员工原创脚本','第 '+(d?.revision||j.revision)+' 版口播已保存。','完成'];
+ const here=[status.label,status.detail+' 当前负责方 · '+status.owner,status.group==='done'?'完成':status.group==='active'?'进行中':status.group==='attention'?'待确认':'已保留'];
+ if(state)return [...first,...(d?.approval?[['确认脚本','锁定第 '+d.approval.revision+' 版口播','完成']]:[]),here];
+ const split=rows.findIndex(r=>r[0]==='云端 Blender 预演');
+ return [...first,['确认脚本','第 '+d.approval.revision+' 版 · '+(d.approval.by==='user'?'本人确认':'授权总控定稿'),'完成'],
+  ...rows.slice(first.length,split),here,...rows.slice(split)];
+}
+function sfIdeaScreen(j,reload){
+ const s=j.taskStatus,d=j.editorial,text=sfIdeaContent(j);
+ const can=s.code==='review',canRevise=!!j.script&&(can||s.code==='unsupported'&&j.state==='draft');
+ const old=!!j.board||!!d?.reuse;
+ const approvals=can?`<p class="note">${old?'沿用原分镜，总控在副本上复验，本次不调用模型。':'按这版口播生成分镜，调用模型 1 次。用原库和可验证的自建资产，在站内预演。'}不启用付费渲染。</p>`:'';
+ const additions=!data.readOnly&&s.code==='unsupported'&&d?.approval?(j.buildAvailable?
+  '<button class="primary" data-build>从已存设计继续装配 · 不调用模型</button>':sfDesignActions(j)):'';
+ const actions=!data.readOnly&&canRevise?`${approvals}
+ <div class="sf10-answers">
+ ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
+ <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
+ const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p>${additions}${actions}`,'目标总控',j.updated);
+ const meta=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(s.label)}</strong><small id="sf-since">${recent(j.updated)} · ${esc(s.owner)}</small></div>
+ <button type="button" data-pane="steps">查看步骤详情</button></div>`;
+ const receipts=d?.receipts?.length?d.receipts:j.receipt?[j.receipt]:[];
+ const summary=section('本次记录',`<p class="pad">${esc(s.label)}</p><p class="note">${esc(s.detail)}</p>
+ <p class="note pad">${esc(j.plan?.platform)} · ${esc(j.plan?.audience)}</p>
+ <h3 class="pad">模型回执</h3>${receipts.length?receipts.map(c=>`<p class="note pad">${esc(({write_script:'写稿',revise_script:'修订',direct_approved_script:'分镜'})[c.phase]||'原稿')} · ${c.status==='pending'?'结果待核对':(c.input||0)+' 输入 / '+(c.output||0)+' 输出 tokens'}</p><code class="digest">${esc(c.request||c.client||c.operation||'')}</code>`).join(''):'<p class="note">尚无完整回执</p>'}
+ ${old?'<p class="note pad">已保留历史分镜和版本。确认脚本不会重写口播。</p>':''}`);
+ const chat=meta+`<div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}
+ ${text?sfBubble(text,'短视频脚本数字员工',j.updated):''}${explain}${sfAttempts(j)}</div>
+ <div class="sf10-foot"><span>${esc(j.employee.name)} · ${esc(j.model.model)}</span><div>
+ ${text?'<button type="button" id="sf-copy-script">下载脚本</button>':''}
+ ${!data.readOnly&&['writing','draft'].includes(j.state)&&s.code!=='script_done'?'<button id="cancel">停止任务</button>':''}
+ </div></div></div>`;
+ app.innerHTML=sfTaskLayout(j,chat,`<div class="grid"><div class="stack">${text?section('脚本原文',text):''}${sfStepPane(j)}</div><div class="stack">${summary}</div></div>`,'脚本与回执');
+ sfBindTask(j);sfBindIdea(j);
+ if(additions)bindProduction(j);
+ if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
+ if($('sf-copy-script'))$('sf-copy-script').onclick=()=>{
+  const body=[j.script.title,j.script.idea,'',...j.script.lines].join('\n'),a=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([body],{type:'text/plain;charset=utf-8'}));
+  a.href=url;a.download='原创脚本-'+j.id.slice(0,8)+'-v'+(d?.revision||j.revision)+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+ };
+ const opinion=app.querySelector?.('.sf15-opinion');
+ if(opinion)opinion.ontoggle=()=>{if(opinion.open)opinion.scrollIntoView({block:'nearest'})};
+ if(reload)timer=setTimeout(()=>detail(j.id),6500);
+}
+function sfBindIdea(j){
+ app.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>{
+  if(busy||data.readOnly)return;
+  const action=b.dataset.draft,feedback=action==='feedback';
+  const note=feedback?$('sf-opinion').value.trim():'';
+  if(feedback&&!note)return warn('先写下希望调整的内容。');
+  const nonce=crypto.randomUUID();
+  const budget=feedback||action==='confirm'&&!j.board&&!j.editorial?.reuse?1:0;
+  post('jobs/'+j.id+'/script',{action,confirmed:true,nonce,revision:j.revision,hash:j.editorial?.hash,digest:j.digest,budget,
+   ...(feedback?{field:$('sf-scope').value,note}:{})},'正在处理…');
+ });
+}

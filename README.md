@@ -1,6 +1,14 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P15 · 总控按交付目标规划和恢复
+
+**[使用指南](specs/016-autonomous-supervisor/quickstart.md)**　新总控按用户要求的成果安排步骤，区分必须核对的证据与可以省略的建议。某一路取材失败时，先查授权范围内的其他来源，继续不受影响的工作。明确要求的事实仍要核对，结果未明的计费操作不会自动重发。
+
+共享工作台和索菲亚私站采用同一套决策与恢复代码。首批仅对索菲亚空间的新委托启用。原始空间和慕雅居沿用既有流程，旧任务不做批量迁移。
+
 ## 索菲亚全屋定制 · 两种运行方式
+
+**[索菲亚私站 V23 · 先定稿，再制作](specs/016-autonomous-supervisor/quickstart.md#做一条短视频)**　视频讨论支持 12 个主渠道、10 类可多选的目标人群，两处都能选「其他」手填。一个脚本技能中可组合五种创作角度、五种叙事结构，或交给总控自由构思。默认先审口播，确认后自动拆镜、选材和复核动作。可只交脚本，也可明确授权本次由总控定稿。站外渲染仍需单独授权。
 
 **[索菲亚私站 V22 · P14 总控按交付目标调整计划](specs/015-sofia-adaptive-planning/quickstart.md)**　创作不再因可选调研拿不到资料而等待。已判断可以直接创作的旧委托可从原任务继续。自动模式允许数字员工自己编排镜头，明确要求的引用和业务比较仍须核实。
 
@@ -14,7 +22,7 @@
 
 **[索菲亚私站 V14 · P9 逐镜选材](specs/010-sofia-shot-assets/quickstart.md)**　在索菲亚空间新建“做一条介绍橱柜的视频”，或从灵感库点「写脚本」。普通介绍先核对可用资料，再确认写稿。旧任务停在比较环节时可点「转入视频制作」保留原记录续作。总控按分镜从 81 件重建模型中选主体和配件，逐镜显示理由、动作和缺件。打开「三维资产 → 试选一镜」可先体验。网页预演和审稿无需接通云 GPU。正式制作需要单独授权的站外节点。
 
-**GitHub main**　[P14 规格](specs/015-sofia-adaptive-planning/spec.md)、[P14 发布核对](specs/015-sofia-adaptive-planning/release.md)、[P13 规格](specs/014-sofia-gpu-handoff/spec.md)、[P13 发布核对](specs/014-sofia-gpu-handoff/release.md)、[P12 规格](specs/013-sofia-resume-film/spec.md)、[P12 发布核对](specs/013-sofia-resume-film/release.md)、[P11 规格](specs/012-sofia-autonomous-assets/spec.md)、[P11 发布核对](specs/012-sofia-autonomous-assets/release.md)、[制作模块与检查命令](sofia-production/README.md)、[P9 开发规格](specs/010-sofia-shot-assets/spec.md)、[V14 发布核对](specs/010-sofia-shot-assets/release.md)和 [P8 历史发布记录](specs/009-sofia-production/release.md)说明两端共享的代码、原有五套示意场景和验收范围。仓库不含私有模型、贴图、线上数据、密钥或完整私站构建基线。仅克隆此仓库无法部署全部制作能力。
+**GitHub main**　[P15 规格](specs/016-autonomous-supervisor/spec.md)、[P15 验收与回退](specs/016-autonomous-supervisor/release.md)、[P14 规格](specs/015-sofia-adaptive-planning/spec.md)、[P14 发布核对](specs/015-sofia-adaptive-planning/release.md)、[P13 规格](specs/014-sofia-gpu-handoff/spec.md)、[P13 发布核对](specs/014-sofia-gpu-handoff/release.md)、[P12 规格](specs/013-sofia-resume-film/spec.md)、[P12 发布核对](specs/013-sofia-resume-film/release.md)、[P11 规格](specs/012-sofia-autonomous-assets/spec.md)、[P11 发布核对](specs/012-sofia-autonomous-assets/release.md)、[制作模块与检查命令](sofia-production/README.md)、[P9 开发规格](specs/010-sofia-shot-assets/spec.md)、[V14 发布核对](specs/010-sofia-shot-assets/release.md)和 [P8 历史发布记录](specs/009-sofia-production/release.md)说明两端共享的代码、原有五套示意场景和验收范围。仓库不含私有模型、贴图、线上数据、密钥或完整私站构建基线。仅克隆此仓库无法部署全部制作能力。
 
 ### 本地工作台与基础站点
 

@@ -28,6 +28,11 @@ for folder in ['src','public','test','scripts','docs','design-system','browser-c
             files.append(p)
 files.extend((root/'config').glob('browser-policy*.example.json'))
 files.append(root/'config/browser-policy.agent-browser.json')
+# The shared planner reads this server policy at module load. Bundle just the
+# public, data-free libraries used by its offline regression tests.
+files.append(root/'config/outcome-spaces.js')
+files.extend(root/'sofia-production/studio'/name for name in ('creative.js','registry.js','shot-library.js'))
+files.extend((root/'specs/016-autonomous-supervisor').glob('*.md'))
 files.extend(root/'config/fonts'/name for name in ('fonts.conf','WorkbenchHanSC-Regular.otf','OFL.txt'))
 files.append(root/'deliverables/历史交互原型_V1.html')
 files.append(root/'deliverables/muyaju-selection-demo.html')

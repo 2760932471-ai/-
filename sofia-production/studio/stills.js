@@ -54,7 +54,8 @@ async function sfGetStills(env,row,digest){
  }catch{return []}
 }
 async function sfJobDetail(env,row){
- const data=sfPublic(row,true);
+ const availability=await sfNodes(env,row.owner);
+ const data=sfPublic(row,true,availability.nodes.film.online);
  if(row.state==='draft'&&!sfReadOnly(env)&&row.owner!==sfProofOwner){
   const suggestion=sfRecastOption(data);
   if(suggestion)data.recast=suggestion.summary;
@@ -72,7 +73,7 @@ async function sfJobDetail(env,row){
   const names=sfDesignOffer(row,data);
   if(names.length)data.offerDesign=names;
  }
- return sfReply({...data,...(data.board?.version===4?{catalogue:sfCatalogue(made)}:{}),stills:stills.map(({index,frame})=>({index,frame})),...await sfNodes(env)});
+ return sfReply({...data,...(data.board?.version===4?{catalogue:sfCatalogue(made)}:{}),stills:stills.map(({index,frame})=>({index,frame})),...availability});
 }
 async function sfReadStill(req,env,owner,match){
  const row=await sfCurrent(env,owner,match[1]);

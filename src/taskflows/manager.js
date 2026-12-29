@@ -1,3 +1,7 @@
+import {supervisorSkills} from './supervisor-skills.js';
+import {outcomeSupervisor} from './supervisor-core.js';
+import {supervisorRuntime} from './supervisor-runtime.js';
+import {outcomeSpaces} from '../../config/outcome-spaces.js';
 import {collaborators,proposalContext,proposalInstructions,captureProposal,independentReview,resolveIssue,peerReview,reconsider} from '../runtime/collaboration.js';
 import {missionBlock,recordDecision,recordStation,reserveStation,reserveSupplement} from '../runtime/mission.js';
 import {revisePlan,decisionTarget,vetoDirection} from '../runtime/revisions.js';
@@ -329,6 +333,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    Object.assign(g.messages[0],{role:'coordinator',author:'目标总控',
     text:['总控发起任务',text,'调查假设：'+hypothesis,'验收条件：'+acceptance].join('\n')});
   }
+  supervisorRuntime.enroll(g,workspace(),outcomeSpaces);
   g.deliverableContractVersion=1;
   const attached=attachedSkillText(text);
   if(attached){
@@ -470,7 +475,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   if(g.deliverableContractVersion||g.mainImageRevision||g.productProfitRevision){
    // For the same brief, validate the actual delegated contract. Parsing
    // quotations a second time can turn a text edit into a procurement job.
-   const interpreted=g.flow.plan?.dispatch||saved?.decision?.textOnly;
+   const interpreted=g.flow.plan?.dispatch||saved?.decision?.textOnly||supervisorRuntime.effectiveContract(g,workspace());
    const sameBrief=contract===saved&&saved?.brief===businessBrief(g);
    const requested=interpreted&&sameBrief?saved:buildGoalContract(g);
    cdpContract=requested;
@@ -823,6 +828,13 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }else if(m.intent==='blockedStatus'){
     const steps=g.flow.nodes.filter(n=>['needs_input','needs_capability','failed'].includes(n.status));
     const resume=/^(?:请|那就)?(?:继续(?:执行)?|接着做|重试)[吧啊呀啦。！!\s]*$/.test(m.text);
+    if(g.flow.plan?.outcomes){
+     const status=supervisorRuntime.status(g,steps,knowledge);
+     if(!resume||!status.ready.length){event(g,status.message);return g;}
+     for(const nodeId of status.ready)await action(d,g,{kind:'retry',expectedVersion:g.version,nodeId});
+     event(g,'只继续条件有变化的步骤，保留已有交付。');
+     return g;
+    }
     if(missingResearchRoute(g)){
      if(resume)return action(d,g,{kind:'replan',expectedVersion:g.version});
      if(g.flow.plan.dispatch){
@@ -947,7 +959,8 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    }
    event(g,g.paused?'已暂停后续调度，已发出的请求仍会记录结果。':'已恢复任务流执行。');}
   else if(kind==='pauseReplies')g.repliesPaused=!g.repliesPaused;
-  else if(kind==='replan'){if(g.stage==='completed'||g.paused)fail('请在未暂停且未结束的目标中重新规划');
+  else if(kind==='replan'){if(supervisorRuntime.unresolved(g))fail('原请求回执尚未核实，已保留进度，暂不重新发起。');
+   if(g.stage==='completed'||g.paused)fail('请在未暂停且未结束的目标中重新规划');
    const pick=g.flow.nodes.find(n=>n.capability==='sourcing.1688'&&n.offers?.length);
    const checkpoint=pick?checkpointQuotes(g,pick):g.flow.pickCheckpoint;
    reset(g);if(checkpoint)g.flow.pickCheckpoint=checkpoint;event(g,'正在重新选择或创建任务流；已完成的历史成果保留。');}
@@ -970,8 +983,10 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    if(g.paused||g.stage==='completed')fail('请先恢复未结束的目标');
    if(g.flow.status==='blocked'&&g.flow.nodes.some(n=>(!input.nodeId||n.id===input.nodeId)&&missingResearchRoute(g,n)))
     return action(d,g,{kind:'replan',expectedVersion:g.version});
-   if(g.flow.status==='planning_failed'){g.flow.status='planning';g.flow.error=null;delete g.flow.modelIssue;}
+   if(g.flow.status==='planning_failed'){if(g.flow.planningHold)fail(g.flow.error);g.flow.status='planning';g.flow.error=null;delete g.flow.modelIssue;}
    else for(const n of g.flow.nodes.filter(n=>['failed','needs_input'].includes(n.status)&&(!input.nodeId||input.nodeId===n.id))){
+    const retryIssue=supervisorRuntime.retryIssue(g,n,knowledge);
+    if(retryIssue)fail(retryIssue);
     const restart=recoverableReportStep(g,n);
     if(restart){restartReport(d,g,restart,true);return g;}
     if(n.capability==='browser.investigate')retryPageRoute(d,g);
@@ -1194,12 +1209,14 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   try{
    if(snapshot.initiative&&!initiativeEvidenceCurrent(snapshot.initiative.evidence))throw Error('立项时的调查依据已变化，需要重新核对资料');
    const selectionContext={data:getData(),modelCall:planModelCall,memoryCurrent:validForReview,onRecall:memory=>recalled.add(memory),knowledge,intake:{},resolveReferences:g=>sources.resolve(g)};
-   proposed=await proposeSelection(snapshot,{...selectionContext,scope:planningScope,sites:browserSites(snapshot.id),liveSites:()=>browserSites(snapshot.id)});
+   const scoped=supervisorRuntime.enabled(snapshot,planningScope);
+   if(!scoped||supervisorSkills.selection(snapshot,buildGoalContract(snapshot),browserSites(snapshot.id)))
+    proposed=await proposeSelection(snapshot,{...selectionContext,scope:planningScope,sites:browserSites(snapshot.id),liveSites:()=>browserSites(snapshot.id)});
    planningGrant();
    if(!proposed){
     if(snapshot.specialistRequest)throw Error('当前委托超出所选分析岗位的能力。请由总控重新评估。');
     previousMethods=relatedMethods(snapshot,getData().goals,buildGoalContract(snapshot).requirements.map(n=>n.capability));
-    proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,planModelCall,getData().flowTemplates||[],previousMethods,getData().employees);
+    proposed=await proposeFlow(snapshot,snapshot.flow.policy,snapshot.flow.model,planModelCall,getData().flowTemplates||[],previousMethods,getData().employees,planningScope);
     await delegateSourcingStudy(snapshot,proposed,planningScope,browserSites(snapshot.id),selectionContext);
    }
    planningGrant();
@@ -1210,7 +1227,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    if(!selectionGrantCurrent(proposed?.dispatch,workspace()))error='岗位绑定已变化，请重新规划。';
    const planning=g.flow.modelCalls?.findLast(c=>c.phase==='目标分析与规划'&&c.status==='returned');
    if(planning)planning.adoption=proposed?.planner==='model'?'adopted':'invalid';
-   if(error){g.flow.status='planning_failed';g.flow.error=error;event(g,'任务流规划未完成：'+error);sync(g);return;}
+   if(error){g.flow.status='planning_failed';g.flow.error=error;supervisorRuntime.holdPlanning(g,error);event(g,'任务流规划未完成：'+g.flow.error);sync(g);return;}
    if(proposed.question){
     g.flow.question=proposed.question;g.flow.questionKind=proposed.questionKind;g.flow.clarificationVersion=goalContractVersion;g.flow.status='awaiting_context';
     event(g,proposed.question);sync(g);return;
@@ -1268,6 +1285,9 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     const {scope,localOnly,only}=proposed.contract.decision.inquiry;
     event(g,'我会围绕「'+scope+'」确认交付标准。'+
      (localOnly?'只使用工作空间资料。':only?'只查「'+only+'」。':'根据现有信息判断哪些问题值得补查。'));
+   }else if(proposed.outcomes){
+    g.flow.calls+=planningCalls;
+    event(g,proposed.outcomes.chosen.reason+(proposed.outcomes.advice.length?' 可选建议不会阻塞交付。':''),'flow-activity');
    }else if(proposed.contract?.decision?.textOnly){
     g.flow.calls+=planningCalls;
     event(g,'本次只处理提供的文字，文中提到的业务操作不会执行。');
@@ -1298,6 +1318,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   return cleanOffers([{...offer,photo:offerPhoto(detail.photo)||offer.photo,photos:offerPhotos(detail.photos,offer.photos),facts:offerFacts([...(Array.isArray(detail.facts)?detail.facts:[]),...(offer.facts||[])])},detail.quote])[0];
  }
  async function perform(g,n){
+  if(g.flow.plan?.outcomes&&!supervisorRuntime.current(g,workspace(),capabilities,n))return blocked('步骤所需的授权或工具版本已变化，请按当前权限重新规划。','authorization');
   const agentSupply=getSupply();
   const modelCall=trackedCall(g,n.title,n.runId,stepNeed(g,n));
   const suggestedNeed=g.flow.plan?.modelNeeds?.find(item=>item.nodeId===n.id)?.need;
@@ -1324,6 +1345,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   const check=()=>{
    const live=find(getData(),g.id),node=live.flow?.nodes.find(row=>row.id===n.id);
    assertGrant(live);
+   if(live.flow.plan?.outcomes&&!supervisorRuntime.current(live,workspace(),capabilities,node))throw Error('本步骤所需的工具或权限已变化。');
    if(live.version!==g.version||live.paused||live.flow.refreshNodes?.length||node?.runId!==n.runId||node.status!=='running')throw Error('任务或步骤已变化，停止本轮执行');
   };
   let firstCall=true;
@@ -1597,6 +1619,8 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
    return result;
   }
   if(workspaceOnly&&/^(connector_tool_|external_)/.test(n.capability))return blocked('本任务限定仅使用工作空间资料，未调用外部连接器。','authorization');
+  if(g.flow.plan.outcomes&&n.decision?.kind==='read'&&n.capability.startsWith('connector_tool_'))
+   return supervisorRuntime.readTool({g,n,invoke:()=>taskSkill(n.capability,n.toolInput||{},{revision:n.connectorRevision}),check,knowledge,output,blocked});
   if(n.capability.startsWith('connector_tool_'))return taskSkill(n.capability,n.toolInput||{},{revision:n.connectorRevision});
   if(n.capability.startsWith('service.'))input.question=input.serviceQuestion||serviceQuestionFromGoal(g.text);
   if(n.capability==='web.search'||n.capability==='web.read'){
@@ -2017,6 +2041,11 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     appliedDecision:{label:decisionBrief.decision.choice.label,origin:draft.generated?'model':'trial'}};
   }
   if(n.capability==='analysis.reason'){
+   if(g.flow.plan.outcomes&&n.decision?.kind==='deliver'){
+    if(!supervisorRuntime.enabled(g,workspace()))return blocked('工作空间已变化，停止本步。','authorization');
+    return supervisorRuntime.run({g,n,observations,modelCall,knowledge,web:skillWeb,check,record,reserveCall,
+     publicAllowed:!workspaceOnly&&!privateWebSubject(g.text),output,blocked});
+   }
    if(g.flow.plan.contract?.decision?.textOnly){
     const runtime=agentRuntime({stage:'execute',goal:brief,constraints:[n.objective],completionCriteria:n.acceptance,evidence:['goal']});
     const reply=await modelCall(g.flow.model,agentMessages(runtime,
@@ -2458,7 +2487,7 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     r.status='discarded';r.finishedAt=now();r.error='专属岗位的绑定已变更，结果未采用。请重新规划。';
     n.status='needs_input';n.error=r.error;n.missing=[r.error];event(g,r.error);sync(g);return;
    }
-   if(!ownerCurrent(d,n)||!currentAssignees(d,g.flow.plan)){
+   if(!ownerCurrent(d,n)||!currentAssignees(d,g.flow.plan)||g.flow.plan?.outcomes&&!supervisorRuntime.current(g,workspace(),capabilities,n)){
     r.status='discarded';r.finishedAt=now();r.error='本步执行期间岗位授权变化，未采用返回结果。';
     n.status='needs_input';n.failureKind='authorization';n.error=r.error;n.missing=[r.error];event(g,r.error);sync(g);return;
    }
@@ -2570,6 +2599,9 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
     review.state='partial';review.issues.push('最终跨渠道核查发现冲突，请核实原表。');
     review.reason='后续交叉核查发现矛盾，原复核结果已撤销。';
    }
+   if(g.flow.plan?.outcomes)outcomeSupervisor.saveReceipt(g.flow,n,result?.outcomeReceipt||
+    supervisorRuntime.recorded(g,n,n.status==='succeeded'?{action:'deliver',owner:'system',note:'已核对本轮结果。'}:
+     outcomeSupervisor.diagnose({kind:n.failureKind||'unavailable',remaining:g.flow.policy.maxCalls-g.flow.calls})));
    if(result?.trace?.length)r.trace=result.trace;
    Object.assign(r,{status:result?.nextReadSource?'needs_input':result?.continueAnalysis?'succeeded':n.status,result:result||null,error:result?.nextReadSource?result.missing[0]:n.error,finishedAt:n.finishedAt});recordEmployeeStrategyDelivery(d,r);
    if(n.reportRetryable&&n.reportResearch?.mode==='study'&&n.reportSaved?.length&&n.status==='needs_input'&&!g.flow.refreshNodes?.length){
@@ -2816,6 +2848,9 @@ export function createTaskflowManager({workspace=()=>null,ledger,leases,getData,
   if(getData().goals.some(needsRecovery))await transaction(d=>{for(const g of d.goals.filter(needsRecovery))recoverDeliveries(d,g);});
   // A blocked final operation must not discard its already delivered prerequisite.
   const canReplan=g=>{
+   // P15 resolves alternatives per outcome. The blanket legacy rebuild
+   // would repeat settled siblings and any uncertain calls on the next tick.
+   if(g.flow.plan?.outcomes)return false;
    const remaining=g.flow.plan?.contract?.decision?.inquiry?.remainingDelivery;
    if(remaining&&g.flow.nodes.some(n=>n.capability===remaining.after&&n.status==='succeeded'))return false;
    return g.flow.nodes.some(n=>n.status==='needs_capability');

@@ -377,6 +377,20 @@ export function decisionMarkdown(g,{serverVersion,pluginVersion,images,browser,e
   const line=fields.map(safeLine).filter(Boolean).join(' · ');
   if(line)lines.push('- '+line);
  };
+ if(plan?.outcomes){
+  title('总控判断和成果状态');
+  row('方案 v'+plan.outcomes.version,'任务 v'+g.version,'本轮模型请求 '+calls.length+' 次');
+  for(const n of f.nodes){
+   const h=n.handling;
+   row(n.id,n.title,n.status,h?.label,h?.owner&&({user:'由你决定',system:'系统处理',service:'等待服务'})[h.owner],h?.note,h?.next);
+  }
+  title('执行及恢复记录');
+  for(const log of f.outcomeLog||[]){
+   row(log.node,log.result,'模型请求 '+log.calls+' 次','保留成果 '+log.artifacts.length+' 件',log.handling?.note);
+   for(const a of log.attempts)row('方法 '+a.key,a.status,'有效记录 '+a.count+' 条');
+  }
+  return lines.join('\n');
+ }
  title('版本与目标');
  row('导出时间',exportedAt,'页面 v'+supervisorVersion,'服务 '+(serverVersion||'未报告'),'规划版本 '+(f.supervisorVersion||'旧任务未记录'));
  if(f.plan?.dispatch?.reportSites?.length)row('导出时本标签页连接的报表插件',

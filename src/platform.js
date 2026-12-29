@@ -1,3 +1,4 @@
+import {supervisorRuntime} from './taskflows/supervisor-runtime.js';
 import {retainBusinessMemory} from './taskflows/business-memory.js';
 import {growthCatalog,changeGrowth} from './runtime/growth.js';
 import {activeOutcomes,recordOutcomeEvent,outcomeHistory,outcomeCategory,outcomeSku,summarizeOutcomes} from './runtime/outcomes.js';
@@ -361,10 +362,10 @@ export async function createPlatform(dataDir,{workspace=()=>null,resources=creat
     n.missing=d.runs.find(r=>r.id===n.runId)?.result?.missing||[];
    }
    if(g.flow.status==='planning_running'){
-    g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';
+    g.flow.status='planning_failed';g.flow.error='服务重启中断规划，请重新规划';supervisorRuntime.holdPlanning(g);
    }
    for(const n of g.flow.nodes.filter(n=>n.status==='running')){
-    n.status='failed';n.error='服务重启中断执行，请核查后重试';
+    n.status='failed';n.error='服务重启中断执行，请核查后重试';supervisorRuntime.interrupted(g,n);
    }
   }
  });

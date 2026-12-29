@@ -8,8 +8,12 @@ const sfId=v=>typeof v==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.
 const sfReadOnly=env=>/^(1|true|yes|on)$/i.test(env.SOFIA_VIDEO_READ_ONLY||'');
 const sfOwner=async visitor=>sfHash('sofia/studio/v1/'+visitor);
 const sfCurrent=(env,owner,id)=>sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND id=?',owner,id).first();
-function sfPublic(row,detail=false){
+function sfPublic(row,detail=false,online=false){
  const data=JSON.parse(row.data);
+ if(data.editorial){
+  delete data.editorial.bindingVersion;delete data.editorial.previousTake;delete data.editorial.initial;
+  delete data.editorial.current;delete data.editorial.operations;
+ }
  if(data.unsavedShapes){
   data.awaitingStorage=true;
   delete data.unsavedShapes;
@@ -23,9 +27,10 @@ function sfPublic(row,detail=false){
  }
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
+ const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script);
  if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
- return {id:row.id,state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
+ return {id:row.id,...(status?{taskStatus:status}:{}),state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
   ...(row.kind==='film'?{stage:data.pair?.stage||data.production?.stage||null,...(data.pair?.phase==='pair'&&row.state==='rendering'&&!expired?{awaitingDevice:true}:{}),accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
   ...(data.intake?{intake:true,former:data.previousGoal?.id}:data.continuation?{former:data.previousGoal?.id}:{}),
   ...(sfConversationId(data)&&!data.intake?{briefId:sfConversationId(data)}:{}),
@@ -94,7 +99,8 @@ async function sfNodes(env,owner){
 async function sfEvents(env,owner){
  const jobs=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? ORDER BY created DESC LIMIT 36',owner).all();
  const example=await sfExample(env);
- return {...await sfNodes(env,owner),example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row))};
+ const availability=await sfNodes(env,owner);
+ return {...availability,example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
 }
 function sfCatalogue(made=[]){
  return sfIndex([...SF_LIBRARY.rows,...made]).map(({id,name,type,series,motion,rig,support,keywords,fit,kind,made})=>({
@@ -104,14 +110,18 @@ function sfCatalogue(made=[]){
 async function sfWrite(req,env,user,owner,body){
  if(!sfId(body.nonce)||body.confirmed!==true)fail('请在本人私站确认本次写稿。',400);
  const priorJob=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND nonce=?',owner,body.nonce).first();
- const reuse=row=>{
+ const reuse=async row=>{
   const value=JSON.parse(row.data);
+  if(value.editorial){if(value.editorial.initial!==await sfIdeaRequestKey(body))fail('请求编号与原委托不一致。');return sfReply(sfPublic(row,true));}
   if(row.kind!=='film'||value.intake||value.source.id!==body.source||value.source.revision!==body.revision||
      value.model?.id!==body.model||(value.plan?.suggested||value.skill?.id)!==body.skill&&body.skill&&body.skill!=='auto')
    fail('本次请求编号已用于其他内容。请重新核对。');
   return sfReply(sfPublic(row,true));
  };
  if(priorJob)return reuse(priorJob);
+ const sameRequest=async()=>body.editorial===15?sfQuery(env,"SELECT * FROM sf8_jobs WHERE owner=? AND kind='film' AND json_extract(data,'$.editorial.initial')=? ORDER BY created DESC LIMIT 1",owner,await sfIdeaRequestKey(body)).first():null;
+ const existing=await sameRequest();
+ if(existing)return reuse(existing);
  const context=await sfContext(req,env,user),{models,employee}=context;
  const source=await sfSource(env,owner,context,body);
  const model=models.find(m=>m.id===body.model&&m.revision===body.modelRevision);
@@ -130,14 +140,18 @@ async function sfWrite(req,env,user,owner,body){
   if(sfBriefId(source.id))task.source.excerpt=source.excerpt;
  }
  await sfAttachDiscussion(env,owner,body,task);
+ if(body.editorial!==undefined&&body.editorial!==sfDraftVersion)fail('请刷新到当前创作版本。');
+ if(body.editorial===sfDraftVersion)await sfIdeaStart(body,task,model);
  if(plan.decision)sfAudit(task,'assessment',[plan.decision.reason,plan.decision.omitted].filter(Boolean).join(' '));
  const id=crypto.randomUUID(),now=Date.now();
- const done=await sfQuery(env,"INSERT OR IGNORE INTO sf8_jobs(id,owner,kind,state,created,updated,nonce,data) SELECT ?,?,'film','writing',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND state='writing' AND updated>?)",id,owner,now,now,body.nonce,JSON.stringify(task),owner,now-380000).run();
+ const done=await sfQuery(env,"INSERT OR IGNORE INTO sf8_jobs(id,owner,kind,state,created,updated,nonce,data) SELECT ?,?,'film','writing',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND state='writing' AND updated>?) AND NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND json_extract(data,'$.editorial.initial')=?)",id,owner,now,now,body.nonce,JSON.stringify(task),owner,now-380000,owner,task.editorial?.initial||null).run();
  if(!done.meta.changes){
   const old=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND nonce=?',owner,body.nonce).first();
   if(old)return reuse(old);
+  const concurrent=await sameRequest();if(concurrent)return reuse(concurrent);
   fail('已有一条脚本正在创作，请等这次完成。');
  }
+ if(task.editorial)return sfIdeaAdvance(req,env,user,owner,id,task,model,'write');
  let state='failed',issue=null;
  try{
   // The durable outbox for this call is D1. Recheck its permit immediately
@@ -241,13 +255,16 @@ async function sfVisitor(req,env,ctx,url){
  if(path==='/plan')return sfPlanRequest(req,env,user,owner,body);
  if(path==='/jobs')return sfWrite(req,env,user,owner,body);
  if(path==='/read')return httpError('网页取材由总控根据当前灵感规划，请先选择素材。',409);
- const match=path.match(/^\/jobs\/([\da-f-]+)\/(approve|cancel|retry|master|revise|recast|build|recover|design|accept|pair|pair-code|withdraw|sync)$/);
+ const match=path.match(/^\/jobs\/([\da-f-]+)\/(script|approve|cancel|retry|master|revise|recast|build|recover|design|accept|pair|pair-code|withdraw|sync)$/);
  if(match&&sfId(match[1])){
   const [_,id,op]=match;
-  await sfExpireGPU(env,Date.now(),owner);
+  if(op!=='script')await sfExpireGPU(env,Date.now(),owner);
   const row=await sfCurrent(env,owner,id);
   if(!row)fail('没有找到该记录。',404);
   const data=JSON.parse(row.data);
+  if(op==='script')return sfReviewIdea(req,env,user,owner,row,data,body);
+  if(data.editorial&&op!=='cancel'&&op!=='recover'&&(!data.editorial.approval||data.editorial.phase!=='previs'&&!(data.editorial.phase==='unsupported'&&['design','build','revise'].includes(op))||
+    data.editorial.approval.hash!==await sfIdeaKey(data)))fail('尚未确认这版脚本，或制作条件未满足。',409);
   if(op==='recover')return sfRecoverCast(env,owner,row,data,body);
   if(op!=='cancel'&&data.pendingAssembly)fail('请先完成本次装配。');
   if(op==='design')return sfSupplementDesign(req,env,user,owner,row,data,body);

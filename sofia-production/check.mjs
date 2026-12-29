@@ -68,6 +68,11 @@ if(other){
  }
  console.log('PASS · R1 原库与 F1 独立包、4 个模型和 4 张预览逐项核对');
 }
+const sharedPolicy=['config/outcome-spaces.js',...['core','skills','runtime'].map(n=>'src/taskflows/supervisor-'+n+'.js')];
+for(const rel of sharedPolicy){
+ const source=readFileSync(resolve(root,'..',rel));
+ if(other)assert.ok(source.equals(readFileSync(resolve(other,'studio',rel.split('/').at(-1)))),'总控策略不同步 '+rel);
+}
 const relayPaths=[];
 for(const line of readFileSync(resolve(root,'relay.sha256'),'utf8').trim().split('\n')){
  const m=/^([a-f0-9]{64})  relay\/(relay.mjs|build.mjs|test.mjs|drizzle\/0000_relay.sql)$/.exec(line);

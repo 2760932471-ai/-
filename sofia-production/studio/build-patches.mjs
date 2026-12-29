@@ -1,5 +1,9 @@
+import {SF_ANGLES} from './registry.js';
+import {supervisorUI} from './supervisor-ui.mjs';
+import {installSupervisor} from './supervisor-patch.mjs';
 import {imagesPatch} from "./images-patch.mjs";
 export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
+ supervisorUI({once,patch});
  patch('workforce.js',source=>{
   const formulas=SF_SKILLS.map(s=>({
    id:'script.'+s.id,name:s.name,type:'builtin',categories:['脚本公式'],studio:true,
@@ -8,6 +12,7 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
   }));
   let s=once(source,' function directorySkills(){',`
  const sofiaStudioEnabled=()=>currentWorkspace?.()==='sofia'&&state.agentBrowserStatus?.sofiaConnection?.runtime==='sites';
+ const sfAngles=${JSON.stringify(SF_ANGLES)};
  const sfFormulas=${JSON.stringify(formulas)};
  ${read('workspace.js')}
  function directorySkills(){`);
@@ -69,7 +74,7 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
   s=once(s,'<div class="goal-tabs" role="tablist"', '${sfResumeVideo(g)}<div class="goal-tabs" role="tablist"');
   return once(s,'   pickBrowser.arm(g);','   if(g.mode==="sofia-film"){if(browserWorkspace()==="sofia")location.assign("/sofia-film?brief="+encodeURIComponent(g.id));return}\n   pickBrowser.arm(g);');
  });
- return imagesPatch({once,patch,backend:adaptivePlanning(backend,once)});
+ return imagesPatch({once,patch,backend:installSupervisor({once,read,backend:adaptivePlanning(backend,once)})});
 }
 
 // The private runtime is pinned. Fail at build time if any of its anchors change.

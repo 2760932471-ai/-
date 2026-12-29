@@ -154,7 +154,7 @@ export function createFlowsUI({thumbnail,browserSessions,tmallBrowser,expandedPa
  const labels={awaiting_context:'等你补充任务信息',planning:'正在规划',planning_running:'模型规划中',planning_failed:'规划未完成',running:'执行中',pending:'等待前置任务',succeeded:'已完成',failed:'执行失败',needs_input:'需要处理',needs_capability:'新能力待验证',waiting_external:'等待图片结果',blocked:'存在阻塞',review:'待验收',completed:'已验收'};
  const label=s=>labels[s]||s;
  const issueLabels={authorization:'等待授权',unavailable:'等待能力',transient:'连接暂时中断',invalid_result:'结果待核验',unknown_outcome:'等待核对回执',budget:'本轮额度用完',missing_input:'待补资料'};
- const stepLabel=n=>issueLabels[n.failureKind]||label(n.status);
+ const stepLabel=n=>(['needs_input','needs_capability','failed'].includes(n.status)&&n.handling?.label)||issueLabels[n.failureKind]||label(n.status);
  function researchProgress(n){
   const data=n?.investigation;
   if(!data)return null;
@@ -218,6 +218,12 @@ export function createFlowsUI({thumbnail,browserSessions,tmallBrowser,expandedPa
   return '<button type="button" class="primary" data-flow-replan="'+esc(g.id)+'" data-model-replan-version="'+esc(g.version)+'">重新评估分工与来源</button>';
  }
  function intervention(g,n){
+  if(g.flow.plan?.outcomes&&n.handling){
+   const h=n.handling,kept=g.flow.nodes.filter(x=>x.decision?.kind==='deliver'&&x.status==='succeeded').length;
+   const note=h.next||h.note||'已保留本轮记录。';
+   const retry=h.retryable&&!g.paused?'<button class="secondary" data-flow-retry="'+esc(n.id)+'" data-goal="'+esc(g.id)+'">'+(h.owner==='user'?'补充后继续':'服务恢复后继续')+'</button>':'';
+   return '<small>'+esc(note)+'</small>'+retry+(kept?'<button class="text-button" data-tab="artifacts">查看已交付的 '+kept+' 项成果</button>':'');
+  }
   if(selectionModelBlock(g,n))return '<small>'+modelChecks+'</small>'+modelReplan(g);
   if(missingResearchRoute(g,n))return '<small>原计划没有确定可用来源。总控将重新核对当前空间的岗位、技能和网站，保留历史成果。</small><button class="primary" data-flow-replan="'+esc(g.id)+'">重新评估分工与来源</button>';
   if(g.paused)return '<button class="primary" data-action="pause">恢复后续执行</button>';
@@ -341,7 +347,7 @@ export function createFlowsUI({thumbnail,browserSessions,tmallBrowser,expandedPa
   }else if(f.status==='awaiting_context'){
    current=card('补充任务信息',f.question,'<button class="primary" data-tab="discussion" data-task-destination="reply">回复问题</button>');
   }else if(f.status==='planning_failed'){
-   current=card('规划未完成',f.error,`<button class="primary" data-flow-retry data-goal="${esc(g.id)}">重试规划</button><button class="text-button" data-view="flows" data-flow-open-settings>查看总控设置</button>`);
+   current=f.planningHold?card('等待核对规划回执',f.error,''):card('规划未完成',f.error,`<button class="primary" data-flow-retry data-goal="${esc(g.id)}">重试规划</button><button class="text-button" data-view="flows" data-flow-open-settings>查看总控设置</button>`);
   }else if(phaseTitle){
    current=card(phaseTitle,investigation.method?.name,pause);
   }else if(blocked.length){
@@ -358,7 +364,7 @@ export function createFlowsUI({thumbnail,browserSessions,tmallBrowser,expandedPa
     const startup=!modelBlock&&!state.agentBrowser&&!(tmall&&g.tmallBrowser==='chrome')&&(selection&&!f.plan.dispatch.siteId?browserSessions?.bootPanel?.():tmall&&tmallBrowser?.card(true));
     const issue=modelBlock?modelBlockReason(modelBlock):tmall&&!f.model&&state.flows?.modelReady?'本轮规划时尚未连接模型。现在可以使用当前空间的模型重新判断分工，保留原任务记录。':
       manual&&g.tmallBrowser!=='chrome'&&/扩展|Chrome|登记天猫/.test(nodeIssue(n))?'工作台浏览器已启用。可以在这里登录后继续，也可直接重试。':nodeIssue(n);
-    return `<section class="flow-attention" ${location}><span class="flow-kicker">待处理 · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${startup||''}</section>`;
+    return `<section class="flow-attention" ${location}><span class="flow-kicker">${esc(n.handling?.label||"待处理")} · 第 ${nodes.indexOf(n)+1} 步</span><h3>${esc(n.title)}</h3><p>${esc(issue)}</p><div class="action-buttons">${actions}</div>${startup||''}</section>`;
    }).join('');
   }else if(g.runtimeAttention){
    current=card(g.runtimeAttention.state==='reviewing'?'独立复核中':'本轮判断仍有待核对事项',g.runtimeAttention.reason,

@@ -84,7 +84,7 @@ function sfCompileLibrary(value,task){
    motion:action,pose:s.pose||'show',...ref,assets:hints};
  });
  task.weights=shots.map(s=>s.frames);
- task.autoFit=2;task.positionPolicy=1;
+ task.autoFit=2;task.positionPolicy=task.editorial?2:1;
  const storyboard={version:4,scene:'library',variant:'v4r1',library:SF_LIBRARY.digest,fps:24,shots};
  task.intent=shots.map(({subject,props,assets,motion,pose})=>({subject,props,assets,motion,pose}));
  sfBindBoard(task,storyboard);
@@ -99,6 +99,12 @@ function sfShotTiming(task,board){
  // Keep the requested total and a minimum on-screen reading time per line.
  const floors=shots.map(s=>Math.max(48,Math.ceil(s.caption.length*24/6.3)));
  const min=floors.reduce((a,b)=>a+b,0);
+ const locked=task.editorial?.fixedFrames;
+ if(locked?.length===shots.length&&locked.every((f,i)=>Number.isInteger(f)&&f>=floors[i]&&f<=432)&&
+    (!target||locked.reduce((a,b)=>a+b,0)===target)&&locked.reduce((a,b)=>a+b,0)<=1036){
+  for(const [i,shot] of shots.entries()){shot.start=start;shot.frames=locked[i];start+=shot.frames;}
+  board.frames=start;return;
+ }
  if(target&&(target<min||target>1036))task.plan.timingGap='委托时长与本版字幕或制作范围不符，先保留分镜供调整。';
  let weight=0;
  for(const [i,shot] of shots.entries()){
@@ -117,12 +123,13 @@ function sfBindBoard(task,board){
  sfShotTiming(task,board);
  const {plan}=task;
  const decisions=sfCastTimeline(sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]),board.shots.map((s,i)=>({...s,...task.intent[i]})),
-  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2,positionAware:task.positionPolicy===1});
+  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2,positionAware:!!task.positionPolicy,reconcile:task.positionPolicy===2});
  board.shots=decisions.map(({motion,pose,...s})=>({...s,motion,pose,action:motion==='still'?'show':motion}));
  for(const s of board.shots)if(s.camera&&(s.camera.span>38000||s.cast.some(m=>m.at.some(v=>Math.abs(v)>10000))))
   s.gap||='同框跨度过大，请拆为两个镜头。';
  for(const failure of task.workshop?.events||[])if(failure.reason)
   for(const n of failure.shots)if(board.shots[n-1])board.shots[n-1].gap='「'+failure.name+'」未入库，'+failure.reason+'。';
+ if(task.unavailableShots?.length)for(const i of task.unavailableShots)if(board.shots[i-1])board.shots[i-1].gap||='本镜缺少可执行的画面能力。';
  const missing=board.shots.filter(s=>s.gap).map(s=>'第 '+s.index+' 镜');
  const quotes=board.shots.map(s=>s.quote).filter(Boolean);
  const need=plan.research.need;
@@ -165,7 +172,7 @@ function sfAdjustShot(task,shot,body){
  if(!changed)return false;
  if(choice==='auto')delete task.overrides[index];else task.overrides[index]=choice;
  task.intent[index-1]={...next,assets:[]};
- task.positionPolicy=1;
+ task.positionPolicy=task.editorial?2:1;
  shot.visual=visual;shot.move=edit.move??shot.move;shot.view=edit.view??shot.view;
  sfBindBoard(task,task.board);
  if(choice!=='auto'&&task.board.shots[index-1].assets[0]!==choice)fail('所选物件与镜头主体或系列不一致，请一并修改画面说明。',422);

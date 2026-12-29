@@ -40,11 +40,12 @@ async function sfIntake(req,env,user,owner,body,existing,preview=false){
  const now=Date.now(),id=preview?original.id:crypto.randomUUID();
  const intake={id:'brief-'+id,revision:1,title:clean.slice(0,120),excerpt:clean,platform:'brief',angle:'按委托原创，不把示意模型当作产品参数。',
   rights:'仅用于本次内部创作',url:links[0]||'',links};
- const data={intake:true,...(uploads.length?{uploads}:{}),source:intake,fingerprint,revision:1,modelId:sfId(body.modelId)?body.modelId:null,
+ const answers=Object.entries(sfBriefSlots(goal)).map(([field,value])=>({id:crypto.randomUUID(),field,value,question:sfAnswerFields[field],at:now,origin:'brief'}));
+ const data={intake:true,...(answers.length?{answers}:{}),...(uploads.length?{uploads}:{}),source:intake,fingerprint,revision:1,modelId:sfId(body.modelId)?body.modelId:null,
   ...(continuation?{continuation}:{}),
   ...(original?{previousGoal:{id:original.id,version:original.version,docs}}:{})};
  if(preview)return sfReply({id,state:'draft',kind:'film',intake:true,revision:1,source:intake,former:original.id,
-  created:Date.parse(original.createdAt)||undefined,continuation,carry:{goalId:original.id,version:original.version}});
+  created:Date.parse(original.createdAt)||undefined,answers,continuation,carry:{goalId:original.id,version:original.version}});
  await sfQuery(env,"INSERT OR IGNORE INTO sf8_jobs(id,owner,kind,state,created,updated,nonce,data) VALUES(?,?,'film','draft',?,?,?,?)",id,owner,now,now,nonce,JSON.stringify(data)).run();
  const row=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND nonce=?',owner,nonce).first();
  if(!row||JSON.parse(row.data).fingerprint!==fingerprint)fail('这次委托的内容已变化，请重新发起。');

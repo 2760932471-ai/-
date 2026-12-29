@@ -63,12 +63,16 @@ function sfEmployeeFormulas(e){
 
 // Only the existing employee capability appears in the directory.
 const sfVideoSkill={id:'copy.video',type:'builtin',studio:true,name:'短视频脚本',categories:['内容创作'],
- description:'脚本公式 · 自动推荐，或选择'+sfFormulas.map(f=>f.name).join('、')+'。',guidance:sfFormulas.map(f=>f.name)};
+ description:'创作角度和脚本公式 · 自动推荐，或选择'+sfFormulas.map(f=>f.name).join('、')+'。',guidance:sfFormulas.map(f=>f.name)};
 function sfFormulaPage(old){
  const menu=old?[old,...sfFormulas.filter(f=>f!==old)]:sfFormulas;
- return head('短视频脚本','一项岗位技能，五种叙事写法。由总控结合选题、证据和动作推荐。')+
+ return head('短视频脚本','一项岗位技能。可以组合角度和结构，也可以自由创作。')+
  '<a class="capability-back" href="#ai-config/skills">← 返回能力目录</a>'+
- `<article class="panel"><h2>脚本公式</h2>
+ `<article class="panel"><h2>创作角度</h2>
+ <p>先选讲什么，再选怎么讲。以下五种角度来自本次创作需求，尚未验证投放效果。</p>
+ ${sfAngles.map(a=>`<section class="emp-section"><div class="staff-overview-heading"><h3>${esc(a.name)}</h3>
+ <a class="staff-link" href="/sofia-film?angle=${esc(a.id)}">使用此角度 →</a></div><p>${esc(a.method)}</p></section>`).join('')}
+ <h2>脚本公式</h2>
  <p>自动推荐会解释理由。手选后沿用你的选择，确认写稿后才会调用模型。</p>
  <a href="/sofia-film" class="staff-link">选择灵感，自动推荐 →</a>
  ${menu.map(s=>`<section class="emp-section"><div class="staff-overview-heading"><h3>${esc(s.name)} · v${s.revision}</h3><a class="staff-link" href="${esc(s.href)}">使用此写法 →</a></div>

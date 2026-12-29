@@ -470,22 +470,93 @@ function sfKitchenCamera(s,index,frameKitchen){
  return frameKitchen&&focus==='room'?sfKitchenOverview(s,index,mark):mark;
 }
 
-export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true,positionAware=true}={}){
- const kit=fit&&sfKitchenSet(index,shots,{goal,series,overrides,positionAware});
+// Map a desired state, an explicit movement and the camera separately. The
+// resolver only changes action metadata. It does not rewrite any descriptions.
+export function sfResolveTransition({from,target,action='show',explicit=false,locked=false,frames=0}){
+ if(![0,1].includes(from)||![0,1,undefined].includes(target))return {blocked:'没有可核实的部件初始位置。'};
+ const unchanged={from,to:from,pose:'show'};
+ if(action==='cycle')return locked?{blocked:'动作与持续展示要求冲突。'}:{from,to:0,pose:from?'close':'cycle'};
+ if(explicit&&action==='close'&&!from)return {blocked:'要求拍摄复位，但前镜已在原位，无法无缝演示。'};
+ if(explicit&&action==='open'&&from)return {from,to:1,pose:'hold'};
+ const to=target??(action==='close'?0:action==='open'||action==='hold'?1:from);
+ if(locked&&(from!==to||to===0))return {blocked:'需持续展示展开状态，不能强行收回。'};
+ if(target===undefined)return {...unchanged,to,pose:action};
+ if(from===to)return unchanged;
+ if(!explicit&&frames<24)return {blocked:'原时长内无法连续完成状态变化。'};
+ return {from,to,pose:to?'open':'close'};
+}
+export function sfMotionIntent(shot){
+ const closed=new Set(),open=new Set();
+ const original=String(shot.visual||'');
+ // Read the predicate and its subject(s) within one clause. Do not strip
+ // verbs such as 现在把…推回, or conflate a camera move with a part move.
+ const visual=original.replace(/((?:冰箱门|冷藏柜门|门板|柜门|双门|两扇门|侧门|抽屉|餐椅|椅子|托盘|首饰盘|门)(?:(?:与|和|及|、|跟)(?:柜门|门板|抽屉|门|椅子|托盘))*)(?:均|都|各自|也|仍然|仍|一直|全程|始终)*(?:已经|已然|已|处于|保持(?:在|为)?|维持(?:在)?|仍处于|停在|处在)(?:完全|紧密|在|于)?(关闭|关着|闭合|关好|合拢|合上|关上|收回|推回|归位|原位|原处|复位|打开|展开|开启|拉开|拉出)(?:的?状态)?/gu,
+  (_,parts,state)=>{
+   const bucket=/^(?:打开|展开|开启|拉开|拉出)$/.test(state)?open:closed;
+   if(/门/.test(parts))bucket.add('doors');
+   if(/抽屉/.test(parts))bucket.add('drawer');
+   if(/椅/.test(parts))bucket.add('chair');
+   if(/盘/.test(parts))bucket.add('tray');
+   return parts;
+  });
+ const cameraFree=visual.replace(/(?:镜头|摄影机|相机|机位)(?:缓慢|缓缓|逐渐|向左|向右|继续|慢慢|平稳地?)?(?:推回|推近|拉开|拉远|横移|平移|移动|推进|回到|滑动|滑出)/g,'');
+ const explicit=sfExplicitMotion(cameraFree);
+ const rig=shot.motion;
+ const observed=(closed.has(rig)&&shot.pose==='close'||open.has(rig)&&['open','hold'].includes(shot.pose))&&
+  !explicit&&!shot.lockAction;
+ return {closed,open,explicit,projected:{...shot,visual:cameraFree,...(observed?{motion:'still',pose:'show'}:{})}};
+}
+function sfApplyState(cast,intent,history,index,shot,goal){
+ const fixes=[];
+ const touched=new Set([...intent.closed,...intent.open]);
+ const rigs=cast.cast.map(c=>({c,rig:c.fit?c.rig:index.find(x=>x.id===c.id)?.rig}));
+ for(const rig of touched){
+  const items=rigs.filter(x=>x.rig===rig);
+  if(items.length!==1)continue;
+  const item=items[0].c;
+  const actor=cast.actor===item.id,target=intent.closed.has(rig)?0:1;
+  if(intent.open.has(rig)&&intent.closed.has(rig))return '同一部件的目标状态互相冲突。';
+  if(actor&&intent.explicit===rig){
+   if((cast.pose==='open'||cast.pose==='hold')!==!!target)return '同一部件的动作与目标位置冲突。';
+   continue;
+  }
+  if(actor&&shot.lockAction)return '指定的动作不能被自动替换。';
+  const from=history.get(item.id)??target;
+  const step=sfResolveTransition({from,target,frames:shot.frames,
+   locked:/全程|始终|一直|持续|不能|不要/.test(goal||'')&&/(?:全程|始终|一直|持续).{0,9}(?:展示内部|展示内侧|敞开|打开|展开|拉开|内部可见)|(?:不要|不得|不能)(?:收回|关上|关闭|复位)/.test(goal)});
+  if(step.blocked)return step.blocked;
+  if(step.pose!=='show'&&cast.actor&&!actor)return '原镜已有主体动作，无法同时驱动两个部件。';
+  if(!history.has(item.id))history.set(item.id,from);
+  if(step.pose!=='show'){cast.actor=item.id;cast.motion=rig;cast.pose=step.pose;}
+  else if(actor){cast.actor=null;cast.motion='still';cast.pose='show';}
+  fixes.push({id:item.id,rig,...step});
+ }
+ if(fixes.length)cast.continuity=fixes;
+}
+
+export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true,positionAware=true,reconcile=false}={}){
+ const intents=reconcile?shots.map(sfMotionIntent):null;
+ const kit=fit&&sfKitchenSet(index,intents?intents.map(x=>x.projected):shots,{goal,series,overrides,positionAware});
  const result=[],poses=new Map();
  const hasKitchen=fit&&Object.keys(sfKitRoles).every(id=>index.some(v=>v.id===id&&v.fit));
  for(const shot of shots){
   const prev=result.at(-1);
-  const assembled=kit&&kit(shot,result.length);
+  const intent=intents?.[result.length],current=intent?.projected||shot;
+  const assembled=kit&&kit(current,result.length);
   // Keep aliases local to each shot so different finishes don't become
   // additional props in both shots. Preserve intentional continuity.
   const scoped=index.filter(r=>!r.made||!r.inShots||r.inShots.includes(shot.index)||r.id===overrides[shot.index]);
   const related=prev&&index.find(r=>r.made&&r.id===prev.assets?.[0]);
   if(related&&!scoped.includes(related)&&!sfMadeHits(scoped,sfFitWords(shot)).length&&
      /同一|这个|刚才|原来|上一镜|延续|同款|原位|回看|仍是|继续|细节|特写/.test(shot.subject||''))scoped.push(related);
-  const cast=assembled||sfMatchShot(scoped,shot,{goal,series,previous:prev,override:overrides[shot.index],positionAware});
+  const cast=assembled||sfMatchShot(scoped,current,{goal,series,previous:prev,override:overrides[shot.index],positionAware});
   const closed=new Set();
-  if(positionAware)sfPositionWords(shot.visual,closed);
+  if(intent){
+   const previous=new Map(poses);
+   const problem=sfApplyState(cast,intent,previous,index,shot,goal);
+   if(problem)cast.gap||=problem;
+   else if(!cast.gap)for(const [id,state] of previous)poses.set(id,state);
+  }else if(positionAware)sfPositionWords(shot.visual,closed);
   if(!assembled&&hasKitchen&&cast.gap){
    const request=sfFitWords(shot);
    if(sfBasin.test(request)){
@@ -524,6 +595,7 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
   }
   if(!cast.gap)for(const item of cast.cast)poses.set(item.id,item.to);
   const projected={...shot,...cast};
+  if(intent&&!cast.continuity)delete projected.continuity;
   if(!assembled)delete projected.assembly;
   projected.camera=assembled?sfKitchenCamera(projected,index,frameKitchen):sfLens(projected,index);
   result.push(projected);

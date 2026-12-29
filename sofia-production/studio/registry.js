@@ -90,8 +90,8 @@ function sfRecommend(text,scene){
  return ['check','先整理素材里能核对的细节，避免补写未经证实的效果。'];
 }
 export function sfPlan(source,choice={}){
- const goal=String(choice.goal||'').trim().slice(0,180), audience=String(choice.audience||'').trim().slice(0,48)||'正在做家居决策的用户';
- const platform=['抖音','小红书'].includes(choice.platform)?choice.platform:'抖音';
+ const goal=String(choice.goal||'').trim().slice(0,180), audience=sfPreference('audience',choice.audience)||'未指定人群';
+ const platform=sfPreference('platform',choice.platform)||'未指定渠道';
  const summary=[source.title,source.excerpt,source.angle].join(' ');
  const detected=sfScene(source),requested=choice.series,target=goal?sfScene({title:goal}):null;
  const scene=(!requested||requested==='auto')?detected:SF_SERIES.find(v=>v.series===requested)||null;
@@ -117,3 +117,50 @@ export function sfPlan(source,choice={}){
  return {version:1,skill:'copy.video',source:{id:source.id,revision:source.revision},goal:goal||source.title,platform,audience,
   formula,recommend,reason,recommendReason:why,manual:!!method,series:scene?.series||null,scene,canFilm:!!scene&&!gap,gap,browser};
 }
+
+// Delivery preferences are plain text. They never grant a reader or publishing
+// capability. The same limits and selectable values are used on both sides.
+export const SF_PREFERENCES=Object.freeze({
+ platform:{max:56,options:['抖音','小红书','微信视频号','快手','哔哩哔哩（B站）','微信公众号','微博','知乎','YouTube','TikTok','Instagram Reels','线下门店']},
+ audience:{max:120,options:['首次装修的年轻家庭','准备翻新厨房的家庭','正在做全屋定制的业主','小户型住户','有孩子的家庭','与父母同住的家庭','独居青年','租房人群','设计师与装修从业者','门店到访顾客']}
+});
+export function sfPreference(k,v){
+ if(!Object.hasOwn(SF_PREFERENCES,k)||typeof v!=='string'||/[\u0000-\u001f\u007f-\u009f]/.test(v))return '';
+ const t=v.normalize('NFC').trim();
+ if(t.length>SF_PREFERENCES[k].max||/^(?:其他|其它|其他渠道|其他人群|自定义)$/.test(t)||
+   /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff<>]|(?:https?|file|javascript):|www\.|\b(?:api[_ -]?key|bearer|authorization|password)\b|sk-[a-zA-Z0-9_-]{14,}|\d{11}|[\w.+-]+@[\w-]+\./iu.test(t))return '';
+ return t;
+}
+// Only fill slots the user actually specified. A source's publication
+// channel is not the destination and past tasks confer no new authority.
+export function sfBriefSlots(text){
+ text=String(text??'');
+ const found={};
+ for(const line of String(text||'').split(/[，,。；;！\n]/)){
+  const slot=line.trim().match(/^(发布渠道|投放渠道|渠道|平台|目标人群|目标用户|目标客户|受众|人群)\s*(?:[：:]|是|为)\s*(.+)$/);
+  if(!slot)continue;
+  const k=/渠道|平台/.test(slot[1])?'platform':'audience';
+  (found[k]??=new Set()).add(sfPreference(k,slot[2]));
+ }
+ if(!found.platform){
+  const channels=[...SF_PREFERENCES.platform.options,'视频号','B站'];
+  const destinations=channels.filter(v=>['发到','发在','发布到','发布在','投放到','用于'].some(prefix=>text.includes(prefix+v)&&!text.includes('不'+prefix+v)&&!text.includes('别'+prefix+v)&&!text.includes('不要'+prefix+v)));
+  if(destinations.length===1&&!/(?:不要|不发|先别|改发|或者|还是|、|渠道未定)/.test(text))found.platform=new Set(destinations);
+ }
+ if(!found.audience){
+  const group=text.split(/[，,。；;！\n]/).map(x=>x.trim().match(/^(?:主要)?(?:面向|给|针对|做给|拍给)([^，,。；;！\n]{2,100}?)(?:看)?$/)?.[1]).filter(x=>x&&
+    !/^(?:我|他|她|我们|大家)(?:$|做|写|拍|来|设计|看|分析|选|准备|推荐|帮)/.test(x)&&!/(?:视频|内容|口播|画面|方案|文案|脚本|素材|分镜|渠道|短片|或者|还是|先别|暂不)/.test(x));
+  if(group.length===1&&sfPreference('audience',group[0]))found.audience=new Set(group);
+ }
+ return Object.fromEntries(Object.entries(found).filter(([,values])=>values.size===1&&![...values].includes('')).map(([k,vs])=>[k,[...vs][0]]));
+}
+
+// One copy.video skill. An angle describes what interests the audience.
+// A structure describes the order of the story. Neither fixes the shot count.
+export const SF_ANGLES=[
+ ['conflict','生活矛盾型','从同时发生、互相妨碍的两个生活需求开场，展示谁要让步、为什么，再落到一个可观察的变化。'],
+ ['detail','细节洞察型','只跟踪一个常被忽略的小物件或动作，讲清它在哪一刻让人腾不出手，最后回答这个小问题。'],
+ ['counter','反常识型','从一句习惯性判断入手，给出一个看得见的反例，说明在哪些条件下应该换个判断。'],
+ ['experience','沉浸体验型','用第一人称进入一个具体时刻。用声音、触感、停顿或视线转移讲经历，不列操作清单。'],
+ ['design','设计拆解型','从一个使用结果反推结构，按层次或部件讲出设计取舍，说明不同选择各适合谁。']
+].map(([id,name,method])=>({id,name,method,origin:'用户提出的创作角度',skillId:'copy.video',version:1}));

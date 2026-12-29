@@ -141,6 +141,14 @@ function goalInboxState(g){
  if(needsEvidence(g))return {label:'待补证',group:'attention',tab:'tasks',action:'查看缺口'};
  if(g.stage==='review')return {label:'待验收',group:'review',tab:'artifacts',action:'查看交付物'};
  if(status==='awaiting_context')return {label:'等你回复',group:'attention',tab:'discussion',action:'回复问题'};
+ if(g.flow?.planningHold)return {label:'等待核对规划回执',group:'paused',tab:'tasks',action:'查看记录'};
+ if(g.flow?.plan?.outcomes){
+  const stopped=g.flow.nodes.filter(blockedStep);
+  if(stopped.length){
+   const user=stopped.find(n=>n.handling?.owner==='user'),n=user||stopped[0];
+   return {label:n.handling?.label||'已暂停',group:user?'attention':'paused',tab:'tasks',action:user?'查看所需条件':'查看进度'};
+  }
+ }
  if(hasPartialFlowDelivery(g))return {label:'部分完成',group:'attention',tab:'tasks',action:'查看进度'};
  if(['blocked','planning_failed','approval','facts'].includes(status)||g.flow?.nodes?.some(blockedStep)||['needs_input','failed'].includes(g.runtime?.status)||(!g.flow&&g.tasks?.some(t=>['approval','waiting','confirmation'].includes(t.status))))return {label:'待处理',group:'attention',tab:'tasks',action:'去处理'};
  return {label:'进行中',group:'active',tab:'tasks',action:'查看进度'};
@@ -250,6 +258,7 @@ function taskDestination(g){
   if(flow.status==='awaiting_context')return {...base,title:flow.question||'补充任务信息',status:'等待你的回复',tab:'discussion',focus:'reply',label:'回复问题'};
   const blocked=flow.nodes.find(n=>['needs_input','failed','needs_capability'].includes(n.status));
   if(blocked){
+   if(flow.plan?.outcomes&&blocked.handling?.label)return {...base,title:blocked.title,status:blocked.handling.label,focus:'intervention',node:blocked.id,label:'查看处理记录',icon:'task-hold'};
    if(blocked.question)return {...base,title:blocked.question,status:'等你回复',tab:'discussion',focus:'reply',node:blocked.id,label:'回复问题'};
    if(blocked.capability==='browser.investigate'&&flowsUI.needsTmallBrowser(flow.plan?.dispatch)&&!flow.model&&state.flows?.modelReady)
     return {...base,title:'分析模型已就绪',status:'原任务需要重新规划',focus:'intervention',node:blocked.id,label:'查看继续选项',icon:'task-hold'};

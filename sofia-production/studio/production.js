@@ -42,6 +42,8 @@ function sfCanRevise(row,data){
 }
 async function sfReviseData(row,data,body){
  if(!sfCanRevise(row,data)||!Number.isInteger(body.index)||body.index<1||body.index>data.board.shots.length)fail('此版本暂时不能改镜头。');
+ if(data.editorial?.approval&&(body.headline||body.caption!==data.board.shots[body.index-1].caption))
+  fail('已确认的文字仅可通过讨论里的修改意见修订。',409);
  const meta=body.headline===true?sfReviewTitle(data,body):null;
  let shot=data.board.shots[body.index-1];
  if(meta){body.caption=shot.caption;body.delay=shot.delay;delete body.edit}
@@ -60,7 +62,7 @@ async function sfReviseData(row,data,body){
  if(log.length>=48)fail('已保留 48 次改动，请另建任务。');
  log.push({revision:data.revision,index:body.index,caption:shot.caption,delay:shot.delay||0,digest:data.digest,
   ...(history?{history}:{}),...(meta?{meta}:{}),...(data.checks?.length?{checks:data.checks}:{}),at:Date.now(),preview:data.preview||null,output:row.result?JSON.parse(row.result):null});
- data.changes=log;data.revision++;shot.caption=caption;data.script.lines[body.index-1]=caption;
+ data.changes=log;data.revision++;shot.caption=caption;if(!data.editorial?.approval)data.script.lines[body.index-1]=caption;
  if(delay)shot.delay=delay;else delete shot.delay;
  if(data.board.version===4)sfBindBoard(data,data.board);
  data.digest=await sfHash(JSON.stringify(sfTake(data.board)));
@@ -134,6 +136,7 @@ async function sfProduce(req,env,user,owner,row,data,op,body){
   if(stage==='master')data.preview=preview;
   state='queued';progress=0;savedResult=null;
  }
+ if(data.editorial&&['build','revise'].includes(op))await sfFinalizeBoard(data);
  sfAudit(data,op,({build:'已从原稿重新核对模型并保留旧版。未再次调用写稿模型。',recast:data.changes?.at(-1)?.recast?.positionOnly?'按原稿保持关闭，已重新检查跨镜动作。未调用模型或 GPU。':'保留原稿，逐镜复核并补齐三维部件。未再次调用写稿模型。',revise:body.headline?'修改标题和创意':'修改第 '+body.index+' 镜，已复核选材与引用。',approve:'已授权动作预演',retry:'人工重试本阶段',master:'已确认预演，提交正式片',accept:'已验收成片'})[op],now);
  const saved=await sfQuery(env,'UPDATE sf8_jobs SET state=?,updated=?,progress=?,data=?,result=?,issue=NULL,lease=NULL,until=NULL,retries=0 WHERE id=? AND owner=? AND state=? AND data=? AND updated=?',
    state,now,progress,JSON.stringify(data),savedResult,row.id,owner,row.state,row.data,row.updated).run();

@@ -1,4 +1,4 @@
-# 索菲亚 · 短视频制作模块 P14
+# 索菲亚 · 短视频制作模块 P15
 
 此目录与私站共享创作选择器、任务规划、脚本与分镜校验、站外浏览器、三维查看器、制作队列和预演编码等代码。站点工程将模块组合到已核验的私有基线上。根目录的工作台、Chrome 插件及基础站点保留原运行路径，普通启动不会自动安装制作服务。
 
@@ -8,6 +8,20 @@
 | 个人私站 | 官方 OpenAI 对话和图片服务按登录用户取用私站的个人绑定。管理员提供站点加密和身份校验。模型凭据不传到站外节点。换绑后先重新测试。 |
 | 站外读取 | 总控按选题列明待查问题。仅对授权的公开详情页读取可见文字。站外 Chromium 无用户 Cookie，遇验证停止。 |
 | 站外三维制作 | 站内保存分镜、任务和媒体。独立授权的 GPU 节点运行 Blender。缺少在线节点、资产核验、基准或当轮费用授权时可保存分镜和查看网页预演。 |
+
+## P15 · 通用判断与视频制作
+
+在「任务 → 讨论」选渠道和目标人群，支持「其他 · 自定义」及多类受众。角度和结构独立选择。默认先写完整口播，确认后再生成分镜、校验资产和动作，支持只交付脚本或单条代定。详见 [P15 使用指南](../specs/016-autonomous-supervisor/quickstart.md) 与[复核记录](../specs/016-autonomous-supervisor/release.md)。
+
+| 位置 | 职责 |
+| --- | --- |
+| [共享决策](../src/taskflows/supervisor-core.js) | 识别可验收的成果、依赖与可用能力，保存依据和恢复决定 |
+| [能力适配](../src/taskflows/supervisor-skills.js) 与 [执行](../src/taskflows/supervisor-runtime.js) | 核实来源、授权和版本，调度当前可用的工具，保留已验收成果 |
+| [启用范围](../config/outcome-spaces.js) 与 [私站接入](studio/supervisor-patch.mjs) | 只给已启用空间的新委托标记版本。私站构建从同一份源码接入，原始空间与慕雅居不变 |
+| [创作](studio/creative.js)、[定稿](studio/editorial.js) 和 [讨论区](studio/editorial-client.js) | 近期作品核对、分段修订、版本确认、拆镜、技术复验和进度说明 |
+| [选项](studio/registry.js) 和 [分镜动作](studio/shot-director.js) | 定义渠道、受众和角度，按前后镜状态校验物件动作与运镜 |
+
+维护时先在仓库根目录运行 `node --test test/supervisor-outcome.test.js test/sofia-outcomes.test.js`。完整检查见下文。共享总控的四个文件由仓库根目录维护，私站构建副本须逐字一致。
 
 ## P14 · 总控的创作判断
 

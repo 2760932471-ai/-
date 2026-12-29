@@ -82,6 +82,21 @@ export function sfContinueDecision(goal){
  if(!goal?.text||!sfVideoOrder(goal.text)||goal.requestedTemplate||goal.initiativeId||goal.initiative||goal.paused||
     goal.assignedEmployeeId&&goal.assignedEmployeeId!=='employee-copy-video'||
     !['blocked','needs_input'].includes(flow?.status)||!Array.isArray(nodes))return null;
+ // A client that used the general task endpoint can still transfer a
+ // single unfulfilled production request. Do not suppress another blocker,
+ // a source obligation or an operation lacking approval.
+ const scope=flow.plan?.outcomes;
+ if(scope){
+  const missing=nodes.filter(n=>n.status==='needs_capability');
+  const [step]=missing,order=sfCommission(goal.text);
+  if(scope.version!==15||scope.workspaceId!==goal.outcomePolicy?.workspaceId||
+     scope.results?.length!==1||scope.results[0].facts?.length||order.multiple||order.need.hard||
+     missing.length!==1||step.decision?.kind!=='unavailable'||step.decision.predecessor!=='copy.video'||
+     nodes.some(n=>n!==step&&n.status!=='succeeded'&&!(n.decision?.kind==='verify'&&n.status==='pending')))return null;
+  return {action:'continue',step:step.id,origin:'capability-handoff',
+   reason:'这条委托还需要实际制作。已找到可接手的制作工具，先核对渠道和人群。',
+   omitted:'保留原任务的可用内容。确认前不启动写稿、拆镜或渲染。'};
+ }
  const blocked=nodes.filter(n=>n.status==='needs_input');
  const waiting=blocked[0],contract=flow.plan?.contract;
  const handoff=waiting?.capability==='copy.video'&&waiting.error===sfHandoffNote;

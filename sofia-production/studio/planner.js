@@ -5,12 +5,13 @@ function sfAllowedLink(source){
  try{return sfPageURL(source.url)}catch{return ''}
 }
 function sfSelection(source,body){
- const goal=sfWords(body.goal,180),audience=sfWords(body.audience,48);
+ const goal=sfWords(body.goal,180),audience=sfPreference('audience',body.audience),platform=sfPreference('platform',body.platform);
+ if(body.platform&&!platform||body.audience&&!audience)fail('请填写有效的渠道和人群，去掉链接、凭据和联系方式。',422);
  if(sfBlocked.test(goal+audience))fail('请勿在创作要求中填写网址、凭据、联系方式或代码。',422);
  const formula=body.formula??body.skill;
  if(formula&&formula!=='auto'&&!sfFormula(formula))fail('请选择已登记的脚本公式。',422);
  if(body.series&&body.series!=='auto'&&!SF_SERIES.some(s=>s.series===body.series))fail('请选择已登记的系列。',422);
- const choice={goal,audience,series:body.series||'auto',platform:body.platform==='小红书'?'小红书':'抖音',formula:formula||'auto',lookup:body.lookup===true};
+ const choice={goal,audience,series:body.series||'auto',platform,formula:formula||'auto',lookup:body.lookup===true};
  const url=body.url?sfPageURL(body.url):sfAllowedLink(source);
  const plan=sfPlan({...source,url},{...choice,url});
  if(plan.browser.mode==='read')plan.browser.url=url;

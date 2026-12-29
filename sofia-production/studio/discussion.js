@@ -9,9 +9,10 @@ function sfConversationId(data){
 async function sfAnswer(req,env,user,owner,b){
  if(!sfId(b.message)||!Object.hasOwn(sfAnswerFields,b.field)||typeof b.value!=='string'||!Number.isInteger(b.version))
   fail('请从任务讨论里回答。',422);
- const field=b.field,limit=field==='platform'?8:field==='goal'?180:48;
- const value=sfWords(b.value,limit+1);
- if(!value||value.length>limit||sfBlocked.test(value)||field==='platform'&&!['抖音','小红书'].includes(value))
+ const field=b.field,limit=SF_PREFERENCES[field]?.max||180;
+ if(b.value.trim().length>limit)fail('这项回答请控制在 '+limit+' 字以内。',422);
+ const value=field==='goal'?sfWords(b.value,limit+1):sfPreference(field,b.value);
+ if(!value||value.length>limit||sfBlocked.test(value))
   fail('请核对回答，去掉链接、账号、联系方式和密钥。',422);
  let row;
  if(b.id){
@@ -73,13 +74,22 @@ async function sfTaskFeed(env,owner,cursor){
   json_extract(data,'$.previousGoal.version') AS version,json_extract(data,'$.discussionId') AS discussionId,
   json_extract(data,'$.plan.gap') AS gap,json_extract(data,'$.acceptedAt') AS accepted,
   coalesce(json_extract(data,'$.pair.stage'),json_extract(data,'$.production.stage')) AS stage,json_extract(data,'$.pair.phase') AS phase,json_extract(data,'$.production.expires') AS expires,
+  json_extract(data,'$.editorial.phase') AS editorial,json_extract(data,'$.editorial.message') AS statusNote,
+  (state='draft' AND result IS NULL AND json_extract(data,'$.board.version')=4 AND
+   json_type(data,'$.intent')='array' AND json_extract(data,'$.digest') IS NOT NULL AND
+   NOT coalesce(json_extract(data,'$.textOnly'),0) AND json_extract(data,'$.commission') IS NULL AND
+   json_type(data,'$.editorial') IS NULL AND json_type(data,'$.pendingAssembly') IS NULL AND
+   json_type(data,'$.pair') IS NULL AND json_type(data,'$.production') IS NULL AND
+   json_type(data,'$.preview') IS NULL AND json_extract(data,'$.acceptedAt') IS NULL) AS legacy,
   json_extract(data,'$.answers[#-1].field') AS answered,json_extract(data,'$.checks[0].message') AS warning
   FROM sf8_jobs WHERE owner=? AND kind='film' AND (created<? OR (created=? AND id<?))
   ORDER BY created DESC,id DESC LIMIT 81`,owner,before,before,tie).all();
+ const online=results.some(r=>r.editorial==='previs'&&r.state==='draft')&&!!await sfGPU(env);
  const jobs=results.slice(0,80).map(r=>{
   const expired=(r.state==='rendering'&&r.until<=Date.now()||r.state==='queued'&&r.expires&&r.expires<=Date.now());
   const error=sfWriteExpired(r)?sfTimeoutReason:expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
-  return {id:r.id,thread:sfConversationId({discussionId:r.discussionId,source:{id:r.source}})||r.id,
+  const taskStatus=sfEditorialStatus(sfWriteExpired(r)?'failed':r.state,r.editorial,r.legacy,online,r.statusNote,!!r.script);
+  return {id:r.id,...(taskStatus?{taskStatus}:{}),thread:sfConversationId({discussionId:r.discussionId,source:{id:r.source}})||r.id,
    title:r.title||r.script||'视频任务',script:r.script,employee:r.employee||'目标总控',former:r.former,version:r.version,
    intake:!!r.intake,awaitingDevice:r.phase==='pair'&&r.state==='rendering'&&!expired,phase:sfPairPhases[r.phase]||'',answered:r.answered,accepted:!!r.accepted,stage:r.stage,created:r.created,updated:r.updated,
    state:expired||sfWriteExpired(r)?'failed':r.state,progress:r.progress,error:sfWords(error||'',210)};
