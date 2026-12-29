@@ -36,29 +36,86 @@ export const sfCreative=(()=>{
   const reuse=[alike(x.conflict,y.conflict)>.55,alike(x.open,y.open)>.54,alike(x.end,y.end)>.58,x.person===y.person].filter(Boolean).length;
   return series?(sameStory||sameFlow)&&reuse>=3:sameStory||sameFlow||reuse>=3&&sim(body,prior)>.36;
  }
- // Preserve every character of the authorized voice. Punctuation is a
- // preferred cut point, not an instruction to add another shot.
- function segment(s,target){
-  const full=voice(s);
-  if(!full||!Number.isInteger(target)||target<2||target>6||full.length>target*32)return null;
-  if(target===s.lines.length&&s.lines.every(t=>t&&t.length<=32))return s.lines.slice();
-  const pieces=[];let left=full;
-  for(let n=target;n>1;n--){
-   const min=Math.max(2,left.length-32*(n-1)),max=Math.min(32,left.length-2*(n-1));
-   const candidates=[];
-   for(let i=min;i<=max;i++){
-    const a=left.slice(0,i),b=left.slice(i);
-    if(/[\ud800-\udbff]$/.test(a)||!/[\p{Script=Han}]/u.test(a)||!a.trim()||a.trim()!==a||b.trim()!==b||
-       /^[，。？！…；：、,.!?]/u.test(b)||/\d$/.test(a)&&/^\d/.test(b))continue;
-    const cost=Math.abs(i-left.length/n)-(/[。！？；…]/u.test(a.at(-1))?9:/[，、：]/u.test(a.at(-1))?6:0);
-    candidates.push({i,cost});
-   }
-   const k=candidates.sort((a,b)=>a.cost-b.cost)[0]?.i;
-   if(!k)return null;
-   pieces.push(left.slice(0,k));left=left.slice(k);
+ // A subtitle is a time slice of the approved voice, not an independent
+ // sentence. Minimize disruption over the complete line, never a greedy
+ // prefix that leaves an impossible final slice. Keep the worker wire limits.
+ const han=/\p{Script=Han}/u;
+ const hanging=/[，、：；,;:…]$/u;
+ const unfinished=/(?:随(?:着)?(?:滑轨|托板)拉|再把|还要把|才可以把|需要将)[。！]?$/u;
+ function terminal(value){
+  return typeof value==='string'&&!!value.trim()&&!/[<>{}\\\u0000-\u001f]/.test(value)&&
+   !hanging.test(value.trim())&&!unfinished.test(value.trim());
+ }
+ function split(s,target,limit,wire){
+  const full=voice(s),length=full.length;
+  if(!length||!Number.isInteger(target)||target<1||length>target*limit||target>length)return null;
+  const cuts=new Set();let cursor=0;
+  for(const line of s.lines){cursor+=line.length;cuts.add(cursor)}
+  const allowed=new Set([0,length]);
+  for(let i=1;i<length;i++){
+   const a=full[i-1],b=full[i];
+   if(/[\ud800-\udbff“‘（(《【「『\u200d]/u.test(a)||/^[，。？！…；：、,.!?;:’”）)》】」』\u200d]/u.test(b)||
+    /[\ufe00-\ufe0f\p{M}]/u.test(b)||/\s/u.test(a+b)||/\d/.test(a)&&/\d/.test(b)||
+    /\d[.,]/.test(a+b)&&/\d/.test(full[i+1]||'')||/[.,]\d/.test(a+b)&&/\d/.test(full[i-2]||''))continue;
+   allowed.add(i);
   }
-  pieces.push(left);
-  return pieces.every(t=>t&&t.length<=32&&/\p{Script=Han}/u.test(t))&&pieces.join('')===full?pieces:null;
+  const ok=t=>!!t&&t===t.trim()&&t.length<=limit&&(!wire||han.test(t));
+  if(wire&&target===s.lines.length&&s.lines.every(ok)&&new Set(s.lines).size===target&&
+    [...cuts].every(i=>allowed.has(i)))return s.lines.slice();
+  let paths=new Map([[0,{cost:0,segments:[]}]]);
+  const average=length/target;
+  for(let turn=1;turn<=target;turn++){
+   const next=new Map(),left=target-turn;
+   for(const [start,state] of paths){
+    for(let end=Math.max(start+1,length-left*limit);end<=Math.min(start+limit,length-left);end++){
+     if(!allowed.has(end))continue;
+     const word=full.slice(start,end);
+     if(!ok(word)||wire&&state.segments.includes(word))continue;
+     const penalty=cuts.has(end)||/[。？！.!?”’」』]$/u.test(word)?0:
+      hanging.test(word)?(wire?12:1):/[\da-z]$/i.test(word)&&/[a-z]/i.test(full[end]||'')?55:25;
+     const cost=state.cost+penalty+Math.pow((word.length-average)/Math.max(3,average*.45),2);
+     if(next.has(end)&&next.get(end).cost<=cost)continue;
+     next.set(end,{cost,segments:[...state.segments,word]});
+    }
+   }
+   if(!next.size)return null;
+   paths=next;
+  }
+  return paths.get(length)?.segments||null;
+ }
+ function segment(s,target){
+  if(!Number.isInteger(target)||target<2||target>6)return null;
+  return split(s,target,32,true);
+ }
+ function linked(script,shots,i){
+  // Only an internal boundary can continue. Every character, including
+  // punctuation, must belong to the same locked script in the same order.
+  const full=voice(script);
+  return Number.isInteger(i)&&i>=0&&i+1<shots.length&&terminal(full)&&
+   shots.every((s,n)=>s&&s.index===n+1&&typeof s.caption==='string'&&s.caption.length<=32&&
+    s.caption.trim()===s.caption&&han.test(s.caption))&&shots.map(s=>s.caption).join('')===full;
+ }
+ // Let the viewer read by phrase, independently of camera cuts. The
+ // validated per-shot captions remain unmodified for older render clients.
+ function readingTrack(script,board){
+  const full=voice(script),shots=board.shots;
+  if(!full||full.length>192||!shots?.length||shots.map(s=>s.caption).join('')!==full)return null;
+  if(!shots.some(s=>s.caption.length>24||!terminal(s.caption)))return null;
+  let cues;
+  for(let count=Math.max(2,Math.ceil(full.length/16));count<=Math.min(24,full.length);count++){
+   cues=split(script,count,21,false);
+   if(cues)break;
+  }
+  if(!cues)return null;
+  let end=0;
+  const rows=shots.map(s=>({s,from:end,until:end+=s.caption.length}));
+  let at=0,past=0;
+  return cues.map(text=>{
+   at+=text.length;
+   const {s,from,until}=rows.find(row=>row.until>=at),start=past;
+   past=s.start+Math.round((at-from)*s.frames/(until-from));
+   return {text,start,frames:past-start};
+  });
  }
  function normalize(s){
   if(!s||typeof s!=='object')return null;
@@ -128,5 +185,5 @@ export const sfCreative=(()=>{
   }
   return {byShot,outstanding};
  }
- return {signature,duplicate,normalize,segment,difference,voice,representation,playableVisual,scopeLimits};
+ return {signature,duplicate,normalize,segment,terminal,linked,readingTrack,difference,voice,representation,playableVisual,scopeLimits};
 })();

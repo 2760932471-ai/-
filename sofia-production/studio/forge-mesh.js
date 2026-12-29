@@ -10,10 +10,10 @@ const sfMeshOk=(v,why)=>{if(!v)throw Object.assign(Error(why),{design:true})};
 const sfVec=(a,b,k=1)=>a.map((x,i)=>x+k*b[i]);
 const sfUnit=v=>{const n=Math.hypot(...v);sfMeshOk(n>1e-8,'零长度部件');return v.map(x=>x/n)};
 const sfCross=(a,b)=>a.map((_,i)=>a[(i+1)%3]*b[(i+2)%3]-a[(i+2)%3]*b[(i+1)%3]);
-function sfLayoutPart(a){
+function sfLayoutPart(a,internal=false){
  sfMeshOk(Array.isArray(a)&&a.length===(a[0]==='bar'?9:8),'部件格式不完整');
  const [kind,x,y,z,w,h,d,r]=a,paint=a.at(-1);
- sfMeshOk(['box','cy','cx','cz','taper','ball','bar'].includes(kind)&&typeof paint==='string'&&Object.hasOwn(sfFinish,paint),'不支持的形状或材质');
+ sfMeshOk((['box','cy','cx','cz','taper','ball','bar'].includes(kind)||internal===true&&kind==='pad')&&typeof paint==='string'&&Object.hasOwn(sfFinish,paint),'不支持的形状或材质');
  sfMeshOk(a.slice(1,-1).every(v=>Number.isFinite(v)&&Math.abs(v)<=4000),'部件坐标超出建模范围');
  let center=[x,y,z],dims=[w,h,d],basis=[[1,0,0],[0,1,0],[0,0,1]];
  if(kind==='bar'){
@@ -46,21 +46,24 @@ function sfPartMesh(p,g){
   if(dot<0)g.i.push(a,c,b);else g.i.push(a,b,c);
  }
  const face=(a,b,c,d)=>{tri(a,b,c);tri(a,c,d)};
- if(kind==='box'){
-  // A shallow rounded bevel catches the light without bevel modifiers.
-  const edge=Math.min(5,Math.min(...H)*.24);
+ if(kind==='box'||kind==='pad'){
+  // A larger, softer roll for built-in upholstery. Keep the old four
+  // samples for hard surfaces so archived geometry still hashes identically.
+  const soft=kind==='pad',edge=soft?Math.min(69,Math.min(...H)*.76):Math.min(5,Math.min(...H)*.24);
+  const steps=soft?[-1,-.75,-.5,.5,.75,1]:[-1,-.5,.5,1],width=steps.length;
   for(let k=0;k<3;k++)for(const side of [-1,1]){
    const grid=[],u=(k+1)%3,v=(k+2)%3;
-   for(const i of [-1,-.5,.5,1])for(const j of [-1,-.5,.5,1]){
+   for(const i of steps)for(const j of steps){
     const a=[0,0,0],n=[0,0,0];n[k]=side;
     for(const [b,t] of [[u,i],[v,j],[k,side]]){
      a[b]=Math.sign(t)*(H[b]-edge);
      if(Math.abs(t)===1)n[b]=t;
+     else if(soft&&Math.abs(t)>.5)n[b]=Math.sign(t)*.5;
     }
     const m=sfUnit(n);grid.push(node(sfVec(a,m,edge),m));
    }
-   for(const y of [0,1,2])for(const x of [0,1,2]){
-    const t=4*y+x;face(grid[t],grid[t+1],grid[t+5],grid[t+4]);
+   for(let y=0;y<width-1;y++)for(let x=0;x<width-1;x++){
+    const t=width*y+x;face(grid[t],grid[t+1],grid[t+width+1],grid[t+width]);
    }
   }
  }else{
@@ -150,7 +153,7 @@ function sfMeshGLB(groups,offset){
 export function sfMakeGeometry(recipe,internal=false){
  sfMeshOk(recipe&&['floor','wall','counter'].includes(recipe.mount)&&Array.isArray(recipe.parts)&&
   recipe.parts.length>=3&&recipe.parts.length<=(internal?128:32),'部件数量或放置方式不符');
- const parts=recipe.parts.map(sfLayoutPart);
+ const parts=recipe.parts.map(p=>sfLayoutPart(p,internal));
  sfMeshOk(new Set(recipe.parts.map(x=>JSON.stringify(x.slice(0,-1)))).size===parts.length,'部件重复');
  const axis=[0,1,2],lo=axis.map(i=>Math.min(...parts.map(p=>p.min[i]))),hi=axis.map(i=>Math.max(...parts.map(p=>p.max[i])));
  const dims=sfVec(hi,lo,-1),longest=Math.max(...dims);

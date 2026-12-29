@@ -40,9 +40,14 @@ function sfPrompt({skill,source,employee,scene,plan}){
   {role:'user',content:JSON.stringify({employee:employee.name,duty:employee.duty,formula:skill.name,method:skill.instructions,phases,material:creative,...(plan?{brief:{goal:plan.goal,platform:plan.platform,audience:plan.audience,gap:plan.gap},sourceText:plan.evidence?.text||''}:{}),scene:scene?{subject:scene.object,starting:scene.old,conflict:scene.obstruction,solution:scene.fix}:'仅撰写原创脚本和拍摄建议'})}
  ];
 }
-function sfContinuity(scene,action,caption,visual){
+function sfIsContinuation(task,shots,i){
+ const d=task.editorial;
+ return !!(d?.approval&&d.hash&&d.approval.hash===d.hash&&d.revision===d.approval.revision&&
+  task.script?.lines&&sfCreative.linked(task.script,shots,i));
+}
+function sfContinuity(scene,action,caption,visual,continued=false){
  const text=caption+'。'+visual;
- if(/[{}\\]/.test(caption)||/[，、：；,;:…]$/.test(caption)||/(?:随(?:着)?(?:滑轨|托板)拉|再把|还要把|才可以把|需要将)[。！]?$/.test(caption))return false;
+ if(/[<>{}\\\u0000-\u001f]/.test(caption)||!continued&&!sfCreative.terminal(caption))return false;
  if(!scene)return true;
  if(/撞击声|音效响起|听到.{0,7}声|播放音乐/.test(text))return false;
  if(scene.rebuilt&&(/实测|官方认证|完全无阻|百分之百|[0-9一二三四五六七八九十]+(?:米|厘米|毫米|公分|寸|度)|\d+\s*(?:mm|cm|m|°|%)/i.test(text)))return false;

@@ -4,12 +4,53 @@ const sfCraftTypes=[
  ['花洒',/淋浴花洒|花洒套装|淋浴套装|淋浴喷头|顶喷花洒|花洒/],
  ['台灯',/台灯|床头灯/],['毛巾架',/毛巾架|浴巾架|挂巾杆|毛巾杆/],
  ['墙面置物架',/墙面置物架|壁挂置物架|淋浴置物架|浴室置物架/],
- ['壁灯',/壁灯/],['洗手液瓶',/洗手液瓶|皂液瓶|按压瓶/]
+ ['壁灯',/壁灯/],['洗手液瓶',/洗手液瓶|皂液瓶|按压瓶/],
+ // Qualifiers identify distinct layouts of one product class. The planning
+ // layer consumes these as data, just like a catalogue of stock variants.
+ ['一字形沙发',/(?:一字[型形]?|直排|直线[型形]?|直列)沙发/,'sofa'],
+ ['转角沙发',/(?:转角[型形式]?|l[型形])沙发/,'sofa']
 ];
 const sfMetal=t=>/黑|墨色/.test(t)?'black':/金|铜/.test(t)?'brass':'steel';
+function sfModularSeats(name,turn){
+ // A front-facing run and an optional perpendicular return. Two accent
+ // cushions illustrate seat positions without claiming to animate people.
+ const parts=[],add=(...p)=>parts.push(p);
+ const pad=(x,y,z,w,h,d,paint='linen')=>add('pad',x,y,z,w,h,d,paint);
+ const base=(x,z,w,d)=>{
+  for(const a of [-1,1])for(const b of [-1,1])
+   add('cy',x+a*(w/2-115),48,z+b*(d/2-110),64,96,64,'walnut');
+  add('box',x,112,z,w-92,40,d-92,'walnut');
+  pad(x,201,z,w,146,d);
+ };
+ base(0,-5,2400,910);
+ pad(0,515,-374,2180,540,170);
+ for(const x of [-700,0,700]){
+  pad(x,358,104,696,176,680,'white');
+  pad(x,628,-246,695,449,188);
+ }
+ pad(-1121,440,19,166,372,852);
+ pad(-387,578,-80,358,338,177,'aqua');
+ if(turn){
+  base(775,1223,846,1544);
+  pad(1121,518,560,166,548,1840);
+  for(const z of [798,1498]){
+   pad(697,358,z,688,176,696,'white');
+   pad(972,628,z,188,449,695);
+  }
+  pad(774,440,1920,846,372,158);
+  pad(801,578,1264,176,338,359,'clay');
+  // Keep the return on the far side of the standard camera.
+  for(const p of parts)p[1]*=-1;
+ }else{
+  pad(1121,440,19,166,372,852);
+  pad(389,578,-80,360,338,176,'clay');
+ }
+ return {name,mount:'floor',parts};
+}
 export function sfBuiltLayout(name){
  const type=sfCraftTypes.find(([id])=>name.endsWith(id))?.[0];
  if(!type)return;
+ if(type==='一字形沙发'||type==='转角沙发')return sfModularSeats(name,type==='转角沙发');
  const paint=sfMetal(name),bright=paint==='black'?'steel':'chrome';
  const parts=[];
  const add=(...a)=>parts.push(a);
@@ -95,9 +136,9 @@ const sfMadeName=t=>typeof t==='string'&&/^[\p{Script=Han}a-zA-Z]{2,18}$/u.test(
  /\p{Script=Han}/u.test(t)&&!sfBlocked.test(t)&&!/(?:方案|特写|局部|人物|品牌|原款|原厂|官方|厂家|同款|认证|实物|实测|背景|效果|动画|画面|视角|镜头|家庭|素材|待补|未知|示意|占位|型号|样品|通用模型|真人|儿童)/.test(t);
 function sfLocalNames(t){
  const text=sfInFrame(t),names=[];
- for(const [name,rx] of sfCraftTypes){
+ for(const [name,rx,family] of sfCraftTypes){
   for(const m of text.matchAll(new RegExp(rx,'g'))){
-  const finish=name==='洗手液瓶'?'':text.slice(Math.max(0,m.index-10),m.index).split(/[，。,【】；、.和与]/).at(-1);
+  const finish=family||name==='洗手液瓶'?'':text.slice(Math.max(0,m.index-10),m.index).split(/[，。,【】；、.和与]/).at(-1);
   const tone=/黑|墨色/.test(finish)?'哑黑':/黄铜|金色|拉丝金/.test(finish)?'黄铜':'';
   const shape=name==='花洒'&&/方形|方顶/.test(finish)?'方形':name==='毛巾架'&&/双层/.test(finish)?'双层':'';
   const full=tone+shape+name;
@@ -105,6 +146,44 @@ function sfLocalNames(t){
   }
  }
  return names;
+}
+// Match explicit arrangement names against the whole approved voice. A
+// name may straddle a wire cut. Resolve the active arrangement at the
+// midpoint of the image, not at the position of a trailing comma.
+function sfVariantSequence(task,fragments){
+ const goal=task.plan.goal||'',text=fragments.map(f=>f.caption).join('');
+ const subjects=sfConcepts(sfInFrame(goal)),all=goal+' '+text;
+ const empty=fragments.map(()=>null);
+ if(subjects.length!==1||task.plan.series&&task.plan.series!=='auto'||sfAssetCodes(all).length||
+   sfFamilies.some(([,rx])=>rx.test(all))||SF_LIBRARY.rows.some(r=>sfNormalize(all).includes(sfNormalize(r.name)))||
+   /指定|原款|同款|型号|实物|原厂|品牌|精确|还原/.test(goal)||sfCreative.representation(goal,''))return empty;
+ const [{type}]=subjects;
+ const anchors=[];
+ for(const [name,rx,kind] of sfCraftTypes)if(kind===type){
+  for(const m of text.matchAll(new RegExp(rx,'gi'))){
+   if(!sfInFrame(text.slice(Math.max(0,m.index-16),m.index+m[0].length)).endsWith(sfNormalize(m[0])))continue;
+   anchors.push({at:m.index,name});
+  }
+ }
+ if(!anchors.length)return empty;
+ anchors.sort((a,b)=>a.at-b.at);
+ let pos=0;
+ return fragments.map(f=>{
+  const middle=pos+f.caption.length/2;
+  pos+=f.caption.length;
+  return {type,name:(anchors.findLast(a=>a.at<=middle)||anchors[0]).name};
+ });
+}
+// Only specialize an otherwise generic, static subject. A named item,
+// specific action, user series, explicit composition or source wins.
+function sfResolveVariant(hint,raw){
+ if(!hint||typeof raw.subject!=='string'||raw.motion&&raw.motion!=='still'||raw.missing||
+    !sfTypes.find(t=>t.type===hint.type)?.terms.includes(sfNormalize(raw.subject)))return raw.subject;
+ const description=String(raw.visual||'');
+ if(sfAssetCodes(description).length||sfFindFamily(description)||sfExplicitMotion(description)||
+   SF_LIBRARY.rows.some(r=>description.includes(r.name)))return raw.subject;
+ const named=sfLocalNames(description).filter(m=>sfCraftTypes.some(([name,,kind])=>kind===hint.type&&name===m.base));
+ return named.length===1?named[0].name:named.length?raw.subject:hint.name;
 }
 const sfTowerRule='对有底座和上部的静物，使用 name、mount、layers 三个字段。mount 只能为 counter（桌面）、floor（地面）。layers 为从底到顶的 3 至 10 层数组。每层恰为 [部件中文名,形状,宽,高,深,材质]。形状 box 方块、cy 竖圆柱、taper 上窄下宽圆台、cx 横圆柱、ball 椭球。宽高深为毫米正整数，不写单位或坐标。每层居中，系统自动堆叠。下层保证放稳，中部留足使用空间，上部要适合所托物件的轮廓。';
 const sfSurfaceRule='材质只能从 steel chrome brass black white ceramic ash walnut aqua clay linen stone light 选择。不得给脚本、网址、路径或品牌标记。';

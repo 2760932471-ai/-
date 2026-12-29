@@ -6,11 +6,17 @@
 
 共享工作台和索菲亚私站采用同一套决策与恢复代码。首批仅对索菲亚空间的新委托启用。原始空间和慕雅居沿用既有流程，旧任务不做批量迁移。
 
-[下载 P15 源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P15-adaf7565.zip) · [校验值](deliverables/SHA256SUMS-P15.txt) · [验收与回退](specs/016-autonomous-supervisor/release.md)
+[下载 P15 · V24 源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P15-V24.zip) · [校验值](deliverables/SHA256SUMS-P15-V24.txt) · [V24 验收记录](specs/016-autonomous-supervisor/release.md#v24-补充验收)
 
-包内含 46 份变更文件、补丁、规格、使用指南和验收记录。已在工作台基线 `579eeb3` 的干净副本上应用补丁，46 份文件均与提交 [`adaf756`](https://github.com/2760932471-ai/-/commit/adaf75658b0515fb1089a59921db0ddd72fe68c7) 逐字节一致。使用私站无需安装。下方的 V0.57.15 安装包保留原版，未包含 P15 更新。
+V24 包含定稿恢复、字幕校验、示意资产、配套测试与指南。补丁从 579eeb3 基线生成，已在私站使用时无需手动安装。
+
+[历史版本 · P15 V23 源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P15-adaf7565.zip) · [校验值](deliverables/SHA256SUMS-P15.txt) · [验收与回退](specs/016-autonomous-supervisor/release.md)
+
+V23 历史包内含 46 份变更文件、补丁、规格、使用指南和验收记录。已在工作台基线 `579eeb3` 的干净副本上应用补丁，46 份文件均与提交 [`adaf756`](https://github.com/2760932471-ai/-/commit/adaf75658b0515fb1089a59921db0ddd72fe68c7) 逐字节一致。使用私站无需安装。下方的 V0.57.15 安装包保留原版，未包含 P15 更新。
 
 ## 索菲亚全屋定制 · 两种运行方式
+
+**[索菲亚私站 V24 · 从定稿恢复分镜](specs/016-autonomous-supervisor/quickstart.md#旧稿在拆镜时停止)**　口播跨镜时，系统核对整篇原文，预演按语意换字幕。旧任务若显示「定稿可恢复」，在原讨论点一次「用定稿重建分镜」。保留确认过的脚本和原回执，站内重新编排静物与运镜，不额外调用模型或 GPU。V24 源码以本仓库当前版本为准，上方 V23 历史包保留原版。
 
 **[索菲亚私站 V23 · 先定稿，再制作](specs/016-autonomous-supervisor/quickstart.md#做一条短视频)**　视频讨论支持 12 个主渠道、10 类可多选的目标人群，两处都能选「其他」手填。一个脚本技能中可组合五种创作角度、五种叙事结构，或交给总控自由构思。默认先审口播，确认后自动拆镜、选材和复核动作。可只交脚本，也可明确授权本次由总控定稿。站外渲染仍需单独授权。
 

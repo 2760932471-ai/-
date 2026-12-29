@@ -36,7 +36,7 @@ function sfIdeaContent(j){
  const seconds=d?.seconds||j.board?.frames/(j.board?.fps||24);
  const prior=d?.rounds?.at(-1);
  const edits=prior?.diff,changed=edits?[edits.title?'标题':'',edits.idea?'创意':'',edits.changed.length?'第 '+edits.changed.join('、')+' 段':''].filter(Boolean).join('、'):'';
- return `<article class="sf15-script"><small>脚本 v${d?.revision||j.revision}　·　约 ${esc(seconds)} 秒　·　${esc(d?.angleName||'原稿')} / ${esc(j.skill.name)}</small>
+ return `<article class="sf15-script"><small>脚本 v${d?.revision||j.revision}　·　估时 ${esc(seconds)} 秒　·　${esc(d?.angleName||'原稿')} / ${esc(j.skill.name)}</small>
  <h3>${esc(script.title)}</h3><p class="note">${esc(script.idea)}</p>
  ${d?.newPart?'<p>本集新增　'+esc(d.newPart)+'</p>':''}
  <div class="sf15-lines">${script.lines.map((t,i)=>`<p class="${edits?.changed.includes(i+1)?'sf15-diff':''}">${esc(t)}</p>`).join('')}</div>
@@ -76,6 +76,7 @@ function sfIdeaScreen(j,reload){
  const actions=!data.readOnly&&canRevise?`${approvals}
  <div class="sf10-answers">
  ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
+ ${s.canRebuild?'<button type="button" class="primary" data-draft="recover_board">用定稿重建分镜</button>':''}
  <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
  const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p>${additions}${actions}`,'目标总控',j.updated);
  const meta=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(s.label)}</strong><small id="sf-since">${recent(j.updated)} · ${esc(s.owner)}</small></div>

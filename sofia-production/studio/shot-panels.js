@@ -92,6 +92,15 @@ export function sfPrevis(j,catalogue){
  <input type="range" aria-label="分镜进度" id="sf-seek" min="0" max="${j.board.frames-1}" step="1" value="0">
  <output id="sf-time"></output></div><p class="note" id="sf-detail"></p></section>`;
 }
+// Assign each semantic cue to exactly one panel. The player switches it
+// by frame even when the text spans two camera cuts.
+export function sfPanelVoice(board,shot){
+ if(!board.readingTrack)return shot.caption;
+ return board.readingTrack.filter(c=>{
+  const mid=c.start+c.frames/2;
+  return mid>=shot.start&&mid<shot.start+shot.frames;
+ }).map(c=>c.text).join('')||'延续相邻镜头的口播';
+}
 export function sfMount(board,root){
  const host=$('sf-canvas'),msg=$('sf-status'),poster=$('sf-fallback'),slider=$('sf-seek'),play=$('sf-play'),time=$('sf-time');
  const choices=[...root.querySelectorAll('[data-shot]')];
@@ -148,10 +157,12 @@ export function sfMount(board,root){
   if(changed){
    serial++;active=next;
    $('sf-mark').textContent='镜头 '+String(next.index).padStart(2,'0');
-   $('sf-subtitle').textContent=next.caption;
    $('sf-detail').textContent=next.gap||next.visual;
    for(const b of choices)b.setAttribute('aria-pressed',String(+b.dataset.shot===next.index));
   }
+  const cue=board.readingTrack?.find(c=>value>=c.start&&value<c.start+c.frames);
+  const caption=cue?.text||next.caption;
+  if($('sf-subtitle').textContent!==caption)$('sf-subtitle').textContent=caption;
   frame=value;slider.value=String(value);
   time.textContent=(value/fps).toFixed(1)+' / '+(frames/fps).toFixed(1)+' s';
   if(next.gap||!next.cast.length){

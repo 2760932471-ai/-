@@ -149,3 +149,53 @@ test('D3 F2 仅省略分镜擅加的装饰特效，保留用户承诺、主动�
   assert.equal(direct(copy),copy.visual??shot.visual);
  }
 });
+
+import {sfPanelVoice} from '../sofia-production/studio/shot-panels.js';
+import {sfBuiltLayout} from '../sofia-production/studio/forge-recipes.js';
+import {sfMakeGeometry} from '../sofia-production/studio/forge-mesh.js';
+
+test('P15-回归 在第 3 镜逗号处切镜，定稿连续才允许跨镜，阅读时间完整覆盖',()=>{
+ const lines=[...'甲乙丙丁戊己'].map((ch,i)=>ch.repeat(i===5?30:31)+(i===2?'，':'。'));
+ const script={lines},captions=C.segment(script,6);
+ assert.equal(C.voice(script).length,191);
+ assert.deepEqual(captions,lines);
+ const shots=captions.map((caption,i)=>({index:i+1,caption,start:i*172,frames:172}));
+ assert(!C.terminal(shots[2].caption));assert(C.linked(script,shots,2));
+ assert(!C.linked(script,shots,5));assert(!C.linked(script,[...shots].reverse(),2));
+ const changed=structuredClone(shots);changed[3].caption=changed[3].caption.slice(1);
+ assert(!C.linked(script,changed,2));
+ const broken=lines.slice();broken[5]='末尾还是没有下文，';
+ assert(!C.linked({lines:broken},broken.map((caption,i)=>({index:i+1,caption})),2));
+ const board={shots,frames:1032},track=C.readingTrack(script,board);
+ assert.equal(track.map(c=>c.text).join(''),lines.join(''));
+ let start=0;
+ for(const c of track){
+  assert.equal(c.start,start);assert(c.frames>0&&c.text.length<=21);start+=c.frames;
+ }
+ assert.equal(start,board.frames);board.readingTrack=track;
+ assert.equal(shots.map(s=>sfPanelVoice(board,s)).join(''),lines.join(''));
+ assert.equal(C.segment({lines:[lines.join('')+'完。']},6),null);
+});
+test('P15-回归 不拆标点、代理对或小数，非法结尾不放行',()=>{
+ const script={lines:['沿窗看过去，灯光照在墙上。','用一张宽度约为1.25米的图说明变化。','看看转角另一侧的颜色🌿。']};
+ for(const n of [3,4,5,6]){
+  const pieces=C.segment(script,n);
+  assert.equal(pieces.join(''),C.voice(script));
+  assert(pieces.some(s=>s.includes('1.25')));
+  assert(pieces.every(s=>s.isWellFormed()&&!/^[，。！]/.test(s)));
+ }
+ for(const t of ['还有，','再把','需要将。','<标题>','符号\\','内容{结构}','未完成…',''])assert(!C.terminal(t));
+});
+test('P15-回归 两种布局独立建模，可校验复用，专用软垫不对模型输出开放',()=>{
+ const a=sfBuiltLayout('一字形沙发'),b=sfBuiltLayout('转角沙发');
+ const one=sfMakeGeometry(a,true),two=sfMakeGeometry(b,true);
+ assert(one.dims[0]>2*one.dims[1]&&two.dims[1]>2*one.dims[1]);
+ assert.notDeepEqual(one.bytes,two.bytes);
+ for(const layout of [a,b]){
+  const g=sfMakeGeometry(layout,true);
+  assert.deepEqual(g.bytes,sfMakeGeometry(structuredClone(layout),true).bytes);
+  assert.equal(Buffer.from(g.bytes).subarray(0,4).toString(),'glTF');
+  assert(g.bytes.length<1900000&&g.svg.includes('<polygon'));
+  assert.throws(()=>sfMakeGeometry(layout),/不支持的形状/);
+ }
+});

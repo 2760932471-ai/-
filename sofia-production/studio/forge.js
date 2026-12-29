@@ -287,7 +287,7 @@ const sfDueAssembly=(row,data)=>!!data.pendingAssembly&&(
  row.state==='failed'||row.state==='writing'&&Date.now()>=data.pendingAssembly.until);
 // A checkpoint is durable before any private model write or extra model call.
 // Recovery never has access to an inference function, even after a timeout.
-async function sfCreateCast(env,owner,id,task,designs,allowExtra,runtime,model,scope){
+async function sfCreateCast(env,owner,id,task,designs,allowExtra,runtime,model,scope,verify){
  if(task.board.version!==4||task.textOnly)return;
  const save=async(phase,seconds)=>{
   task.digest=await sfHash(JSON.stringify(sfTake(task.board)));
@@ -303,7 +303,7 @@ async function sfCreateCast(env,owner,id,task,designs,allowExtra,runtime,model,s
      JSON.parse(current.data).revision!==task.revision))fail('任务已停止。');
  };
  await save('making',55);
- await sfWorkshop(env,owner,task,designs,guard);
+ await sfWorkshop(env,owner,task,designs,verify||guard);
  const unresolved=sfPendingShapes(task).filter(n=>!scope||scope.includes(n.name));
  if(unresolved.length&&allowExtra===true){
   sfAudit(task,'design','本次已获授权，追加一次结构设计 · '+unresolved.map(e=>e.name).join('、'));

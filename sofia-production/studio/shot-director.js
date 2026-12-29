@@ -56,28 +56,40 @@ function sfCompileLibrary(value,task){
   return sfWords(v,n);
  };
  const script={title:clean(value.title,65),idea:clean(value.idea,360),lines:[]};
+ const continued=value.shots.map((_,i)=>sfIsContinuation(task,value.shots,i));
  task.script=script;
  if(task.plan?.autoStory){
   task.plan.direction=script.idea;
   sfAudit(task,'direction',task.skill.name+' · '+script.idea.slice(0,120));
  }
  const shots=value.shots.map((s,i)=>{
-  if(!s||typeof s!=='object'||Array.isArray(s))bad();
-  const caption=clean(s.caption||s.voice,32),visual=clean(s.visual,220);
-  const subject=s.subject?clean(s.subject,50):'',props=(s.props||[]);
+  const field=reason=>bad('第 '+(i+1)+' 镜'+reason+'。');
+  if(!s||typeof s!=='object'||Array.isArray(s))field('没有有效的镜头信息');
+  const read=(v,n,label)=>{
+   if(typeof v!=='string'||!v.trim())field('缺少'+label);
+   if(v.trim().length>n)field('的'+label+'超过 '+n+' 字');
+   if(sfBlocked.test(v)||/[<>{}\\\u0000-\u001f]/.test(v))field('的'+label+'含不允许的字符或链接');
+   return sfWords(v,n);
+  };
+  const caption=read(s.caption||s.voice,32,'字幕'),visual=read(s.visual,220,'画面说明');
+  const subject=s.subject?read(s.subject,50,'主体名'):'',props=s.props??[];
   let ref;
   try{ref=sfShotRef(task,s)}catch(e){
    if(e.code!=='SF_SHOTS')throw e;
    (task.invalidSources??=[]).push(i+1);ref={basis:'S1'};
   }
-  if(!Array.isArray(props)||props.length>2||!/\p{Script=Han}/u.test(caption)||!/\p{Script=Han}/u.test(visual)||
-    script.lines.includes(caption)||!sfContinuity(null,null,caption,visual))bad('第 '+(i+1)+' 镜的字幕、画面或物件有误。');
+  if(!Array.isArray(props))field('的配件清单格式不正确');
+  if(props.length>2)field('有 '+props.length+' 件同框配件，单镜最多支持 2 件');
+  if(!/\p{Script=Han}/u.test(caption))field('的字幕缺少中文');
+  if(!/\p{Script=Han}/u.test(visual))field('的画面说明缺少中文');
+  if(script.lines.includes(caption))field('与前面镜头的字幕完全重复');
+  if(!sfContinuity(null,null,caption,visual,continued[i]))field('的字幕在句中结束，未找到能衔接的定稿下文');
   const seconds=Number(s.seconds);
   if(!(seconds>=1&&seconds<=7)||!['wide','medium','detail'].includes(s.view)||!['hold','push','slide'].includes(s.move))bad('第 '+(i+1)+' 镜时长或机位不合规。');
   const action=s.motion||'still';
   if(!['still','doors','drawer','chair','tray'].includes(action)||s.pose&&!['show','open','hold','close','cycle'].includes(s.pose))bad('第 '+(i+1)+' 镜动作未登记。');
   script.lines.push(caption);
-  const propsClean=props.map(p=>clean(p,50));
+  const propsClean=props.map((p,k)=>read(p,50,'第 '+(k+1)+' 件配件名'));
   const hints=Array.isArray(s.assets)?s.assets.slice(0,3).map(x=>clean(x,32)):[];
   const frames=Math.ceil(24*Math.max(2,caption.length/6.3,Math.min(6,seconds)));
   return {index:i+1,phase:task.skill.steps[i],caption,visual,subject,props:propsClean,frames,view:s.view,move:s.move,
@@ -91,7 +103,9 @@ function sfCompileLibrary(value,task){
  return {script,board:storyboard,blueprints:sfKeepDesigns(value.designs)};
 }
 function sfShotTiming(task,board){
- const {shots}=board,target=task.plan.lengthSeconds*24;
+ const {shots}=board;
+ const planned=task.editorial?.pace;
+ const target=(task.plan.lengthSeconds||planned||0)*24;
  const weights=task.weights||shots.map(s=>s.frames);
  const total=weights.reduce((n,v)=>n+v,0);
  delete task.plan.timingGap;
@@ -158,7 +172,7 @@ function sfAdjustShot(task,shot,body){
  const subject=fields(edit.subject??original.subject,50),visual=fields(edit.visual??shot.visual,220);
  const choice=edit.asset||'auto';
  const props=edit.props??original.props;
- if(!Array.isArray(props)||props.length>2||!visual||sfClaimProblem(visual,shot.quote)||!sfContinuity(null,null,body.caption,visual))fail('请核对本镜的画面或配件。',422);
+ if(!Array.isArray(props)||props.length>2||!visual||sfClaimProblem(visual,shot.quote)||!sfContinuity(null,null,body.caption,visual,sfIsContinuation(task,task.board.shots,index-1)))fail('请核对本镜的画面或配件。',422);
  const next={subject,props:props.map(p=>fields(p,50)).filter(Boolean),motion:edit.motion??original.motion,pose:edit.pose??original.pose};
  if(!['still','drawer','doors','chair','tray'].includes(next.motion)||!['show','open','close','hold','cycle'].includes(next.pose)||
     !['wide','medium','detail'].includes(edit.view??shot.view)||!['push','slide','hold'].includes(edit.move??shot.move))fail('镜头参数不受支持。',422);

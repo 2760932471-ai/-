@@ -75,6 +75,18 @@ async function sfTaskFeed(env,owner,cursor){
   json_extract(data,'$.plan.gap') AS gap,json_extract(data,'$.acceptedAt') AS accepted,
   coalesce(json_extract(data,'$.pair.stage'),json_extract(data,'$.production.stage')) AS stage,json_extract(data,'$.pair.phase') AS phase,json_extract(data,'$.production.expires') AS expires,
   json_extract(data,'$.editorial.phase') AS editorial,json_extract(data,'$.editorial.message') AS statusNote,
+  CASE WHEN state='draft' AND result IS NULL AND json_extract(data,'$.editorial.phase')='unsupported'
+   AND json_extract(data,'$.plan.automaticAssets')=1 AND json_array_length(data,'$.script.lines')>0
+   AND NOT coalesce(json_extract(data,'$.textOnly'),0) AND NOT coalesce(json_extract(data,'$.intake'),0)
+   AND json_extract(data,'$.commission') IS NULL AND json_extract(data,'$.pendingAssembly') IS NULL
+   AND json_extract(data,'$.board') IS NULL AND json_extract(data,'$.digest') IS NULL
+   AND json_extract(data,'$.production') IS NULL AND json_extract(data,'$.pair') IS NULL
+   AND json_extract(data,'$.preview') IS NULL AND json_extract(data,'$.acceptedAt') IS NULL
+   THEN json_object('version',json_extract(data,'$.editorial.version'),'phase','unsupported',
+    'message',json_extract(data,'$.editorial.message'),'boardFormat',json_extract(data,'$.editorial.boardFormat'),
+    'hash',json_extract(data,'$.editorial.hash'),'revision',json_extract(data,'$.editorial.revision'),
+    'approval',json_extract(data,'$.editorial.approval'),'current',json_extract(data,'$.editorial.current'),
+    'operations',json_extract(data,'$.editorial.operations'),'receipts',json_extract(data,'$.editorial.receipts')) END AS repair,
   (state='draft' AND result IS NULL AND json_extract(data,'$.board.version')=4 AND
    json_type(data,'$.intent')='array' AND json_extract(data,'$.digest') IS NOT NULL AND
    NOT coalesce(json_extract(data,'$.textOnly'),0) AND json_extract(data,'$.commission') IS NULL AND
@@ -88,7 +100,8 @@ async function sfTaskFeed(env,owner,cursor){
  const jobs=results.slice(0,80).map(r=>{
   const expired=(r.state==='rendering'&&r.until<=Date.now()||r.state==='queued'&&r.expires&&r.expires<=Date.now());
   const error=sfWriteExpired(r)?sfTimeoutReason:expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
-  const taskStatus=sfEditorialStatus(sfWriteExpired(r)?'failed':r.state,r.editorial,r.legacy,online,r.statusNote,!!r.script);
+  const taskStatus=sfEditorialStatus(sfWriteExpired(r)?'failed':r.state,r.editorial,r.legacy,online,r.statusNote,!!r.script,
+   r.repair&&owner!==sfProofOwner&&sfRebuildReceipt(JSON.parse(r.repair)));
   return {id:r.id,...(taskStatus?{taskStatus}:{}),thread:sfConversationId({discussionId:r.discussionId,source:{id:r.source}})||r.id,
    title:r.title||r.script||'视频任务',script:r.script,employee:r.employee||'目标总控',former:r.former,version:r.version,
    intake:!!r.intake,awaitingDevice:r.phase==='pair'&&r.state==='rendering'&&!expired,phase:sfPairPhases[r.phase]||'',answered:r.answered,accepted:!!r.accepted,stage:r.stage,created:r.created,updated:r.updated,

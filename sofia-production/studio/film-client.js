@@ -1,5 +1,5 @@
 import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_PREFERENCES,sfPreference} from './studio-skills.js';
-import {sfMount,sfPrevis,sfCastingPlan,sfPageOptions,sfSourceCard,sfShotCard,sfEditShot,sfReadEdit} from './studio-panels.js';
+import {sfMount,sfPrevis,sfCastingPlan,sfPageOptions,sfSourceCard,sfShotCard,sfEditShot,sfReadEdit,sfPanelVoice} from './studio-panels.js';
 import {PICS} from './sofia-assets.js';
 const $=id=>document.getElementById(id),app=$('screen'),qs=new URLSearchParams(location.search);
 const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -214,14 +214,14 @@ function board(j){
   const max=s.cast?32:Math.min(32,Math.floor(s.frames/24*6.3+.5)),limit=Math.min(24,Math.floor(s.frames/3));
   return `<div class="timing" id="shot-${s.index}"><span class="seq">${s.index}</span><div>
   <small>${(s.start/24).toFixed(1)}–${((s.start+s.frames)/24).toFixed(1)} 秒　${esc(s.phase)} · ${({wide:'全景',medium:'中景',detail:'特写'})[s.view]} · ${({hold:'固定',slide:'横移',push:'推进'})[s.move]}</small>
-  <h3>${esc(s.caption)}</h3><p>${esc(s.visual)}</p>
+  <h3>${esc(sfPanelVoice(j.board,s))}</h3><p>${esc(s.visual)}</p>
   ${s.basis?`<p class="note pad">${s.basis==='S1'?'S1 · 创作示意':esc(s.basis)+' · '+(s.basis==='P1'?'网页原文':s.basis.startsWith('K')?'空间知识库':'原任务资料')+'「'+esc(s.quote)+'」'}${s.delay?' · 动作延后 '+s.delay+' 帧':''}</p>`:''}
   ${s.cast?sfShotCard(s,data.catalogue):''}
   ${(j.checks||[]).filter(v=>v.index===s.index).map(v=>`<p class="warn pad">${esc(v.message)}</p>`).join('')}
   ${editable?`<details id="edit-${s.index}" class="pad" ${j.checks?.some(c=>c.index===s.index)?'open':''}><summary>调整本镜${s.cast?'与选材':''}</summary>
    ${s.cast?sfEditShot(j,s,data.catalogue):''}
    ${j.invalidSources?.includes(s.index)?`<label class="check"><input type="checkbox" id="illustration-${s.index}">已改成不含事实断言的示意镜头，取消未核实的引用</label>`:''}
-   <label class="pad">字幕 · ≤ ${max} 字<input id="cap-${s.index}" ${j.editorial?'readonly aria-label="已确认口播，请在讨论修改"':''} maxlength="${max}" value="${esc(s.caption)}"></label>
+   <label class="pad">${j.board.readingTrack?'传输片段 · 字幕可跨镜显示':'字幕 · ≤ '+max+' 字'}<input id="cap-${s.index}" ${j.editorial?'readonly aria-label="已确认口播，请在讨论修改"':''} maxlength="${max}" value="${esc(s.caption)}"></label>
    ${canDelay?`<label class="pad">动作延后帧数 · 0 至 ${limit} 帧（24 帧/秒）<input type="number" min="0" max="${limit}" step="1" id="delay-${s.index}" value="${s.delay||0}"></label>`:''}
    <p class="note pad">仅保存改动，保留旧版记录。新版本须重新审片，不会自动写稿或排队。</p>
    <button type="button" class="pad" data-revise="${s.index}">另存为第 ${j.revision+1} 版</button></details>`:''}</div></div>`;
@@ -232,6 +232,7 @@ function board(j){
  <label class="pad">创意<textarea id="new-idea" maxlength="360">${esc(j.script.idea)}</textarea></label>
  <button type="button" id="edit-heading" class="pad">保存并重新校验</button></details>`:'';
  return section('脚本与分镜',`<div id="sf-board">${headline}</div>
+ ${j.board.readingTrack?'<p class="note pad">站内预演按语意显示 '+j.board.readingTrack.length+' 条字幕。字幕可以跨镜，外部渲染仍按镜头切分。</p>':''}
  ${j.workshop?.events.length?sfCraftNote(j):''}
  ${sfDesignActions(j)}
  ${j.designStatus?`<p class="note pad">${esc(j.designStatus)}${j.designReceipt?` · 输入 ${j.designReceipt.input} / 输出 ${j.designReceipt.output} tokens`:''}</p>`:''}

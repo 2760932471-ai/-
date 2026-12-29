@@ -10,7 +10,14 @@ const sfOwner=async visitor=>sfHash('sofia/studio/v1/'+visitor);
 const sfCurrent=(env,owner,id)=>sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND id=?',owner,id).first();
 function sfPublic(row,detail=false,online=false){
  const data=JSON.parse(row.data);
+ const rebuild=sfCanRebuild(row,data);
  if(data.editorial){
+  const info=data.editorial.reading;
+  if(info){
+   if(detail&&data.board?.version===4&&info.frames===data.board.frames&&info.track?.length===info.count&&
+    info.track.map(c=>c.text).join('')===sfCreative.voice(data.script))data.board.readingTrack=info.track;
+   delete info.track;
+  }
   delete data.editorial.bindingVersion;delete data.editorial.previousTake;delete data.editorial.initial;
   delete data.editorial.current;delete data.editorial.operations;
  }
@@ -27,7 +34,7 @@ function sfPublic(row,detail=false,online=false){
  }
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
- const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script);
+ const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script,rebuild);
  if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
  return {id:row.id,...(status?{taskStatus:status}:{}),state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,

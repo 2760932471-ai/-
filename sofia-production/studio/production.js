@@ -51,7 +51,7 @@ async function sfReviseData(row,data,body){
  const caption=sfWords(body.caption,33),delay=body.delay??0;
  const canDelay=['test','extend','return','convert','lift'].includes(shot.action)&&data.scene;
  if(typeof body.caption!=='string'||caption!==body.caption.trim()||!/\p{Script=Han}/u.test(caption)||caption.length>(data.scene?.library?32:Math.min(32,Math.floor(shot.frames/24*6.3+.5)))||
-  sfBlocked.test(caption)||!sfContinuity(data.scene,shot.action,caption,shot.visual)||
+  sfBlocked.test(caption)||!sfContinuity(data.scene,shot.action,caption,shot.visual,sfIsContinuation(data,data.board.shots,body.index-1))||
   data.board.shots.some(s=>s.index!==body.index&&s.caption===caption))fail('请检查字幕完整性、重复内容、画面约束或本镜字数。',422);
  if(!Number.isInteger(delay)||delay<0||delay>Math.min(24,Math.floor(shot.frames/3))||(!canDelay&&delay))fail('动作延迟超出当前镜头允许的范围。',422);
  if(!meta&&data.scene?.library&&sfClaimProblem(caption,shot.quote))fail('字幕里「'+sfClaimFlags(caption,shot.quote)[0].term+'」需要同镜引用。',422);
