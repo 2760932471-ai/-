@@ -73,7 +73,9 @@ export function sfReadEdit(i){
 
 export function sfPrevis(j,catalogue){
  const count=j.board.shots.filter(s=>!s.gap&&s.cast?.length).length;
- return `<section class="box sf-previs" id="sf-previs"><div class="flex between wrap"><h2>分镜预演</h2><span class="chip">${count} / ${j.board.shots.length} 镜已匹配</span></div>
+ const retained=j.taskStatus?.code==='unsupported';
+ return `<section class="box sf-previs" id="sf-previs"><div class="flex between wrap"><h2>${retained?'历史预演':'分镜预演'}</h2><span class="chip">${retained?'仅供回看':count+' / '+j.board.shots.length+' 镜已匹配'}</span></div>
+ ${retained?'<p class="warn pad">'+esc(j.taskStatus.detail)+'</p>':''}
  <div class="sf-reel pad">
   <div class="sf-viewport"><div id="sf-canvas"></div><img alt="" id="sf-fallback" hidden>
    <span id="sf-mark"></span><div id="sf-status" role="status">正在准备第 1 镜</div>

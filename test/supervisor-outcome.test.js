@@ -411,3 +411,36 @@ test('A3 C1 观测原文必须对应受托对象与字段，已有材料不相�
  assert.equal(held.artifacts.length,0);
  assert.equal(calls,1);
 });
+
+test('R1 已用完外部调用时，就地从已确认的表格重建报表并独立复验',()=>{
+ const signed={authorized:true,intact:true,version:'v7',operation:'import-4',receipt:{status:'received',operation:'import-4'}};
+ const base={local:true,cost:0,verified:true,preserve:true,authorized:true};
+ const data=[{id:1,units:6},{id:2,units:4}];
+ const entries=[];
+ const method=(key,fn,extra={})=>({...base,key,...extra,build:()=>{entries.push(key);return fn()}});
+ const routes=[method('external',()=>null,{local:false}),method('billable',()=>null,{cost:1}),
+  method('mistyped',()=>({total:6})),method('mistyped',()=>({total:10})),
+  method('discard',()=>null,{preserve:false}),method('sum',()=>({total:data.reduce((sum,x)=>sum+x.units,0)}))];
+ const result=S.repair(signed,routes,v=>({ok:v.total===10,version:'v7'}));
+ assert.equal(result.decision.action,'resume');
+ assert.equal(result.value.total,10);
+ assert.deepEqual(entries,['mistyped','sum']);
+ assert.deepEqual(result.attempts.map(x=>x.status),['invalid','verified']);
+ assert.equal(S.diagnose({kind:'invalid',remaining:0,alternatives:routes}).key,'mistyped');
+ assert.equal(S.diagnose({kind:'timeout',remaining:0,paid:true,alternatives:routes}).action,'reconcile');
+ assert.equal(S.diagnose({kind:'denied',remaining:0,alternatives:routes}).action,'hold');
+ assert.equal(S.diagnose({kind:'invalid',remaining:0,alternatives:routes,deadline:4,now:4}).action,'stop');
+});
+test('R2 未确认、超时、回执未明、授权改变、回放及内容错版都不得接续',()=>{
+ const policy={authorized:true,intact:true,version:'ver',operation:'a',receipt:{status:'received',operation:'a'}};
+ const methods=[{key:'merge',local:true,cost:0,verified:true,preserve:true,authorized:true,build:()=>assert.fail('不应执行')}];
+ for(const wrong of [{intact:false},{authorized:'true'},{version:''},{operation:'b'},{receipt:{status:'pending'}},{deadline:500,clock:()=>500},
+  {attempts:[{key:'merge'}]},{limit:0}]){
+  assert.equal(S.repair({...policy,...wrong},methods,()=>({ok:true,version:'ver'})).ok,false);
+ }
+ const changed=[{...methods[0],build:()=>({ok:true,version:'ver'})}];
+ assert.equal(S.repair(policy,changed,()=>({ok:true,version:'old'})).ok,false);
+ assert.equal(S.repair(policy,changed,()=>({ok:'yes',version:'ver'})).ok,false);
+ let time=100;
+ assert.equal(S.repair({...policy,deadline:110,clock:()=>time},changed,()=>{time=150;return {ok:true,version:'ver'}}).ok,false);
+});

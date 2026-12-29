@@ -139,8 +139,16 @@ export const outcomeSupervisor=(()=>{
   return {nodes,limitations};
  }
  function diagnose({kind,optional=false,alternatives=[],attempts=[],remaining,deadline,now,receipt,paid=false}){
-  if(receipt?.pending||paid&&['timeout','unknown'].includes(kind))return {action:'reconcile',owner:'service',note:'查询原请求回执，结果未明不重复提交。'};
+  if(receipt?.pending||receipt?.status==='pending'||paid&&['timeout','unknown'].includes(kind))return {action:'reconcile',owner:'service',note:'查询原请求回执，结果未明不重复提交。'};
   if(['revoked','denied','authorization','permission_denied'].includes(kind))return {action:'hold',owner:'user',note:'当前没有执行权限，保留其他成果。'};
+  // Time and permission limits are absolute. A limit on paid transmissions
+  // need not block a separately permitted, bounded operation on local data.
+  // Only trusted adapters can register routes. Never use model-supplied tools.
+  if(remaining<=0&&!(deadline&&now>=deadline)){
+   const free=alternatives.find(x=>x.key&&x.local===true&&x.cost===0&&x.authorized===true&&x.verified===true&&
+    x.preserve===true&&!attempts.some(a=>a.key===x.key));
+   if(free)return {action:'switch',owner:'system',key:free.key,note:'按已确认内容在本地复核，不增加调用。'};
+  }
   if(remaining<=0||deadline&&now>=deadline)return {action:'stop',owner:'system',cause:'budget',note:'已到本轮用量或时间上限，保留已完成部分。'};
   const next=alternatives.find(path=>path.authorized&&path.verified&&!attempts.some(a=>a.key===path.key));
   if(next)return {action:'switch',owner:'system',key:next.key,note:'改用已授权的其他方法。'};
@@ -148,6 +156,42 @@ export const outcomeSupervisor=(()=>{
   if(['offline','timeout','unavailable'].includes(kind))return {action:'hold',owner:'service',note:'等待服务恢复，保留已完成的步骤。'};
   if(kind==='evidence')return {action:'hold',owner:'user',note:'仅暂停依赖指定依据的部分，保留其他交付。'};
   return {action:'stop',owner:'system',note:'相同条件下没有有效新路径，已停止重复尝试。'};
+ }
+ // Small, synchronous search over trusted and side-effect-free adapters.
+ // Transport, pricing and commit stay outside the search. No candidate can
+ // certify itself. Failure of an authority check aborts the whole operation.
+ function repair(policy,adapters,inspect){
+  const attempts=list(policy?.attempts).map(({key})=>({key}));
+  const stop=(note,action='stop',owner='system')=>({ok:false,attempts,decision:{action,owner,note}});
+  if(policy?.receipt?.pending||policy?.receipt?.status!=='received')
+   return stop('回执未核对，不执行替代路径。','reconcile','service');
+  if(policy.authorized!==true||policy.intact!==true||!policy.version||typeof inspect!=='function'||
+     policy.operation&&policy.receipt.operation!==policy.operation)
+   return stop('已确认的版本或授权不再有效。','hold','user');
+  const possible=list(adapters).filter(x=>typeof x?.build==='function'&&line(x.key)&&x.preserve===true&&
+    x.local===true&&x.cost===0&&x.authorized===true&&x.verified===true).slice(0,8);
+  const limit=Math.min(4,Number.isInteger(policy.limit)?policy.limit:3);
+  const valid=()=>!policy.deadline||(policy.clock?.()??Date.now())<policy.deadline;
+  while(attempts.length<limit&&valid()){
+   const next=diagnose({kind:'invalid',remaining:0,alternatives:possible,attempts});
+   const route=possible.find(x=>x.key===next.key);
+   if(next.action!=='switch'||!route)break;
+   const log={key:route.key,status:'invalid'};
+   attempts.push(log);
+   let proposal,result;
+   try{
+    proposal=route.build();
+    if(!proposal||typeof proposal.then==='function'||!valid())continue;
+    result=inspect(proposal);
+   }catch(error){
+    if(error?.code==='INVALID_PROPOSAL')continue;
+    throw error;
+   }
+   if(result?.ok!==true||result.version!==policy.version||!valid())continue;
+   log.status='verified';
+   return {ok:true,value:proposal,attempts,decision:{action:'resume',owner:'system',key:route.key,note:'原要求已复核，继续下一步。'}};
+  }
+  return stop('没有通过复核的本地方案，保留已完成内容。');
  }
  function saveReceipt(flow,node,receipt){
   if(!receipt||!node?.runId||receipt.run!==node.runId||receipt.version!==flow.version)return false;
@@ -175,5 +219,5 @@ export const outcomeSupervisor=(()=>{
   if(receipt.scope)log.at(-1).scope=receipt.scope;
   return true;
  }
- return {parse,catalogue,instructions,decision,requirements,graph,diagnose,saveReceipt,key};
+ return {parse,catalogue,instructions,decision,requirements,graph,diagnose,repair,saveReceipt,key};
 })();

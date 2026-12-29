@@ -139,6 +139,7 @@ function sfBindBoard(task,board){
  const decisions=sfCastTimeline(sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]),board.shots.map((s,i)=>({...s,...task.intent[i]})),
   {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2,positionAware:!!task.positionPolicy,reconcile:task.positionPolicy===2});
  board.shots=decisions.map(({motion,pose,...s})=>({...s,motion,pose,action:motion==='still'?'show':motion}));
+ sfAimEvidence(task,board);
  for(const s of board.shots)if(s.camera&&(s.camera.span>38000||s.cast.some(m=>m.at.some(v=>Math.abs(v)>10000))))
   s.gap||='同框跨度过大，请拆为两个镜头。';
  for(const failure of task.workshop?.events||[])if(failure.reason)
@@ -203,6 +204,10 @@ async function sfValidateShoot(task,env,ctx,source,body){
  }
  const rebuilt=structuredClone(task);
  sfBindBoard(rebuilt,rebuilt.board);
+ if(task.editorial?.screen||task.editorial?.reconstructed){
+  const issue=sfLegacyIssue(rebuilt.script?.lines)||sfWitness(rebuilt).problems[0]?.reason;
+  if(issue)fail('未通过制作前的画面复核。'+issue,409);
+ }
  if(!rebuilt.plan.canFilm||!sfProfile('preview',rebuilt.board.frames)||await sfHash(JSON.stringify(sfTake(rebuilt.board)))!==task.digest||
     await sfHash(JSON.stringify(sfTake(task.board)))!==task.digest)fail('镜头、物件或制作版本不一致，已停止提交。',422);
 }

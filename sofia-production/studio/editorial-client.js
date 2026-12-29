@@ -1,6 +1,7 @@
-// The only handlers that can submit a revision or start production are
-// explicit user actions. Reloading and exporting cannot grant permission.
+// Only an explicit action grants paid work or a revision. A legacy job
+// with a locked approval can complete its missing local step at zero cost.
 let sfDelegate=false;
+const sfLocalRuns=new Set();
 function sfIdeaChoices(){
  const angle=SF_ANGLES.find(a=>a.id===choice.angle);
  return `<h3>创作角度</h3><p class="note">先决定观众为什么想看。角度和叙事结构可以分别选择。</p>
@@ -30,6 +31,13 @@ function sfBindChoices(reset){
  if($('sf-only'))$('sf-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;author()};
  if($('sf-delegate'))$('sf-delegate').onchange=e=>{sfDelegate=e.target.checked;author()};
 }
+function sfEvidenceNotes(d){
+ return ` ${d?.screen?.compared>1?`<small>同次写稿中比较了 ${d.screen.compared} 个候选，检查话题、结尾和可拍性。</small>`:''}
+ ${d?.screen?.logic?.traced?`<details><summary>这条片子要说清什么</summary><p>开头　${esc(d.screen.logic.opening)}</p><p>依据　${esc(d.screen.logic.proof)}</p><p>回应　${esc(d.screen.logic.answer)}</p></details>`:''}
+ ${d?.repairs?.fixed?.length?`<small>总控已在本地修复第 ${d.repairs.fixed.map(v=>v.index).join('、')} 镜并复核，未追加模型调用。</small>`:''}
+ ${d?.observations?.length?`<details><summary>逐镜核对口播和画面</summary>${d.observations.map(x=>`<p>第 ${x.index} 镜　${esc(x.anchor)}<br>${esc([x.names.join('、'),x.framing,x.action,x.reason].filter(Boolean).join(' · '))}</p>`).join('')}</details>`:''}
+`;
+}
 function sfIdeaContent(j){
  const d=j.editorial,script=j.script;
  if(!script)return '';
@@ -41,6 +49,7 @@ function sfIdeaContent(j){
  ${d?.newPart?'<p>本集新增　'+esc(d.newPart)+'</p>':''}
  <div class="sf15-lines">${script.lines.map((t,i)=>`<p class="${edits?.changed.includes(i+1)?'sf15-diff':''}">${esc(t)}</p>`).join('')}</div>
  ${changed?`<p class="sf15-note">本轮只改了${esc(changed)}。保留 v${prior.revision}。</p>`:''}
+ ${sfEvidenceNotes(d)}
  ${d?.checked?`<small>已核对本人近期 ${d.checked} 篇作品。${d.repeated?'已排除近似稿。':''}</small>`:''}
  ${d?.citations?.length?`<details><summary>引用依据</summary>${d.citations.map(c=>`<p>第 ${c.line} 段 · ${esc(c.basis)}　${esc(c.quote)}</p>`).join('')}</details>`:''}
  ${d?.rounds?.length?`<details><summary>查看历史脚本</summary>${d.rounds.slice().reverse().map(r=>
@@ -50,7 +59,7 @@ function sfOpinion(j){
  return `<details class="sf15-opinion"><summary>说说修改意见</summary>
  <div class="sf15-form"><label>希望调整的范围<select id="sf-scope">${[['title','只改标题'],['idea','只改创意说明'],
  ...j.script.lines.map((s,i)=>['line:'+(i+1),'只改第 '+(i+1)+' 段 · '+s.slice(0,16)]),['all','按意见修改整稿']].map(([value,t])=>`<option value="${value}">${esc(t)}</option>`).join('')}</select></label>
- <label>修改意见<textarea maxlength="500" rows="2" placeholder="例如，把提问改成更自然的一句对话" id="sf-opinion"></textarea></label>
+ <label>修改意见<textarea maxlength="500" rows="2" placeholder="例如，开头直接说困扰，再用能看见的差别解释原因" id="sf-opinion"></textarea></label>
  <small>调用模型 1 次。只调整所选范围，保留旧稿。新稿需要重新确认。</small>
  <button type="button" data-draft="feedback" class="primary">发送修改意见</button></div></details>`;
 }
@@ -70,15 +79,17 @@ function sfIdeaScreen(j,reload){
  const s=j.taskStatus,d=j.editorial,text=sfIdeaContent(j);
  const can=s.code==='review',canRevise=!!j.script&&(can||s.code==='unsupported'&&j.state==='draft');
  const old=!!j.board||!!d?.reuse;
+ const retained=s.code==='unsupported'&&j.board?.version===4&&j.board?.shots?.length>0
+  &&j.board.shots.every(v=>Array.isArray(v.assets)&&v.cast?.length&&v.camera&&!v.gap)&&Array.isArray(data.catalogue);
  const approvals=can?`<p class="note">${old?'沿用原分镜，总控在副本上复验，本次不调用模型。':'按这版口播生成分镜，调用模型 1 次。用原库和可验证的自建资产，在站内预演。'}不启用付费渲染。</p>`:'';
  const additions=!data.readOnly&&s.code==='unsupported'&&d?.approval?(j.buildAvailable?
   '<button class="primary" data-build>从已存设计继续装配 · 不调用模型</button>':sfDesignActions(j)):'';
  const actions=!data.readOnly&&canRevise?`${approvals}
  <div class="sf10-answers">
  ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
- ${s.canRebuild?'<button type="button" class="primary" data-draft="recover_board">用定稿重建分镜</button>':''}
  <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
- const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p>${additions}${actions}`,'目标总控',j.updated);
+ const revisit=retained?'<button type="button" data-dive="sf-previs">对照原稿和历史预演</button>':'';
+ const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p>${revisit}${additions}${actions}`,'目标总控',j.updated);
  const meta=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(s.label)}</strong><small id="sf-since">${recent(j.updated)} · ${esc(s.owner)}</small></div>
  <button type="button" data-pane="steps">查看步骤详情</button></div>`;
  const receipts=d?.receipts?.length?d.receipts:j.receipt?[j.receipt]:[];
@@ -92,8 +103,9 @@ function sfIdeaScreen(j,reload){
  ${text?'<button type="button" id="sf-copy-script">下载脚本</button>':''}
  ${!data.readOnly&&['writing','draft'].includes(j.state)&&s.code!=='script_done'?'<button id="cancel">停止任务</button>':''}
  </div></div></div>`;
- app.innerHTML=sfTaskLayout(j,chat,`<div class="grid"><div class="stack">${text?section('脚本原文',text):''}${sfStepPane(j)}</div><div class="stack">${summary}</div></div>`,'脚本与回执');
+ app.innerHTML=sfTaskLayout(j,chat,`<div class="grid"><div class="stack">${text?section('脚本原文',text):''}${retained?sfPrevis(j,data.catalogue):''}${sfStepPane(j)}</div><div class="stack">${summary}</div></div>`,retained?'脚本与历史预演':'脚本与回执');
  sfBindTask(j);sfBindIdea(j);
+ if(retained&&$('sf-canvas'))disposePrevis=sfMount(j.board,app);
  if(additions)bindProduction(j);
  if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
  if($('sf-copy-script'))$('sf-copy-script').onclick=()=>{
@@ -103,6 +115,11 @@ function sfIdeaScreen(j,reload){
  };
  const opinion=app.querySelector?.('.sf15-opinion');
  if(opinion)opinion.ontoggle=()=>{if(opinion.open)opinion.scrollIntoView({block:'nearest'})};
+ if(s.canRebuild&&j.state==='draft'&&!data.readOnly&&!busy&&!sfLocalRuns.has(j.id)){
+  sfLocalRuns.add(j.id);
+  return post('jobs/'+j.id+'/script',{action:'continue_local',nonce:crypto.randomUUID(),revision:j.revision,
+   hash:d.hash,budget:0},'总控正在核对定稿和分镜…');
+ }
  if(reload)timer=setTimeout(()=>detail(j.id),6500);
 }
 function sfBindIdea(j){

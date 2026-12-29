@@ -11,6 +11,15 @@ const sfCurrent=(env,owner,id)=>sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=
 function sfPublic(row,detail=false,online=false){
  const data=JSON.parse(row.data);
  const rebuild=sfCanRebuild(row,data);
+ const mismatch=sfOldScreenGap(row,data);
+ if(mismatch){
+  data.plan.canFilm=false;data.plan.gap=mismatch;
+  // Project against the historical asset manifest. GET never writes a new
+  // approval, take, charge or checksum. The archived plan remains intact.
+  if(detail&&data.board?.version===4&&data.board.library===SF_LIBRARY.digest&&
+    data.board.shots.every(s=>typeof s.caption==='string'&&Array.isArray(s.cast)))
+   data.editorial.observations=sfWitness(data).observations;
+ }
  if(data.editorial){
   const info=data.editorial.reading;
   if(info){
@@ -34,7 +43,7 @@ function sfPublic(row,detail=false,online=false){
  }
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
- const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script,rebuild);
+ const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script,rebuild,mismatch);
  if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
  return {id:row.id,...(status?{taskStatus:status}:{}),state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
@@ -107,7 +116,7 @@ async function sfEvents(env,owner){
  const jobs=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? ORDER BY created DESC LIMIT 36',owner).all();
  const example=await sfExample(env);
  const availability=await sfNodes(env,owner);
- return {...availability,example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
+ return {...availability,storyExample:typeof sfReadExample==='function'&&env.SOFIA_VIDEO_MODE==='demo',example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
 }
 function sfCatalogue(made=[]){
  return sfIndex([...SF_LIBRARY.rows,...made]).map(({id,name,type,series,motion,rig,support,keywords,fit,kind,made})=>({
@@ -270,6 +279,7 @@ async function sfVisitor(req,env,ctx,url){
   if(!row)fail('没有找到该记录。',404);
   const data=JSON.parse(row.data);
   if(op==='script')return sfReviewIdea(req,env,user,owner,row,data,body);
+  if(!['cancel','withdraw','sync'].includes(op)&&sfOldScreenGap(row,data))fail(sfOldScreenGap(row,data),409);
   if(data.editorial&&op!=='cancel'&&op!=='recover'&&(!data.editorial.approval||data.editorial.phase!=='previs'&&!(data.editorial.phase==='unsupported'&&['design','build','revise'].includes(op))||
     data.editorial.approval.hash!==await sfIdeaKey(data)))fail('尚未确认这版脚本，或制作条件未满足。',409);
   if(op==='recover')return sfRecoverCast(env,owner,row,data,body);

@@ -7,8 +7,8 @@ const sfCraftTypes=[
  ['壁灯',/壁灯/],['洗手液瓶',/洗手液瓶|皂液瓶|按压瓶/],
  // Qualifiers identify distinct layouts of one product class. The planning
  // layer consumes these as data, just like a catalogue of stock variants.
- ['一字形沙发',/(?:一字[型形]?|直排|直线[型形]?|直列)沙发/,'sofa'],
- ['转角沙发',/(?:转角[型形式]?|l[型形])沙发/,'sofa']
+ ['一字形沙发',/(?:一字[型形]?|直排|直线[型形]?|直列)沙发/,'sofa',name=>sfModularSeats(name,false)],
+ ['转角沙发',/(?:转角[型形式]?|l[型形])沙发/,'sofa',name=>sfModularSeats(name,true)]
 ];
 const sfMetal=t=>/黑|墨色/.test(t)?'black':/金|铜/.test(t)?'brass':'steel';
 function sfModularSeats(name,turn){
@@ -48,9 +48,9 @@ function sfModularSeats(name,turn){
  return {name,mount:'floor',parts};
 }
 export function sfBuiltLayout(name){
- const type=sfCraftTypes.find(([id])=>name.endsWith(id))?.[0];
+ const [type,,,build]=sfCraftTypes.find(([id])=>name.endsWith(id))||[];
  if(!type)return;
- if(type==='一字形沙发'||type==='转角沙发')return sfModularSeats(name,type==='转角沙发');
+ if(build)return build(name);
  const paint=sfMetal(name),bright=paint==='black'?'steel':'chrome';
  const parts=[];
  const add=(...a)=>parts.push(a);
@@ -187,5 +187,5 @@ function sfResolveVariant(hint,raw){
 }
 const sfTowerRule='对有底座和上部的静物，使用 name、mount、layers 三个字段。mount 只能为 counter（桌面）、floor（地面）。layers 为从底到顶的 3 至 10 层数组。每层恰为 [部件中文名,形状,宽,高,深,材质]。形状 box 方块、cy 竖圆柱、taper 上窄下宽圆台、cx 横圆柱、ball 椭球。宽高深为毫米正整数，不写单位或坐标。每层居中，系统自动堆叠。下层保证放稳，中部留足使用空间，上部要适合所托物件的轮廓。';
 const sfSurfaceRule='材质只能从 steel chrome brass black white ceramic ash walnut aqua clay linen stone light 选择。不得给脚本、网址、路径或品牌标记。';
-const sfPartsRequest='已有模型、花洒、毛巾架、台灯、壁灯、墙面置物架、洗手液瓶由总控装配。其他缺少的家居静物，保留真实创作要求，写进 subject 或 props。designs 里每件给一个原创结构，name 与镜头里的中文品名完全相同（2至18字）。'+sfTowerRule+
+const sfPartsRequest='目录物件和示意件（'+sfCraftTypes.map(([name])=>name).join('、')+'）由总控装配。其他缺少的家居静物，保留真实创作要求，写进 subject 或 props。designs 里每件给一个原创结构，name 与镜头里的中文品名完全相同（2至18字）。'+sfTowerRule+
  '其他结构改为 name、mount、parts 三个字段。mount 可加 wall（墙面）。parts 为 4 至 14 个实际相接的部件，每件 [形状,中心X,Y,Z,宽,高,深,材质]。毫米，Y 向上，Z 朝前。还可用 cz 朝前圆柱，或斜杆 ["bar",起X,Y,Z,终X,Y,Z,半径,材质]。禁止重复部件。'+sfSurfaceRule+'新增模型只用静态运镜，禁止虚构动作、实测、商标、出水或通电。无新增时 designs=[]。';

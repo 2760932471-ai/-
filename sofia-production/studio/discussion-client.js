@@ -224,7 +224,7 @@ function sfShowConversation(j,work){
    ${j.state==='failed'&&!j.board?`<a class="btn" href="/sofia-film?${j.briefId?'brief='+encodeURIComponent(j.briefId):'source='+encodeURIComponent(j.source.id)}">返回委托并调整</a>`:''}
   </div>${j.taskStatus&&j.board&&!data.readOnly?sfOpinion(j):''}`,'目标总控',j.updated);
  const script=j.board?sfBubble(`<strong>${esc(j.script.title)}</strong><p>${esc(j.script.idea)}</p><p class="note">${esc(j.skill.name)} · ${j.board.shots.length} 镜 · ${(j.board.frames/j.board.fps).toFixed(1)} 秒</p>
-  <details><summary>阅读脚本和选材</summary>${j.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(sfPanelVoice(j.board,s))}</p><small>${esc(s.gap||s.assets?.join(' · ')||s.visual)}</small>`).join('')}</details>`,'短视频脚本数字员工',j.created):'';
+  ${sfEvidenceNotes(j.editorial)}<details><summary>阅读脚本和选材</summary>${j.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(sfPanelVoice(j.board,s))}</p><small>${esc(s.gap||s.assets?.join(' · ')||s.visual)}</small>`).join('')}</details>`,'短视频脚本数字员工',j.created):'';
  const final=j.result?.verified&&j.state==='ready'?sfBubble(`<strong>${j.stage==='preview'?'动作预演':'视频成片'}</strong><div class="sf10-answers"><button data-dive="player">播放与核对</button>
  <a href="${route}media/${j.id}-download.mp4">下载原片</a></div>`,'目标总控',j.updated):'';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(label)}</strong><small id="sf-since">更新于 ${recent(j.updated)} · ${esc(j.title)}</small></div>
@@ -283,6 +283,10 @@ function sfExportText(j){
  if(j?.editorial){
   const d=j.editorial;
   add('脚本版本',d.revision,d.angleName,d.structure,d.approval?'已经确认':'未启动制作',d.approval?.by,d.approval?.revision,d.hash);
+  if(d.screen)add('口播检查',d.screen.compared+' 个有效候选',d.screen.links.length+' 段附带观察依据',d.screen.logic.traced?'已对应开头、依据和回应':'未完整对应三处原文');
+  for(const c of d.screen?.pending||[])add('能力缺口','第 '+c.line+' 段',c.reason);
+  for(const r of d.repairs?.fixed||[])add('自动修复','第 '+r.index+' 镜',r.reason,'未增加模型调用');
+  for(const x of d.observations||[])add('画面复验','第 '+x.index+' 镜',x.anchor,x.names.join('、'),x.framing,x.action,x.reason);
   if(d.checked)add('近作核对',d.checked,'近似稿排除',d.repeated);
   for(const r of d.receipts||[])add('模型调用',r.phase,r.status,stamp(r.at),r.request||r.client||r.operation,r.input,r.output,r.sha256);
   for(const r of d.rounds||[])add('修订前脚本',r.revision,r.diff.title?'标题变化':'',r.diff.idea?'创意变化':'',r.diff.changed.join('、'));

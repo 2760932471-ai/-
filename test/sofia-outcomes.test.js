@@ -199,3 +199,38 @@ test('P15-回归 两种布局独立建模，可校验复用，专用软垫不对
   assert.throws(()=>sfMakeGeometry(layout),/不支持的形状/);
  }
 });
+
+import {sfScreen as screen} from '../sofia-production/studio/screenproof.js';
+test('W1 看口播原文及前后联系，不能用自称逻辑完整的标签加分',()=>{
+ const script={title:'桌面为什么总是放不下书？',lines:['台灯占了多少桌面？','台灯底座占一角，壁灯底座在墙上。','想给书留出桌面，就先看壁灯。']};
+ const traced={opening:'台灯占了多少桌面',proof:'台灯底座占一角，壁灯底座在墙上',answer:'留出桌面，就先看壁灯'};
+ const quality=screen.story(script,'台灯和壁灯',traced);
+ assert.equal(quality.traced,true);
+ const missing=screen.story({...script,lines:['我今天大概又迟到了。',...script.lines.slice(1)]},'台灯和壁灯',traced);
+ assert.equal(missing.traced,false);
+ assert.equal(missing.isolated,true);
+ assert.ok(quality.score>missing.score);
+});
+test('V1 逐字对应实际口播片段，即使切在名词中间也能对应',()=>{
+ const script={lines:['先看天蓝色的折叠架。','折叠架靠墙。']};
+ const cuts=[{caption:'先看天蓝色的折'},{caption:'叠架。'},{caption:'折叠架靠墙。'}];
+ const mapping=screen.map(script,cuts,[{line:1,anchor:'折叠架'},{line:2,anchor:'折叠架'}]);
+ assert.deepEqual(mapping.map(a=>a.map(v=>v.line)),[[1],[1],[2]]);
+});
+test('V3 画面需求与口头建议分开，不能用空镜代替互动和可见的通路变化',()=>{
+ for(const s of ['搭档回过身去，两人相视一笑。','人物出镜讲解。','镜头拍到演员入镜。','主持人扭过头看向嘉宾。','他冲着她笑了。'])assert.ok(screen.actor(s),s);
+ for(const s of ['抬头看看顶喷的位置。','无需人物出镜，保留全景。','两个人都能看清摆放位置吗？','转身看看墙上的灯。','只用静物，不要演员入镜。'])assert.equal(screen.actor(s),false,s);
+ assert.ok(screen.route('换一边以后，走道被挡住了。'));
+ assert.equal(screen.route('这段是柜门特写。'),false);
+});
+
+test('W1 同一主题、同一标题，重复开头和结尾不能掩盖无关的中段',()=>{
+ const title='水杯放哪里才顺手？';
+ const first='水杯放在桌面的哪一侧？',end='常用的水杯就放在右手边。';
+ const rank=middle=>screen.story({title,lines:[first,middle,end]},'介绍水杯',
+  {opening:first,proof:middle,answer:end});
+ const yes=rank('桌面左边摆着书，右手边空着。'),no=rank('昨天傍晚在河边看见一只松鼠。');
+ assert.equal(yes.bridge,true);
+ assert.equal(no.detour,true);
+ assert.ok(yes.score>no.score);
+});

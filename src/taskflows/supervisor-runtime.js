@@ -257,7 +257,7 @@ export const supervisorRuntime=(()=>{
   if(files.some(f=>deniedBody.test(evidenceText(f.body))&&/登录|403|forbidden|blocked|denied|sign in|验证码/i.test(f.body))||
       ['denied','authorization','permission_denied'].includes(value?.failureKind))return stop('authorization','来源尚未提供可读正文。');
   if(!n.decision?.exclusive&&knowledge?.search&&g.knowledge?.baseIds?.length){
-   const path=S.diagnose({kind:'evidence',attempts,alternatives:[{key:'knowledge',authorized:true,verified:true}],
+   const path=S.diagnose({kind:'evidence',attempts,alternatives:[{key:'knowledge',authorized:true,verified:true,local:true,cost:0,preserve:true}],
     remaining:(g.flow.policy.maxCalls??Infinity)-g.flow.calls});
    if(path.action==='switch'){
     let alternatives=[];

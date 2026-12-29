@@ -36,8 +36,9 @@ function section(title,body,extra=''){return `<div class="box"><div class="flex 
 function historyCard(limit=36){
  const list=jobs().slice(0,limit);
  const sample=data.example;
+ const reference=data.storyExample&&limit===36?'<a class="job" href="/sofia-story-example"><div><strong>画面怎样对应口播</strong><small>独立示意样片 · 可下载视频和逐镜稿</small></div><span>看样片 →</span></a>':'';
  if(sample&&limit===36)list.unshift({...sample,skillName:'独立联调 · 云机 Qwen3-8B'});
- return section('制作记录',list.length?list.map(j=>`<a class="job" href="${jobPath(j)}"><div><strong>${esc(j.title)}</strong><small>${esc(j.skillName||(j.intake?'视频委托':'浏览器取材'))} · ${recent(j.created)}</small></div>${state(j)}</a>`).join(''):'<p class="muted pad">还没有制作记录。</p>',limit<36?'<a href="/sofia-film?view=works">全部 →</a>':'');
+ return section('制作记录',reference+(list.length?list.map(j=>`<a class="job" href="${jobPath(j)}"><div><strong>${esc(j.title)}</strong><small>${esc(j.skillName||(j.intake?'视频委托':'浏览器取材'))} · ${recent(j.created)}</small></div>${state(j)}</a>`).join(''):'<p class="muted pad">还没有制作记录。</p>'),limit<36?'<a href="/sofia-film?view=works">全部 →</a>':'');
 }
 let choice,checked,allowGap=false,scriptOnly=false,checking=false,failedPlan='',disposePrevis,composing=false;
 function resetChoice(formula='auto'){
@@ -381,8 +382,8 @@ async function detail(id){
  try{
   const path='jobs/'+encodeURIComponent(id);
   const [d,raw]=await Promise.all([api('events'),api(path)]);data=d;
-  // A view may collect a previously authorized GPU receipt. No draft repair,
-  // model request, assembly or rendering operation is started by navigating.
+  // GET is read-only. A signed, zero-cost continuation is separate and only
+  // valid for the same previously approved, recoverable legacy task.
   const j=raw.pair&&raw.state==='rendering'&&!d.readOnly?await api(path+'/sync',{}):raw;
   if(j.pair?.phase!=='pair'||sfCurrentPair?.expires<Date.now())sfCurrentPair=null;
  if(j.intake){location.replace(jobPath(j));return}
