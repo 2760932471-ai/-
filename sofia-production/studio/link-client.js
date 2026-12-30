@@ -22,6 +22,7 @@ function sfRelayPanel(j){
   ${sfNetworkPanel(j)}
   <label>本次程序总时限<select id="sf-minutes"><option value="1200">20 分钟</option><option value="2100">35 分钟</option></select></label>
   <label class="check"><input type="checkbox" id="sf-permit">我已核对本版分镜和所选时限，同意本次内部试拍。实例按开机时间计费，结束后我会手动关机。</label>
+  ${sfMasterChoice(j,'sf-link-sound')}
   <button class="primary pad" id="sf-enrol" disabled>生成一次性配对码</button><small id="sf-link-hint" role="status"></small></div>`;
  }
  const pending=p.phase==='pair'&&j.state==='rendering',waiting=pending&&Date.now()<p.created+895000;
@@ -63,11 +64,12 @@ function sfBindRelay(j,context,base){
  if($('sf-permit'))$('sf-permit').onchange=()=>$('sf-enrol').disabled=!$('sf-permit').checked;
  const requestPair=async restart=>{
   if(busy||!restart&&!$('sf-permit')?.checked)return;
-  const button=$(restart?'sf-reopen':'sf-enrol');
+  const button=$(restart?'sf-reopen':'sf-enrol'),mix=$('sf-link-sound')?.checked;
   busy=true;button.disabled=true;clearTimeout(timer);
   if($('sf-link-hint'))$('sf-link-hint').textContent='正在检查网络并加密本次分镜和选材…';
   try{
    const result=await api(base+(restart?'pair-code':'pair'),{...context,pairGeneration:j.pairGeneration,attempt:restart?j.pair.previewId:undefined,existingOnly:true,demoAccepted:true,master:true,autoAfterPreview:true,seconds:restart?j.pair.seconds:Number($('sf-minutes').value)});
+   if(!restart)sfExpectMaster(j,mix,{pairedAt:result.expires-900000});
    sfCurrentPair={...result,job:j.id};
    tab='work';busy=false;await detail(j.id);
    $('sf-link')?.scrollIntoView({block:'center'});

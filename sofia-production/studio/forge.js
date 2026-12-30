@@ -3,9 +3,25 @@
 const sfMadeID=/^MAKE-[0-9a-f]{24}$/;
 const sfModelKey=(owner,sha)=>'sofia/geometry/v1/'+owner+'/'+sha;
 const sfMadeSelect=(env,owner,column,key)=>sfQuery(env,'SELECT * FROM sf11_models WHERE owner=? AND '+(column==='name'?'name':'id')+'=?',owner,key).first();
+// Turn confirmed geometry into bounded focus marks in camera coordinates.
+// Keep only the visible, elongated features. No external coordinates or
+// raw design parameters are accepted from a storyboard.
+function sfFrontMarks(recipe){
+ if(!recipe?.parts?.length)return [];
+ try{
+  const parts=recipe.parts.map(a=>sfLayoutPart(a,true));
+  const axes=[0,2,1],lo=axes.map(k=>Math.min(...parts.map(p=>p.min[k])));
+  const hi=axes.map(k=>Math.max(...parts.map(p=>p.max[k])));
+  const origin=hi.map((v,k)=>k===2?lo[k]:(lo[k]+v)/2);
+  const bounds=parts.map(p=>[...axes.map((k,i)=>p.center[k]-origin[i]),...axes.map(k=>p.max[k]-p.min[k])]);
+  return bounds.filter(([x,y,z,w,d,h])=>y+d/2>=(hi[1]-lo[1])*.31&&Math.max(w,h)>=Math.max(d,Math.min(w,h))*2.35)
+   .sort((a,b)=>b[1]-a[1]).slice(0,16).map(mark=>mark.map(Math.round));
+ }catch{return []}
+}
 function sfMadeRow(row){
- const {dims,pieces,mount,origin,bytes,svgSha}=JSON.parse(row.data);
- return {made:true,id:row.id,name:row.name,sha:row.sha,svgSha,created:row.created,dims,pieces,mount,origin,bytes,
+ const {dims,pieces,mount,origin,bytes,svgSha,recipe}=JSON.parse(row.data);
+ const marks=sfFrontMarks(recipe);
+ return {made:true,...(marks.length?{marks}:{}),id:row.id,name:row.name,sha:row.sha,svgSha,created:row.created,dims,pieces,mount,origin,bytes,
   kind:'自主建模',series:'COMMON',code:'COMMON',support:({floor:'地面',wall:'墙面',counter:'台面'})[mount],
   file:'made/'+row.id+'.glb',photo:'made/'+row.id+'.svg',feature:'静态示意',edition:'M1'};
 }

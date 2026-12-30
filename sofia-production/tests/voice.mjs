@@ -1,0 +1,96 @@
+// Test timing, continuity, text and sample safety without generating speech.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {speechCues,voiceRate,timeFit,placeVoice,phonemes,spokenForm} from '../studio/voice-track.js';
+const mod=readFileSync(new URL('../studio/voice-film.js',import.meta.url),'utf8')
+ .replace("'./studio-voice.js'",JSON.stringify(new URL('../studio/voice-track.js',import.meta.url).href));
+const {assertAudible,checkDecodedVoice,paintChapter,paintCaption,edgePrefix,frontGuides}=await import('data:text/javascript;base64,'+Buffer.from(mod).toString('base64'));
+const board={fps:24,frames:48,shots:[
+ {caption:'开。',start:0,frames:19,cast:[{}]},
+ {caption:'关。',start:19,frames:29,cast:[{}]}
+]};
+const cues=speechCues(board);
+assert.deepEqual(cues,[{text:'开。',start:0,frames:19},{text:'关。',start:19,frames:29}]);
+assert.deepEqual(speechCues({...board,readingTrack:[{text:'开。关。',start:0,frames:48}]}),
+ [{text:'开。关。',start:0,frames:48}]);
+for(const readingTrack of [[{text:'换了文字',start:0,frames:48}],[{...cues[0],frames:18},cues[1]]]){
+ assert.deepEqual(speechCues({...board,readingTrack}),cues);
+}
+for(const change of [{fps:23},{frames:49},{shots:[]},{shots:[{...board.shots[0],gap:'缺件'},board.shots[1]]}]){
+ assert.throws(()=>speechCues({...board,...change}),/校验/);
+}
+const samples=new Float32Array(voiceRate*2),testBuffer=new Float32Array(voiceRate*.83).fill(.16);
+assert.throws(()=>assertAudible(board,samples),/旁白/);
+assert.throws(()=>placeVoice(samples,new Float32Array(voiceRate),cues[0],24),/未检出/);
+assert.throws(()=>timeFit(testBuffer,1000),/过密/);
+assert.equal(timeFit(testBuffer,30000).length,30000);
+placeVoice(samples,testBuffer,cues[0],24);
+const cut=Math.round(19*voiceRate/24);
+assert(samples.subarray(cut).every(v=>v===0));
+assert.throws(()=>assertAudible(board,samples),/旁白/);
+placeVoice(samples,testBuffer,cues[1],24);
+assertAudible(board,samples);
+assert.equal(samples[cut],0);
+assert.throws(()=>assertAudible(board,samples.slice(1)),/时长/);
+samples[cut]=NaN;
+assert.throws(()=>assertAudible(board,samples),/异常/);
+const words=Object.fromEntries(Array.from('开关年一二三十五零百分之点',(s,i)=>[s,[i+1,2]]));
+const dict={phones:{',':30,'.':31,'?':32},words};
+for(const [number,text] of [['10','十'],['15','十五'],['2025年','二零二五年'],['50%','百分之五十'],['1.5','一点五']]){
+ assert.deepEqual(phonemes('“开'+number+'。”',dict),phonemes('开'+text+'。',dict));
+}
+assert.throws(()=>phonemes('开x',dict),/离线音库/);
+assert.equal(spokenForm('宽 120cm、高 12.50㎜、转 90°、约 10 ㎡、12℃。'),'宽 一百二十厘米、高 十二点五零毫米、转 九十度、约 十平方米、十二摄氏度。');
+assert.equal(spokenForm('B2B、1metric、cm'),'B二B、一metric、cm');
+const letters={...dict,words:{...words,a:[1,1],b:[2,2]}};
+assert.deepEqual(phonemes('开AB',letters),phonemes('开a b',letters));
+assert.throws(()=>phonemes('开AX',letters),/离线音库/);
+assert.throws(()=>phonemes('开abb',letters),/离线音库/);
+// A terminal side visible only at the end must not make a front-edge
+// cue turn up the side. The first frame uses the same stable span.
+const boundary=Array.from({length:87},(_,i)=>[.05+i*.01,.65]);
+const slope=boundary.map(([x,y],i)=>[x,y-(i===86?.19:i===85?.013:0)]);
+const guides=[{line:boundary,headroom:.3},{line:slope,headroom:.27}];
+const fixed=frontGuides(guides,540,960);
+assert.deepEqual(fixed.map(v=>v.line.length),[85,85]);
+assert.deepEqual(fixed.map(v=>v.headroom),[.3,.27]);
+assert.equal(guides[0].line.length,87);
+assert.deepEqual(frontGuides([{line:slope.map(([x,y])=>[1-x,y]).reverse()}],1080,1920)[0].line.length,85);
+assert.ok(frontGuides([...guides,{line:[]}],540,960).every(v=>!v.line.length));
+const notch=boundary.map(([x,y],i)=>[x,y-(i>24?.31:0)]);
+assert.deepEqual(frontGuides([{line:notch}],540,960)[0].line,notch);
+assert.deepEqual(edgePrefix([[0,0],[.5,0],[.5,.75]],.5,1,2),[[0,0],[.5,0],[.5,.25]]);
+assert.deepEqual(edgePrefix(notch,0,540,960),[]);
+assert.deepEqual(edgePrefix(notch,1,540,960),notch);
+console.log('PASS · stable terminal span, preserved inner corner and arc-length marker');
+const writes=[],arcs=[];
+let depth=0;
+const canvas={canvas:{width:540,height:960},save:()=>depth++,restore:()=>depth--,
+ measureText:v=>({width:v.length*26}),fillRect(){},fillText:v=>writes.push(v),createLinearGradient:()=>({addColorStop(){}}),
+ beginPath(){},stroke(){},fill(){},moveTo(){},lineTo(){},arc:(x,y)=>arcs.push([x,y])};
+paintCaption(canvas,'选的时候，要看清两端的位置。');
+assert.equal(writes.join(''),'选的时候，要看清两端的位置。');
+const guide={headroom:.31,line:[[.2,.6],[.5,.55],[.8,.6]]};
+paintChapter(canvas,2,5,'试制物件',guide,0);
+assert.equal(arcs.length,0);assert.ok(writes.includes('试制物件')&&writes.includes('02  /  05'));
+paintChapter(canvas,2,5,'试制物件',guide,1);
+assert.deepEqual(arcs,[[108,576],[432,576],[108,576],[432,576]]);
+paintChapter(canvas,3,5,'不应遮挡',{...guide,headroom:.15,line:[]},1);
+assert.ok(!writes.includes('不应遮挡'));assert.equal(arcs.length,4);assert.equal(depth,0);
+console.log('PASS · chapter, empty headroom, projected edge and caption composition');
+console.log('PASS · narration timeline, text integrity, boundaries, silence, sample safety and pronunciation input');
+const closed=[];
+async function* decoded({silent=false,missing=false}={}){
+ for(let offset=0;offset<voiceRate*2;offset+=1024){
+  if(missing&&offset>voiceRate)break;
+  yield {sampleRate:voiceRate,numberOfChannels:1,numberOfFrames:1024,timestamp:offset/voiceRate,
+   copyTo:(v,fmt)=>{assert.equal(fmt.format,'f32-planar');v.fill(silent&&offset>=voiceRate*.75?0:.095)},
+   close:()=>closed.push(offset)};
+ }
+}
+await checkDecodedVoice(board,decoded());
+assert.equal(closed.length,Math.ceil(2*voiceRate/1024));
+await assert.rejects(checkDecodedVoice(board,decoded({silent:true})),/旁白/);
+await assert.rejects(checkDecodedVoice(board,decoded({missing:true})),/回读/);
+await assert.rejects(checkDecodedVoice(board,decoded(),AbortSignal.abort()),/停止/);
+console.log('PASS · audio playback validation, incomplete decode and silent cue rejection');

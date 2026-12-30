@@ -1,6 +1,6 @@
 // Only an explicit action grants paid work or a revision. A legacy job
 // with a locked approval can complete its missing local step at zero cost.
-let sfDelegate=false;
+let sfDelegate=false,sfAutoSound=false;
 const sfLocalRuns=new Set();
 function sfIdeaChoices(){
  const angle=SF_ANGLES.find(a=>a.id===choice.angle);
@@ -22,20 +22,26 @@ function sfDraftActions(plan){
  return `<div class="sf15-choice">
  <label class="check"><input id="sf-only" type="checkbox" ${scriptOnly?'checked':''}>只要脚本</label>
  ${!scriptOnly?`<label class="check"><input id="sf-delegate" type="checkbox" ${sfDelegate?'checked':''}>本次由总控定稿并继续制作</label>`:''}
- <p class="note">使用私站已绑定的模型。提交本次材料、渠道、人群和本人近期作品摘要，用于创作和避免重复。${sfDelegate&&!scriptOnly?'最多 2 次计费调用，写稿和拆镜各 1 次，总控仅代审本条。':'本次仅调用 1 次写稿。'}不会自动启用付费渲染或对外发布。</p>
+ ${sfDelegate&&!scriptOnly?`<label class="check"><input id="sf-local-sound" type="checkbox" ${sfAutoSound?'checked':''}>分镜通过后，在本机自动合成普通话有声预演</label><p class="note">请保持当前页面打开。首次下载约 62 MB 配音组件，不上传文稿。建议使用新版 Chrome 或 Edge。</p>`:''}
+ <p class="note">使用私站已绑定的模型。提交本次材料、渠道、人群和本人近期作品摘要，用于创作和避免重复。${sfDelegate&&!scriptOnly?'最多 2 次计费调用。第一次写稿，第二次做分镜。首稿无法拍摄时，允许第二次同时换稿和编排画面。总控仅代审本条，保留旧稿。':'本次仅调用 1 次写稿。你确认后才做分镜，保留你定稿的每一句。'}不会自动启用付费渲染或对外发布。</p>
  </div>`;
 }
 function sfBindChoices(reset){
  app.querySelectorAll('[data-angle]').forEach(b=>b.onclick=()=>{choice.angle=b.dataset.angle;reset()});
  if($('sf-sequel'))$('sf-sequel').onchange=e=>{choice.sequel=e.target.checked;reset()};
  if($('sf-only'))$('sf-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;author()};
- if($('sf-delegate'))$('sf-delegate').onchange=e=>{sfDelegate=e.target.checked;author()};
+ if($('sf-delegate'))$('sf-delegate').onchange=e=>{
+  sfDelegate=e.target.checked;
+  sfAutoSound=sfDelegate&&!(typeof navigator!=='undefined'&&navigator.connection?.saveData);
+  author();
+ };
+ if($('sf-local-sound'))$('sf-local-sound').onchange=e=>{sfAutoSound=e.target.checked};
 }
 function sfEvidenceNotes(d){
  return ` ${d?.screen?.compared>1?`<small>同次写稿中比较了 ${d.screen.compared} 个候选，检查话题、结尾和可拍性。</small>`:''}
  ${d?.screen?.logic?.traced?`<details><summary>这条片子要说清什么</summary><p>开头　${esc(d.screen.logic.opening)}</p><p>依据　${esc(d.screen.logic.proof)}</p><p>回应　${esc(d.screen.logic.answer)}</p></details>`:''}
  ${d?.repairs?.fixed?.length?`<small>总控已在本地修复第 ${d.repairs.fixed.map(v=>v.index).join('、')} 镜并复核，未追加模型调用。</small>`:''}
- ${d?.observations?.length?`<details><summary>逐镜核对口播和画面</summary>${d.observations.map(x=>`<p>第 ${x.index} 镜　${esc(x.anchor)}<br>${esc([x.names.join('、'),x.framing,x.action,x.reason].filter(Boolean).join(' · '))}</p>`).join('')}</details>`:''}
+ ${d?.observations?.length?`<details><summary>逐镜核对口播和画面</summary>${d.observations.map(x=>`<p>第 ${x.index} 镜　${esc(x.anchor)}<br>${esc([x.names.join('、'),x.framing,x.action,x.observed?'可见依据　'+x.observed:'',x.reason].filter(Boolean).join(' · '))}</p>`).join('')}</details>`:''}
 `;
 }
 function sfIdeaContent(j){
@@ -53,7 +59,7 @@ function sfIdeaContent(j){
  ${d?.checked?`<small>已核对本人近期 ${d.checked} 篇作品。${d.repeated?'已排除近似稿。':''}</small>`:''}
  ${d?.citations?.length?`<details><summary>引用依据</summary>${d.citations.map(c=>`<p>第 ${c.line} 段 · ${esc(c.basis)}　${esc(c.quote)}</p>`).join('')}</details>`:''}
  ${d?.rounds?.length?`<details><summary>查看历史脚本</summary>${d.rounds.slice().reverse().map(r=>
- `<section><strong>v${r.revision} · ${esc(r.script.title)}</strong><p>${esc(r.script.idea)}</p><p>${esc(r.script.lines.join(''))}</p><small>当次意见　${esc(r.feedback)}</small></section>`).join('')}</details>`:''}</article>`;
+ `<section><strong>v${r.revision} · ${esc(r.script.title)}</strong><p>${esc(r.script.idea)}</p><p>${esc(r.script.lines.join(''))}</p><small>${r.automatic?'总控改选':'当次意见'}　${esc(r.feedback)}</small></section>`).join('')}</details>`:''}</article>`;
 }
 function sfOpinion(j){
  return `<details class="sf15-opinion"><summary>说说修改意见</summary>
@@ -84,7 +90,9 @@ function sfIdeaScreen(j,reload){
  const approvals=can?`<p class="note">${old?'沿用原分镜，总控在副本上复验，本次不调用模型。':'按这版口播生成分镜，调用模型 1 次。用原库和可验证的自建资产，在站内预演。'}不启用付费渲染。</p>`:'';
  const additions=!data.readOnly&&s.code==='unsupported'&&d?.approval?(j.buildAvailable?
   '<button class="primary" data-build>从已存设计继续装配 · 不调用模型</button>':sfDesignActions(j)):'';
- const actions=!data.readOnly&&canRevise?`${approvals}
+ const audio=can&&d?.hash&&j.plan?.automaticAssets?`<label class="check"><input type="checkbox" id="sf-approve-sound" ${typeof navigator!=='undefined'&&navigator.connection?.saveData?'':'checked'}>分镜通过后，在本机自动合成普通话有声预演</label>
+ <p class="note">请保持本页打开。首次约下载 62 MB，配音在设备上完成。</p>`:'';
+ const actions=!data.readOnly&&canRevise?`${approvals}${audio}
  <div class="sf10-answers">
  ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
  <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
@@ -95,7 +103,7 @@ function sfIdeaScreen(j,reload){
  const receipts=d?.receipts?.length?d.receipts:j.receipt?[j.receipt]:[];
  const summary=section('本次记录',`<p class="pad">${esc(s.label)}</p><p class="note">${esc(s.detail)}</p>
  <p class="note pad">${esc(j.plan?.platform)} · ${esc(j.plan?.audience)}</p>
- <h3 class="pad">模型回执</h3>${receipts.length?receipts.map(c=>`<p class="note pad">${esc(({write_script:'写稿',revise_script:'修订',direct_approved_script:'分镜'})[c.phase]||'原稿')} · ${c.status==='pending'?'结果待核对':(c.input||0)+' 输入 / '+(c.output||0)+' 输出 tokens'}</p><code class="digest">${esc(c.request||c.client||c.operation||'')}</code>`).join(''):'<p class="note">尚无完整回执</p>'}
+ <h3 class="pad">模型回执</h3>${receipts.length?receipts.map(c=>`<p class="note pad">${esc(({write_script:'写稿',revise_script:'修订',rewrite_and_direct:'换稿与分镜',direct_approved_script:'分镜'})[c.phase]||'原稿')} · ${c.status==='pending'?'结果待核对':(c.input||0)+' 输入 / '+(c.output||0)+' 输出 tokens'}</p><code class="digest">${esc(c.request||c.client||c.operation||'')}</code>`).join(''):'<p class="note">尚无完整回执</p>'}
  ${old?'<p class="note pad">已保留历史分镜和版本。确认脚本不会重写口播。</p>':''}`);
  const chat=meta+`<div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}
  ${text?sfBubble(text,'短视频脚本数字员工',j.updated):''}${explain}${sfAttempts(j)}</div>
@@ -105,7 +113,7 @@ function sfIdeaScreen(j,reload){
  </div></div></div>`;
  app.innerHTML=sfTaskLayout(j,chat,`<div class="grid"><div class="stack">${text?section('脚本原文',text):''}${retained?sfPrevis(j,data.catalogue):''}${sfStepPane(j)}</div><div class="stack">${summary}</div></div>`,retained?'脚本与历史预演':'脚本与回执');
  sfBindTask(j);sfBindIdea(j);
- if(retained&&$('sf-canvas'))disposePrevis=sfMount(j.board,app);
+ if(retained&&$('sf-canvas'))disposePrevis=sfMount(j.board,app,null,data.catalogue);
  if(additions)bindProduction(j);
  if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
  if($('sf-copy-script'))$('sf-copy-script').onclick=()=>{
@@ -129,6 +137,8 @@ function sfBindIdea(j){
   const note=feedback?$('sf-opinion').value.trim():'';
   if(feedback&&!note)return warn('先写下希望调整的内容。');
   const nonce=crypto.randomUUID();
+  if(action==='confirm'&&$('sf-approve-sound')?.checked&&j.editorial?.hash)
+   sfRememberSound(j.id,j.editorial.hash);
   const budget=feedback||action==='confirm'&&!j.board&&!j.editorial?.reuse?1:0;
   post('jobs/'+j.id+'/script',{action,confirmed:true,nonce,revision:j.revision,hash:j.editorial?.hash,digest:j.digest,budget,
    ...(feedback?{field:$('sf-scope').value,note}:{})},'正在处理…');

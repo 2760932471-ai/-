@@ -115,17 +115,33 @@ export function sfPlan(source,choice={}){
  const mode=need?((choice.url||source.url)?'read':'missing'):'reuse';
  const browser={mode,question,reason:({reuse:'已授权摘录足以写作，本次不访问网页。',missing:'缺公开详情链接。可补充已授权原文，或保留缺口，仅按现有材料写稿。',read:'只核对这一条公开详情页的可见正文，不推断视频节奏或投放数据。'})[mode]};
  return {version:1,skill:'copy.video',source:{id:source.id,revision:source.revision},goal:goal||source.title,platform,audience,
+  ...(platform!=='未指定渠道'?{channels:sfChannels(platform)}:{}),
   formula,recommend,reason,recommendReason:why,manual:!!method,series:scene?.series||null,scene,canFilm:!!scene&&!gap,gap,browser};
 }
 
 // Delivery preferences are plain text. They never grant a reader or publishing
 // capability. The same limits and selectable values are used on both sides.
 export const SF_PREFERENCES=Object.freeze({
- platform:{max:56,options:['抖音','小红书','微信视频号','快手','哔哩哔哩（B站）','微信公众号','微博','知乎','YouTube','TikTok','Instagram Reels','线下门店']},
+ platform:{max:180,maxEach:56,options:['抖音','小红书','微信视频号','快手','哔哩哔哩（B站）','微信公众号','微博','知乎','YouTube','TikTok','Instagram Reels','线下门店']},
  audience:{max:120,options:['首次装修的年轻家庭','准备翻新厨房的家庭','正在做全屋定制的业主','小户型住户','有孩子的家庭','与父母同住的家庭','独居青年','租房人群','设计师与装修从业者','门店到访顾客']}
 });
+// Preserve the original string contract for old approvals and discussion
+// records. Split only the channel field, never punctuation in an audience.
+export function sfChannels(input){
+ if(typeof input!=='string'||input.length>SF_PREFERENCES.platform.max)return [];
+ const values=input.normalize('NFC').split(/[、，,；;\n]/u);
+ const seen=new Set(),out=[];
+ for(const raw of values){
+  const part=raw.trim(),k=part.normalize('NFKC').toLowerCase();
+  if(!part||part.length>SF_PREFERENCES.platform.maxEach||/^(?:其他|其它|其他渠道|其他人群|自定义)$/u.test(part)||/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff<>]|(?:https?|file|javascript):|www\.|\b(?:api[_ -]?key|bearer|authorization|password)\b|sk-[a-zA-Z0-9_-]{14,}|\d{11}|[\w.+-]+@[\w-]+\./iu.test(k))return [];
+  if(!seen.has(k))out.push(part);
+  seen.add(k);
+ }
+ return out;
+}
 export function sfPreference(k,v){
  if(!Object.hasOwn(SF_PREFERENCES,k)||typeof v!=='string'||/[\u0000-\u001f\u007f-\u009f]/.test(v))return '';
+ if(k==='platform')return sfChannels(v).join('、');
  const t=v.normalize('NFC').trim();
  if(t.length>SF_PREFERENCES[k].max||/^(?:其他|其它|其他渠道|其他人群|自定义)$/.test(t)||
    /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff<>]|(?:https?|file|javascript):|www\.|\b(?:api[_ -]?key|bearer|authorization|password)\b|sk-[a-zA-Z0-9_-]{14,}|\d{11}|[\w.+-]+@[\w-]+\./iu.test(t))return '';
@@ -136,16 +152,29 @@ export function sfPreference(k,v){
 export function sfBriefSlots(text){
  text=String(text??'');
  const found={};
- for(const line of String(text||'').split(/[，,。；;！\n]/)){
+ // Join consecutive explicit channel names only. A following instruction,
+ // a custom audience or a negated choice is never parsed as another channel.
+ const names=[...SF_PREFERENCES.platform.options,'视频号','B站'].sort((a,b)=>b.length-a.length);
+ const options=names.map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
+ const pair=new RegExp('('+options+')\\s*(?:[，,；;]|以及|还有|和|与|及)\\s*(?=(?:'+options+'))','gu');
+ const lists=text.replace(/(?:(?:发布渠道|投放渠道|渠道|平台)\s*(?:[：:]|是|为)\s*|发布到|发布在|投放到|用于|发到|发在)[^。！？\n]+/gu,
+  whole=>whole.replace(/^(.*?)(?=[，,；;](?:目标人群|目标用户|目标客户|受众|人群|给|面向|针对)|$)/u,front=>front.replace(pair,'$1、')));
+ for(const line of lists.split(/[，,。；;！\n]/)){
   const slot=line.trim().match(/^(发布渠道|投放渠道|渠道|平台|目标人群|目标用户|目标客户|受众|人群)\s*(?:[：:]|是|为)\s*(.+)$/);
   if(!slot)continue;
   const k=/渠道|平台/.test(slot[1])?'platform':'audience';
   (found[k]??=new Set()).add(sfPreference(k,slot[2]));
  }
  if(!found.platform){
-  const channels=[...SF_PREFERENCES.platform.options,'视频号','B站'];
+  const plural=lists.match(/(?:发布到|发布在|投放到|用于|发到|发在)([^，,。；;！\n]+)/gu)||[];
+  if(plural.length===1&&!/(?:不要|不发|先别|改发|或者|还是|渠道未定|暂不|不投放|别发)/.test(text)){
+   const explicit=plural[0].replace(/^(?:发布到|发布在|投放到|用于|发到|发在)/,'');
+   const parts=sfChannels(explicit);
+   if(parts.length>=2&&parts.every(v=>names.includes(v)))found.platform=new Set([parts.join('、')]);
+  }
+  const channels=names;
   const destinations=channels.filter(v=>['发到','发在','发布到','发布在','投放到','用于'].some(prefix=>text.includes(prefix+v)&&!text.includes('不'+prefix+v)&&!text.includes('别'+prefix+v)&&!text.includes('不要'+prefix+v)));
-  if(destinations.length===1&&!/(?:不要|不发|先别|改发|或者|还是|、|渠道未定)/.test(text))found.platform=new Set(destinations);
+  if(!found.platform&&destinations.length===1&&!/(?:不要|不发|先别|改发|或者|还是|、|渠道未定|暂不|不投放|别发)/.test(lists))found.platform=new Set(destinations);
  }
  if(!found.audience){
   const group=text.split(/[，,。；;！\n]/).map(x=>x.trim().match(/^(?:主要)?(?:面向|给|针对|做给|拍给)([^，,。；;！\n]{2,100}?)(?:看)?$/)?.[1]).filter(x=>x&&

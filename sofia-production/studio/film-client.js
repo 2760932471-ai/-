@@ -13,7 +13,77 @@ const filmStatus=j=>j.taskStatus?.label||(j.awaitingDevice?'等待设备配对':
 const state=j=>tag(filmStatus(j),j.state==='ready'?'ok':j.state==='failed'?'off':'');
 const selected=(group,what)=>group.find(t=>t.id===what)||group[0];
 const opts=(group,id)=>group.map(s=>`<option value="${esc(s.id)}" ${s.id===id?'selected':''}>${esc(s.title||s.name||s.model)}</option>`).join('');
-const go=j=>location.assign('/sofia-film?job='+encodeURIComponent(j.id));
+// A page can request one local export upon delegation or explicit approval.
+// A job id is never authorization. The current visitor must still own it.
+const localVoiceKey='sofia:local-voice-once';
+function sfRememberSound(id,hash=null){
+ if(!id||!hash&&(!sfDelegate||!sfAutoSound||scriptOnly))return;
+ const by=hash?'user':'delegated';
+ try{sessionStorage.setItem(localVoiceKey,JSON.stringify({id,by,hash,until:Date.now()+1800000}))}catch{}
+}
+function sfStartSound(j){
+ if(!j.id||j.state==='writing')return;
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(localVoiceKey)||'null');
+  if(!saved||saved.id!==j.id)return;
+  sessionStorage.removeItem(localVoiceKey);
+  if(!['delegated','user'].includes(saved.by)||!Number.isFinite(saved.until)||saved.until<Date.now()||data.readOnly||j.state!=='draft'||!j.plan?.canFilm||
+     j.editorial?.phase!=='previs'||j.editorial?.approval?.by!==saved.by||
+     saved.by==='user'&&(!saved.hash||saved.hash!==j.editorial.hash)||
+     j.editorial.approval.hash!==j.editorial.hash||j.accepted||j.pair)return;
+  app.querySelector('[data-dub]')?.click();
+ }catch{}
+}
+// This is a separate, local operation on a just-verified master. No
+// credentials, pair codes, media, text or instructions go in the ticket.
+const returnVoiceKey='sofia:approved-return-voice:';
+function sfMasterCheck(j){
+ const d=j.editorial;
+ return !data.readOnly&&!j.accepted&&!j.commission&&j.kind==='film'&&j.board?.version===4&&
+  j.plan?.canFilm&&d?.phase==='previs'&&d?.hash&&['delegated','user'].includes(d.approval?.by)&&
+  d.approval.hash===d.hash&&/^[a-f0-9]{64}$/.test(j.digest)&&Number.isInteger(j.revision);
+}
+function sfMasterChoice(j,id){
+ if(!sfMasterCheck(j))return '';
+ const enabled=!(typeof navigator!=='undefined'&&navigator.connection?.saveData);
+ return `<label class="check"><input type="checkbox" id="${id}" ${enabled?'checked':''}>正式片回传后，在本页自动合成普通话旁白</label>
+ <p class="note">请保持本页打开。设备会读取校验通过的原片和配音组件（首次约 62 MB），合成后可下载有声 MP4。原片单独保留。</p>`;
+}
+function sfExpectMaster(j,selection,binding){
+ try{
+  const key=returnVoiceKey+j.id;
+  sessionStorage.removeItem(key);
+  if(!selection||!sfMasterCheck(j))return;
+  const {attempt,pairedAt}=binding;
+  const station=typeof attempt==='string'&&!!attempt,paired=Number.isSafeInteger(pairedAt)&&pairedAt>0;
+  if(station===paired)return;
+  const record={attempt,pairedAt,revision:j.revision,digest:j.digest,hash:j.editorial.hash,until:Date.now()+60*60*1000};
+  sessionStorage.setItem(key,JSON.stringify(record));
+ }catch{}
+}
+function sfMasterSound(j){
+ if(!j?.id)return;
+ try{
+  const key=returnVoiceKey+j.id;
+  const saved=JSON.parse(sessionStorage.getItem(key)||'null');
+  if(!saved)return;
+  const valid=sfMasterCheck(j)&&Number.isSafeInteger(saved.until)&&saved.until>=Date.now()&&
+   j.revision===saved.revision&&j.digest===saved.digest&&j.editorial.hash===saved.hash;
+  if(valid&&['queued','rendering'].includes(j.state))return;
+  sessionStorage.removeItem(key);
+  const r=j.result;
+  if(!valid||j.state!=='ready'||j.stage!=='master'||!r?.verified||r.stage!=='master'||
+    r.digest!==j.digest||r.revision!==j.revision||!/^[a-f0-9]{64}$/.test(r.sha256)||
+    typeof r.attempt!=='string'||!r.attempt)return;
+  if(j.pair){
+   if(saved.attempt||!Number.isSafeInteger(saved.pairedAt)||saved.pairedAt!==j.pair.created||
+      j.pair.masterId!==r.attempt||!j.pair.released)return;
+  }else if(saved.pairedAt||!saved.attempt||saved.attempt!==r.attempt||saved.attempt!==j.production?.attempt)return;
+  app.querySelector('[data-dub]')?.click();
+ }catch{}
+}
+const go=j=>{sfRememberSound(j.id);location.assign('/sofia-film?job='+encodeURIComponent(j.id))};
+
 const warn=s=>{const el=$('alert');el.hidden=!s;el.textContent=s;el.scrollIntoView({block:'nearest'})};
 let data,busy=false,source,skill,model,nonce=crypto.randomUUID(),timer;
 async function api(path,body){
@@ -36,13 +106,14 @@ function section(title,body,extra=''){return `<div class="box"><div class="flex 
 function historyCard(limit=36){
  const list=jobs().slice(0,limit);
  const sample=data.example;
+ const delivered=data.released&&limit===36?'<a class="job" href="/sofia-run"><div><strong>'+esc(data.released.title)+'</strong><small>原委托独立试跑 · 普通话旁白 · 可查分镜与模型回执</small></div><span>查看制作</span></a>':'';
  const reference=data.storyExample&&limit===36?'<a class="job" href="/sofia-story-example"><div><strong>画面怎样对应口播</strong><small>独立示意样片 · 可下载视频和逐镜稿</small></div><span>看样片 →</span></a>':'';
  if(sample&&limit===36)list.unshift({...sample,skillName:'独立联调 · 云机 Qwen3-8B'});
- return section('制作记录',reference+(list.length?list.map(j=>`<a class="job" href="${jobPath(j)}"><div><strong>${esc(j.title)}</strong><small>${esc(j.skillName||(j.intake?'视频委托':'浏览器取材'))} · ${recent(j.created)}</small></div>${state(j)}</a>`).join(''):'<p class="muted pad">还没有制作记录。</p>'),limit<36?'<a href="/sofia-film?view=works">全部 →</a>':'');
+ return section('制作记录',delivered+reference+(list.length?list.map(j=>`<a class="job" href="${jobPath(j)}"><div><strong>${esc(j.title)}</strong><small>${esc(j.skillName||(j.intake?'视频委托':'浏览器取材'))} · ${recent(j.created)}</small></div>${state(j)}</a>`).join(''):'<p class="muted pad">还没有制作记录。</p>'),limit<36?'<a href="/sofia-film?view=works">全部 →</a>':'');
 }
 let choice,checked,allowGap=false,scriptOnly=false,checking=false,failedPlan='',disposePrevis,composing=false;
 function resetChoice(formula='auto'){
- sfDelegate=false;
+ sfDelegate=false;sfAutoSound=false;
  choice={formula,angle:SF_ANGLES.find(a=>a.id===qs.get('angle'))?.id||'auto',free:false,sequel:false,automaticAssets:source?.platform==='brief'||qs.get('mode')!=='preset',series:'auto',platform:'',goal:'',audience:'',url:source?.url||'',lookup:false};
  checked=null;failedPlan='';allowGap=false;scriptOnly=false;nonce=crypto.randomUUID();
 }
@@ -140,7 +211,7 @@ function author(){
  app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{choice.free=b.dataset.s==='custom';choice.formula=choice.free?'auto':b.dataset.s;reset()});
  if(waiting)timer=setTimeout(()=>review(false),6500);
  else if(!nextQuestion()&&dynamic&&!checked&&!failed&&!checking&&!busy&&!data.readOnly)timer=setTimeout(()=>review(false),20);
- $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,budget:sfDelegate&&!scriptOnly?2:1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
+ $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,budget:sfDelegate&&!scriptOnly?2:1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
 }
 async function review(dispatch){
  if(busy||checking)return;
@@ -162,13 +233,13 @@ async function review(dispatch){
   }
  }
 }
-async function post(path,body,text){
+async function post(path,body,text,onReceipt){
  if(busy)return;
  busy=true;const fields=[...app.querySelectorAll('button,input,select')].filter(b=>!b.disabled);fields.forEach(b=>b.disabled=true);
  const previous=$('submit')?.textContent;
  if($('submit'))$('submit').textContent=text;
  if(path==='jobs')sfWatch(body.nonce);
- try{const j=await api(path,body);clearInterval(watchWrite);go(j)}catch(e){
+ try{const j=await api(path,body);clearInterval(watchWrite);onReceipt?.(j);go(j)}catch(e){
   clearInterval(watchWrite);
   if($('sf-saving'))$('sf-saving').textContent='';
   if(path==='jobs'&&!(e.status>=400&&e.status<500)){
@@ -281,6 +352,7 @@ function reviewPanel(j){
  return html+`<p class="pad">${esc(d.card)} · ${esc(d.backend)}</p><p class="note">24 帧基准耗时 ${(d.probeMs/1000).toFixed(1)} 秒。每小时 ${cost(d.hourCents)}，本阶段限时 ${elapsed(d.limit)}，预留费用 ${cost(d.reserveCents)}。账单以服务商为准。</p>
  ${j.scene.rebuilt||j.scene.library?'<label class="check"><input type="checkbox" id="demo-accept">已核对示意模型，仅用于内部预览</label>':''}
  ${final?'<label class="check"><input type="checkbox" id="reviewed">已审阅本版动作预演，确认进入正式制作</label>':''}
+ ${final?sfMasterChoice(j,'sf-callback-sound'):''}
  <label class="check"><input type="checkbox" id="cost-accept">同意本阶段预算上限 ${cost(q.maxCents)}</label>
  <button class="primary large pad" id="approve" disabled>${j.state==='failed'?'重新提交':'确认提交'}${final?'正式片':'动作预演'}</button>`;
 }
@@ -327,8 +399,10 @@ function bindProduction(j){
  $('approve').onclick=()=>{
   if(!enabled())return;
   const op=j.state==='draft'?'approve':j.state==='ready'?'master':'retry';
+  const mix=$('sf-callback-sound')?.checked;
   post(base+op,{...context,allowCost:allow.checked,quote:q.id,maxCents:q.maxCents,
-   demoAccepted:!!demo?.checked,reviewed:!!reviewed?.checked,sha256:reviewed?(j.preview||j.result)?.sha256:undefined});
+   demoAccepted:!!demo?.checked,reviewed:!!reviewed?.checked,sha256:reviewed?(j.preview||j.result)?.sha256:undefined},undefined,
+   r=>sfExpectMaster(j,mix&&r.id===j.id&&r.stage==='master'&&r.digest===j.digest,{attempt:r.production?.attempt}));
  };
 }
 function show(j){
@@ -350,7 +424,8 @@ function show(j){
  if(film&&ready)panel+=`<video id="player" class="pad" aria-label="本次试拍原片" controls playsinline preload="metadata" ${j.stills?.length?'poster="'+media+'/'+j.stills[0].index+'.png"':''} src="${media}.mp4"></video>
   <div class="audition pad" role="group" aria-label="按镜头播放原片">${j.board.shots.map(s=>`<button type="button" data-seek="${s.index}" aria-label="播放第 ${s.index} 镜，${esc(s.phase)}"><b>${String(s.index).padStart(2,'0')}</b> ${esc(s.phase)}</button>`).join('')}</div>
   <p class="note pad" id="play-note">选择镜号，从这一镜开始播放。</p>
-  <a class="btn primary large pad" href="${media}-download.mp4">下载 MP4 原片</a>
+  ${j.board.version===4&&result?.verified?'<button class="btn primary large pad" type="button" data-dub>合成普通话有声版</button>':''}
+  <a class="btn pad" href="${media}-download.mp4">下载无配音原片</a>
   <p class="note pad">Blender ${esc(result.blender)} · ${result.width} × ${result.height} · ${result.fps} fps · ${result.frames} 帧<br>${j.accepted?'已验收 · 仅供内部使用':j.stage==='preview'?'低清动作预演 · 待审片':'内部设计示意，待本人审片'}</p>
   ${result.verified?`<details class="pad"><summary>原片校验通过 · 查看回执</summary>
    <p class="note">站外制作耗时 ${elapsed(result.seconds)}<br>片长 ${(result.frames/result.fps).toFixed(2)} 秒 · ${result.bytes.toLocaleString('zh-CN')} 字节</p>
@@ -374,7 +449,17 @@ function show(j){
  if(!film&&!data.readOnly&&['ready','failed'].includes(j.state)&&/https:\/\/www\.(?:douyin|xiaohongshu)\.com\//.test(j.url))sourceForm(j);
  if(film)bindProduction(j);
  if(j.editorial)sfBindIdea(j);
- if(film&&j.board?.version===4)disposePrevis=sfMount(j.board,app);
+ if(film&&j.board?.version===4){
+  disposePrevis=sfMount(j.board,app,ready&&result?.verified?{url:media+'.mp4',sha:result.sha256}:null,data.catalogue);
+  for(const dub of app.querySelectorAll('[data-dub]'))dub.onclick=()=>{
+   sfSwitchPane('work');
+   const target=app.querySelector('[data-sf-voice]');
+   target?.scrollIntoView({block:'center'});
+   const action=target?.querySelector('[data-produce]');
+   if(action&&!action.disabled&&!action.hidden)action.click();
+  };
+  if(!reload){sfStartSound(j);sfMasterSound(j)}
+ }
  if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
  if(reload)timer=setTimeout(()=>detail(j.id),j.pair?4700:11000);
 }

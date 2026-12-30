@@ -22,15 +22,15 @@ function sfHistoryText(j,s){
 }
 function sfQuestionBox(k){
  const variants=SF_PREFERENCES[k]?.options||[];
- const hint=k==='platform'?'选择主要发布渠道，或点「其他」自己填写。渠道仅用于写稿，不会自动发布。':k==='audience'?'点选一类人群即可发送。也可开启多选，或点「其他」自己填写。':'写下希望拍到的场景和动作。';
+ const hint=k==='platform'?'可多选，点一下选中，再点取消。可追加自定义渠道。选好后点确认，共用一条视频，不会自动发布。':k==='audience'?'点选一类人群即可发送。也可开启多选，或点「其他」自己填写。':'写下希望拍到的场景和动作。';
  return sfBubble(`<strong>${prompts[k]}</strong><small>${hint}</small>
  ${k==='audience'?'<button type="button" class="sf15-multi" id="multiple-audiences" aria-pressed="false" aria-controls="answer-text">多选人群</button>':''}
- <div class="sf10-answers">${variants.map(v=>`<button type="button" data-answer="${esc(v)}">${esc(v)}</button>`).join('')}${variants.length?'<button type="button" class="sf15-other" id="other-answer" aria-controls="answer-text">其他 · 自定义</button>':''}</div>`);
+ <div class="sf10-answers">${variants.map(v=>`<button type="button" data-answer="${esc(v)}"${k==='platform'?' aria-pressed="false"':''}>${esc(v)}</button>`).join('')}${variants.length?'<button type="button" class="sf15-other" id="other-answer" aria-controls="answer-text">其他 · 自定义</button>':''}</div>`);
 }
 function sfForm(k){
  return `<div class="sf10-compose">
  <textarea aria-label="${k?prompts[k]:'补充创作要求'}" rows="2" id="answer-text" maxlength="${SF_PREFERENCES[k]?.max||180}" placeholder="${k?prompts[k]:'补充本条视频想讲的重点…'}">${esc(k==='goal'?choice.goal:question?answers()[k]||'':'')}</textarea>
- <div class="sf10-send">${question?'<button type="button" class="btn" id="undo-question">取消修改</button>':''}<small>Enter 发送，Shift + Enter 换行</small><button type="button" class="primary" id="send-answer">发送 ↑</button></div></div>`;
+ <div class="sf10-send">${question?'<button type="button" class="btn" id="undo-question">取消修改</button>':''}<small>Enter 发送，Shift + Enter 换行</small><button type="button" class="primary" id="send-answer">${k==='platform'?'确认渠道':'发送 ↑'}</button></div></div>`;
 }
 function sfStepItems(j){
  const draft=j?.intake||!j,board=j?.board,active=j?.state,receipt=j?.receipt,failed=active==='failed';
@@ -56,7 +56,9 @@ function sfStepPane(j){
 function sfAttempts(j){
  const history=(j?.attempts||[]).filter(x=>x.id!==j?.id);
  const previous=j?.former?`<a class="btn" href="/?history=${encodeURIComponent(j.former)}#overview/goal/${encodeURIComponent(j.former)}">查看原总控记录</a>`:'';
- return previous+(history.length?`<details class="pad sf10-past"><summary>同一委托的其他记录 · ${history.length}</summary>${history.map(r=>`<a href="${jobPath(r)}">${recent(r.created)} · ${esc(r.issue||filmStatus(r))}</a>`).join('')}</details>`:'');
+ const delivered=j?.id&&typeof data!=='undefined'&&data?.released?.basedOn===j.id?
+  sfBubble('<strong>同一委托新增有声试跑</strong><p>'+esc(data.released.title)+'</p><p>原任务和历史进度保留。新片可逐镜核对口播、画面和模型回执。</p><a class="btn primary" href="/sofia-run">查看有声视频</a>'):'';
+ return delivered+previous+(history.length?`<details class="pad sf10-past"><summary>同一委托的其他记录 · ${history.length}</summary>${history.map(r=>`<a href="${jobPath(r)}">${recent(r.created)} · ${esc(r.issue||filmStatus(r))}</a>`).join('')}</details>`:'');
 }
 function sfTaskLayout(j,chat,work,title){
  const isJob=j&&!j.intake;
@@ -116,6 +118,10 @@ async function sfSendAnswer(v){
  const field=nextQuestion()||'goal';
  let value=v.trim();
  if(field==='platform')value=value.replace(/^(?:发布|发|投放)(?:在|到)\s*(?=\S)/,'');
+ if(field==='platform'){
+  value=sfPreference(field,value.replace(/\r?\n/g,'、'));
+  if(!value)return warn('请选择渠道。每个渠道最多 56 字，多个用顿号分隔，合计最多 180 字。请去掉空项、链接、凭据和联系方式。');
+ }
  if(field!=='goal'&&!sfPreference(field,value))return warn('请填写'+(field==='platform'?'渠道名称':'目标人群')+'，最多 '+SF_PREFERENCES[field].max+' 字。请去掉链接、凭据和联系方式。');
  if(!value)return warn('请填写回答或选择一个选项。');
  const candidate={id:conversation?.id,thread,source:source.id,revision:source.revision,version:conversation?.answers?.length||0,field,value};
@@ -136,7 +142,7 @@ async function sfSendAnswer(v){
   pendingMessage=null;question='';Object.assign(choice,answers());
   if(typeof history!=='undefined')history.replaceState(null,'','/sofia-film?brief='+encodeURIComponent(conversation.id));
   checked=null;failedPlan='';allowGap=false;tab='chat';
- }catch(e){warn(e.message);btn.disabled=false;btn.textContent='发送 ↑';return}
+ }catch(e){warn(e.message);btn.disabled=false;btn.textContent=field==='platform'?'确认渠道':'发送 ↑';return}
  finally{busy=false}
  author();
 }
@@ -145,10 +151,24 @@ function sfBindAuthor(){
  if(conversation)$('source').disabled=true;
  const multi=$('multiple-audiences');
  const options=app.querySelectorAll('[data-answer]');
- let combine=false;
+ const selecting=nextQuestion(),channels=selecting==='platform';
+ let combine=channels;
+ const key=s=>channels?s.normalize('NFKC').toLowerCase():s;
+ const selectedOptions=()=>{
+  const values=new Map();
+  for(const name of field.value.split(channels?/[、，,；;\n]/u:'、').map(x=>x.trim()).filter(Boolean)){
+   if(!values.has(key(name)))values.set(key(name),name);
+  }
+  return values;
+ };
  const refresh=()=>{
-  const selected=new Set(field.value.split('、').map(x=>x.trim()));
-  options.forEach(b=>combine?b.setAttribute('aria-pressed',String(selected.has(b.dataset.answer))):b.removeAttribute?.('aria-pressed'));
+  const selected=selectedOptions();
+  if(channels){
+   const send=$('send-answer');
+   send.textContent=selected.size?'确认渠道（'+selected.size+'）':'确认渠道';
+   send.disabled=!selected.size||busy||data.readOnly;
+  }
+  options.forEach(b=>combine?b.setAttribute('aria-pressed',String(selected.has(key(b.dataset.answer)))):b.removeAttribute?.('aria-pressed'));
  };
  if(multi)multi.onclick=()=>{
   combine=!combine;
@@ -158,21 +178,22 @@ function sfBindAuthor(){
  };
  options.forEach(b=>b.onclick=()=>{
   if(!combine)return sfSendAnswer(b.dataset.answer);
-  const values=new Set(field.value.split('、').map(x=>x.trim()).filter(Boolean)),item=b.dataset.answer;
-  if(values.has(item))values.delete(item);else values.add(item);
-  const next=[...values].join('、');
-  if(next.length>SF_PREFERENCES.audience.max)return warn('目标人群最多 120 字，请先精简。');
+  const values=selectedOptions(),item=b.dataset.answer;
+  if(values.has(key(item)))values.delete(key(item));else values.set(key(item),item);
+  const next=[...values.values()].join('、');
+  if(next.length>SF_PREFERENCES[selecting].max)return warn(channels?'渠道合计最多 180 字，请先精简。':'目标人群最多 120 字，请先精简。');
   field.value=next;refresh();
  });
  app.querySelectorAll('[data-question]').forEach(b=>b.onclick=()=>{question=b.dataset.question;author()});
  if($('undo-question'))$('undo-question').onclick=()=>{question='';author()};
  const field=$('answer-text');
+ if(channels)refresh();
  field.addEventListener?.('input',()=>{if(combine)refresh()});
  if($('other-answer'))$('other-answer').onclick=()=>{
   field.placeholder=nextQuestion()==='platform'?'例如 品牌直播间、线下展会':'例如 有两只猫、准备改造小户型的租客';
   field.focus();
   if(combine&&field.value){
-   if(!field.value.endsWith('、')&&field.value.length<SF_PREFERENCES.audience.max)field.value+='、';
+   if(!(channels?/[、，,；;\n]\s*$/u.test(field.value):field.value.endsWith('、'))&&field.value.length<SF_PREFERENCES[selecting].max)field.value+='、';
    field.setSelectionRange?.(field.value.length,field.value.length);
   }else field.select?.();
  };
@@ -220,13 +241,14 @@ function sfShowConversation(j,work){
  const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>
   <div class="sf10-answers"><button class="primary" ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
    ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'<button data-dive="sf-link">检查网络</button>':''}
+   ${['draft','ready'].includes(j.state)&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&j.board.shots.every(s=>!s.gap&&s.caption?.trim())?`<button type="button" data-dub>${j.result?.verified?'给原片配音':'合成有声预演'}</button>`:''}
    ${j.state==='draft'&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&!data.readOnly?'<button data-dive="sf-link">连接算家云 4090</button>':''}
    ${j.state==='failed'&&!j.board?`<a class="btn" href="/sofia-film?${j.briefId?'brief='+encodeURIComponent(j.briefId):'source='+encodeURIComponent(j.source.id)}">返回委托并调整</a>`:''}
   </div>${j.taskStatus&&j.board&&!data.readOnly?sfOpinion(j):''}`,'目标总控',j.updated);
  const script=j.board?sfBubble(`<strong>${esc(j.script.title)}</strong><p>${esc(j.script.idea)}</p><p class="note">${esc(j.skill.name)} · ${j.board.shots.length} 镜 · ${(j.board.frames/j.board.fps).toFixed(1)} 秒</p>
   ${sfEvidenceNotes(j.editorial)}<details><summary>阅读脚本和选材</summary>${j.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(sfPanelVoice(j.board,s))}</p><small>${esc(s.gap||s.assets?.join(' · ')||s.visual)}</small>`).join('')}</details>`,'短视频脚本数字员工',j.created):'';
  const final=j.result?.verified&&j.state==='ready'?sfBubble(`<strong>${j.stage==='preview'?'动作预演':'视频成片'}</strong><div class="sf10-answers"><button data-dive="player">播放与核对</button>
- <a href="${route}media/${j.id}-download.mp4">下载原片</a></div>`,'目标总控',j.updated):'';
+ <a href="${route}media/${j.id}-download.mp4">下载无配音原片</a></div>`,'目标总控',j.updated):'';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(label)}</strong><small id="sf-since">更新于 ${recent(j.updated)} · ${esc(j.title)}</small></div>
  <button data-pane="steps">查看步骤详情</button></div>
  <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${j.workshop?.events.length?sfBubble(sfCraftNote(j),'目标总控',j.updated):''}${focus}${final}${sfAttempts(j)}</div>
@@ -256,6 +278,7 @@ function sfWatch(n){
     const r=await api('writes/'+n);
     if(!busy||nonce!==n)return;
     id=r.id;
+    sfRememberSound(id);
     if(typeof history!=='undefined')history.replaceState(null,'',jobPath(r));
     if(r.assembling)progress=r.assembling==='design'?'原稿已保存，正在补设计':'原稿已保存，正在装配并校验';
     if(r.state!=='writing'||r.recoverable)go(r);
@@ -286,7 +309,7 @@ function sfExportText(j){
   if(d.screen)add('口播检查',d.screen.compared+' 个有效候选',d.screen.links.length+' 段附带观察依据',d.screen.logic.traced?'已对应开头、依据和回应':'未完整对应三处原文');
   for(const c of d.screen?.pending||[])add('能力缺口','第 '+c.line+' 段',c.reason);
   for(const r of d.repairs?.fixed||[])add('自动修复','第 '+r.index+' 镜',r.reason,'未增加模型调用');
-  for(const x of d.observations||[])add('画面复验','第 '+x.index+' 镜',x.anchor,x.names.join('、'),x.framing,x.action,x.reason);
+  for(const x of d.observations||[])add('画面复验','第 '+x.index+' 镜',x.anchor,x.names.join('、'),x.framing,x.action,x.observed||'',x.reason);
   if(d.checked)add('近作核对',d.checked,'近似稿排除',d.repeated);
   for(const r of d.receipts||[])add('模型调用',r.phase,r.status,stamp(r.at),r.request||r.client||r.operation,r.input,r.output,r.sha256);
   for(const r of d.rounds||[])add('修订前脚本',r.revision,r.diff.title?'标题变化':'',r.diff.idea?'创意变化':'',r.diff.changed.join('、'));

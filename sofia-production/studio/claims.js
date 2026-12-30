@@ -9,7 +9,11 @@ function sfClaimFlags(text,quote=''){
  }
  for(const [term] of String(text).matchAll(/官方认证|百分之百|绝对安全|全网第一|保证.{0,8}效果|实测证明|销量第一|零甲醛/g))
   add(term,'含绝对化承诺。请改成画面里可以观察到的动作或状态。');
- for(const [term] of String(text).matchAll(/数据显示|市场调查|调研发现|近期.{0,8}最|同比|环比|销量|销售额|市场份额|转化率|官方价格|官方参数|售价|今年热销|用户反馈|根据官网|实测|承重|排名|调查显示/g)){
+ // An independent suggestion to check in person reports no finding.
+ // Keep measurements, quantities and all attributed results subject
+ // to the original same-shot evidence check.
+ const reported=String(text).replace(/(^|[，。；：？！,;:!?\n])\s*(?:这点|这个|具体情况)?(?:还得|还需|仍需|需要|要|建议|请|最好|不妨)(?:你|您)?(?:自己|亲自|到店|现场)?(?:去|再)?实测(?:一下|看看)?(?=\s*(?:[，。；？！,;!?\n]|$))/gu,'$1');
+ for(const [term] of reported.matchAll(/数据显示|市场调查|调研发现|近期.{0,8}最|同比|环比|销量|销售额|市场份额|转化率|官方价格|官方参数|售价|今年热销|用户反馈|根据官网|实测|承重|排名|调查显示/g)){
   if(!quote||!/^(?:数据显示|根据官网|调查显示)$/.test(term)&&!quote.includes(term))
    add(term,'需要同镜引用。可以改成使用建议或示意画面，避免当成调查结论。');
  }

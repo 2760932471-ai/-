@@ -93,7 +93,9 @@ function sfPositionWords(text,closed=new Set()){
   return part;
  });
 }
-const sfExplicitMotion=t=>{
+// A verb and its object must live in one clause. In particular a static
+// mounting detail followed by a second subject does not install that subject.
+const sfMotionClause=t=>{
  const text=t.replace(/(?:双|对|单|侧)开门(?=式|的|衣|橱|高|储|冰|冷|柜|酒|设计|结构)/g,'').replace(/(?:不|无需|避免|禁止|无法|不能|不可)(?:再|要|去|拍|展示|演示)?(?:开门|合门|打开|推拉|拉开|拉出|移动|提起|转动|拆除|安装|关门|开合)/g,'');
  // An object moving on a rail needs a rig. The camera moving on a rail does not.
  const rails=text.replace(/(?:相机|镜头|机位|摄影机)(?:沿着?|通过|使用|跟着|在)?滑轨(?:上|缓缓)?(?:推进|推近|滑动|横移|平移|移动|滑出|拉远)/g,'');
@@ -105,6 +107,10 @@ const sfExplicitMotion=t=>{
  if(/(?:拉|开|合|关|推).{0,6}抽屉|抽屉.{0,7}(?:滑|拉|打开|合上|关闭|伸|推|开合|复位)/.test(text))return 'drawer';
  if(/(?:开门|关门|启闭|开合|合拢双门|打开双门|双门联动|(?:拉开|展开|推开|打开|合上|关上|关闭).{0,7}(?:门|高柜|橱柜|衣柜|冰箱|冷藏柜|玄关柜|书柜|酒柜|餐边柜)|(?:门板|柜门|双门|两扇门|侧门|高柜|冰箱门|冷藏柜门).{0,8}(?:转开|展开|打开|弹开|拉开|开启|同开|合拢|关上|关闭|外摆|复位))/.test(text))return 'doors';
  return '';
+};
+const sfExplicitMotion=t=>{
+ const actions=String(t||'').split(/[。？！；，,\n;!?]/u).map(sfMotionClause).filter(Boolean);
+ return actions.includes('unsupported')?'unsupported':actions[0]||'';
 };
 function sfMadeHits(index,value){
  const text=sfInFrame(value);
@@ -284,6 +290,8 @@ export function sfMatchShot(index,shot,ctx={}){
  const placed=/同框|搭配|旁边|旁的|前的|配上|配一|配套|加一|加上|连同|\+|上放|上摆|放在|摆在|放有|放置|放着|摆放|摆着|置于|配有|上有|摆一|旁放|搭一|旁配|并排/.test(relations);
  if(placed||!props.length&&/上的|从.{0,12}(?:上|拿|移|到|取)|依次|、|与|和|配合|一起|及|靠近|组合/.test(relations)){
   for(const part of combined){
+   if(selected.made&&sfConcepts(selected.name).some(c=>c.type===part.type)&&
+      !index.some(r=>!r.made&&r.type===part.type&&relations.includes(sfNormalize(r.name))))continue;
    if(part.type===selected.type||selected.type==='coffeewall'&&part.type==='sideboard'||extraTypes.has(part.type)||['厨房','柜门','上柜','下柜','衣帽间'].includes(part.word))continue;
    const picks=direct.filter(x=>x.row.type===part.type);
    const pick=picks.find(x=>relations.includes(sfNormalize(x.row.name)))||picks.find(x=>x.row.id===suggested[1])||picks.find(x=>x.row.series===selected.series)||picks[0];
@@ -610,6 +618,62 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
 
 // Compose in portrait space once. Both viewers consume these bounded,
 // integer camera marks. The angle always stays on the same side of the axis.
+// A view name alone (e.g. medium) does not express vantage. Preserve
+// signed and explicitly edited takes. For a new, static subject use the
+// approved text and measured bounds, never a product name or hardcoded set.
+function sfRequestedView(s){
+ const v=(s.visual||'').replace(/(?:不要|不作|无需|不用|避免|不采用|禁止)[^，。；！？]*/g,'');
+ const spoken=s.caption||'';
+ const planView=/前沿|前缘|前边缘|向前伸|往前伸|伸出去|(?:一端|一头|一侧|一边).{0,4}深|弧线|弧度|占地|占位|进深|深浅|前后错开|(?:两端|两头|两边).{0,7}(?:靠前|突出|前探)/.test(spoken)&&
+  !/正面|平视|仰拍|低角度|侧面|低机位/.test(v);
+ const above=planView||/(?:俯拍|俯视|俯瞰|俯看|下俯|俯身看|顶视|鸟瞰|正上方|垂直向下|从上(?:面|方|往下|向下)看)/.test(v)||
+  /(?:从上(?:面|方|往下|向下)看|俯视|俯瞰|俯看|俯身看|往下俯|从高处往下看)/.test(spoken);
+ const steep=/垂直俯|垂直向下|正上方|正俯|顶视|鸟瞰|从上(?:面|方|往下|向下)看/.test(v+' '+spoken);
+ const shallow=/微俯|略俯|略高|轻微俯|稍高/.test(v);
+ const oblique=/斜侧|侧前|侧方|侧面|侧视|斜前/.test(v);
+ const straight=/正视|正对|正面(?:平视|视角|镜头)|平视正面|正前方/.test(v);
+ const low=/贴地|低机位|低角度|从底部看|仰拍/.test(v);
+ const elevated=/高机位|高角度/.test(v);
+ const flat=/水平视角|平视/.test(v);
+ if(!above&&!oblique&&!straight&&!low&&!elevated&&!flat&&!shallow)return null;
+ // Conflicting instructions are intentionally left to the regular camera.
+ if((low||flat)&&above||low&&elevated)return null;
+ const pitch=low?3:shallow?24:above?(steep?74:56):elevated?38:flat?4:null;
+ const azimuth=oblique?29:straight||above?5:null;
+ return {pitch,azimuth};
+}
+export function sfCompareView(shots){
+ const first=shots[0].camera;
+ const asks=shots.map(sfRequestedView).filter(Boolean);
+ const view={lens:first.lens};
+ for(const key of ['pitch','azimuth']){
+  // A size-based default should not break a like-for-like comparison.
+  // Only different explicit viewing directions justify separate angles.
+  const values=new Set(asks.map(r=>r[key]).filter(v=>v!=null));
+  if(values.size>1)return null;
+  view[key]=values.size?[...values][0]:first[key];
+ }
+ return view;
+}
+export function sfObserveAngle(s,bounds){
+ const mark=s.camera;
+ if(!mark||!bounds?.length||s.motion!=='still'||mark.end||mark.path||s.assembly)return mark;
+ const requested=sfRequestedView(s);
+ if(!requested)return mark;
+ const v=s.visual||'';
+ const lens=mark.lens,pitch=requested.pitch??mark.pitch,azimuth=requested.azimuth??mark.azimuth;
+ const look=[...mark.look];
+ let span=mark.span;
+ const full=s.view==='wide'||s.view==='medium'&&/全貌|完整|全景|整体外形|整体轮廓|整个轮廓/.test(v);
+ if(full){
+  const [x,y,z]=look;
+  span=Math.ceil(sfWideSpan(s,bounds,{x,y,z,lens,pitch,azimuth,span:60}));
+ }
+ // Respect the station's integer gate. A frame that is too large
+ // still goes to the existing overlap/size check instead of cropping.
+ return {...mark,look,span,pitch,azimuth};
+}
+
 export function sfLens(shot,index){
  const bounds=sfCastBounds(shot,index);
  if(!bounds.length)return null;

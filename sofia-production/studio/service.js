@@ -10,7 +10,7 @@ const sfOwner=async visitor=>sfHash('sofia/studio/v1/'+visitor);
 const sfCurrent=(env,owner,id)=>sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND id=?',owner,id).first();
 function sfPublic(row,detail=false,online=false){
  const data=JSON.parse(row.data);
- const rebuild=sfCanRebuild(row,data);
+ const rebuild=sfCanRebuild(row,data),refit=sfMayReassess(row,data);
  const mismatch=sfOldScreenGap(row,data);
  if(mismatch){
   data.plan.canFilm=false;data.plan.gap=mismatch;
@@ -44,6 +44,9 @@ function sfPublic(row,detail=false,online=false){
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
  const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script,rebuild,mismatch);
+ if(refit&&status?.canRebuild){
+  status.detail='已保存定稿和补件。总控将自动复核原有镜头，保留旧版本，不会再次写稿或启动 GPU。';
+ }
  if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
  return {id:row.id,...(status?{taskStatus:status}:{}),state:expired||sfWriteExpired(row)?'failed':row.state,kind:row.kind,created:row.created,updated:row.updated,progress:row.progress,
@@ -116,7 +119,12 @@ async function sfEvents(env,owner){
  const jobs=await sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? ORDER BY created DESC LIMIT 36',owner).all();
  const example=await sfExample(env);
  const availability=await sfNodes(env,owner);
- return {...availability,storyExample:typeof sfReadExample==='function'&&env.SOFIA_VIDEO_MODE==='demo',example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
+ const release=typeof SF_RELEASED_RUN!=='undefined'&&SF_RELEASED_RUN;
+ // A rendition stays discoverable even after the original drops out
+ // of the recent list. Never expose its metadata to a different owner.
+ const related=release&&sfId(release.basedOn)&&(jobs.results.some(row=>row.id===release.basedOn&&row.kind==='film')||
+  !!await sfQuery(env,"SELECT 1 AS found FROM sf8_jobs WHERE owner=? AND id=? AND kind='film'",owner,release.basedOn).first());
+ return {...availability,...(related?{released:{basedOn:release.basedOn,title:release.title}}:{}),storyExample:typeof sfReadExample==='function'&&env.SOFIA_VIDEO_MODE==='demo',example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
 }
 function sfCatalogue(made=[]){
  return sfIndex([...SF_LIBRARY.rows,...made]).map(({id,name,type,series,motion,rig,support,keywords,fit,kind,made})=>({

@@ -54,6 +54,113 @@ async function member(spec,signal){
  base.visible=false;root.visible=false;
  return {root,base,joints,sha,depth:size.z};
 }
+// A guide is derived only from the loaded, digest-checked meshes. Keep
+// concavities and stop at gaps. A bounding rectangle is not a footprint.
+function guideFor(s,root){
+ const item=s.cast[0];
+ if(s.cast.length!==1||s.motion!=='still'||s.action!=='show'||s.camera.path||s.view==='detail')return null;
+ const bounds=new T.Box3().setFromObject(root,false);
+ if(bounds.isEmpty())return null;
+ const show=item.at[2]===0&&!item.pedestal&&!['wall','counter'].includes(item.mount)
+  &&s.camera.pitch>=32&&Math.abs(s.camera.azimuth)<=36
+  &&/占地|占位|前端|前沿|前缘|前(?:后)?边(?:缘|线)|边线.{0,5}直|深浅|进深|弧线|曲线|直线|弧形|轮廓|向前|靠前|往前|前伸|伸出|一头|两端|拐角|俯视|排成|平面/u.test(s.caption);
+ let limit=240000,parts=[];
+ if(show)root.traverseVisible(node=>{
+  if(!node.isMesh||limit<0)return;
+  const g=node.geometry,attr=g.attributes.position,indices=g.index;
+  const count=indices?indices.count:attr.count;
+  if((limit-=Math.max(count/3,attr.count))<0||count%3||node.isSkinnedMesh||node.isInstancedMesh||
+     g.morphAttributes.position?.length||g.drawRange.count<count||g.drawRange.start!==0){limit=-1;return}
+  const p=new T.Vector3(),xz=new Float64Array(attr.count*2),elevation=new Float64Array(attr.count);
+  for(let i=0;i<attr.count;i++){
+   p.fromBufferAttribute(attr,i).applyMatrix4(node.matrixWorld);
+   xz[i*2]=p.x;xz[i*2+1]=p.z;elevation[i]=p.y;
+  }
+  parts.push({xz,elevation,xy:new Float64Array(xz.length),count,index:indices?.array});
+ });
+ // Large or animated meshes can still play. They cannot carry this guide.
+ if(limit<0)parts=[];
+ return {bounds,parts};
+}
+function guideAt(g,cam){
+ if(!g)return null;
+ const vp=new T.Matrix4().multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
+ const box=g.bounds.clone().applyMatrix4(vp);
+ const info={headroom:(1-box.max.y)/2,line:[]};
+ if(!g.parts.length)return info;
+ // Drop the actual vertices onto the floor. Apply the same view and
+ // projection matrices as the active camera, including a pan or dolly.
+ const m=vp.elements;
+ let lo=1,hi=0;
+ for(const {xz,xy,elevation} of g.parts){
+  for(let i=0;i<xz.length;i+=2){
+   const x=xz[i],z=xz[i+1],d=m[3]*x+m[11]*z+m[15];
+   if(!(d>0))return info;
+   const a=m[0]*x+m[8]*z+m[12],b=m[1]*x+m[9]*z+m[13],h=elevation[i/2],depth=d+m[7]*h;
+   // Rotated or curved shapes may fit when their enclosing box does not.
+   if(!(depth>0)||Math.abs(a+m[4]*h)>.97*depth||(b+m[5]*h)<-.44*depth)return info;
+   const u=.5+.5*a/d;
+   xy[i]=u;xy[i+1]=.5-.5*b/d;
+   if(u<lo)lo=u;
+   if(u>hi)hi=u;
+  }
+ }
+ if(!(lo>.03&&hi<.97&&hi-lo>.2))return info;
+ const start=lo+.002,step=(hi-lo-.004)/86,y=new Float64Array(87);
+ let visits=0;
+ for(const {xy,index,count} of g.parts){
+  // Scan only samples spanned by each triangle edge. Screen y points down.
+  const edge=(a,b)=>{
+   const u=xy[a],v=xy[b];
+   if(u===v)return;
+   const from=Math.max(0,Math.ceil((Math.min(u,v)-start)/step));
+   const to=Math.min(86,Math.floor((Math.max(u,v)-start)/step));
+   const slope=(xy[b+1]-xy[a+1])/(v-u);
+   for(let i=from;i<=to;i++)y[i]=Math.max(y[i],xy[a+1]+(start+step*i-u)*slope+.009);
+   visits+=Math.max(0,to-from+1);
+  };
+  for(let i=0;i<count;i+=3){
+   if(visits>1250000)return info;
+   const a=2*(index?index[i]:i),b=2*(index?index[i+1]:i+1),c=2*(index?index[i+2]:i+2);
+   edge(a,b);edge(b,c);edge(c,a);
+  }
+ }
+ if(y.every(n=>n>.13&&n<.733))info.line=Array.from(y,(v,i)=>[start+i*step,v]);
+ return info;
+}
+
+function cameraPose(cam,s,t){
+  const p=smooth(t),mark=s.camera;
+  const u=mark.end?smooth((t-(s.action==='doors'?.37:.14))/(s.action==='doors'?.55:.73)):0;
+  const [x,y,z]=mark.look.map((v,i)=>(v*(1-u)+(mark.end?.[i]??0)*u)/1000);
+  const az=radians(mark.azimuth+(s.move==='slide'?(p-.5)*10:0)),pitch=radians(mark.pitch);
+  const distance=mark.span*.001*mark.lens/36*(s.move==='push'?1.05-.105*p:1);
+  cam.fov=2*Math.atan(18/mark.lens)*180/Math.PI;
+  cam.position.set(x+Math.sin(az)*Math.cos(pitch)*distance,z+Math.sin(pitch)*distance,y+Math.cos(az)*Math.cos(pitch)*distance);
+  cam.lookAt(x,z,y);cam.updateProjectionMatrix();
+}
+// Preflight just the camera over the static mesh. If a contour is
+// clipped even momentarily, keep the whole shot free of that line.
+async function guideSequence(g,cam,s,signal){
+ if(!g)return [];
+ const lens=cam.clone(),frames=[];
+ let headroom=1,continuous=true,then=performance.now();
+ for(let i=0;i<s.frames;i++){
+  if(signal?.aborted)throw Error('已停止合成。');
+  if(!i||s.move!=='hold'||s.camera.end){
+   cameraPose(lens,s,i/Math.max(1,s.frames-1));
+   lens.updateMatrixWorld(true);
+   const v=guideAt(g,lens);
+   headroom=Math.min(headroom,v.headroom);
+   if(!v.line.length){continuous=false;g={bounds:g.bounds,parts:[]}}
+   frames.push(v.line);
+  }else frames.push(frames[0]);
+  if(performance.now()-then>35){
+   await new Promise(resolve=>setTimeout(resolve,0));then=performance.now();
+  }
+ }
+ return frames.map(line=>({headroom,line:continuous?line:[]}));
+}
 window.sfStage=function(host){
  const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
  const canvas=renderer.domElement;
@@ -134,24 +241,26 @@ window.sfStage=function(host){
    if(spec.rig==='chair')root.position.z+=.4*u;
    if(spec.rig==='tray')root.position.y+=.187*u;
   }
-  const p=smooth(t),mark=s.camera;
   joinery.position.z=s.cast.some(c=>c.fit)?1.836:0;
   const backs=s.cast.filter(c=>c.mount==='wall'),single=s.cast.every(c=>c.mount);
   panel.visible=single||!!backs.length;
   if(panel.visible)panel.position.set(0,5.95,Math.min(...(backs.length?backs:s.cast).map(c=>c.at[1]/1000-assets.get(c.id).depth*.5))-(backs.length?.0276:.31));
   trail(s,t);
-  const u=mark.end?smooth((t-(s.action==='doors'?.37:.14))/(s.action==='doors'?.55:.73)):0;
-  const [x,y,z]=mark.look.map((v,i)=>(v*(1-u)+(mark.end?.[i]??0)*u)/1000);
-  const az=radians(mark.azimuth+(s.move==='slide'?(p-.5)*10:0)),pitch=radians(mark.pitch);
-  const distance=mark.span*.001*mark.lens/36*(s.move==='push'?1.05-.105*p:1);
-  cam.fov=2*Math.atan(18/mark.lens)*180/Math.PI;
-  cam.position.set(x+Math.sin(az)*Math.cos(pitch)*distance,z+Math.sin(pitch)*distance,y+Math.cos(az)*Math.cos(pitch)*distance);
-  cam.lookAt(x,z,y);cam.updateProjectionMatrix();
+  cameraPose(cam,s,t);
   renderer.render(stage,cam);
   canvas.dataset.models=s.cast.map(x=>x.id).join(',');
  }
+ function guides(s,signal){
+  if(closed||!ready(s))return [];
+  draw(s,0);
+  return guideSequence(guideFor(s,assets.get(s.cast[0].id).root),cam,s,signal);
+ }
+ function exportSize(enabled){
+  if(closed)return;
+  renderer.setSize(enabled?540:432,enabled?960:768,false);
+ }
  host.replaceChildren(canvas);
- return {ready,draw,load:s=>Promise.all(s.cast.map(load)),dispose(){
+ return {ready,draw,guides,exportSize,load:s=>Promise.all(s.cast.map(load)),dispose(){
   closed=true;abort.abort();release(stage);light.shadow.dispose();probe.dispose();renderer.dispose();renderer.forceContextLoss();canvas.remove();
  }};
 };

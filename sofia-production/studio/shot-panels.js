@@ -87,12 +87,23 @@ export function sfPrevis(j,catalogue){
     <span>${String(s.index).padStart(2,'0')}</span>
     <div><b>${esc(s.phase)}</b><small>${esc(s.gap?'待处理 · '+s.gap:hero?.name)}${!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small></div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
-    <p class="note">仅检查构图、动作和字幕。正式光影以 Blender 回传为准。</p>
+    <p class="note">预演可检查构图、动作和字幕。正式光影以 Blender 回传为准。</p>
    </div>
  </div>
  <div class="sf-transport"><button class="primary" type="button" id="sf-play">播放</button>
  <input type="range" aria-label="分镜进度" id="sf-seek" min="0" max="${j.board.frames-1}" step="1" value="0">
- <output id="sf-time"></output></div><p class="note" id="sf-detail"></p></section>`;
+ <output id="sf-time"></output></div><p class="note" id="sf-detail"></p>
+ ${!retained&&count===j.board.shots.length&&j.board.shots.every(s=>s.caption?.trim())&&j.plan?.canFilm?`
+ <div data-sf-voice class="sf-voice">
+  <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-pressed="true">朗读已开</button></div>
+  <p class="note">播放时使用设备本地朗读。生成有声版会在本机用 MeloTTS 按定稿配音，首次约下载 62 MB，文稿不外发。${j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
+  <div class="flex wrap"><button data-produce class="primary" type="button">生成有声版</button>
+   <button type="button" data-cancel hidden>取消合成</button>
+   <a class="btn primary" data-save hidden download>下载有声 MP4</a>
+   <a class="note" href="/sofia-media/v1/licenses.txt" target="_blank" rel="noopener">配音组件许可</a></div>
+  <p class="note" role="status" data-progress></p>
+  <video data-watch hidden playsinline controls aria-label="含普通话旁白的视频"></video>
+ </div>`:''}</section>`;
 }
 // Assign each semantic cue to exactly one panel. The player switches it
 // by frame even when the text spans two camera cuts.
@@ -103,12 +114,122 @@ export function sfPanelVoice(board,shot){
   return mid>=shot.start&&mid<shot.start+shot.frames;
  }).map(c=>c.text).join('')||'延续相邻镜头的口播';
 }
-export function sfMount(board,root){
+// Browser speech is for quick listening only. Browser speechSynthesis
+// cannot hand us PCM. Never present a read-aloud toggle as an audio file.
+function sfNarration(board,root,original,controller){
+ const area=root.querySelector?.('[data-sf-voice]');
+ if(!area||!area.querySelector)return;
+ const el=key=>area.querySelector('[data-'+key+']');
+ const button=el('speak'),make=el('produce'),notice=el('progress'),save=el('save'),watch=el('watch'),cancel=el('cancel');
+ const synth=window.speechSynthesis;
+ let active,utterance,closed=false,url,abort,pcm,enabled=true;
+ const cues=board.readingTrack?.length?board.readingTrack:board.shots;
+ function pause(){
+  if(utterance){synth?.cancel();utterance=null}
+  active=null;
+ }
+ function move(frame){
+  if(!enabled||closed||abort)return;
+  const next=cues.find(c=>frame>=c.start&&frame<c.start+c.frames);
+  if(!next||next===active)return;
+  pause();active=next;
+  const voice=synth?.getVoices?.().find(v=>v.localService&&/^zh[-_](CN|Hans|cmn)/i.test(v.lang));
+  if(!voice||!window.SpeechSynthesisUtterance){
+   notice.textContent='当前设备没有本地普通话朗读。点击「生成有声版」即可自动配音。';
+   return;
+  }
+  const words=next.text||next.caption;
+  const value=words.slice(Math.min(words.length-1,Math.floor(Math.max(0,frame-next.start)*words.length/next.frames)));
+  const u=utterance=new SpeechSynthesisUtterance(value);
+  u.lang=voice.lang;u.voice=voice;
+  u.rate=Math.min(1.42,Math.max(.88,words.replace(/[，、。？！…,.?!]/g,'').length*board.fps/next.frames/4.15));
+  u.onerror=()=>{if(u===utterance&&!abort)notice.textContent='本地朗读暂不可用，可以生成带配音的文件。'};
+  synth.speak(u);
+ }
+ const progress=msg=>{if(!closed)notice.textContent=msg};
+ button.onclick=()=>{
+  enabled=!enabled;
+  button.setAttribute('aria-pressed',String(enabled));button.textContent=enabled?'朗读已开':'朗读已关';
+  if(!enabled)pause();
+ };
+ cancel.onclick=()=>abort?.abort();
+ watch.onplay=()=>controller.lock(true);
+ watch.onpause=watch.onended=()=>controller.lock(false);
+ const player=$('player');
+ if(player&&original){
+  player.addEventListener('play',()=>{watch.pause();controller.stop();if(!player.muted)move(Math.floor(player.currentTime*board.fps))});
+  player.addEventListener('timeupdate',()=>{if(!player.paused&&!player.muted)move(Math.floor(player.currentTime*board.fps))});
+  for(const ev of ['seeking','pause','ended','volumechange'])player.addEventListener(ev,pause);
+ }
+ make.onclick=async()=>{
+  if(abort||closed)return;
+  watch.pause();player?.pause?.();controller.lock(true);
+  make.disabled=true;cancel.hidden=false;
+  abort=new AbortController();
+  const {signal}=abort;
+  let unstick,timedOut=false,step='准备旁白';
+  const timeout=()=>{clearTimeout(unstick);unstick=setTimeout(()=>{timedOut=true;abort?.abort()},180000)};
+  const report=t=>{if(!signal.aborted){step=t;timeout();progress(t)}};
+  let finish;
+  const cancelled=new Promise((_,reject)=>{finish=()=>reject(Error('已取消本机配音。'));signal.addEventListener('abort',finish,{once:true})});
+  // Treat cancel as a completed transition even when a browser module
+  // download or hardware encoder queue never settles.
+  const build=async()=>{
+   report('正在按本版定稿准备旁白…');
+   const [{renderSpeech},{videoWithVoice}]=await Promise.all([import('./studio-voice.js'),import('./studio-voice-film.js')]);
+   if(signal.aborted)return;
+   if(!pcm)pcm=await renderSpeech(board,report,signal);
+   if(!original&&!controller.view().stage){
+    report('正在等待本镜三维画面…');
+    const end=Date.now()+15000;
+    while(!controller.view().stage&&!signal.aborted&&!closed&&Date.now()<end)await new Promise(r=>setTimeout(r,100));
+   }
+   if(closed||signal.aborted)return;
+   const blob=await videoWithVoice({board,pcm,original,...controller.view(),progress:report,signal});
+   if(signal.aborted||closed)return;
+   if(url)URL.revokeObjectURL(url);
+   url=URL.createObjectURL(blob);
+   watch.src=save.href=url;
+   watch.hidden=save.hidden=false;make.hidden=true;
+   save.download=(original?'成片':'三维预演')+'-普通话配音.mp4';
+   progress('已核对 H.264 画面、AAC 旁白与片长。文件仅在本机生成，请保存后再离开。');
+  };
+  try{await Promise.race([build(),cancelled])}catch(e){
+   progress(timedOut?'本机合成超过 3 分钟没有进度，已停在「'+step+'」。可重试配音，无需重新写稿。':
+    signal.aborted?'本机合成已停止，原稿和分镜都在。':
+    /^[\u4e00-\u9fa5]/.test(e.message)?e.message:'当前浏览器未能完成合成。请保持页面打开，使用新版 Chrome 或 Edge。');
+  }finally{
+   clearTimeout(unstick);
+   signal.removeEventListener('abort',finish);
+   abort=null;
+   if(!closed){controller.lock(false);cancel.hidden=true;make.disabled=false}
+  }
+ };
+ return {move,pause,dispose(){
+  closed=true;abort?.abort();pause();
+  if(url)URL.revokeObjectURL(url);
+  watch.onplay=watch.onpause=watch.onended=null;
+ }};
+}
+
+export function sfMount(board,root,original=null,catalogue=[]){
  const host=$('sf-canvas'),msg=$('sf-status'),poster=$('sf-fallback'),slider=$('sf-seek'),play=$('sf-play'),time=$('sf-time');
  const choices=[...root.querySelectorAll('[data-shot]')];
  const {shots,frames,fps}=board;
  let player,failed=false,active,serial=0,stopped=false,playing=false,raf=0,offset=0,frame=0,engine;
- const stop=()=>{playing=false;cancelAnimationFrame(raf);play.textContent='播放'};
+ let narration,locked=false;
+ const stop=()=>{playing=false;cancelAnimationFrame(raf);play.textContent='播放';narration?.pause()};
+ narration=sfNarration(board,root,original,{
+  stop,view:()=>({stage:player,screen:host.querySelector('canvas'),catalogue}),
+  lock(state){
+   if(stopped)return;
+   if(state)stop();
+   locked=state;
+   play.disabled=state||failed;slider.disabled=state;
+   for(const b of choices)b.disabled=state;
+   if(!state&&!failed)seek(frame);
+  }
+ });
  function notice(text,hero){
   host.hidden=!!text;
   msg.hidden=!text;msg.textContent=text||'';
@@ -134,6 +255,7 @@ export function sfMount(board,root){
   try{
    notice('');
    player.draw(s,(frame-s.start)/(s.frames-1));
+   if(playing)narration?.move(frame);
    const next=shots[s.index];
    if(next&&!next.gap&&s.start+s.frames-frame<=fps*2&&!player.ready(next)&&!navigator.connection?.saveData)
     player.load(next).catch(()=>{});
@@ -154,7 +276,7 @@ export function sfMount(board,root){
  }
  function seek(value){
   const next=shots.find(s=>value>=s.start&&value<s.start+s.frames);
-  if(!next||stopped)return false;
+  if(!next||stopped||locked)return false;
   const changed=active!==next;
   if(changed){
    serial++;active=next;
@@ -174,7 +296,7 @@ export function sfMount(board,root){
   play.disabled=false;
   if(player?.ready(next))return show(next);
   const token=++serial;
-  notice('正在读取本镜三维资产…',next.assets[0]);void load(next,token);return false;
+  narration?.pause();notice('正在读取本镜三维资产…',next.assets[0]);void load(next,token);return false;
  }
  function jump(i){stop();seek(shots[i-1].start)}
  for(const b of choices)b.onclick=()=>jump(+b.dataset.shot);
@@ -182,7 +304,9 @@ export function sfMount(board,root){
   jump(+b.dataset.previs);$('sf-previs').scrollIntoView({block:'center'});
  };
  play.onclick=()=>{
+  if(locked)return;
   if(playing){stop();return}
+  if(original)$('player')?.pause?.();
   play.textContent='暂停';playing=true;
   if(seek(frame>=frames-1?0:frame))arm();
  };
@@ -191,5 +315,5 @@ export function sfMount(board,root){
  const hidden=()=>{if(document.hidden)stop()};
  document.addEventListener('visibilitychange',hidden);
  seek(0);
- return ()=>{stopped=true;stop();document.removeEventListener('visibilitychange',hidden);player?.dispose()};
+ return ()=>{stopped=true;stop();narration?.dispose();document.removeEventListener('visibilitychange',hidden);player?.dispose()};
 }

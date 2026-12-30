@@ -32,6 +32,16 @@ for(const dir of ['studio','renderer','tests','drizzle'])for(const f of readdirS
  if(f==='__pycache__')continue;
  assert.ok(paths.has(dir+'/'+f),'未登记文件 '+dir+'/'+f);
 }
+// The isolated runner lives in the source package only. Never bundle the
+// model, private receipts, credential cache or trial media into either tree.
+const runner=['check_delivery.py','compose.py','delivery.py','infer.py','media_manifest.py','pack_voice.py','render_board.py','run.mjs','run_checks.py','surfaces.mjs'];
+assert.deepEqual(readdirSync(resolve(root,'runner')).filter(n=>n!=='__pycache__').sort(),runner);
+for(const name of runner){
+ const file=realpathSync(resolve(root,'runner',name));
+ assert.ok(file.startsWith(root+sep+'runner'+sep)&&statSync(file).isFile());
+ if(name.endsWith('.mjs'))execFileSync(process.execPath,['--check',file],{cwd:root});
+ else execFileSync('python3',['-B','-c','import ast,sys,pathlib; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())',file],{cwd:root});
+}
 if(other){
  for(const name of ['build.mjs','baseline/adapter.mjs','archive/v4r1/manifest.json','renderer/scene.py','renderer/atelier.py','studio/proof.js','studio/node.public','studio/library.public','vendor/shot-stage.js','renderer/fit-index.json','studio/link-worker.zip','archive/fittings/SINK.01.glb']){
   assert.ok(statSync(resolve(other,name)).isFile(),'私有依赖缺失 '+name);

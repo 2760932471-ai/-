@@ -19,6 +19,7 @@ export const sfScreen=(()=>{
   // interaction or facial response the viewer would actually need to see.
   const clauses=String(value||'').split(/[，。；？！,;!?\n]/u);
   return clauses.some(s=>!absent.test(s)&&(
+   /(?:说|问|喊|回了句|回答|低声|小声|对话|笑着|说道|开口)(?:了|道|了一句|一声)?[：:]?\s*[‘“「『"']|(?:他|她|孩子|小孩|大人|老人|家人|顾客|客人|妈妈|爸爸|男生|女生|男孩|女孩|对方)(?:正|在|一起|突然|已经|一边|慢慢|转身|弯腰|边){0,3}(?:蹲|玩耍|哭|拥抱|走了过来|拉(?:住|他|她)|摔|滑落|跌倒|伸手(?:拉|拿|去|进))|(?:身体|身子|双脚|双腿)(?:会|总|慢慢|一直)?(?:往下|向前|向后|突然)(?:滑|靠|仰|弯|倾)/u.test(s)||
    /(?:真人|演员|模特|人物|角色)(?:入镜|出镜|演示|演绎|动作|走|说|对话|互动|坐|表演)|(?:眼神|目光)(?:交流|相对|交汇|对上)|(?:面部|脸部)(?:特写|表情)|(?:侧|转|扭|仰|抬|低)(?:过|一下|着|起|下)?(?:脸|头|身子)(?:来|去|听|看向|问|说|笑|对|望|向)|(?:忍着|忍不住|憋着|相视|对视|抿嘴|会心一|互相一|冲.{1,5})笑|(?:附耳|耳语|交头接耳|窃窃私语|说悄悄话|拥抱|对视|握手|击掌|亲吻|拥吻|嘴型|口型同步)|(?:俩人|两人|二人|两个人|彼此|对方|他俩|她俩|夫妻|情侣).{0,8}(?:相拥|依偎|并肩坐|挨着坐|相视|交谈|低声说|聊起|一人一边|互看|表情|笑脸)|(?:伸手|双手|手部特写|手指).{0,5}(?:推开|取出|敲|碰|拉|拧|指向|按下|拿起|抚摸|捏住)/u.test(s)));
  }
  function route(value){
@@ -54,7 +55,7 @@ export const sfScreen=(()=>{
    const link=links?.find(v=>v.line===i+1);
    if(!link)return [];
    const at=line.indexOf(link.anchor);
-   return at<0?[]:[{...link,start:start+at,end:start+at+link.anchor.length}];
+   return at<0?[]:[{...link,start:start+at,end:link.lineSpan?offset:start+at+link.anchor.length}];
   });
   offset=0;
   return fragments.map(f=>{
@@ -65,10 +66,307 @@ export const sfScreen=(()=>{
  return {story,map,actor,actorMsg,related,route,routeMsg,direction};
 })();
 
+// Let the writer inspect what a model actually shows. These hints come from
+// nominal geometry, not promised sizes, features, comfort or sales copy.
+function sfOutlineHint(name){
+ const model=sfBuiltLayout(name);
+ if(!model?.parts?.length)return [];
+ const boxes=model.parts.filter(([kind])=>kind!=='bar').map(([,x,y,z,w,h,d])=>[x-w/2,x+w/2,z-d/2,z+d/2,y-h/2,y+h/2]);
+ if(!boxes.length)return [];
+ const low=i=>Math.min(...boxes.map(b=>b[i])),high=i=>Math.max(...boxes.map(b=>b[i]));
+ const x=low(0),width=high(1)-x,z=low(2),depth=high(3)-z;
+ if(!(depth>0&&width>0))return [];
+ const outline=[];
+ if(model.mount==='wall')outline.push('墙上固定');
+ else if(model.mount==='counter')outline.push('底部落在台面');
+ // Sample the footprint, not the material description or a color name.
+ const ends=[.15,.5,.85].map(r=>Math.max(...boxes.filter(b=>b[0]<=x+r*width&&b[1]>=x+r*width).map(b=>b[3])));
+ if(ends.every(Number.isFinite)){
+  const near=ends.map(v=>(v-z)/depth);
+  if(Math.max(...near)-Math.min(...near)<.09&&width>depth*1.65)outline.push('横向延伸，从上方看前沿近似齐平');
+  else if(near[0]-Math.max(near[1],near[2])>.29||near[2]-Math.max(near[0],near[1])>.29)outline.push('从上方看一端向前伸出，另一端较浅');
+ }
+ const floor=low(4),total=high(5)-floor;
+ const feet=boxes.filter(b=>b[4]<floor+.02*total&&b[1]-b[0]<width*.13);
+ // Parts buried under a deep overhang are not reliable evidence in a
+ // portrait shot. Only advertise supports with a clear sightline.
+ if(feet.length>=3&&feet.every(b=>b[5]-floor>total*.18)&&
+    feet.filter(b=>b[3]>=z+depth*.91).length>=2)outline.push('底部可见分开的支脚');
+ return outline;
+}
+function sfVisibleResources(task,stock,brief){
+ const subject=sfNormalize(task.plan.goal);
+ const ranked=sfRank(stock,subject,{series:task.plan.series});
+ const hits=ranked.slice(0,10).map(v=>v.row);
+ const types=new Set(ranked.map(r=>r.row.type));
+ const relevant=sfCraftTypes.filter(([name,rx,family])=>family&&types.has(family)||rx.test(brief)||sfScreen.related(subject,name));
+ const focus=hits.map(r=>{
+  // Key observations by the actual geometry. Old bundles, replaced
+  // assemblies, and personal models cannot inherit a name-only match.
+  const traits=typeof SF_VERIFIED_OUTLINES==='undefined'||r.fit||r.made?[]:SF_VERIFIED_OUTLINES[r.sha];
+  return {name:r.name,source:'库内',visible:[r.fit?.label,r.rig!=='still'&&r.motion,
+    ...Array.isArray(traits)?traits:[]].filter(Boolean)};
+ });
+ for(const [name] of relevant)focus.push({name,source:'可当场装配的示意件',visible:sfOutlineHint(name)});
+ return focus;
+}
+// Use only positive geometry witnesses. A name, product category or
+// absence of a measurement never substantiates a shape. Limit to a single
+// subject: differently shaped objects may intentionally share a sentence.
+function sfObjectTraits(name,stock){
+ const r=stock.find(r=>r.name===name);
+ if(r?.made)return typeof SF_VERIFIED_LAYOUTS!=='undefined'&&SF_VERIFIED_LAYOUTS[name]===r.sha?sfOutlineHint(name):[];
+ if(r)return typeof SF_VERIFIED_OUTLINES==='undefined'||r.fit?[]:SF_VERIFIED_OUTLINES[r.sha]||[];
+ return sfOutlineHint(name);
+}
+// The sign of a horizontal projection gives no evidence of a vertical
+// difference. A question about viewpoint is not a claimed measurement.
+export function sfSourcePhrase(value,traits){
+ // Bind to the measured sentence, never store free-form model descriptions
+ // in the evidence slot. Allow harmless differences in spaces/punctuation.
+ if(typeof value!=='string'||value.length>120||!Array.isArray(traits))return '';
+ const canonical=s=>s.normalize('NFKC').replace(/[\p{Z}\p{P}\s]/gu,'');
+ const key=canonical(value);
+ if(!key)return '';
+ const exact=traits.filter(s=>canonical(s)===key);
+ if(exact.length===1)return exact[0];
+ const matching=traits.filter(s=>key.length>=6&&canonical(s).includes(key));
+ return matching.length===1?matching[0]:'';
+}
+// The writer may cite a true measurement of the right item while
+// discussing a different feature. Prefer the one matching observation
+// only if the model's original source was valid and the subject is fixed.
+// Never manufacture an observation from the narration.
+export function sfMatchingObservation(caption,value,traits){
+ const original=sfSourcePhrase(value,traits);
+ if(!original||traits.length<2)return original;
+ const features=[
+  /(?:弧形|弧度|弧线|曲面|曲线|弯曲)/u,
+  /(?:前沿|边缘|边线|齐平|对齐|平齐|平直|直线)/u,
+  /(?:两端|两头|一头|一端|两侧)/u,
+  /(?:朝前|向前|靠前|前伸|伸出|前后|深浅|较浅)/u,
+  /(?:宽度|横向展开|横向延伸|比.{1,3}宽|宽大于|宽于)/u,
+  /(?:高度|高于|比.{1,3}高|高大于|竖向延伸)/u,
+  /(?:支脚|底脚|底座|支腿|底部)/u,
+  /(?:固定|安装|挂在|放在|落在|安装位置)/u,
+ ];
+ const active=features.filter(re=>re.test(caption));
+ if(!active.length)return original;
+ const exact=traits.filter(s=>active.every(re=>re.test(s)));
+ return exact.length===1?exact[0]:original;
+}
+export function sfUnsupportedAxis(text,traits){
+ const known=Array.isArray(traits)?traits.join('，'):'';
+ if(!/(?:从上方|从上面|俯视|前沿|进深|前伸|靠前)/u.test(known)||/(?:上下|高低差|不一样高|两端.{0,6}高度)/u.test(known))return false;
+ // Equality is a measurement too. A horizontal projection cannot
+ // establish even a zero vertical difference between two endpoints.
+ if(String(text||'').split(/[，,。！；;!\n]/).some(c=>
+  !/(?:未必|可能|看不出|难以|无法|不确定|没法|不代表|并非|不能|没有证据|是否|是不是|有没有|[？?])/u.test(c)&&
+  /(?:两端|一端|两头|两侧|两边|中间|边缘|前沿|前端).{0,8}(?:(?:没有|毫无|不存在)(?:任何|一点)?(?:高低差|高度差|落差)|(?:翘|抬|垫|抬起)(?:得|的|起来)?(?:最|偏|太|更)?高|(?:完全|一样|一般|都是|等|同样)高(?!度)|高度(?:相同|一致|一样|齐平))/.test(c)))return true;
+ return String(text||'').split(/[，,。！；;!\n]/).some(clause=>
+  !/(?:没有|无明显|看不出|不能|是否|还需|是不是|分不清|不一定|不代表|不要|并非|不是|未必|不能确定|[？?])/u.test(clause)&&
+  /(?:(?:一端|两端|一头|两头|两边|一边|一侧|中间|前端)(?:明显|略微|会|比(?:中间|两头|另一端|两侧))?(?:很|更|最|略|偏)?(?:低|高|矮)(?!度)|高低(?:起伏|差|位置|错落|不同|不一|明显|变化|落差|先后|不齐)|(?:一端|两端|端部|一边|一侧|两头|前沿|前端).{0,6}(?:高低|更高|更矮|更低|一样高|不等高|一高一低|高度差))/u.test(clause));
+}
+export function sfContraryShape(text,traits){
+ if(!Array.isArray(traits)||!traits.length)return false;
+ const known=traits.join('，');
+ const curve=/两端比中间更靠前/.test(known),flat=/前沿近似齐平/.test(known),offset=/一端向前伸出，另一端较浅/.test(known);
+ if(Number(curve)+Number(flat)+Number(offset)!==1)return false;
+ return String(text||'').split(/[。！；;!\n]/).some(clause=>{
+  if(/[?？]|是否|有没有|不一定|未必|如果|假如|相比|对比|并非|并不|不是|不像|不要|不能|看不出|高低|高度/.test(clause))return false;
+  const straight=/(?:前沿|前缘|前边缘|前端|最前面|前边线).{0,7}(?:笔直|一条直线|齐平|在同一条线上)/.test(clause);
+  const step=/(?:一端|一侧|一头|一边).{0,9}(?:前伸|伸出|靠前|更深|长出).{0,8}另(?:一端|一侧|一头|一边).{0,6}(?:浅|短|后|不伸|平齐)/.test(clause);
+  const bow=/(?:两端|两头|两侧).{0,8}(?:向前伸|向前弯|比中间.{0,3}(?:靠前|更深|突出))|(?:前沿|前缘|前边缘).{0,5}(?:弧线|弯曲|弧形)/.test(clause);
+  const inward=/(?:两端|两边|两头|两侧).{0,5}(?:更靠后|往后|内收|向内凹|向后缩|向后收)|(?<!比)中间(?:部分)?(?:明显|更|比两端更)?(?:靠前|向前凸|最突出)/u.test(clause);
+  return curve&&(inward||straight||step)||flat&&(step||bow)||offset&&(bow||straight);
+ });
+}
+// An assertion about height needs a vertical witness. An outline measured
+// in plan is no such witness. Use the generated mesh recipe, never its name.
+function sfGeometryIssue(line,subject){
+ const parts=sfBuiltLayout(subject||'')?.parts;
+ if(!parts?.length)return '';
+ const boxes=parts.filter(p=>p[0]!=='bar');
+ if(!boxes.length)return '';
+ const bottom=Math.min(...boxes.map(p=>p[2]-p[5]/2));
+ const top=Math.max(...boxes.map(p=>p[2]+p[5]/2));
+ const l=Math.min(...boxes.map(p=>p[1]-p[4]/2)),r=Math.max(...boxes.map(p=>p[1]+p[4]/2));
+ const side=[l+(r-l)*.15,r-(r-l)*.15].map(x=>boxes.filter(p=>Math.abs(p[1]-x)<=p[4]/2));
+ if(!side.every(a=>a.length))return '';
+ const span=(axis,i)=>Math.max(...side[i].map(p=>p[axis]+p[axis+3]/2));
+ const height=Math.abs(span(2,0)-span(2,1))/(top-bottom);
+ const depth=Math.abs(span(3,0)-span(3,1))/(Math.max(...boxes.map(p=>p[3]+p[6]/2))-Math.min(...boxes.map(p=>p[3]-p[6]/2)));
+ for(const clause of String(line||'').split(/[，。；！,;!]/)){
+  if(/没有|无明显|看不出|是否|吗|[?？]|未必|无法|不一定|不代表/.test(clause))continue;
+  if(height<.05&&/(?:两端|两边|左右|一头|一侧|一端|一边|两侧).{0,9}(?:(?:高度|高低)(?:有|不|差)|(?:更|较|偏)[高矮低]|高.{0,5}[矮低]|[矮低].{0,5}高)|明显(?:的)?高低差/.test(clause))
+   return '模型两端没有口播所说的明显高度差。请区分前后深度与上下高度。';
+  if(depth<.06&&/(?:一头|一侧|一端|一边).{0,6}(?:靠前|前伸|向前延伸|向前伸|更深|更浅|凸出|突出)/.test(clause)||
+     depth>.3&&/(?:前沿|前缘|前边|两端).{0,6}(?:平直|齐平|一条直线|一样深)/.test(clause))
+   return '口播的前后关系与模型俯视轮廓不符。';
+ }
+ return '';
+}
+// A model may return a single nested list or two aligned lists. Missing
+// camera suggestions are recoverable only when their indices are known.
+// Keep all words from one source. Never guess an ambiguous pairing.
+// An atomic beat links the spoken words to their requested evidence.
+// A response with two conflicting sources of narration is inadmissible.
+export function sfBeatDraft(entry,textOnly=false){
+ if(entry?.beats==null)return entry;
+ const rows=entry.beats;
+ if(textOnly||['lines','voice','narration','show','shots'].some(k=>entry[k]!=null)||
+    !Array.isArray(rows)||rows.length<2||rows.length>6||
+    rows.some(r=>typeof r?.caption!=='string'||!r.caption.trim()||typeof r?.subject!=='string'||!r.subject.trim()))return null;
+ return {...entry,lines:rows.map(r=>r.caption),show:rows.map((r,i)=>({
+  line:i+1,anchor:r.caption.trim().slice(0,32),subject:r.subject,mode:r.mode||'shape',zone:r.zone
+ }))};
+}
+export function sfCorrectedDraft(prior,screen,revised){
+ const words=t=>String(t||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+ const lines=revised.script.lines,body=words(lines.join(''));
+ return screen?.pending?.length>0&&revised.readiness===3&&revised.screen.pending.length===0&&
+  revised.screen.links.length===lines.length&&screen.pending.every(({line})=>{
+   const bad=words(prior.lines[line-1]);
+   return !!bad&&!body.includes(bad);
+  });
+}
+// A set of complete alternative directions must never become a bag of
+// interchangeable lines. Retain original positions when rejecting a take.
+// Split only inside a linked utterance. A long caption can use more
+// than one wire slot, but a neighbouring shot must never inherit its words.
+export function sfUtteranceCuts(lines,segment){
+ if(!Array.isArray(lines)||lines.length<2||lines.length>6)return null;
+ const pieces=[];
+ for(const [i,line] of lines.entries()){
+  if(typeof line!=='string'||!line||line.length>192)return null;
+  const n=Math.ceil(line.length/32);
+  if(pieces.length+n>6)return null;
+  const parts=n===1?[line]:segment({lines:[line]},n);
+  if(!parts||parts.join('')!==line||parts.some(t=>!t||t.length>32||!/[\p{Script=Han}]/u.test(t)))return null;
+  for(const caption of parts)pieces.push({sourceLine:i+1,caption});
+ }
+ return pieces;
+}
+export function sfWholeSentence(line){
+ if(typeof line!=='string')return false;
+ const end=line.trim();
+ if(!end||/[，,、：:；;…]$/u.test(end))return false;
+ if(/[。！？!?][”’」』"']?$/.test(end))return !/(?:是不是比|比中间更|所以才|因为它|还是要|这就|如果是)[。！？!?][”’」』"']?$/u.test(end);
+ return !/(?:是不是比|比中间更|所以才|因为它|还是要|这就|如果是|的|和|比|还要|跟|而且|所以|因为|从|先看这|没有|但是|然后|以及|比前后|前后)$/u.test(end)&&end.length<26;
+}
+export function sfTakeOptions(doc){
+ if(!doc||Object.keys(doc).length!==1||!Array.isArray(doc.takes)||doc.takes.length<1||doc.takes.length>2)return [];
+ return doc.takes.flatMap((item,i)=>{
+  if(!item||Object.keys(item).some(k=>!['title','idea','shots'].includes(k)))return [];
+  const draft=sfLinkedDraft(item);
+  if(!draft||!item.shots.every(s=>typeof s?.visual==='string'&&s.visual.trim()&&
+    sfWholeSentence(s.caption)&&s.caption.trim().length<=180&&typeof s.subject==='string'&&s.subject.trim()))return [];
+  return [{position:i+1,draft}];
+ });
+}
+export function sfVisibleCount(value){
+ // Use only explicit simultaneous comparisons; "three things to check"
+ // is a list, not an instruction to place three models in the scene.
+ const v=String(value||'');
+ const n=/(?:这|把|将|用|拍|展示|对比|看)?([两二三四五六2-6])(?:款|件|台|组|把|种)(?!事|方法|办法|选择|问题|看法|情况|重点|地方|角度|细节)/u.exec(v);
+ if(!n||!/(?:同框|同时|一起|并排|左右对照|同屏|俯拍[二两三四五六2-6]款)/u.test(v))return 1;
+ return ({两:2,二:2,三:3,四:4,五:5,六:6})[n[1]]||Number(n[1]);
+}
+export function sfLinkedDraft(doc){
+ if(!doc||doc.candidates!=null||!Array.isArray(doc.shots))return null;
+ const rows=doc.shots;
+ const lines=doc.lines??rows.map(s=>s?.caption);
+ if(!Array.isArray(lines)||lines.length<2||lines.length>6||!rows.length||rows.length>lines.length||
+   lines.some(t=>typeof t!=='string'||!t.trim()))return null;
+ const marked=rows.some(s=>s?.index!=null);
+ if(!marked&&rows.length!==lines.length)return null;
+ const show=[];
+ for(const [i,row] of rows.entries()){
+  const n=marked?row?.index:i+1;
+  if(!Number.isInteger(n)||n<1||n>lines.length||show.some(v=>v.line===n)||
+    typeof row?.subject!=='string'||(row.caption!=null&&row.caption!==lines[n-1]))return null;
+  const mode=['doors','chair','tray','drawer'].includes(row.motion)?row.motion:
+   row.view==='detail'?'detail':row.mode==='compare'?'compare':'shape';
+  show.push({line:n,anchor:lines[n-1].slice(0,32),subject:row.subject,mode});
+ }
+ return {...doc,lines,show};
+}
+
+// Do not convert a plan view to a conclusion about the viewer's house.
+// A prompt to check clearance is different from asserting that it fits.
+export function sfClearanceClaim(text){
+ // Separate questions, reservations and instructions to measure from
+ // assertions about the result. Check each clause independently.
+ const open=/(?:[？?]|是否|能否|会不会|有没有|放不放得下|能不能|吗[呢呀]?$|看看|检查|确认|核对|试试|未必|不一定|不能判断|不能保证|不代表|无法判断|可能|也许|要实测|说不准|担心|不确定|无法确定|不保证)/u;
+ const advice=/(?:还要|需要|最好|记得|务必|应该|请|要给|要在|要为|要先|要留出|别忘|预先|提前|量一量|试着|要不要|要看|如何|怎么|看下|^留出|^腾出|^预留|^要摆|^若|^如果|^假如|^当|^万一|^一旦|^怕|(?:的?时候|时|的话)[呀呢啊]?[”’」』"']?\s*$)/u;
+ const result=/(?:刚好|正好|恰好|足够|刚巧|轻松|足以|完美|不再|能|可以|就|还|刚)(?:能|可|可以|再|还|多){0,2}(?:(?:摆|放|塞|容|装)(?:进|下|得下|得进)|留出|空出)|挡路|碍事|堵路|占地方|不占地|不占空间|节省空间|腾出空间|摆不下|放不下|放得下|摆得下|容得下/u;
+ const cleared=/(?:留出|腾出|让出|空出|省下|省出).{0,8}(?:走道|过道|通道|通路|走廊|动线|空间|位置|地方)/u;
+ const change=/(?:挤占|侵占|堵死|挤压|压缩|拓宽|挤窄|挡住|占满|堵住|留出更多|省出更多).{0,5}(?:走道|过道|通道|通路|门口|入口|出入口|走廊|活动空间)|(?:过道|通道|走道|走廊|进门|出入|门口|入口|活动空间|房间|客厅).{0,7}(?:更窄|变窄|宽敞了|更宽敞|变宽|过不去|挤不下|走不了|堵住了)/u;
+ // Shape measurements do not establish passage through an actual room or extra storage capacity.
+ const access=/(?:肯定|一定|必然|就能|保证|绝对|比.{1,10}(?:更|还|好)|明显更).{0,15}(?:好转身|转身|通行(?!证)|走动|出入|进出|侧过身|侧着身|侧身|让路|绕行|绕路|错身|够走|容得下|摆得下)|(?:转身|出入|经过|通行|进出|过人|走动).{0,5}(?:(?:必[须需]|[都就还]得|[不无][必需用]).{0,4}(?:侧|绕|挪|转|让|躲|走|过|身)|更(?:容易|方便|轻松|顺畅|困难))|(?:可以|还能|就能|足以|能|可)(?:再|额外)?多(?:摆|放|收纳|塞|装)(?!少|得下吗)/u;
+ const guaranteed=/(?:肯定|一定|绝对|保证|就能|才会|再也不|完全不会).{0,4}(?:放得下|放得进|摆得下|装得下|挤占|挡路|堵路)/u;
+ return String(text||'').split(/[，,。；;！!\n]/).some(v=>!open.test(v)&&
+  (guaranteed.test(v)||access.test(v)||!advice.test(v)&&(change.test(v)||result.test(v)||cleared.test(v))));
+}
+
+// The director proposes a duration. In an untimed commission allow
+// audible speech and pauses, even if all proposed cuts were two seconds.
+// An explicit total and the fixed durations of revisions remain binding.
+export function sfSpokenSeconds(caption,suggested,flexible){
+ const text=String(caption||''),base=Number(suggested)||text.length/4.5;
+ const count=(text.match(/[\p{L}\p{N}]/gu)||[]).length;
+ const pauses=(text.match(/[，、,；。？！?!](?=.+)/gu)||[]).length;
+ const speech=flexible&&count?count/4.65+Math.min(.54,pauses*.14)+.39:0;
+ return Math.max(2,Math.min(6,Math.max(base,speech)));
+}
+function sfWholeShape(value){
+ return /前沿|前缘|前边缘|两端|两头|一端|一头|轮廓|横向延伸|沿一条|前伸|向前伸|伸出去|弧线|弧度|排成|全貌|整体外形|占地|占位|进深|深浅|一字排开|连成一条|从上往下看|从上方看|俯身看|俯瞰|俯看|俯视图|前后对齐|整体形状|两边都|伸出来的部分/.test(value);
+}
+// A rhetorical question followed by a product suggestion can imply
+// efficacy just as strongly as a literal promise. Read the adjacent
+// sentences together. A warning to verify an unproven claim is different.
+function sfImpliedOutcome(lines,cited=[]){
+ const exempt=new Set(cited.map(c=>c.line));
+ const symptom=/腰酸|腰疼|腰痛|脊椎|颈椎|腿麻|背痛|肩酸|腰背|头痛|关节痛|失眠|不舒服|不舒适|伤腰|过敏|疼痛|坐垮|塌陷|压垮|一坐就塌|会变形|会断裂|会打滑|会摔倒|会倾倒|易翻倒|不结实/;
+ const relief=/试试|换(?:成|个|一|种)|[优首挑选]选|就选|可以选|建议选|不妨选|你选|选它|试一试|挑这|买这|带回家|用这|推荐|解决|改善|减轻|不压|支撑|防止|缓解|有效|靠它|用它/;
+ const boundary=/不代表|不意味|不等于|别只看|没法判断|不能判断|判断不了|不能靠|看不出|无法|需要.{0,8}(?:验证|试|测)|亲自.{0,6}试|请.{0,3}(?:核实|咨询)|不保证|未必|不能保证|不能证明/;
+ for(const [i,line] of lines.entries()){
+  if(!symptom.test(line)||exempt.has(i+1))continue;
+  const window=line+(lines[i+1]||'');
+  if(!boundary.test(window)&&relief.test(window))return i+1;
+ }
+ return 0;
+}
+export function sfUnprovenEffect(line){
+ // A visible change of viewpoint does not substantiate a promised result.
+ // Reject unsubstantiated performance or health claims even if the
+ // response calls its own evidence a simple static close-up.
+ const assertions=String(line||'').split(/[，。；！？,;!?\n]/).filter(v=>v&&
+  !/(?:吗|么|能不能|是不是|稳不稳|好不好|可以吗)[呀呢啊]?[”’」』"']?\s*$/u.test(v)&&
+  !/(?:不能|不代表|不意味|不证明|并不|不等于|无法|未必|能否|能不能|是否|可能|请先|不要|别看|别只看|试试|有待|要实测)/u.test(v));
+ // A preference can inform a choice, not guarantee a purchase.
+ if(assertions.some(v=>/(?:挑|选|买|入手|下单).{0,10}(?:准|保证|肯定|一定|绝对|包你)(?:没错|不会错|没问题|不会后悔|不会踩雷|不后悔|不会失望)/u.test(v)))return true;
+ // An item's shape cannot establish the intended buyer or how the
+ // person's body will feel in contact with it. Leave neutral choices
+ // and invitations to check the fit in person alone.
+ if(assertions.some(v=>
+  !/(?:试过|试了才|亲自试|试一试|感受一下|自己试|会不会|什么感觉|舒不舒服|适不适合|得先试)/u.test(v)&&
+  (/(?:特意|专门|量身|专属)(?:为|给|替).{1,14}(?:准备|设计|打造|研发|定制)|专为.{1,12}(?:人|家庭|用户|孩子|长辈|你|我|朋友|群体|顾客)(?:而|所)?(?:准备|设计|打造|研发|定制)/u.test(v)||
+   /(?:坐|躺|靠|穿|握|摸|拿|背|踩|戴|睡|用|闻|吃|喝)(?:进去|下来|下去|上去|起来|在上面|在里面|到手|在手里|在身上|上|着|下).{0,14}(?:包裹|拥抱|环抱|包围|环绕|贴身|放松|贴合|自在|舒服|舒适|轻盈|暖和|清凉|舒展|透气|省力|减压|轻松|柔软|不累)/u.test(v))))return true;
+ // Geometry does not prove a sensory experience, or guarantee the
+ // viewer will reach a purchase decision in a particular time.
+ if(assertions.some(v=>!/(?:什么感觉|感觉如何|感受如何|感觉怎样|会不会)/u.test(v)&&/(?:坐|躺|靠|穿|握|摸|拿|背|踩|戴|睡|用|闻|吃|喝)(?:上去|下去|起来|上后|上以后).{0,7}(?:像|仿佛|好比|犹如|好似|感觉|感到|觉得|如同|让人)|(?:就能|保证|一定|肯定|绝对|轻松|让你).{0,10}(?:秒选|秒懂|一下就挑|一眼选中|一秒选|立即选对|马上选对|选得最准)/u.test(v)))return true;
+ if(assertions.some(v=>/(?:防|防止|免|避免|不怕|不易|减少|消除|杜绝|远离|不再|无须担心|解决).{0,7}(?:磕|碰|撞|隐患|风险|摔|伤|夹手|烫|过敏|发霉)|(?:好|方便|容易|易于|轻松)(?:清洁|打理|清理|维护)|(?:不用|不必|无需|没必要).{0,4}(?:侧身|绕路|弯腰|踮脚|避让)|(?:节省|省|不占用|不占|腾出|不浪费)(?:地方|空间|过道|走道|通道|缝隙|面积)|(?:进出|走动|经过|通行).{0,4}(?:自如|方便|宽敞|顺畅|轻松)/u.test(v)))return true;
+ if(assertions.some(v=>/(?:最|更|超级|特别|非常|很|足够|都能)(?:节省|省|不占|省下|省出)(?:地方|空间|过道|走道|通道|面积)/.test(v)))return true;
+ if(assertions.some(v=>/(?:适合|适用|适配|专为|很搭|尤其适合).{0,7}(?:户型|公寓|小空间|大空间|狭窄|宽敞|所有人|所有家庭|任何家庭)|(?:让|显得|变得|看起来|看上去|视觉上|使).{0,8}(?:更宽敞|更显大|显得大|显大一圈|更通透|宽了不少)|(?:拉伸|扩展|扩大|增加|放大|延伸|拓宽|提升).{0,4}视觉(?:上|的|空间|宽度|纵深|高度|面积)|视觉(?:上|空间)?.{0,6}(?:拉伸|增大|放大|扩展|显大|显宽)/u.test(v)))return true;
+ if(assertions.some(v=>/(?:符合|贴合|保护|支撑|矫正|改善|呵护|减轻|缓解|稳住).{0,6}(?:身姿|身形|身体|脊背|脊柱|颈椎|腰椎|骨骼|压力|疼痛|疲劳)|(?:不滑不晃|不摇不晃|久坐不累|不会(?:滑落|侧翻|倾倒|绊倒|摔倒)|不怕(?:绊倒|滑倒|磕碰)|(?:坐|站|躺|睡|用|玩)(?:得|着)(?:更|很|特别)?(?:稳|舒服|舒适|安心|踏实|放心|安全)|(?:孩子|家人|大人|小孩|老人|使用|活动|走动).{0,7}(?:很安全|更安全|安全无忧|玩得安全|也省心)|(?:保证|保障|确保|绝对).{0,7}(?:安全|省力|效果|舒适))/u.test(v)))return true;
+ return assertions.some(v=>/(?:选对|用上|买回|摆上|装上|换上|拥有|只要|就能|立刻|瞬间|马上|从此|一定|保证|直接).{0,12}(?:更舒服|变舒服|更舒适|更高级|更省力|更安全|更高效|更省钱|变得整洁|焕然一新|告别烦恼|一劳永逸|再也不用|翻倍|事半功倍)/u.test(v))||/(?:选对|用上|买回|摆上|装上|换上|拥有|只要).{0,8}[，,](?:就|马上|立刻|一定).{0,6}(?:更安全|更舒服|更省力|变得整洁|翻倍)/u.test(line);
+}
+
 function sfStoryResources(task,made){
  const brief=sfNormalize([task.plan.goal,task.source.title,task.source.excerpt,task.script?.idea].join(' '));
  const stock=sfIndex(SF_LIBRARY.rows).filter(r=>!task.plan.series||task.plan.series==='auto'||r.series===task.plan.series||r.series==='COMMON');
- return {stock:stock.map(r=>[r.name,r.rig,...(r.fit?[r.fit.label]:[])]),shapes:sfCraftTypes.map(r=>r[0]),
+ return {focus:sfVisibleResources(task,stock,brief),stock:stock.map(r=>[r.name,r.rig,...(r.fit?[r.fit.label]:[])]),shapes:sfCraftTypes.map(r=>r[0]),
   personal:made.filter(r=>brief.includes(sfNormalize(r.name))).slice(0,12).map(r=>r.name),
   available:['静态外观、轮廓、整体与局部','已登记的部件运动','同一角度对照可见差异','可设计普通新静物'],
   unavailable:['真人、表情、交互表演、台词对口型','特效、实测、任意可动零件','未经装配验证的环境关系或路线']};
@@ -99,7 +397,7 @@ function sfScriptProof(task,script,candidate,made,previous,change){
   if(!corroborated&&(!inVoice||!sfMadeName(subject)))continue;
   if(corroborated)stock++;
   const region=mode==='detail'&&['top','base','left','right','center'].includes(zone)?{zone}:{};
-  links.push({line:i+1,anchor,subject,mode,...region});
+  links.push({line:i+1,anchor,subject,mode,...region,...(candidate.shots?.[i]?.caption===line&&line.length>32?{lineSpan:true}:{})});
  }
  for(const [i,line] of script.lines.entries()){
   const reason=sfScreen.actor(line)?sfScreen.actorMsg:sfFrameNeed(line)==='unsupported'?'口播所述动作没有相应的可动部件。':'';
@@ -195,8 +493,14 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
   const tagged=link?.subject;
   const row=stock.find(v=>v.name===tagged);
   const direct=hits.exact&&hits.names.length===1?hits.names[0]:'';
-  const mode=link?.mode||'';
   const rig=sfFrameNeed(caption);
+  // A generated block may use a broad noun in the caption and a
+  // precise, verified visible feature as the witness for its camera.
+  const observed=task.editorial?.framing===3&&tagged&&(!direct||direct===tagged)&&rig==='still'&&
+   parts.length===1&&link?.observed?sfSourcePhrase(link.observed,sfObjectTraits(tagged,stock)):'';
+  const whole=task.editorial?.framing===3&&rig==='still'&&(sfWholeShape(caption)||observed&&sfWholeShape(observed))&&
+   (!link||['shape','detail','compare'].includes(link.mode));
+  const mode=whole&&link?.mode==='detail'?'shape':link?.mode||'';
   const motion=rig!=='still'?rig:['doors','drawer','tray','chair'].includes(mode)?mode:'still';
   const direction=rig!=='still'&&rig!=='unsupported'?sfScreen.direction(caption):'';
   const agree=tagged&&(!hits.type||row?.type===hits.type||sfConcepts(tagged).some(t=>t.type===hits.type));
@@ -204,9 +508,10 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
   const required=[...new Set([...(hits.exact?hits.names:[]),...parts.map(v=>v.subject)
    .filter(n=>!direct||n===direct||caption.includes(n))])];
   const focus=[...new Set([subject,...required].filter(Boolean))];
-  const feature=mode==='detail'||/局部|细节|特写|近看|看清/.test(caption);
+  const feature=!whole&&(mode==='detail'||/局部|细节|特写|近看|看清/.test(caption));
   const route=mode==='route'||sfScreen.route(caption);
-  return {index,caption,subject,required,focus,type:hits.type,motion,direction,route,feature,mode,
+  return {index,caption,subject,required,focus,type:hits.type,motion,direction,route,feature,whole:!!whole,mode,observed,
+   traits:task.editorial?.framing===3&&subject&&required.length<=1?sfObjectTraits(subject,stock):[],
    kind:mode==='performance'||performances[i].length||sfScreen.actor(caption)?'performance':mode==='effect'?'effect':'',
    why:link?.anchor||caption};
  });
@@ -219,6 +524,67 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
  return {goals,stock,general};
 }
 
+// Pictorial instructions are suggestions, never additional evidence.
+// A top view cannot establish height, dimensional precision or the
+// coincidence of two unrelated parts. Repair just the direction.
+export function sfProjectionOverreach(visual,traits){
+ if(!Array.isArray(traits)||!traits.length)return false;
+ if(sfUnsupportedAxis(visual,traits))return true;
+ const exact=/(?:完全|精确|严格|绝对|分毫不差|百分之百)(?:地)?(?:重合|一致|平行|垂直|相等|等宽|等长|相同|齐平|对齐|对称)/;
+ return !traits.some(v=>exact.test(v))&&String(visual||'').split(/[，。；,;!！]/).some(v=>
+  !/[?？]|是否|不能|没有|不代表|不要|无法|不一定|未必|并不|看不出|不完全|不严格|并非/.test(v)&&exact.test(v));
+}
+// Tie-break comparable, filmable model drafts only. A recurring subject
+// can carry a new observation. A second paraphrase of the same point in
+// the body is weaker than an actual progression. Keep the opener and
+// the final callback distinct from the body.
+export function sfEvidenceProgress(lines,links){
+ if(!Array.isArray(lines)||!Array.isArray(links)||lines.length<2||!links.some(l=>l.observed))return 0;
+ const seen=new Set();
+ let score=0;
+ const sequence=lines.map((_,i)=>{
+  const row=links.find(l=>l.line===i+1&&l.observed);
+  return row&&row.subject+'\n'+row.observed;
+ });
+ // A full second pass over the same witnesses is only a tie-break.
+ // Differences in evidence, even on the same subject, are not repeats.
+ const half=sequence.length/2;
+ if(Number.isInteger(half)&&half>=2&&sequence.slice(0,half).every((key,i)=>key&&key===sequence[i+half]))
+  score-=2;
+ for(const [index,raw] of lines.entries()){
+  const v=raw.trim();
+  if(/^(?:[一二三四五六七八九十\d]+[、.]|(?:旁白|画外音|选购核对|总结|镜头\s*\d+|结论|第一步|第二步|第三步)[：:])/u.test(v))score-=3;
+  if(/(?:一定|肯定|绝对|唯一|标准款|标准的|标准矩形|百分之百)/u.test(v)&&!/(?:不一定|不肯定|未必|不是|并非|无法)/u.test(v))score-=2;
+  // One observed example cannot establish a universal classification.
+  // Do not penalize a question, a negative or a claim confined to the examples.
+  if(/(?:只要|凡是|凡有|一律|但凡)[^。！？?!]{1,28}(?:就(?:都)?是|都(?:属于|是)|便是|一定(?:能|会)|必然)/u.test(v)&&
+     !/[?？]|并非|不是|不一定|未必|不代表|别以为|不能说|(?:图中|本片|示例|这几|这两|这三|本次对照)/u.test(v))
+   score-=3;
+  if(index===0){
+   if(/[？?]|总以为|分不清|看不出|怎么辨|容易看错/u.test(v))score+=2;
+   continue;
+  }
+  if(index===lines.length-1){
+   if(/(?:拍|问|比|对照|试|带|翻|打开|站|看|量|检查|核对)/u.test(v))score++;
+   const method=/(?:对照|核对|比一比|比较|再看|下次|挑之前|选之前|拿出|找找|去店|到店|门店|现场|拍[个张下])/u.test(v);
+   if(method)score++;
+   // A short, complete tip can beat a longer list. Repeating a single
+   // feature and ending on an empty observation is less informative.
+   const variety=new Set(links.filter(l=>l.observed).map(l=>l.subject+'\n'+l.observed));
+   if(!method&&variety.size===1&&/(?:能|就|一眼|很容易).{0,6}(?:看出|认出|发现|分辨|辨认|明白)/u.test(v))score-=3;
+   if(method&&/(?:带|拿|找|选|看|拍|核对|比较|对照|试|留意|记住|问)/u.test(v)&&
+       !/(?:替你|才适合|准没错|一定对|随便挑)/u.test(v))score++;
+   if(/(?:才适合你|才是对的|才是最佳|闭眼买|直接下单|无脑选|听我的)/u.test(v))score-=3;
+   continue;
+  }
+  const item=links.find(l=>l.line===index+1&&l.observed);
+  if(!item)continue;
+  const key=item.subject+'\n'+item.observed;
+  score+=seen.has(key)?-2:1;
+  seen.add(key);
+ }
+ return Math.max(-6,Math.min(6,score));
+}
 function sfFrameFormat(s,goal){
  const bad=(v,max)=>typeof v!=='string'||!v.trim()||v.trim().length>max||sfBlocked.test(v)||/[<>{}\\\u0000-\u001f]/.test(v);
  if(!s)return '缺少本镜';
@@ -229,6 +595,8 @@ function sfFrameFormat(s,goal){
  if(!['wide','medium','detail',undefined].includes(s.view)||!['push','hold','slide',undefined].includes(s.move))return '摄影参数无效';
  if(!['still','doors','chair','drawer','tray',undefined].includes(s.motion)||!['show','open','hold','close','cycle',undefined].includes(s.pose))return '动作参数无效';
  if(sfScreen.actor(s.visual))return '分镜额外要求人物表演';
+ if(goal.subject===s.subject&&!s.props?.length&&(sfContraryShape(s.visual,goal.traits)||sfProjectionOverreach(s.visual,goal.traits)))
+  return '画面说明与实测外形冲突';
  if(goal.required.length&&!goal.required.every(n=>[s.subject,...s.props||[]].includes(n)))return '画面缺少口播点名的物件';
  if(goal.required.includes(goal.subject)&&goal.subject!==s.subject&&['detail','compare'].includes(goal.mode))return '本镜应聚焦口播所说的主体';
  if(goal.type&&sfConcepts(s.subject).length&&!sfConcepts(s.subject).some(t=>t.type===goal.type)&&!goal.required.includes(s.subject))
@@ -236,8 +604,18 @@ function sfFrameFormat(s,goal){
  if(goal.motion!=='still'&&goal.motion!==s.motion&&goal.motion!==sfFrameNeed(s.visual))return '缺少口播要求的动作';
  if(goal.direction&&s.pose&&s.pose!==goal.direction&&!(s.pose==='cycle'&&goal.direction==='open'))return '部件运动方向与口播不符';
  if(goal.mode==='detail'&&s.view!=='detail')return '缺少对应的局部画面';
- if(goal.mode==='compare'&&s.view!=='wide')return '缺少可比较的全貌';
+ if((goal.mode==='compare'||goal.whole)&&s.view!=='wide')return '缺少可比较的全貌';
  return '';
+}
+// Distinguish a bare category from a specified product. For example, a
+// catalog item can demonstrate its category, but two variants of that
+// category are not interchangeable when the script names a specific one.
+function sfCoversSubject(row,name,stock){
+ if(!row||!name)return false;
+ if(row.name===name||row.made&&row.keywords.includes(sfNormalize(name)))return true;
+ if(row.made||stock.some(r=>r.name===name)||sfAssetCodes(name).length||sfFindFamily(name))return false;
+ const concepts=sfConcepts(name);
+ return concepts.length===1&&concepts[0].word===sfNormalize(name)&&row.type===concepts[0].type;
 }
 function sfProofProblem(task,plan,final=false,due=[]){
  const shots=task.board.shots,found=[];
@@ -251,16 +629,16 @@ function sfProofProblem(task,plan,final=false,due=[]){
   else if(s.caption!==g.caption)reason='口播和画面时间段不对应。';
   else if(final||!s.gap&&!due.some(r=>r.shots.includes(s.index))){
    const cast=actors.map(a=>plan.stock.find(r=>r.id===a.id)).filter(Boolean);
-   const missing=g.required.filter(n=>!cast.some(r=>r.name===n||r.made&&r.keywords.includes(sfNormalize(n))));
+   const missing=g.required.filter(n=>!cast.some(r=>sfCoversSubject(r,n,plan.stock)));
    const driver=actors.find(a=>a.id===s.actor);
    if(!actors.length||!s.camera||s.camera.span<=0||cast.length!==actors.length)reason='缺少可显示的主体或镜头。';
    else if(missing.length)reason='实际画面缺少「'+missing.join('、')+'」。';
-   else if(g.required.includes(g.subject)&&['detail','compare'].includes(g.mode)&&cast[0]?.name!==g.subject&&!cast[0]?.keywords.includes(sfNormalize(g.subject)))reason='镜头没有对准口播指定的主体。';
+   else if(g.required.includes(g.subject)&&['detail','compare'].includes(g.mode)&&!sfCoversSubject(cast[0],g.subject,plan.stock))reason='镜头没有对准口播指定的主体。';
    else if(g.type&&!cast.some(r=>r.type===g.type||sfConcepts(r.name).some(t=>t.type===g.type))&&!g.required.length)reason='实际选材与口播对象不一致。';
    else if(g.motion!=='still'&&(!driver||s.motion!==g.motion||driver.rig!==g.motion||
       (s.pose!=='cycle'&&driver.from===driver.to)))reason='当前部件没有完成口播要求的动作。';
    else if(g.direction&&s.pose!==g.direction&&!(s.pose==='cycle'&&g.direction==='open'))reason='部件运动方向与口播不符。';
-   else if(g.mode==='compare'&&s.view!=='wide'||g.mode==='detail'&&s.view!=='detail')reason='构图没有展示口播要求的范围。';
+   else if((g.mode==='compare'||g.whole)&&s.view!=='wide'||g.mode==='detail'&&s.view!=='detail')reason='构图没有展示口播要求的范围。';
   }
   if(reason)found.push({index:s.index,reason});
  }
@@ -290,7 +668,7 @@ function sfLayoutFrame(g,s,stock,reason){
  const detail=g.feature&&!active,compare=g.mode==='compare';
  const view=detail?'detail':compare||needed.length?'wide':active?'medium':'wide';
  const phase=active?sfRigNames[g.motion]:detail?'核对局部':compare?'对照外形':'看清主体';
- const visual=keep?s.visual:focus+'。'+(active?g.caption:detail?'靠近主体观察局部结构。':compare?'同侧展示完整轮廓，便于对照。':'展示主体全貌'+(needed.length?'，与'+needed.join('、')+'同框':'')+'。');
+ const visual=keep?s.visual:focus+'。'+(active?g.caption:g.observed&&g.whole&&!needed.length?g.observed+'。':detail?'靠近主体观察局部结构。':compare?'同侧展示完整轮廓，便于对照。':'展示主体全貌'+(needed.length?'，与'+needed.join('、')+'同框':'')+'。');
  return {subject:focus,index:g.index,props:needed,phase,visual,view,
   move:compare?'hold':detail?'push':active?'hold':'slide',motion:g.motion,pose:active?g.direction||'cycle':'show',
   ...(s?.missing?{missing:s.missing}:{}),...(own&&s?.seconds?{seconds:s.seconds}:{})};
@@ -298,6 +676,23 @@ function sfLayoutFrame(g,s,stock,reason){
 
 // Compile in isolation. The search below never sends a request, creates an
 // asset or updates a job. Only a chosen proposal gets the normal commit path.
+function sfHasDirection(d,r){
+ if(r?.phase==='direct_approved_script')return true;
+ const first=d?.receipts?.[0];
+ return !!(r?.phase==='rewrite_and_direct'&&d.redraft&&d.delegated&&d.receipts.length===2&&
+   d.receipts[1]===r&&first?.phase==='write_script'&&first.operation===r.operation&&
+   first.status==='received'&&first.finish==='stop'&&first.sha256&&r.sha256&&
+   d.combined?.revision===d.revision&&d.combined.source===first.sha256&&d.combined.sha256===r.sha256&&
+   d.approval?.by==='delegated'&&d.approval.hash===d.hash&&
+   (d.combined.initialRejected===true?
+    d.combined.reason&&d.limit===2&&(d.revision===1&&d.rounds?.length===0||
+      d.revision===2&&d.rounds?.length===1&&d.rounds[0].automatic&&
+      d.rounds[0].approval?.by==='delegated'&&d.rounds[0].approval.hash===d.rounds[0].hash&&
+      d.autoChoice?.layout==='paired'&&d.autoChoice.extraCalls===0&&d.autoChoice.source===r.sha256&&
+      d.autoChoice.from===d.rounds[0].hash&&d.autoChoice.to===d.hash&&
+      [1,2].includes(d.combined.take)&&d.combined.previousTake===3-d.combined.take):
+    d.rounds?.at(-1)?.automatic===true));
+}
 function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
  const d=task.editorial,receipt=d.receipts.at(-1),approval=d.approval;
  const result=outcomeSupervisor.parse(raw)||{};
@@ -341,7 +736,7 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
   }
  }
  const approvalOK=approval?.hash&&approval.hash===d.hash&&approval.revision===d.revision&&approval.scope==='script';
- if(!approvalOK||receipt?.status!=='received'||receipt?.phase!=='direct_approved_script'||receipt.finish!=='stop'||
+ if(!approvalOK||receipt?.status!=='received'||!sfHasDirection(d,receipt)||receipt.finish!=='stop'||
    !receipt.sha256||!legacy&&receipt.operation!==d.current||d.receipts.some(r=>r.status==='pending'))
   sfDraftError('原回执或定稿授权不完整，未继续分镜。');
  for(const [i,g] of plan.goals.entries()){
@@ -390,7 +785,20 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
     shots[index-1]=sfLayoutFrame({...g,required},keepVisual?s:null,plan.stock,reason);
     if(s?.missing&&shots[index-1])shots[index-1].missing=s.missing;
    }
-   if(!shots[index-1]||sfFrameFormat(shots[index-1],g))return null;
+   // A verified whole-object view replaces the stale close-up direction too.
+   // A valid camera move belongs to the same subject even after restaging.
+   const staged=shots[index-1];
+   if(staged&&g.whole&&g.motion==='still'&&
+    !staged.props?.length&&staged.subject===g.subject&&staged.view==='wide'){
+    if(s?.subject===g.subject&&['push','slide','hold'].includes(s.move))staged.move=s.move;
+    if(reason==='摄影参数无效'||reason.includes('全貌')||reason.includes('画面说明')||
+       s?.view!==staged.view||s?.move!==staged.move){
+     const range=/俯视|俯看|从上方|俯拍|从上往下/.test(s?.visual||'')?'从上方展示整体轮廓':'展示主体全貌';
+     staged.visual=g.subject+'。'+(g.observed||range)+'。';
+     staged.phase=g.mode==='compare'?'对照外形':'观察整体轮廓';
+    }
+   }
+   if(!staged||sfFrameFormat(staged,g))return null;
    fixed.push({index,reason});
   }
   return {shots,fixed};
@@ -403,7 +811,7 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
   ok:compile(proposal),version:proposal.draft?.editorial.approval.hash
  }));
  if(!repaired.ok){
-  const reasons=[...issues].map(([i,r])=>'第 '+i+' 镜 · '+r).join('。');
+  const reasons=[...issues].map(([i,r])=>'第 '+i+' 镜 · '+r.replace(/。$/,'')).join('。');
   sfDraftError(reasons+'。已核对定稿和可用能力，不能在保留原意的前提下自动修复。没有追加调用。');
  }
  const {draft,blueprints,fixed}=repaired.value;
@@ -417,13 +825,15 @@ function sfWitness(task){
  const shots=task.board.shots;
  const plan=sfFramePlan(task,shots,task.workshop?.rows||[]);
  const problems=sfProofProblem(task,plan,true);
+ const positions=sfScreen.map(task.script,shots,task.editorial?.screen?.links||[]);
  const observations=plan.goals.map((g,i)=>{
   const s=shots[i],ids=s.cast?.map(c=>c.id)||[];
   const names=ids.map(id=>plan.stock.find(r=>r.id===id)?.name).filter(Boolean);
   const why=problems.find(p=>p.index===s.index)?.reason||s.gap||'';
   const driver=s.cast?.find(a=>a.id===s.actor),pose=({open:'展开',close:'复位',cycle:'往返',hold:'保持'})[s.pose];
   const action=(sfRigNames[s.motion]||'待核对')+(driver&&pose?' · '+pose:'');
-  return {index:s.index,anchor:g.why,names,action,
+  const proof=positions[i].find(v=>v.observed&&names.includes(v.subject));
+  return {index:s.index,anchor:g.why,names,action,...(proof?{observed:proof.subject+' · '+proof.observed}:{}),
    framing:({wide:'全景',medium:'中景',detail:'特写'})[s.view],reason:why};
  });
  return {problems,observations};
@@ -437,9 +847,31 @@ function sfOldScreenGap(row,t){
 
 // Apply to the camera marks shared by the preview and the renderer. Use the
 // dimensions of the selected mesh. Model responses do not set coordinates.
+function sfMeasuredView(s,b,marks,zone){
+ const v=s.visual||'';
+ const left=/左(?:边|门|半|手边|端|部|侧(?!面))/.test(v),right=/右(?:边|门|半|手边|端|部|侧(?!面))/.test(v);
+ const side=zone==='left'||zone==='right'?zone:left!==right?(left?'left':'right'):'';
+ const vertical=/竖(?:直|向|着|装|杆|条|拉)|纵向/.test(v),horizontal=/横(?:向|着|装|杆|条|拉)/.test(v);
+ const axial=vertical!==horizontal;
+ if(!axial&&!side)return false;
+ const sign=side==='left'?-1:1;
+ const hits=(marks||[]).filter(([x,y,z,w,d,h])=>(!side||sign*x>0)&&(!axial||vertical===(h>w)));
+ const low=/低机位|下方|仰视|低角度/.test(v);
+ if(hits.length===1){
+  const [x,y,z,w,d,h]=hits[0];
+  const span=Math.max(120,Math.ceil(Math.max(w*2.5,h*1.62,d*3.1)));
+  s.camera={...s.camera,look:[b.x+x,b.y+y,b.z+z].map(Math.round),span,lens:62,
+   azimuth:/侧面|斜侧|露出|空隙|开口|间隙|入口/.test(v)?28:12,pitch:low?0:9};
+  return true;
+ }
+ if(!side||zone==='top'||zone==='base')return false;
+ const [x,y,z]=s.camera.look;
+ s.camera={...s.camera,look:[Math.round(b.x+sign*b.w*.24),y,z],...(low?{pitch:0}:{})};
+ return true;
+}
 function sfAimEvidence(task,board){
- const links=task.editorial?.screen?.links;
- if(!links?.length||!task.script?.lines)return;
+ const links=task.editorial?.screen?.links||[],oriented=task.editorial?.framing===3,measured=oriented||task.editorial?.framing===2;
+ if(!links.length&&!measured||!task.script?.lines)return;
  const index=sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]);
  const anchors=sfScreen.map(task.script,board.shots,links),compare=[];
  for(const [i,s] of board.shots.entries()){
@@ -455,12 +887,18 @@ function sfAimEvidence(task,board){
    }
    continue;
   }
+  if(oriented)s.camera=sfObserveAngle(s,sfCastBounds(s,index));
   if(s.cast.length!==1)continue;
   const row=index.find(r=>r.id===s.cast[0].id);
   if(!row)continue;
-  const hints=anchors[i].filter(v=>row.name===v.subject||row.made&&row.keywords.includes(sfNormalize(v.subject)));
+  const hints=anchors[i].filter(v=>sfCoversSubject(row,v.subject,index));
+  const [b]=sfCastBounds(s,index);
+  if(measured&&s.view==='detail'&&row.made&&hints.length<=1&&(!oriented||s.camera.pitch<35)){
+   const marks=task.workshop?.rows.find(v=>v.id===row.id&&v.sha===row.sha)?.marks;
+   if(sfMeasuredView(s,b,marks,hints[0]?.zone))continue;
+  }
   if(hints.length!==1)continue;
-  const [{mode,zone}]=hints,[b]=sfCastBounds(s,index);
+  const [{mode,zone}]=hints;
   if(mode==='compare'&&s.view==='wide')compare.push({s,b});
   if(mode!=='detail'||s.view!=='detail'||!zone)continue;
   const [x,y,z]=s.camera.look;
@@ -471,9 +909,11 @@ function sfAimEvidence(task,board){
  // A shared viewing angle and scale make a comparison meaningful. Never
  // shrink a very small subject for the sake of matching a much larger one.
  if(new Set(compare.map(v=>v.s.cast[0].id)).size<2)return;
+ const match=oriented?sfCompareView(compare.map(v=>v.s)):compare[0].s.camera;
+ if(!match)return;
  const sizes=compare.map(({s})=>s.camera.span);
  if(Math.max(...sizes)>Math.min(...sizes)*2.5)return;
- const {lens,pitch,azimuth}=compare[0].s.camera;
+ const {lens,pitch,azimuth}=match;
  const common={lens,pitch,azimuth,span:Math.max(...sizes)};
  for(const {s,b} of compare){
   const [x,y,z]=s.camera.look;

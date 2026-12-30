@@ -47,6 +47,10 @@ function sfModularSeats(name,turn){
  }
  return {name,mount:'floor',parts};
 }
+// Only canonical, parameter-free designs are fingerprinted at build time.
+export function sfStockLayouts(){
+ return sfCraftTypes.map(([name])=>sfBuiltLayout(name));
+}
 export function sfBuiltLayout(name){
  const [type,,,build]=sfCraftTypes.find(([id])=>name.endsWith(id))||[];
  if(!type)return;
