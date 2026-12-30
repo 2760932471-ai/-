@@ -87,7 +87,7 @@ export function sfPrevis(j,catalogue){
     <span>${String(s.index).padStart(2,'0')}</span>
     <div><b>${esc(s.phase)}</b><small>${esc(s.gap?'待处理 · '+s.gap:hero?.name)}${!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small></div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
-    <p class="note">预演可检查构图、动作和字幕。正式光影以 Blender 回传为准。</p>
+    <p class="note">站内可检查构图、动作和字幕。需要更细的光影、反射和材质时，可另选 Blender 精渲。</p>
    </div>
  </div>
  <div class="sf-transport"><button class="primary" type="button" id="sf-play">播放</button>
@@ -96,7 +96,7 @@ export function sfPrevis(j,catalogue){
  ${!retained&&count===j.board.shots.length&&j.board.shots.every(s=>s.caption?.trim())&&j.plan?.canFilm?`
  <div data-sf-voice class="sf-voice">
   <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-pressed="true">朗读已开</button></div>
-  <p class="note">播放时使用设备本地朗读。生成有声版会在本机用 MeloTTS 按定稿配音，首次约下载 62 MB，文稿不外发。${j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
+  <p class="note">播放时使用设备本地朗读。生成有声版会在本机用 MeloTTS 按定稿配音，首次约下载 62 MB，文稿不外发。${j.state!=='ready'?'站内可直接导出 540 × 960 有声预演，不用连接 GPU。':''}${j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
   <div class="flex wrap"><button data-produce class="primary" type="button">生成有声版</button>
    <button type="button" data-cancel hidden>取消合成</button>
    <a class="btn primary" data-save hidden download>下载有声 MP4</a>

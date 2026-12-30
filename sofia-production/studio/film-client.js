@@ -1,4 +1,4 @@
-import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_PREFERENCES,sfPreference} from './studio-skills.js';
+import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference} from './studio-skills.js';
 import {sfMount,sfPrevis,sfCastingPlan,sfPageOptions,sfSourceCard,sfShotCard,sfEditShot,sfReadEdit,sfPanelVoice} from './studio-panels.js';
 import {PICS} from './sofia-assets.js';
 const $=id=>document.getElementById(id),app=$('screen'),qs=new URLSearchParams(location.search);
@@ -92,11 +92,20 @@ async function api(path,body){
  if(!r.ok)throw Object.assign(Error(d.error||'请在本人登录的私站查看，稍后再试。'),{status:r.status});
  return d;
 }
-function nav(id,title){
+function sfTaskName(j){
+ return j.taskTitle||j.source?.title||j.title||'视频任务';
+}
+function nav(id,title,filmTitle=''){
  const area=id==='works'||id==='assets'?'works':id==='read'?'inspiration/discover':'overview';
  document.querySelectorAll('[data-rail]').forEach(a=>a.classList.toggle('active',a.dataset.rail===area));
- if($('recents'))$('recents').innerHTML=jobs().slice(0,4).map(j=>`<a href="${jobPath(j)}">${esc(j.title)}</a>`).join('')||'<a href="/#inspiration/discover">从灵感库开始 →</a>';
- $(id).className='on';$('head').textContent=title;document.title=title+' · 索菲亚'}
+ if($('recents'))$('recents').innerHTML=jobs().slice(0,4).map(j=>`<a href="${jobPath(j)}" title="${esc([sfTaskName(j),j.title!==sfTaskName(j)&&j.title].filter(Boolean).join(' · '))}">${esc(j.title||sfTaskName(j))}</a>`).join('')||'<a href="/#inspiration/discover">从灵感库开始 →</a>';
+ $(id).className='on';$('head').textContent=title;document.title=title+' · 索菲亚';
+ const sub=$('sf-film-title');
+ if(sub){
+  sub.hidden=!filmTitle||filmTitle===title;
+  sub.textContent=sub.hidden?'':'视频标题　'+filmTitle;
+ }
+}
 function station(k){
  const m=data.nodes[k];
  if(k==='film'&&m?.pairable&&!m.online)return tag('云 GPU · '+esc(m.phase||'按任务配对'),'off');
@@ -159,10 +168,11 @@ function author(){
   <details class="pad"><summary>本次发给模型的参考内容</summary><p class="note">${esc([source.title,source.excerpt,source.angle].join(' · '))}</p></details>
   ${brief&&source.uploads?.length?`<details class="pad"><summary>委托附件 · ${source.uploads.length} 份</summary>${source.uploads.map(f=>`<p class="note pad"><a href="${route}media/brief/${encodeURIComponent(source.id.slice(6))}/${encodeURIComponent(f.id)}">${esc(f.name)}</a> · ${f.readable?f.clipped?'仅检索前 32000 字':'已提取供核对':'仅保存原件，未用于写稿'}</p>`).join('')}</details>`:''}
   ${choice.goal?'<p class="note pad">拍摄重点 · '+esc(choice.goal)+'</p>':''}`,tag(brief?'来自任务':example?'内部选题':source.favorite?'我的收藏':'灵感库'));
- const selectedStructure=dynamic&&choice.free?"custom":choice.formula;
+ const story=dynamic&&sfNarrative(choice.storyForm);
+ const selectedStructure=story?.id||(dynamic&&choice.free?'custom':choice.formula);
  const methods=section('短视频脚本',`${dynamic?sfIdeaChoices():''}<div class="options">
-  ${[{id:'auto',name:'自动推荐'},...data.skills,...(dynamic?[{id:'custom',name:'自由叙事'}]:[])].map(s=>`<button data-s="${s.id}" class="${selectedStructure===s.id?'active':''}" aria-pressed="${selectedStructure===s.id}">${esc(s.name)}</button>`).join('')}</div>
-  ${dynamic&&!plan.manual?'<p class="note pad">'+(choice.free?'按你的要求自由编排，不套用既有公式。':'总控会按创作需要挑选结构，也可以不套用公式。')+'</p>':`<h3 class="pad">${plan.manual?'已选':'推荐'} · ${esc(skill.name)}</h3><p class="muted">${esc(plan.reason)}</p>
+  ${[{id:'auto',name:'自动推荐'},...(dynamic?SF_STORY_FORMS:[]),...data.skills,...(dynamic?[{id:'custom',name:'自由叙事'}]:[])].map(s=>`<button data-s="${s.id}" class="${selectedStructure===s.id?'active':''}" aria-pressed="${selectedStructure===s.id}">${esc(s.name)}</button>`).join('')}</div>
+  ${story?`<div class="pad sf17-method"><strong>${esc(story.name)} · ${esc(story.summary)}</strong><p>${esc(story.instructions)}</p><p class="note">${esc(story.contra)}　参考　${esc(story.origin.label)}</p></div>`:dynamic&&!plan.manual?'<p class="note pad">'+(choice.free?'按你的要求自由编排，不套用既有公式。':'总控会按创作需要挑选结构，也可以不套用公式。')+'</p>':`<h3 class="pad">${plan.manual?'已选':'推荐'} · ${esc(skill.name)}</h3><p class="muted">${esc(plan.reason)}</p>
   <ol class="steps pad">${skill.steps.map((p,i)=>`<li><span>${i+1}</span>${esc(p)}</li>`).join('')}</ol>
   <p class="note pad">${esc(skill.instructions)}</p>
   <p class="note pad">来源　${esc(skill.origin.label)}。${esc(skill.origin.evidence)}。</p><p class="note">${esc(skill.contra)}</p>`}`,tag('脚本公式 · v'+skill.version));
@@ -185,10 +195,10 @@ function author(){
  sfBindAuthor();
  const reset=()=>{checked=null;failedPlan='';allowGap=false;author()};
  if(dynamic)sfBindChoices(reset);
- if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;scriptOnly=false;sfDelegate=false;reset()};
+ if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;reset()};
  if($('retry-plan'))$('retry-plan').onclick=reset;
  app.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{choice.url=plan.research.pages[+b.dataset.page].url;choice.lookup=true;reset()});
- $('source').onchange=e=>{if(!conversation){source=selected(data.sources,e.target.value);resetChoice(choice.formula);question='';author()}};
+ $('source').onchange=e=>{if(!conversation){source=selected(data.sources,e.target.value);const picked=choice.storyForm;resetChoice(choice.formula);if(picked&&choice.automaticAssets)choice.storyForm=picked;question='';author()}};
  if(model)$('model').onchange=e=>{model=selected(data.models,e.target.value)};
  for(const k of ['series','lookup'])if($(k))$(k).onchange=e=>{choice[k]=k==='lookup'?e.target.checked:e.target.value;reset()};
  for(const k of ($('url')?['url']:[])){
@@ -208,7 +218,13 @@ function author(){
  if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;author()};
  if($('gap'))$('gap').onchange=e=>{allowGap=e.target.checked;author()};
  if($('verify'))$('verify').onclick=()=>review(true);
- app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{choice.free=b.dataset.s==='custom';choice.formula=choice.free?'auto':b.dataset.s;reset()});
+ app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{
+  const id=b.dataset.s,method=dynamic&&sfNarrative(id);
+  choice.free=id==='custom';choice.formula=choice.free||method?'auto':id;
+  if(method)choice.storyForm=method.id;
+  else delete choice.storyForm;
+  reset();
+ });
  if(waiting)timer=setTimeout(()=>review(false),6500);
  else if(!nextQuestion()&&dynamic&&!checked&&!failed&&!checking&&!busy&&!data.readOnly)timer=setTimeout(()=>review(false),20);
  $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,budget:sfDelegate&&!scriptOnly?2:1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
@@ -310,7 +326,11 @@ function board(j){
  ${j.designStatus?`<p class="note pad">${esc(j.designStatus)}${j.designReceipt?` · 输入 ${j.designReceipt.input} / 输出 ${j.designReceipt.output} tokens`:''}</p>`:''}
  ${j.buildAvailable?`<div class="compact pad"><b>可重新装配</b><p class="note">保留原稿，不调用写稿模型或 GPU。</p><button class="primary pad" data-build>核对模型并另存 v${j.revision+1}</button></div>`:''}
  ${j.recast?`<div class="compact pad" id="sf-refit"><b>${j.recast.positionOnly?'可复核静止位置':'已找到可用补件'}</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>${j.recast.positionOnly?'复核动作':'采用补件'}并另存 v${j.revision+1}</button></div>`:''}
- ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="/sofia-film?view=assets&amp;set=kitchen" target="_blank" rel="noopener">查看厨房补件</a>${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}<p class="pad">${esc(j.script.idea)}</p><div class="compact pad">${esc(j.script.lines.join('　'))}</div>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
+ ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="/sofia-film?view=assets&amp;set=kitchen" target="_blank" rel="noopener">查看厨房补件</a>${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}
+ ${j.script.idea?`<div class="pad sf17-idea"><strong>创作思路</strong><p>${esc(j.script.idea)}</p></div>`:''}
+ <section class="compact pad sf17-voice" aria-label="口播脚本"><h3>口播脚本</h3>
+ ${j.script.lines.map(line=>`<p>${esc(line)}</p>`).join('')}</section>
+ <h3 class="sf17-shots">逐镜画面</h3>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));
 }
 function lineage(j,media){
  const list=(j.changes||[]).slice().reverse();
@@ -411,7 +431,8 @@ function show(j){
  if(updateProduction(j,reload))return;
  if(disposePrevis){disposePrevis();disposePrevis=null}
  if(j.catalogue)data.catalogue=j.catalogue;
- nav(film&&!j.commission?'create':'works',j.title);
+ const showTask=film&&!j.commission;
+ nav(showTask?'create':'works',showTask?sfTaskName(j):j.title,showTask?j.script?.title:'');
  if(film&&!j.commission)sfKeepAlive(j);
  if(film&&j.taskStatus&&!['offline','previs'].includes(j.taskStatus.code)&&!j.recoverable)return sfIdeaScreen(j,reload);
  const result=j.result;
@@ -526,6 +547,8 @@ async function init(){
   nav('create','选择灵感');app.innerHTML=section('原素材不可用','<p class="pad">素材或授权已变化，请<a href="/#inspiration/discover">返回灵感库</a>重新选择。</p>');return;
  }
  model=selected(data.models,brief?.modelId);resetChoice(sfFormula(qs.get('skill'))?.id||'auto');
+ const story=sfNarrative(qs.get('story'));
+ if(!resume&&story&&choice.automaticAssets&&choice.formula==='auto')choice.storyForm=story.id;
  Object.assign(choice,answers());
  if(qs.get('check')==='1')choice.lookup=true;
  if(resume){

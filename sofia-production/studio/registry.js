@@ -193,3 +193,25 @@ export const SF_ANGLES=[
  ['experience','沉浸体验型','用第一人称进入一个具体时刻。用声音、触感、停顿或视线转移讲经历，不列操作清单。'],
  ['design','设计拆解型','从一个使用结果反推结构，按层次或部件讲出设计取舍，说明不同选择各适合谁。']
 ].map(([id,name,method])=>({id,name,method,origin:'用户提出的创作角度',skillId:'copy.video',version:1}));
+
+// Editorial structures are guidance, never timelines, action tables or
+// claims about performance. Keep sfFormula() restricted to the five
+// historical rig presets. Source notes and adaptations live in spec 019.
+export const SF_STORY_FORMS=[
+ ['aida','兴趣到行动','观众刚接触主题','用一个意外细节抓住注意 → 揭开它与眼前选择的关系 → 给一个试法','别用空泛诱惑和催单代替理由。','Buffer · AIDA'],
+ ['pas','麻烦从哪来','日常小事反复受阻','还原一处麻烦 → 指出具体代价和原因 → 示范可行的改法','不渲染焦虑，不凭空许诺效果。','Buffer · PAS'],
+ ['bab','前后之间','有可核实的变化','给出原状 → 亮出同一条件下的变化 → 补上关键一步','没有前后证据时换一种讲法。','Buffer · BAB'],
+ ['fab','细节有什么用','观众想知道一处设计的意义','点出独有细节 → 说明它改变哪一步 → 落到谁该怎样核对','不能从外形推断体验、效果或优劣。','Buffer · FAB'],
+ ['scqa','意外卡在哪','日常预期遇到例外','进入熟悉情境 → 引出意外 → 聚焦一个疑问 → 用证据解开','没有矛盾就不编冲突。','Buffer · SCQA'],
+ ['tas','两种说法都对吗','面对两种不同判断','先讲一种理由 → 给出反例 → 找到各自成立的条件','不为对比硬凑第二方。','Buffer · TAS'],
+ ['proof4p','先给观众看','有可展示的结果','让人看见目标 → 点出要验证什么 → 当场给依据 → 邀请复核','没有证据就不许诺。','Buffer · 4P'],
+ ['acca','把误会讲透','概念影响实际判断','指出容易弄错的地方 → 说明原因 → 给出判断依据 → 换个例子自测','不能停在解释名词。','Copyhackers · ACCA'],
+ ['quest','替观众追问','不同处境需要不同建议','认出处境 → 说中顾虑 → 解释关键取舍 → 让观众决定下一步','不贴标签，不把人群当结论。','Copyhackers · QUEST'],
+ ['star','一件事讲到底','有一条可追溯的经历或过程','跟住一个主角或物件 → 走到转折 → 用结局回答起因','没有记录就不装作亲历。','Copyhackers · Star Story Solution'],
+ ['hook','悬念与揭晓','短时间内展示一个发现','开场亮明看点 → 展示最有说服力的细节 → 兑现开头并给出做法','不卖关子拖延答案。','TikTok for Business · 短视频结构改编'],
+ ['highlight','亮点前置','关键一幕能独立吸引人','先看最精彩的一刻 → 解释为什么值得看 → 带着新发现再看一次','不假称有留存数据，不重复播报。','YouTube 帮助 · 精彩片段建议改编']
+].map(([id,name,summary,instructions,contra,label])=>({
+ id,name,summary,instructions,contra,steps:instructions.split(' → '),skillId:'copy.video',version:1,verified:false,
+ origin:{type:'reference',label,evidence:'写法参考，未验证本次投放效果'}
+}));
+export const sfNarrative=id=>SF_STORY_FORMS.find(v=>v.id===id);

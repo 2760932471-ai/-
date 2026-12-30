@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P17 · 区分任务与片名，改进短视频脚本
+
+[使用和验证](specs/019-editorial-craft/quickstart.md) · [创作方法及出处](specs/019-editorial-craft/sources.md) · [验收与回退](specs/019-editorial-craft/verification.md)
+
+- 短视频任务页保留原委托或灵感标题。片名独立显示，改片名不改任务名。创作思路、口播脚本和逐镜画面分别标注。
+- 「短视频脚本」技能增加 12 种编剧结构。逐镜创作可以自动选择、指定写法或自由叙事，原有 5 套场景仍可使用。选择依据包括受众、可核实的内容和真实可拍的动作。
+- 普通介绍稿优先解决一个实际问题。选稿逐句看是否跑题，检查依据不足的因果断言。获准换稿后可在原有额度内改写。明确指定的知识讲解仍按要求执行。新方法用于后续创作，不批量重写旧稿，不改授权次数。
+- 站内预演可单独使用。外部 Blender 精渲需要独立授权。改动仅面向索菲亚私站制作模块，原工作台与插件安装包保持原版。
+
+[下载 P17 · V32 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P17-V32.zip) · [校验值](deliverables/SHA256SUMS-P17-V32.txt)
+
 ## P16 · 多渠道、自动换稿与有声短片
 
 [使用指南](specs/018-adaptive-production/quickstart.md) · [验收和回退](specs/018-adaptive-production/verification.md) · [制作模块](sofia-production/README.md#p16--一次委托一条有声短片)

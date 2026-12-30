@@ -14,7 +14,7 @@ function sfDecisionNote(d){
 function sfHistoryText(j,s){
  let html=sfBubble(esc(s.platform==='brief'?s.excerpt:'从灵感库创作 · '+s.title),'我',j?.created);
  if(j?.continuation)html+=sfBubble('<strong>沿用原委托</strong><p>'+esc(sfDecisionNote(j.continuation))+'</p>');
- if(j?.plan?.direction)html+=sfBubble('<strong>'+esc(j.skill?.name||'创作方向')+'</strong><p>'+esc(j.plan.direction)+'</p>');
+ if(j?.plan?.direction&&j.plan.direction!==j.script?.idea)html+=sfBubble('<strong>创作思路 · '+esc(j.skill?.name||'创作方向')+'</strong><p>'+esc(j.plan.direction)+'</p>');
  if(j?.plan?.decision)html+=sfBubble('<strong>总控判断</strong><p>'+esc(sfDecisionNote(j.plan.decision))+'</p>');
  for(const a of j?.answers||[])html+=sfBubble(esc(a.question))+sfBubble(esc(a.value),'我',a.at);
  if(!j?.answers?.length&&j?.plan)html+=sfBubble(esc([j.plan.platform,j.plan.audience].filter(Boolean).join(' · ')),'我');
@@ -245,11 +245,11 @@ function sfShowConversation(j,work){
    ${j.state==='draft'&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&!data.readOnly?'<button data-dive="sf-link">连接算家云 4090</button>':''}
    ${j.state==='failed'&&!j.board?`<a class="btn" href="/sofia-film?${j.briefId?'brief='+encodeURIComponent(j.briefId):'source='+encodeURIComponent(j.source.id)}">返回委托并调整</a>`:''}
   </div>${j.taskStatus&&j.board&&!data.readOnly?sfOpinion(j):''}`,'目标总控',j.updated);
- const script=j.board?sfBubble(`<strong>${esc(j.script.title)}</strong><p>${esc(j.script.idea)}</p><p class="note">${esc(j.skill.name)} · ${j.board.shots.length} 镜 · ${(j.board.frames/j.board.fps).toFixed(1)} 秒</p>
-  ${sfEvidenceNotes(j.editorial)}<details><summary>阅读脚本和选材</summary>${j.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(sfPanelVoice(j.board,s))}</p><small>${esc(s.gap||s.assets?.join(' · ')||s.visual)}</small>`).join('')}</details>`,'短视频脚本数字员工',j.created):'';
+ const script=j.board?sfBubble(`<strong>视频标题　${esc(j.script.title)}</strong><p><b>创作思路</b>　${esc(j.script.idea)}</p><p class="note">${esc(j.skill.name)} · ${j.board.shots.length} 镜 · ${(j.board.frames/j.board.fps).toFixed(1)} 秒</p>
+  ${sfEvidenceNotes(j.editorial)}<details><summary>阅读脚本和选材</summary><b class="sf17-label">口播脚本</b>${j.script.lines.map(line=>`<p>${esc(line)}</p>`).join('')}<b class="sf17-label">逐镜选材</b>${j.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(sfPanelVoice(j.board,s))}</p><small>${esc(s.gap||s.assets?.join(' · ')||s.visual)}</small>`).join('')}</details>`,'短视频脚本数字员工',j.created):'';
  const final=j.result?.verified&&j.state==='ready'?sfBubble(`<strong>${j.stage==='preview'?'动作预演':'视频成片'}</strong><div class="sf10-answers"><button data-dive="player">播放与核对</button>
  <a href="${route}media/${j.id}-download.mp4">下载无配音原片</a></div>`,'目标总控',j.updated):'';
- const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(label)}</strong><small id="sf-since">更新于 ${recent(j.updated)} · ${esc(j.title)}</small></div>
+ const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(label)}</strong><small id="sf-since">更新于 ${recent(j.updated)} · ${esc(j.skill.name)}${j.board?' · '+j.board.shots.length+' 镜':''}</small></div>
  <button data-pane="steps">查看步骤详情</button></div>
  <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${j.workshop?.events.length?sfBubble(sfCraftNote(j),'目标总控',j.updated):''}${focus}${final}${sfAttempts(j)}</div>
  <div class="sf10-foot"><span>${esc(j.skill.name)} · ${esc(j.model.model||j.employee.name)}</span>

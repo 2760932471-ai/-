@@ -13,7 +13,8 @@ def syntax(messages):
     # Constrain object structure and camera vocabulary. No names,
     # ideas, words, assets, set, angles or hand-authored example is supplied.
     brief=json.loads(messages[1]["content"])
-    write=brief.get("phase")=="write_script" and brief.get("evidence")=="observation_v1"
+    beats=brief.get("delivery")=="visible_beats_v2"
+    write=brief.get("phase")=="write_script" and (beats or brief.get("evidence")=="observation_v1")
     paired=brief.get("phase")=="rewrite_and_direct" and brief.get("delivery")=="complete_options_v1"
     if not (write or paired):
         return {"type":"object","additionalProperties":True}
@@ -27,6 +28,28 @@ def syntax(messages):
         return {"type":"array","minItems":low,"maxItems":high,"items":item}
     view={"enum":["wide","medium","detail"]}
     move={"enum":["push","slide","hold"]}
+    # Keep legacy receipts reproducible. New runs can name any method in
+    # the worker's brief or write freely, with no default story or subject.
+    labels={}
+    for field,key in (("angleId","angles"),("storyId","structures")):
+        choices=[r["id"] for r in brief.get(key,[])]
+        if choices:
+            labels[field]={"enum":choices+["custom"]}
+    if beats and write:
+        def beat(row):
+            modes=["shape","detail"]
+            if row.get("action"):
+                modes.append(row["action"]["mode"])
+            if brief["production"].get("subjectFirst"):
+                # Match the live writer: choose something visible before
+                # composing a line. Existing receipts retain the old order.
+                return record(dict(subject={"enum":[row["name"]]},mode={"enum":modes},caption=phrase()))
+            return record(dict(caption=phrase(),subject={"enum":[row["name"]]},mode={"enum":modes}))
+        rows=[beat(r) for r in brief["production"]["focus"] if r["visible"]]
+        if not rows:
+            raise ValueError("missing subject")
+        candidate=record(dict(**labels,title=phrase(),idea=phrase(),beats=array({"oneOf":rows},2,6)))
+        return record(dict(candidates=array(candidate,2,2)))
     if brief.get("evidence")=="observation_v1":
         # All the observations supplied by the current worker remain
         # available. Prevent cross-pairing subject and measurement while
@@ -43,9 +66,9 @@ def syntax(messages):
         if write:
             # The writer chooses a subject and purpose for the film
             # before any individual shot is requested.
-            candidate=record(dict(title=phrase(),idea=phrase(),beats=array(rows,2,6)))
+            candidate=record(dict(**labels,title=phrase(),idea=phrase(),beats=array(rows,2,6)))
             return record(dict(candidates=array(candidate,2,2)))
-        option=record(dict(title=phrase(),idea=phrase(),shots=array(rows,2,6)))
+        option=record(dict(**labels,title=phrase(),idea=phrase(),shots=array(rows,2,6)))
     else:
         shot=record(dict(caption=phrase(),subject=phrase(),phase=phrase(),
                          visual=phrase(),view=view,move=move))

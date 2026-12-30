@@ -53,6 +53,7 @@ function sfPublic(row,detail=false,online=false){
   ...(row.kind==='film'?{stage:data.pair?.stage||data.production?.stage||null,...(data.pair?.phase==='pair'&&row.state==='rendering'&&!expired?{awaitingDevice:true}:{}),accepted:!!data.acceptedAt,revision:data.revision||1}:{}),
   ...(data.intake?{intake:true,former:data.previousGoal?.id}:data.continuation?{former:data.previousGoal?.id}:{}),
   ...(sfConversationId(data)&&!data.intake?{briefId:sfConversationId(data)}:{}),
+  ...(row.kind==='film'&&data.source?.title?{taskTitle:data.source.title}:{}),
   title:data.script?.title||data.source?.title||data.url,skillName:data.skill?.name,error:sfWriteExpired(row)?sfTimeoutReason:expired?'节点或费用确认已过期，未自动追加费用。请复核后重试。':row.issue,
   ...(data.assembling?{assembling:data.assembling,recoverable:data.recoverable}:{}),
   ...(detail?{...data,result:row.result?JSON.parse(row.result):null}:{})};

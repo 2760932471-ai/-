@@ -94,6 +94,18 @@ function sfOutlineHint(name){
     feet.filter(b=>b[3]>=z+depth*.91).length>=2)outline.push('底部可见分开的支脚');
  return outline;
 }
+// Only offer a movement after the current index can actually stage this
+// subject. Some attachments have a joint the base model does not possess.
+function sfAvailableMotion(row,inventory,plan){
+ const mode=row.fit?sfKitRoles[row.id]:row.rig;
+ if(!mode||mode==='still'||!sfRigNames[mode])return null;
+ const shot={index:1,subject:row.name,caption:row.name,visual:row.name,props:[],frames:96,
+  view:'wide',move:'hold',motion:mode,pose:'cycle'};
+ const [test]=sfCastTimeline(inventory,[shot],{goal:plan.goal,series:plan.series,reconcile:true});
+ if(!test||test.gap||test.actor!==row.id||test.motion!==mode||
+    !test.cast?.some(c=>c.id===row.id&&c.rig===mode))return null;
+ return {mode,description:sfRigNames[mode]};
+}
 function sfVisibleResources(task,stock,brief){
  const subject=sfNormalize(task.plan.goal);
  const ranked=sfRank(stock,subject,{series:task.plan.series});
@@ -104,7 +116,8 @@ function sfVisibleResources(task,stock,brief){
   // Key observations by the actual geometry. Old bundles, replaced
   // assemblies, and personal models cannot inherit a name-only match.
   const traits=typeof SF_VERIFIED_OUTLINES==='undefined'||r.fit||r.made?[]:SF_VERIFIED_OUTLINES[r.sha];
-  return {name:r.name,source:'库内',visible:[r.fit?.label,r.rig!=='still'&&r.motion,
+  const action=sfAvailableMotion(r,stock,task.plan);
+  return {name:r.name,source:'库内',...(action?{action}:{}),visible:[r.fit?.label,action&&action.description,
     ...Array.isArray(traits)?traits:[]].filter(Boolean)};
  });
  for(const [name] of relevant)focus.push({name,source:'可当场装配的示意件',visible:sfOutlineHint(name)});
@@ -257,7 +270,8 @@ export function sfWholeSentence(line){
 export function sfTakeOptions(doc){
  if(!doc||Object.keys(doc).length!==1||!Array.isArray(doc.takes)||doc.takes.length<1||doc.takes.length>2)return [];
  return doc.takes.flatMap((item,i)=>{
-  if(!item||Object.keys(item).some(k=>!['title','idea','shots'].includes(k)))return [];
+  if(!item||Object.keys(item).some(k=>!['title','idea','shots','angleId','storyId'].includes(k))||
+     [item.storyId,item.angleId].some(id=>id!=null&&(typeof id!=='string'||id.length>48)))return [];
   const draft=sfLinkedDraft(item);
   if(!draft||!item.shots.every(s=>typeof s?.visual==='string'&&s.visual.trim()&&
     sfWholeSentence(s.caption)&&s.caption.trim().length<=180&&typeof s.subject==='string'&&s.subject.trim()))return [];
@@ -337,6 +351,28 @@ function sfImpliedOutcome(lines,cited=[]){
  }
  return 0;
 }
+// A model can disclose a visible feature. It cannot diagnose why a
+// failure occurred, or prove that a different size fixes it. Check the
+// asserted relationship, not just the nouns mentioned in the two halves.
+export function sfUnsupportedInference(line,quote=''){
+ const compact=s=>String(s||'').normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'');
+ const source=compact(quote);
+ return String(line||'').split(/[。！？；!?\n]/u).some(sentence=>{
+  if(!sentence||source&&source.includes(compact(sentence)))return false;
+  // Keep checks, preferences and explicit limits intact. A qualifying
+  // disclaimer in another sentence must not mask a later assertion.
+  const denial=/(?:不能|不可|不足以|无法|未必|难以|看不出|判断不了).{0,8}(?:判断|证明|推断|说明|断定|认定|原因|意味着|能否|效果)|(?:不代表|不意味着|不等于|不一定|不说明|并非因为|未必是因为)/u;
+  const assertion=sentence.split(/[，,]/u).filter(t=>!denial.test(t)).join('，');
+  const result=/(?:卡(?:住|顿|死|涩)|失灵|故障|损坏|坏掉|磨损|漏水|打滑|变形|受阻|松动|失效|断裂|错位|不拥挤|没留余地|挤不下|摆不下|装不下|不够放|放不下|容不下|放得下|装得下|更顺手|更省力|更从容|更耐用|更费劲|手感|容积|容量|效率|寿命|承重|性能|稳定性|噪声|噪音|故障率|能耗)/u;
+  const bridge=/(?:造成|导致|引起|源自|源于|根源|归根结底|原因(?:是|在)|就是因为|是因为|这说明|意味着|决定了|所以|就会|就能|才不会|才不|就不会|说明|带来|换成|换个|换上|减少|降低|提高|提升|改善|解决|可能|只要)/u;
+  if(!bridge.test(assertion))return false;
+  if(/(?:能否|能不能|会不会|是否|有没有|是不是|未必|并非|取决于实际|需要实测)/u.test(assertion)&&
+    !/(?:就能|就会|就不会|一定|肯定|必然|说明|导致|造成|引起|意味着)/u.test(assertion))return false;
+  // "Not aligned" is an observable condition. "It failed because it
+  // was not aligned" is a new claim requiring a verified source.
+  return result.test(assertion)||/(?:其实|根本|总是|之所以|真正|根本原因).{0,16}(?:是因为|原因是|原因在)/u.test(assertion);
+ });
+}
 export function sfUnprovenEffect(line){
  // A visible change of viewpoint does not substantiate a promised result.
  // Reject unsubstantiated performance or health claims even if the
@@ -344,6 +380,12 @@ export function sfUnprovenEffect(line){
  const assertions=String(line||'').split(/[，。；！？,;!?\n]/).filter(v=>v&&
   !/(?:吗|么|能不能|是不是|稳不稳|好不好|可以吗)[呀呢啊]?[”’」』"']?\s*$/u.test(v)&&
   !/(?:不能|不代表|不意味|不证明|并不|不等于|无法|未必|能否|能不能|是否|可能|请先|不要|别看|别只看|试试|有待|要实测)/u.test(v));
+ // A measurable feature does not establish the viewer's reach or
+ // everyone’s taste. Preserve personal preferences and invitations to try.
+ const personal=/(?:我(?:个人)?(?:喜欢|觉得|更爱|偏爱|偏好)|对我来说|因人而异|各有喜好|如果|假如|假设|万一|你更喜欢|偏爱|按自己的|亲自试|试试看|核对|量一量)/u;
+ const reach=/(?:够不着|够不到|伸不到|伸不进去|手伸不进|手够不进|摸不到|(?:肯定|就能|保证|一定|都能|轻松|毫不费力).{0,6}(?:伸手够|够到|够得着|拿到最|摸到最))/u;
+ const taste=/(?:真正|公认|唯一|标准|最完美)(?:的)?(?:好看|美观|漂亮|高级感|美感|美学|审美|美的标准).{0,7}(?:是|得|靠|要|必须)|(?:必须|只有|就得|才会|才算|才是|绝对|一定|保证).{0,8}(?:好看|美观|漂亮|有美感|显高级|更高级|上档次)/u;
+ if(assertions.some(v=>!personal.test(v)&&(reach.test(v)||taste.test(v))))return true;
  // A preference can inform a choice, not guarantee a purchase.
  if(assertions.some(v=>/(?:挑|选|买|入手|下单).{0,10}(?:准|保证|肯定|一定|绝对|包你)(?:没错|不会错|没问题|不会后悔|不会踩雷|不后悔|不会失望)/u.test(v)))return true;
  // An item's shape cannot establish the intended buyer or how the
@@ -584,6 +626,39 @@ export function sfEvidenceProgress(lines,links){
   seen.add(key);
  }
  return Math.max(-6,Math.min(6,score));
+}
+// A title and closing line can repeat one topic while isolated middle
+// lines describe unrelated things. Evaluate each transition independently.
+// Word overlap is only a ranking signal; a visual list or a metaphor may
+// be quite coherent without any overlapping words.
+export function sfDigressionCost(lines,links=[]){
+ if(!Array.isArray(lines)||lines.length<4)return 0;
+ const subject=i=>links?.find(r=>r.line===i+1)?.subject;
+ let cost=0;
+ for(let i=1;i<lines.length-1;i++){
+  const context=[lines[0],lines[i-1],lines[i+1],lines.at(-1)].join('。');
+  if(lines[i].length<6||sfScreen.related(lines[i],context))continue;
+  const changed=subject(i)&&subject(i-1)&&subject(i)!==subject(i-1)&&subject(i)!==subject(i+1);
+  cost+=changed?3:1;
+ }
+ return Math.min(cost,6);
+}
+// A small tie-break inside each production-readiness tier. Score the
+// spoken text (not self-reported intentions, formula IDs, or the title).
+// An explicit explainer brief outranks preferences for a practical payoff.
+export function sfAudienceValue(lines,goal=''){
+ if(!Array.isArray(lines)||lines.length<2||/(?:术语|定义|科普|名词|入门|辨认|教学|概念|字面|怎么区分|如何区分|分别指|什么意思|什么是|怎么分辨|怎么看|辨别|识别|讲解.{0,12}(?:方向|方位|尺寸)|区别是什么)/u.test(goal))return 0;
+ const norm=t=>t.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+ const head=lines[0],end=lines.at(-1),middle=lines.slice(1,-1);
+ const echo=new Set(lines.map(norm)).size!==lines.length;
+ // Prefer a concrete next move over a circular definition or a slogan.
+ const context=/(?:每次|平时|经常|最常|手边|日常|总得|总要|正在|想把|打算|的时候|刚要|却|偏偏|来不及|不好拿|容易漏|再也|还得|一到|下次|拿到|明明|你家|你手上|准备把)/u.test(head+middle.join('。'));
+ const step=/(?:拿出|拿着|对照|核对|比一比|试试|确认|检查|留出|找一找|量一量|量量|记下|画出|问清|拍下|圈出|标出|带上|按你|如果.{2,13}就|再决定|再选|先别)/u.test(end);
+ const linked=sfScreen.related(head,end)||middle.some(t=>sfScreen.related(t,end));
+ const definitions=middle.filter(t=>/(?:指的是|就是|叫做|才是|看的是|称为|叫作|方向是|从左到右|从前往后|从上到下)/u.test(t)).length;
+ const namesOnly=definitions>=2&&definitions===middle.length&&!step&&!context;
+ const filler=/(?:赶快下单|还在等什么|记得关注|喜欢就好|选对.{0,6}很重要|你学会了吗|关注我|你值得拥有|总有一款)/u.test(end);
+ return (context?1:0)+(step&&linked?3:0)-(echo?3:0)-(namesOnly?5:0)-(filler?3:0);
 }
 function sfFrameFormat(s,goal){
  const bad=(v,max)=>typeof v!=='string'||!v.trim()||v.trim().length>max||sfBlocked.test(v)||/[<>{}\\\u0000-\u001f]/.test(v);

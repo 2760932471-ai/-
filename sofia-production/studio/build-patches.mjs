@@ -1,14 +1,14 @@
-import {SF_ANGLES} from './registry.js';
+import {SF_ANGLES,SF_STORY_FORMS} from './registry.js';
 import {supervisorUI} from './supervisor-ui.mjs';
 import {installSupervisor} from './supervisor-patch.mjs';
 import {imagesPatch} from "./images-patch.mjs";
 export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
  supervisorUI({once,patch});
  patch('workforce.js',source=>{
-  const formulas=SF_SKILLS.map(s=>({
+  const formulas=[...SF_STORY_FORMS,...SF_SKILLS].map(s=>({
    id:'script.'+s.id,name:s.name,type:'builtin',categories:['脚本公式'],studio:true,
    description:'脚本公式 · '+s.summary,guidance:s.steps,methods:[s.instructions],revision:s.version,origin:s.origin,contra:s.contra,
-   href:'/sofia-film?skill='+s.id
+   href:'/sofia-film?'+(s.actions?'skill=':'story=')+s.id
   }));
   let s=once(source,' function directorySkills(){',`
  const sofiaStudioEnabled=()=>currentWorkspace?.()==='sofia'&&state.agentBrowserStatus?.sofiaConnection?.runtime==='sites';

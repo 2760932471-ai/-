@@ -56,14 +56,14 @@ function sfEmployeeFormulas(e){
  if(!sofiaStudioEnabled()||e.id!=='employee-copy-video')return '';
  return `<section class="emp-section staff-overview-card">
  <div class="staff-overview-heading"><h3>短视频脚本 · 脚本公式</h3><a class="staff-link" href="/sofia-film?view=works">制作记录 →</a></div>
- <p class="emp-muted">${sfAuthorEnabled(e)?'选择叙事方式，再选一条有使用权的灵感。确认写稿后才会调用模型。':'请先启用本岗位并装配短视频脚本技能。可以先查看各公式的步骤。'}</p>
+ <p class="emp-muted">${sfAuthorEnabled(e)?'可让总控选写法，也可指定结构。选择有使用权的灵感，确认写稿后才调用模型。':'请先启用本岗位并装配短视频脚本技能。可以先查看各公式的步骤。'}</p>
  <div class="emp-actions"><a class="staff-link" href="/sofia-film">自动推荐 →</a>${sfFormulas.map(s=>`<a class="staff-link" href="${sfAuthorEnabled(e)?esc(s.href):'#ai-config/skills/'+esc(s.id)}">${esc(s.name)} →</a>`).join('')}</div>
  </section>`;
 }
 
 // Only the existing employee capability appears in the directory.
 const sfVideoSkill={id:'copy.video',type:'builtin',studio:true,name:'短视频脚本',categories:['内容创作'],
- description:'创作角度和脚本公式 · 自动推荐，或选择'+sfFormulas.map(f=>f.name).join('、')+'。',guidance:sfFormulas.map(f=>f.name)};
+ description:'脚本公式 · '+sfAngles.length+' 种角度、'+sfFormulas.length+' 种写法。可自动选择，也可指定。'+sfFormulas.filter(f=>f.origin.type!=='reference').map(f=>f.name).join('、')+'，另含麻烦从哪来、把误会讲透等写法。',guidance:sfFormulas.map(f=>f.name)};
 function sfFormulaPage(old){
  const menu=old?[old,...sfFormulas.filter(f=>f!==old)]:sfFormulas;
  return head('短视频脚本','一项岗位技能。可以组合角度和结构，也可以自由创作。')+
@@ -73,9 +73,9 @@ function sfFormulaPage(old){
  ${sfAngles.map(a=>`<section class="emp-section"><div class="staff-overview-heading"><h3>${esc(a.name)}</h3>
  <a class="staff-link" href="/sofia-film?angle=${esc(a.id)}">使用此角度 →</a></div><p>${esc(a.method)}</p></section>`).join('')}
  <h2>脚本公式</h2>
- <p>自动推荐会解释理由。手选后沿用你的选择，确认写稿后才会调用模型。</p>
+ <p>总控根据受众、委托与可用证据选用，也能自由编排。结构只指导表达，不固定镜头数。手选后沿用你的选择，确认写稿后才会调用模型。</p>
  <a href="/sofia-film" class="staff-link">选择灵感，自动推荐 →</a>
  ${menu.map(s=>`<section class="emp-section"><div class="staff-overview-heading"><h3>${esc(s.name)} · v${s.revision}</h3><a class="staff-link" href="${esc(s.href)}">使用此写法 →</a></div>
- <p>${esc(s.guidance.join(' → '))}</p><p>${esc(s.methods[0])} ${esc(s.contra)}</p>
+ <p>${esc(s.description)}</p><p>${esc(s.guidance.join(' → '))}</p><p>${s.origin.type==='reference'?'':esc(s.methods[0])+' '}${esc(s.contra)}</p>
  <p class="emp-muted">来源　${esc(s.origin.label)} · ${esc(s.origin.evidence)}</p></section>`).join('')}</article>`;
 }

@@ -12,7 +12,7 @@ function sfIdeaChoices(){
 }
 function sfIdeaSummary(plan){
  const angle=SF_ANGLES.find(a=>a.id===choice.angle);
- const name=choice.free?'自由叙事':plan.manual?skill.name:'总控选择结构';
+ const name=sfNarrative(choice.storyForm)?.name||(choice.free?'自由叙事':plan.manual?skill.name:'总控选择结构');
  return `<strong>${esc(angle?.name||(choice.angle==='custom'?'自由切入':'总控选择角度'))} · ${esc(name)}</strong>
  <p>${esc(choice.platform)} · ${esc(choice.audience)}</p>
  <p class="note"><b>总控判断</b>　${esc(sfDecisionNote(plan.decision)||'结合你提供的素材和要求原创。')} ${choice.sequel?'沿用系列风格，保留本集新意。':''}</p>
@@ -51,15 +51,15 @@ function sfIdeaContent(j){
  const prior=d?.rounds?.at(-1);
  const edits=prior?.diff,changed=edits?[edits.title?'标题':'',edits.idea?'创意':'',edits.changed.length?'第 '+edits.changed.join('、')+' 段':''].filter(Boolean).join('、'):'';
  return `<article class="sf15-script"><small>脚本 v${d?.revision||j.revision}　·　估时 ${esc(seconds)} 秒　·　${esc(d?.angleName||'原稿')} / ${esc(j.skill.name)}</small>
- <h3>${esc(script.title)}</h3><p class="note">${esc(script.idea)}</p>
+ <h3>${esc(script.title)}</h3><p class="note"><strong>创作思路</strong>　${esc(script.idea)}</p>
  ${d?.newPart?'<p>本集新增　'+esc(d.newPart)+'</p>':''}
- <div class="sf15-lines">${script.lines.map((t,i)=>`<p class="${edits?.changed.includes(i+1)?'sf15-diff':''}">${esc(t)}</p>`).join('')}</div>
+ <div class="sf15-lines"><strong class="sf17-label">口播脚本</strong>${script.lines.map((t,i)=>`<p class="${edits?.changed.includes(i+1)?'sf15-diff':''}">${esc(t)}</p>`).join('')}</div>
  ${changed?`<p class="sf15-note">本轮只改了${esc(changed)}。保留 v${prior.revision}。</p>`:''}
  ${sfEvidenceNotes(d)}
  ${d?.checked?`<small>已核对本人近期 ${d.checked} 篇作品。${d.repeated?'已排除近似稿。':''}</small>`:''}
  ${d?.citations?.length?`<details><summary>引用依据</summary>${d.citations.map(c=>`<p>第 ${c.line} 段 · ${esc(c.basis)}　${esc(c.quote)}</p>`).join('')}</details>`:''}
  ${d?.rounds?.length?`<details><summary>查看历史脚本</summary>${d.rounds.slice().reverse().map(r=>
- `<section><strong>v${r.revision} · ${esc(r.script.title)}</strong><p>${esc(r.script.idea)}</p><p>${esc(r.script.lines.join(''))}</p><small>${r.automatic?'总控改选':'当次意见'}　${esc(r.feedback)}</small></section>`).join('')}</details>`:''}</article>`;
+ `<section><strong>v${r.revision} · ${esc(r.script.title)}</strong><p>${esc(r.script.idea)}</p><p><b>口播脚本</b>　${esc(r.script.lines.join(''))}</p><small>${r.automatic?'总控改选':'当次意见'}　${esc(r.feedback)}</small></section>`).join('')}</details>`:''}</article>`;
 }
 function sfOpinion(j){
  return `<details class="sf15-opinion"><summary>说说修改意见</summary>
@@ -117,7 +117,7 @@ function sfIdeaScreen(j,reload){
  if(additions)bindProduction(j);
  if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
  if($('sf-copy-script'))$('sf-copy-script').onclick=()=>{
-  const body=[j.script.title,j.script.idea,'',...j.script.lines].join('\n'),a=document.createElement('a');
+  const body=['视频标题',j.script.title,'','创作思路',j.script.idea,'','口播脚本',...j.script.lines].join('\n'),a=document.createElement('a');
   const url=URL.createObjectURL(new Blob([body],{type:'text/plain;charset=utf-8'}));
   a.href=url;a.download='原创脚本-'+j.id.slice(0,8)+'-v'+(d?.revision||j.revision)+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
  };

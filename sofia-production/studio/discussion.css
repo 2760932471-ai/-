@@ -103,3 +103,22 @@
 .sf10-answers [aria-pressed=true]::before{content:'✓ ';font-weight:700}
 .sf10-answers button,.sf10-send button,.sf15-form button{font-size:.875rem}
 .sf10-answers button:focus-visible,.sf15-multi:focus-visible{outline:2px solid #1949bc;outline-offset:3px}
+
+/* Distinguish the commission from the editable headline and the spoken text. */
+#sf-film-title{font-size:14px;line-height:1.55;color:#51647f;margin:3px 0 0;overflow-wrap:anywhere}
+.sf10-task:has(#sf-film-title:not([hidden])) [data-page-pane="chat"]{height:max(480px,calc(100dvh - 255px))}
+.sf17-idea,.sf17-voice,.sf17-method{overflow-wrap:anywhere}
+.sf17-idea p,.sf17-method p{margin-top:5px}
+.sf17-idea strong,.sf17-label{font-size:14px;color:#51647f}
+.sf17-label{display:block;margin:10px 0 6px}
+.sf15-lines .sf17-label{margin-top:0}
+.sf17-voice{background:#f4f7fd;padding:15px 17px;border-radius:9px}
+.sf17-voice h3{color:#1245aa;font-size:15px;margin:0 0 7px}
+.sf17-voice p{font-size:16px;line-height:1.8;white-space:pre-wrap}
+.sf17-voice p+p{margin-top:4px}
+.sf17-shots{margin-top:22px}
+@media(max-width:720px){
+ .sf17-voice{padding:11px 13px}
+ .sf17-voice p{font-size:15px}
+ .sf10-task:has(#sf-film-title:not([hidden])) [data-page-pane="chat"]{height:max(445px,calc(100dvh - 242px))}
+}
