@@ -87,6 +87,7 @@ export function sfPrevis(j,catalogue){
     <span>${String(s.index).padStart(2,'0')}</span>
     <div><b>${esc(s.phase)}</b><small>${esc(s.gap?'待处理 · '+s.gap:hero?.name)}${!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small></div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
+    ${j.board.shots.some(v=>v.guide?.kind==='seated')?'<p class="note sf18-guide">坐姿和伸腿动作仅在站内预演与本机导出的有声预演中显示。空间大小请到现场试坐确认。Blender 版本保留实物模型和机位，不含这层人物示意。</p>':''}
     <p class="note">站内可检查构图、动作和字幕。需要更细的光影、反射和材质时，可另选 Blender 精渲。</p>
    </div>
  </div>
@@ -280,8 +281,8 @@ export function sfMount(board,root,original=null,catalogue=[]){
   const changed=active!==next;
   if(changed){
    serial++;active=next;
-   $('sf-mark').textContent='镜头 '+String(next.index).padStart(2,'0');
-   $('sf-detail').textContent=next.gap||next.visual;
+   $('sf-mark').textContent='镜头 '+String(next.index).padStart(2,'0')+(next.guide?'　'+next.guide.label:'');
+   $('sf-detail').textContent=next.gap||(next.guide?next.guide.label+'。':'')+next.visual;
    for(const b of choices)b.setAttribute('aria-pressed',String(+b.dataset.shot===next.index));
   }
   const cue=board.readingTrack?.find(c=>value>=c.start&&value<c.start+c.frames);

@@ -258,6 +258,16 @@ async function post(path,body,text,onReceipt){
  try{const j=await api(path,body);clearInterval(watchWrite);onReceipt?.(j);go(j)}catch(e){
   clearInterval(watchWrite);
   if($('sf-saving'))$('sf-saving').textContent='';
+  if(body?.action==='continue_local'){
+   // A second tab may have won. Re-read without re-posting, even after a
+   // lost response. An uncertain local repair must not lock conversation.
+   busy=false;fields.forEach(b=>b.disabled=false);
+   const id=path.split('/')[1];
+   if(e.status===409||!e.status||e.status>=500){
+    await detail(id);
+   }else warn(e.message);
+   return;
+  }
   if(path==='jobs'&&!(e.status>=400&&e.status<500)){
    try{const entry=await api('writes/'+body.nonce);go(entry);return}catch{}
   }
@@ -493,6 +503,12 @@ async function detail(id){
   const j=raw.pair&&raw.state==='rendering'&&!d.readOnly?await api(path+'/sync',{}):raw;
   if(j.pair?.phase!=='pair'||sfCurrentPair?.expires<Date.now())sfCurrentPair=null;
  if(j.intake){location.replace(jobPath(j));return}
+ const field=$('sf-followup');
+ // Never detach a composing textarea or drop the reply of an in-flight
+ // send during polling. Only defer a redraw for the current task view.
+ if(field?.dataset?.composing==='yes'||field?.dataset?.sending==='yes'){
+  clearTimeout(timer);timer=setTimeout(()=>detail(id),1700);return;
+ }
  if(!busy){$('alert').hidden=true;show(j)}}
  catch(e){warn(e.message);if(data?.jobs?.some(j=>j.id===id&&['writing','queued','rendering'].includes(j.state)))timer=setTimeout(()=>detail(id),15000)}
 }

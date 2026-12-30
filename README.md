@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P18 · 画面受阻时换拍法，任务里可以继续对话
+
+[使用说明](specs/020-visual-alternatives/quickstart.md) · [范围与验收](specs/020-visual-alternatives/spec.md) · [验证和回退](specs/020-visual-alternatives/verification.md)
+
+- 短视频总控区分现场自查建议、可换的表现手法和必须提供的证据。优先保住定稿和已有内容，用已核验的物件、三维动作示意或同次返回的替代机位复核。明确要求的真人出镜、实测数据和使用效果仍须有相应依据。
+- 打开符合条件的受阻任务，系统会按原版本自动复核一次。旧分镜保留，复核不重新写稿、不调用模型、不启动 GPU。没有合适方案时保留原因，仍可从底部追问。
+- 讨论底部可以追问进度、按镜号查看画面和提交建议。默认只读取任务记录。主动选择「请模型回答 · 1 次」才使用一次模型讨论，修改定稿需要另行确认。已发送的问答可随排错记录导出。
+- 三维人体示意用于站内预演和本机有声导出。外部 Blender 仍使用原渲染协议。此次更新只涉及原私站的短视频能力，工作台版本、其他空间及其数据不变。
+
+[下载 P18 · V33 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P18-V33.zip) · [校验值](deliverables/SHA256SUMS-P18-V33.txt)
+
 ## P17 · 区分任务与片名，改进短视频脚本
 
 [使用和验证](specs/019-editorial-craft/quickstart.md) · [创作方法及出处](specs/019-editorial-craft/sources.md) · [验收与回退](specs/019-editorial-craft/verification.md)

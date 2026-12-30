@@ -82,6 +82,136 @@ function sfScrollToLast(){
  const stream=$('sf-thread');
  if(stream)stream.scrollTop=stream.scrollHeight;
 }
+
+// Re-rendering a task (including a render heartbeat) must not discard an
+// in-progress Chinese composition or a retry token. Never put messages,
+// server responses or model credentials in browser storage.
+const sfTalkDrafts=new Map();
+function sfHasTalk(j){
+ return !!j&&!j.intake&&!j.commission&&j.kind==='film'&&Array.isArray(j.discussion);
+}
+function sfAllowsQuestion(j){
+ return !!(j.editorial&&j.script&&j.model&&['draft','ready'].includes(j.state)&&!j.assembling&&
+  !j.editorial.receipts?.some(x=>x.status==='pending')&&!j.taskStatus?.canRebuild);
+}
+function sfCanOfferEdit(j){
+ return !data.readOnly&&!!(j.script&&j.editorial&&j.state==='draft'&&!j.assembling&&!j.pair&&!j.production&&!j.accepted&&
+  !j.taskStatus?.canRebuild&&['review','unsupported','previs'].includes(j.editorial.phase));
+}
+function sfTalkLog(j){
+ return (j.discussion||[]).map(turn=>{
+  const shot=turn.shot&&turn.revision===j.revision&&j.board?.shots?.find(x=>x.index===turn.shot&&!x.gap);
+  const canJump=shot&&j.plan.canFilm&&['offline','previs'].includes(j.taskStatus?.code);
+  const offer=sfCanOfferEdit(j)&&turn.revision===j.revision&&turn===j.discussion.at(-1)&&
+    (turn.mode==='local'?turn.suggestion:turn.status==='received');
+  const content=turn.status==='pending'&&Date.now()-turn.at>380000?'尚未取得模型回复，请先核对回执。没有自动重发。':turn.answer;
+  const actions=(canJump?'<button type="button" data-talk-shot="'+shot.index+'">看第 '+shot.index+' 镜</button>':'')+
+   (offer?'<button type="button" data-talk-edit>用这条意见改稿</button>':'');
+  const usage=turn.receipt?.request?'<small>模型讨论 · '+esc(turn.receipt.input??'—')+' 输入 / '+esc(turn.receipt.output??'—')+' 输出 tokens</small>':'';
+  return sfBubble('<p class="sf18-message">'+esc(turn.text)+'</p>','我',turn.at)+
+   sfBubble('<p class="sf18-message">'+esc(content)+'</p>'+usage+(actions?'<div class="sf10-answers">'+actions+'</div>':''),'目标总控',turn.at);
+ }).join('');
+}
+function sfTalkEnd(j,actions,credit){
+ const old=`<div class="sf10-foot"><span>${esc(credit)}</span><div>${actions}</div></div>`;
+ if(j.discussionUnavailable)return '</div><p class="note" role="status">讨论暂时无法读取，刷新后可继续。任务记录已保留。</p>'+old;
+ if(!sfHasTalk(j))return '</div>'+old;
+ const log=`<div id="sf-followup-log" role="log" aria-label="任务后续讨论" aria-live="polite">${sfTalkLog(j)}</div></div>`;
+ if(data.readOnly)return log+old;
+ const canAsk=sfAllowsQuestion(j);
+ return log+`<div class="sf10-compose sf18-composer">
+  <textarea rows="2" id="sf-followup" maxlength="500" aria-label="继续和总控讨论这条视频" placeholder="问问当前进度、某个镜头，或说说想怎么改…" aria-describedby="sf-followup-hint"></textarea>
+  <div id="sf-followup-note" role="status" hidden></div>
+  <div class="sf18-tools">
+   ${canAsk?'<select id="sf-talk-mode" aria-label="选择回答方式"><option value="local">任务答疑 · 不调模型</option><option value="model">请模型回答 · 1 次</option></select>':'<small>任务答疑 · 不调模型</small>'}
+   <span id="sf-followup-hint">Enter 发送，Shift + Enter 换行</span>
+   <div class="sf18-actions">${actions}</div>
+   <button type="button" class="primary" id="sf-talk-send">发送 ↑</button>
+  </div></div>`;
+}
+function sfBindTalkActions(j){
+ app.querySelectorAll('[data-talk-shot]').forEach(b=>b.onclick=()=>{
+  sfSwitchPane('work');
+  const n=Number(b.dataset.talkShot);
+  const el=app.querySelector('[data-shot="'+n+'"]');
+  el?.click();$('sf-previs')?.scrollIntoView({block:'center'});
+ });
+ const edit=app.querySelector?.('[data-talk-edit]');
+ if(edit)edit.onclick=()=>{
+  const turn=j.discussion.at(-1),detail=app.querySelector('.sf15-opinion');
+  if(!turn||!detail||!sfCanOfferEdit(j))return;
+  const target=$('sf-opinion');
+  if(target.value.trim()&&!confirm('用这条意见替换尚未提交的修改建议？'))return;
+  $('sf-scope').value='all';target.value=turn.text;
+  detail.open=true;detail.scrollIntoView({block:'center'});target.focus({preventScroll:true});
+ };
+}
+function sfBindTalk(j){
+ if(!sfHasTalk(j)||data.readOnly)return;
+ const input=$('sf-followup'),send=$('sf-talk-send'),mode=sfAllowsQuestion(j)?$('sf-talk-mode'):null;
+ const note=$('sf-followup-note'),log=$('sf-followup-log');
+ if(!input||!send||!log)return;
+ const draft=sfTalkDrafts.get(j.id)||{value:'',mode:'local'};
+ sfTalkDrafts.set(j.id,draft);
+ input.value=draft.value;
+ const message=text=>{note.textContent=text;note.hidden=!text};
+ const setMode=()=>{
+  const paid=mode?.value==='model';
+  draft.mode=paid?'model':'local';
+  send.textContent=paid?'发送 · 1 次':'发送 ↑';
+  message(paid?'将问题、最近 6 轮讨论和脚本分镜发送给绑定的模型。仅讨论，不改稿。':'');
+ };
+ if(mode){mode.value=draft.mode;mode.onchange=setMode}
+ setMode();
+ input.addEventListener('compositionstart',()=>{input.dataset.composing='yes'});
+ input.addEventListener('compositionend',()=>{delete input.dataset.composing;draft.value=input.value});
+ input.oninput=()=>{draft.value=input.value};
+ sfBindTalkActions(j);
+ const submit=async()=>{
+  if(send.disabled||busy||data.readOnly||input.dataset.composing==='yes')return;
+  const text=input.value.trim();
+  if(!text){message('请先输入问题或意见。');input.focus();return}
+  const paid=mode?.value==='model';
+  const key=JSON.stringify([j.revision,text,paid]);
+  if(draft.key!==key){
+   draft.key=key;draft.nonce=crypto.randomUUID();
+  }
+  draft.value=input.value;
+  const b={nonce:draft.nonce,text,revision:j.revision,version:j.discussion.length,
+   mode:paid?'model':'local',budget:paid?1:0,...(paid?{confirmed:true}:{})};
+  send.disabled=true;if(mode)mode.disabled=true;
+  input.readOnly=true;input.dataset.sending='yes';
+  message(paid?'模型正在回答，请勿重复提交…':'正在核对这条任务…');
+  let refresh=false;
+  try{
+   const result=await api('jobs/'+j.id+'/discuss',b);
+   if(!result.turns?.some(t=>t.id===b.nonce))throw Error('没有收到消息回执。');
+   j.discussion=result.turns;
+   log.innerHTML=sfTalkLog(j);
+   draft.value='';draft.key=null;input.value='';
+   // Ask for an explicit choice before every paid follow-up.
+   if(mode)mode.value='local';setMode();
+   sfBindTalkActions(j);sfScrollToLast();input.focus({preventScroll:true});
+   refresh=result.turns.some(r=>r.status==='pending'&&Date.now()-r.at<380000);
+  }catch(e){
+   message(e.message+' 内容还在输入框里。');
+   if(e.status===409){
+    const btn=document.createElement('button');btn.type='button';btn.textContent='更新讨论';
+    btn.onclick=()=>detail(j.id);note.append(btn);
+   }
+  }finally{
+   delete input.dataset.sending;input.readOnly=false;send.disabled=false;if(mode)mode.disabled=false;
+   if(refresh)timer=setTimeout(()=>detail(j.id),4500);
+  }
+ };
+ send.onclick=submit;
+ input.onkeydown=e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){
+   e.preventDefault();void submit();
+  }
+ };
+}
+
 function sfBindTask(j){
  document.body?.classList.add('sf10-task');
  app.querySelectorAll('[data-pane]').forEach(b=>b.onclick=()=>sfSwitchPane(b.dataset.pane));
@@ -90,6 +220,7 @@ function sfBindTask(j){
   const target=$(b.dataset.dive);if(target){if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'center'})}
  });
  $('export-log').onclick=()=>sfReport(j);
+ sfBindTalk(j);
  if(tab==='chat')sfScrollToLast();
 }
 function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting,modelOk}){
@@ -251,9 +382,7 @@ function sfShowConversation(j,work){
  <a href="${route}media/${j.id}-download.mp4">下载无配音原片</a></div>`,'目标总控',j.updated):'';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(label)}</strong><small id="sf-since">更新于 ${recent(j.updated)} · ${esc(j.skill.name)}${j.board?' · '+j.board.shots.length+' 镜':''}</small></div>
  <button data-pane="steps">查看步骤详情</button></div>
- <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${j.workshop?.events.length?sfBubble(sfCraftNote(j),'目标总控',j.updated):''}${focus}${final}${sfAttempts(j)}</div>
- <div class="sf10-foot"><span>${esc(j.skill.name)} · ${esc(j.model.model||j.employee.name)}</span>
- <button ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button></div></div>`;
+ <div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}${script}${edits}${j.workshop?.events.length?sfBubble(sfCraftNote(j),'目标总控',j.updated):''}${focus}${final}${sfAttempts(j)}${sfTalkEnd(j,`<button ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>`,j.skill.name+' · '+(j.model.model||j.employee.name))}</div>`;
  return sfTaskLayout(j,chat,work,j.board?'交付物与分镜':'制作详情');
 }
 function sfKeepAlive(j){
@@ -317,6 +446,13 @@ function sfExportText(j){
  add('主题',s.title);add('创建',stamp(j?.created));add('最后更新',stamp(j?.updated));
  for(const a of j?.answers||[]){add('总控',a.question);add('回答',a.value,stamp(a.at))}
  add('渠道和人群',p?.platform,p?.audience);add('公式',j?.skill?.name||skill?.name);add('模型',j?.model?.model||model?.model);
+ for(const turn of j?.discussion||[]){
+  add('任务追问',stamp(turn.at),'v'+turn.revision,turn.text);
+  add('总控回复',turn.mode==='model'?'模型讨论':'任务答疑',turn.status,turn.answer);
+  if(turn.receipt)add('讨论回执',turn.receipt.request,turn.receipt.input,turn.receipt.output);
+ }
+ for(const shot of j?.board?.shots||[])if(shot.guide)
+  add('画面替代','第 '+shot.index+' 镜',shot.guide.label,'原限制',j.editorial?.declaredGaps?.find(x=>x.index===shot.index)?.why,'保留口播 · 未追加调用');
  if(j?.receipt)add('写稿回执',j.receipt.finish,j.receipt.seconds+' 秒','输入 '+j.receipt.input,'输出 '+j.receipt.output,j.receipt.sha256);
  logs.push('','## 当前进度','');
  for(const entry of sfStepItems(j))add(...entry);

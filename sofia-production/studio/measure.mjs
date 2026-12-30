@@ -150,7 +150,45 @@ export function visibleTraits(parts){
  return {visible:observations,dims:[w,d,h],pieces:parts.length};
 }
 
-export function measureArchive(library,blocks){
+// Optional site illustration anchors. These values are measured from the
+// same pinned mesh that the stage will load. Keep them separate from the
+// observations that are allowed as copywriting evidence. Y is up in glTF.
+export function inspectionAnchors(parts){
+ const outer=parts.map(p=>p.outer);
+ const origin=[centreOf(0),min(outer,1),centreOf(2)];
+ function centreOf(k){return (min(outer,k)+max(outer,k))*.5}
+ const mm=(p,k)=>Math.round(1000*(p[k]-origin[k]));
+ const boxes=parts.map(p=>[mm(p.lo,0),mm(p.lo,1),mm(p.lo,2),mm(p.hi,0),mm(p.hi,1),mm(p.hi,2)]);
+ const out={};
+ const seats=boxes.filter(([l,b,f,r,t,z])=>l<=-178&&r>=178&&r-l<750&&
+  f<=-143&&z>=130&&t>=365&&t<=540&&t-b<=195&&b>=245).sort((a,b)=>b[4]-a[4]);
+ if(seats.length){
+  const [l,,f,r,t,z]=seats[0];
+  // Determine the back from higher pieces. Refuse an ambiguous seat.
+  const backs=boxes.filter(([x,,y,u,h,v])=>h>t+135&&x<=-110&&u>=110&&Math.abs(y+v)>65);
+  const sign=Math.sign(backs[0]?.[2]+backs[0]?.[5]);
+  if(sign&&backs.every(a=>Math.sign(a[2]+a[5])===sign)&&
+   !boxes.some(([x,b,y,u,h,v])=>h>t+38&&b<t+121&&x<144&&u> -144&&
+      (sign===1?v>=f-30&&y< -101:y<=z+30&&v>101))){
+   out.seat={level:t,edge:sign>0?-f:z,turn:sign>0?0:180};
+  }
+ }
+ // A low upright has to meet the underside of a broad, flat top.
+ const tops=boxes.filter(([x,b,y,u,h,v])=>b>615&&b<930&&u-x>=800&&v-y>=400&&h-b<155);
+ const top=tops.sort((a,b)=>a[1]-b[1])[0];
+ if(top){
+  const uprights=boxes.filter(([x,b,y,u,h,v])=>b<110&&h>=top[1]-65&&h<=top[4]+10&&
+   u-x>=32&&u-x<(top[3]-top[0])*.30&&v-y>=85&&x>=top[0]-20&&u<=top[3]+20);
+  const supports=uprights.map(([x,,y,u,,v])=>{
+   const axis=Math.round((x+u)/2);
+   const edge=Math.max(...boxes.filter(([l,b,,r,t])=>l<axis+184&&r>axis-184&&b<top[1]&&t>0).map(a=>a[5]));
+   return {axis,edge};
+  }).filter(v=>Number.isFinite(v.edge)&&Math.abs(v.axis)<4500&&v.edge>=0);
+  if(supports.length&&supports.length<=10)out.supports=supports;
+ }
+ return Object.keys(out).length?out:null;
+}
+export function measureArchive(library,blocks,anchors){
  const packed=Buffer.concat(blocks);
  require(packed.length===library.size&&sum(packed)===library.digest,'archive hash changed');
  const entries=Object.create(null);
@@ -163,6 +201,10 @@ export function measureArchive(library,blocks){
   require(row.pieces===result.pieces&&envelope.every((v,i)=>Math.abs(row.dims[i]-v)<.0001),
    'measured bounds disagree with catalogue '+row.id+' '+envelope.map(v=>v.toFixed(4))+' / '+row.dims);
   entries[row.sha]=result.visible;
+  if(anchors){
+   const a=inspectionAnchors(mesh);
+   if(a)anchors[row.sha]=a;
+  }
  }
  return entries;
 }

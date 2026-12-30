@@ -106,11 +106,9 @@ function sfIdeaScreen(j,reload){
  <h3 class="pad">模型回执</h3>${receipts.length?receipts.map(c=>`<p class="note pad">${esc(({write_script:'写稿',revise_script:'修订',rewrite_and_direct:'换稿与分镜',direct_approved_script:'分镜'})[c.phase]||'原稿')} · ${c.status==='pending'?'结果待核对':(c.input||0)+' 输入 / '+(c.output||0)+' 输出 tokens'}</p><code class="digest">${esc(c.request||c.client||c.operation||'')}</code>`).join(''):'<p class="note">尚无完整回执</p>'}
  ${old?'<p class="note pad">已保留历史分镜和版本。确认脚本不会重写口播。</p>':''}`);
  const chat=meta+`<div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(j,j.source)}
- ${text?sfBubble(text,'短视频脚本数字员工',j.updated):''}${explain}${sfAttempts(j)}</div>
- <div class="sf10-foot"><span>${esc(j.employee.name)} · ${esc(j.model.model)}</span><div>
- ${text?'<button type="button" id="sf-copy-script">下载脚本</button>':''}
+ ${text?sfBubble(text,'短视频脚本数字员工',j.updated):''}${explain}${sfAttempts(j)}${sfTalkEnd(j,`${text?'<button type="button" id="sf-copy-script">下载脚本</button>':''}
  ${!data.readOnly&&['writing','draft'].includes(j.state)&&s.code!=='script_done'?'<button id="cancel">停止任务</button>':''}
- </div></div></div>`;
+`,j.employee.name+' · '+j.model.model)}</div>`;
  app.innerHTML=sfTaskLayout(j,chat,`<div class="grid"><div class="stack">${text?section('脚本原文',text):''}${retained?sfPrevis(j,data.catalogue):''}${sfStepPane(j)}</div><div class="stack">${summary}</div></div>`,retained?'脚本与历史预演':'脚本与回执');
  sfBindTask(j);sfBindIdea(j);
  if(retained&&$('sf-canvas'))disposePrevis=sfMount(j.board,app,null,data.catalogue);
@@ -123,6 +121,10 @@ function sfIdeaScreen(j,reload){
  };
  const opinion=app.querySelector?.('.sf15-opinion');
  if(opinion)opinion.ontoggle=()=>{if(opinion.open)opinion.scrollIntoView({block:'nearest'})};
+ if(s.canRebuild&&sfLocalRuns.has(j.id)&&$('sf-followup-note')&&!busy){
+  $('sf-followup-note').hidden=false;
+  $('sf-followup-note').textContent='复核还未完成。可继续发消息或刷新检查进度。';
+ }
  if(s.canRebuild&&j.state==='draft'&&!data.readOnly&&!busy&&!sfLocalRuns.has(j.id)){
   sfLocalRuns.add(j.id);
   return post('jobs/'+j.id+'/script',{action:'continue_local',nonce:crypto.randomUUID(),revision:j.revision,

@@ -60,6 +60,10 @@ async function sfJobDetail(env,row){
   const suggestion=sfRecastOption(data);
   if(suggestion)data.recast=suggestion.summary;
  }
+ if(sfTalkable(row,data)){
+  try{data.discussion=(await sfReadTalk(env,row)).turns}
+  catch{data.discussionUnavailable=true}
+ }
  const thread=data.intake?row.id:data.briefId;
  if(thread)data.attempts=await sfPreviousAttempts(env,row.owner,thread);
  const stills=await sfGetStills(env,row,data.digest);

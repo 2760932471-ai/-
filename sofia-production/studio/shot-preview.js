@@ -129,8 +129,139 @@ function guideAt(g,cam){
  return info;
 }
 
+
+// A clothed, stylized adult, not a scanned person. Units are metres. The
+// guide is a separate, disposable layer. No actor is stored as a SKU.
+function seatedGuide(){
+ const root=new T.Group();
+ root.name='Seated space study';
+ const fabric=new T.MeshStandardMaterial({color:0x285362,roughness:.89}),
+  rib=new T.MeshStandardMaterial({color:0x194050,roughness:.81}),
+  knit=new T.MeshStandardMaterial({color:0xd78650,roughness:.94}),
+  cuff=new T.MeshStandardMaterial({color:0xb66436,roughness:.85}),
+  mannequin=new T.MeshStandardMaterial({color:0xe4be94,roughness:.76}),
+  hair=new T.MeshStandardMaterial({color:0x413735,roughness:.82}),
+  shoe=new T.MeshStandardMaterial({color:0xf5eee2,roughness:.74}),
+  sole=new T.MeshStandardMaterial({color:0x39484c,roughness:.7});
+ const orb=new T.SphereGeometry(1,28,18);
+ const part=(group,geo,mat,x,y,z)=>{
+  const p=new T.Mesh(geo,mat);p.position.set(x,y,z);p.castShadow=p.receiveShadow=true;group.add(p);return p;
+ };
+ const round=(g,m,x,y,z,a,b,c)=>{const p=part(g,orb,m,x,y,z);p.scale.set(a,b,c);return p};
+ const up=new T.Vector3(0,1,0);
+ const link=(g,m,a,b,r,q)=>{
+  const start=new T.Vector3(...a),end=new T.Vector3(...b);
+  const p=part(g,new T.CylinderGeometry(q,r,end.distanceTo(start),28),m,0,0,0);
+  p.position.lerpVectors(start,end,.5);p.quaternion.setFromUnitVectors(up,end.sub(start).normalize());
+  return p;
+ };
+ // Radial sections maintain the shape of the trouser leg as a rigid
+ // segment. Positional joints share pivots; the knee never stretches.
+ const section=(group,m,levels)=>{
+  const n=28,points=[],indices=[];
+  for(const [i,[y,z,rx,rz]] of levels.entries()){
+   for(let j=0;j<n;j++){
+    const a=2*Math.PI*j/n;
+    points.push(Math.cos(a)*rx,y,z+Math.sin(a)*rz);
+    if(i){
+     const q=(i-1)*n+j,r=(i-1)*n+(j+1)%n;
+     indices.push(q,q+n,r,r,q+n,r+n);
+    }
+   }
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(points,3));geo.setIndex(indices);geo.computeVertexNormals();
+  return part(group,geo,m,0,0,0);
+ };
+ const body=new T.Group();root.add(body);
+ round(body,fabric,0,.084,-.009,.162,.084,.109);
+ section(body,knit,[[.079,-.026,.13,.084],[.106,-.026,.156,.109],[.155,-.031,.154,.105],
+  [.22,-.038,.143,.091],[.369,-.057,.17,.114],[.446,-.066,.191,.108],
+  [.49,-.07,.169,.086],[.521,-.071,.081,.067],[.523,-.071,.001,.001]]);
+ section(body,cuff,[[.104,-.026,.157,.110],[.128,-.028,.157,.11]]);
+ round(body,mannequin,0,.54,-.072,.053,.083,.056);
+ round(body,cuff,0,.51,-.069,.081,.023,.071);
+ const head=new T.Group();head.position.set(0,.649,-.088);head.rotation.x=-.28;body.add(head);
+ round(head,mannequin,0,0,0,.087,.117,.099);
+ round(head,hair,0,.053,.015,.094,.08,.099);
+ round(head,hair,0,.015,.056,.084,.087,.055);
+ round(head,mannequin,0,-.021,-.093,.017,.021,.017);
+ const legs=[];
+ for(const sign of [-1,1]){
+  round(head,mannequin,sign*.085,-.007,.009,.012,.021,.016);
+  const shoulder=[sign*.17,.433,-.062],elbow=[sign*.18,.21,-.144],hand=[sign*.11,.154,-.294];
+  round(body,knit,...shoulder,.058,.062,.06);
+  link(body,knit,shoulder,elbow,.057,.047);
+  round(body,knit,...elbow,.048,.048,.048);
+  link(body,knit,elbow,hand,.048,.035);
+  round(body,cuff,...hand,.035,.033,.041);
+  round(body,mannequin,sign*.1,.148,-.337,.037,.022,.052);
+  const thigh=new T.Group(),knee=new T.Group(),ankle=new T.Group();
+  root.add(thigh,knee);knee.add(ankle);
+  // Thigh extends along local -Z, knee and ankle around the lateral axis.
+  thigh.rotation.x=-Math.PI/2;thigh.position.set(sign*.09,.075,-.018);
+  section(thigh,fabric,[[0,0,.082,.073],[.086,0,.085,.074],[.236,0,.069,.067],
+   [.29,-.001,.064,.061],[.333,-.003,.058,.055]]);
+  round(knee,fabric,0,0,0,.061,.061,.061);
+  section(knee,fabric,[[-.431,0,.041,.042],[-.389,.002,.046,.047],[-.239,.009,.057,.056],
+   [-.16,.01,.060,.061],[-.107,.004,.054,.056],[-.028,0,.058,.058],[0,0,.057,.057]]);
+  section(knee,rib,[[-.427,0,.044,.046],[-.403,0,.047,.048]]);
+  link(ankle,shoe,[0,0,0],[0,.075,0],.036,.035);
+  // Slight heel bevel, ivory upper, laces and a dark rubber outsole.
+  round(ankle,sole,0,-.062,-.055,.054,.02,.127);
+  round(ankle,shoe,0,-.04,-.055,.054,.032,.127);
+  round(ankle,shoe,0,-.014,-.01,.052,.042,.082);
+  for(let i=0;i<3;i++){
+   const y=.018-i*.009,z=-.043-i*.014;
+   link(ankle,sole,[-.032,y,z],[.032,y,z],.0024,.0024);
+  }
+  legs.push({sign,thigh,knee,ankle});
+ }
+ const marker=new T.Group();root.add(marker);
+ // A small open bracket marks what to inspect, not a dimension or a verdict.
+ const ink=new T.MeshBasicMaterial({color:0x116e65});
+ const along=part(marker,new T.BoxGeometry(1,.005,.013),ink,0,0,0);
+ const ticks=[-1,1].map(()=>part(marker,new T.BoxGeometry(.016,.005,.085),ink,0,0,0));
+ const offset=new T.Vector3();
+ function pose(s,t){
+  const {level,edge,near,seat}=s.guide;
+  const c=s.cast.find(v=>v.id===seat);
+  if(!c||!Number.isInteger(level)||!Number.isInteger(edge)||!Number.isInteger(near)||
+    !(level>=390&&level<=530&&edge>=180&&edge<=325&&c.at[1]-near>=edge+495))throw Error('坐姿示意缺少几何依据');
+  const h=level*.001;
+  root.position.set(c.at[0]*.001,h,c.at[1]*.001);
+  const reach=smooth((t-.29)/.47);
+  body.rotation.x=-.034-.052*smooth(t/.36)+.034*reach;
+  for(const {sign,thigh,knee,ankle} of legs){
+   const advance=smooth((t-(sign>0?.29:.345))/.47);
+   const length=h+.072-.083;
+   knee.position.set(.09*sign,.072,-edge*.001-.103);
+   thigh.scale.y=(edge*.001+.085)/.333;
+   ankle.position.set(0,-length,0);
+   knee.rotation.x=-.058+(sign>0?.375:.215)*advance;
+   ankle.rotation.x=-knee.rotation.x+.085*advance;
+   ankle.rotation.y=-.044*sign;
+  }
+  const heel=legs[1].ankle;
+  heel.localToWorld(offset.set(0,-.05,-.184));root.worldToLocal(offset);
+  const start=(near-c.at[1])*.001,end=offset.z;
+  marker.visible=t>.145&&end>start+.025;
+  marker.position.set(.195,-h+.005,(start+end)/2);marker.rotation.y=Math.PI/2;
+  along.scale.x=end-start;ticks[0].position.x=-(end-start)/2;ticks[1].position.x=(end-start)/2;
+ }
+ return {root,pose};
+}
+function inspectionCamera(s,t){
+ if(s.guide?.kind!=='seated')return s.camera;
+ const {seat,near,level}=s.guide;
+ const [x,z]=s.cast.find(v=>v.id===seat).at;
+ const mix=smooth(t/.53);
+ return {...s.camera,look:[x,Math.round((z+near)/2-36*mix),Math.round(level*1.04)],
+  azimuth:59+12*mix,pitch:10-3*mix,span:3060-365*mix};
+}
+
 function cameraPose(cam,s,t){
-  const p=smooth(t),mark=s.camera;
+  const p=smooth(t),mark=inspectionCamera(s,t);
   const u=mark.end?smooth((t-(s.action==='doors'?.37:.14))/(s.action==='doors'?.55:.73)):0;
   const [x,y,z]=mark.look.map((v,i)=>(v*(1-u)+(mark.end?.[i]??0)*u)/1000);
   const az=radians(mark.azimuth+(s.move==='slide'?(p-.5)*10:0)),pitch=radians(mark.pitch);
@@ -218,7 +349,7 @@ window.sfStage=function(host){
   spots[0].position.set(x+(a-x)*r,0,y+(b-y)*r);
   spots[1].visible=path==='share';spots[1].position.set(1.191,0,.983);
  }
- let closed=false;
+ let figure=null,closed=false;
  function load(spec){
   if(pending.has(spec.id))return pending.get(spec.id);
   const promise=member(spec,abort.signal).then(data=>{
@@ -246,6 +377,10 @@ window.sfStage=function(host){
   panel.visible=single||!!backs.length;
   if(panel.visible)panel.position.set(0,5.95,Math.min(...(backs.length?backs:s.cast).map(c=>c.at[1]/1000-assets.get(c.id).depth*.5))-(backs.length?.0276:.31));
   trail(s,t);
+  if(s.guide?.kind==='seated'){
+   if(!figure){figure=seatedGuide();stage.add(figure.root)}
+   figure.root.visible=true;figure.pose(s,t);
+  }else if(figure)figure.root.visible=false;
   cameraPose(cam,s,t);
   renderer.render(stage,cam);
   canvas.dataset.models=s.cast.map(x=>x.id).join(',');

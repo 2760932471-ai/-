@@ -83,7 +83,7 @@ export function edgePrefix(points,part,w,h){
 
 // Draw the observed edge only in the screen coordinates of this frame.
 // Overlays do not change the camera, model, script or approval digest.
-export function paintChapter(ctx,index,count,name,guide,progress,examples=0){
+export function paintChapter(ctx,index,count,name,guide,progress,examples=0,notice=''){
  const {width:w,height:h}=ctx.canvas,x=w*.067,y=h*.067;
  ctx.save();
  const phase=Math.max(0,Math.min(1,(progress-.055)/.63));
@@ -107,7 +107,7 @@ export function paintChapter(ctx,index,count,name,guide,progress,examples=0){
  ctx.fillStyle=wash;ctx.fillRect(0,0,w,h*.245);
  ctx.fillStyle='#9bebd3';ctx.fillRect(x,y-w*.003,w*.039,w*.006);
  ctx.font=Math.round(.033*w)+'px '+font;ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillStyle='#fffef9';
- ctx.fillText(guide?.line?.length&&examples>1?'三维示意 · 仅对比片中 '+examples+' 款':'三维示意',x+w*.061,y);
+ ctx.fillText(notice||(guide?.line?.length&&examples>1?'三维示意 · 仅对比片中 '+examples+' 款':'三维示意'),x+w*.061,y);
  ctx.textAlign='right';ctx.fillText(String(index).padStart(2,'0')+'  /  '+String(count).padStart(2,'0'),w-x,y);
  if(show){
   ctx.textAlign='left';ctx.shadowColor='#14191699';ctx.shadowBlur=w*.008;
@@ -226,7 +226,7 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
       ctx.drawImage(screen,0,0,width,height);
       const cue=cues.find(c=>frame>=c.start&&frame<c.start+c.frames);
       paintCaption(ctx,cue.text);
-      paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples);
+      paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples,shot.guide?.label);
       await video.add(frame/board.fps,1/board.fps,{keyFrame:i===0});
       if(frame%8===0){
        progress('合成三维预演 · 第 '+shot.index+' 镜 · '+Math.floor(100*frame/board.frames)+'%');

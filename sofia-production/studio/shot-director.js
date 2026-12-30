@@ -140,6 +140,7 @@ function sfBindBoard(task,board){
   {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2,positionAware:!!task.positionPolicy,reconcile:task.positionPolicy===2});
  board.shots=decisions.map(({motion,pose,...s})=>({...s,motion,pose,action:motion==='still'?'show':motion}));
  sfAimEvidence(task,board);
+ sfRestoreInspections(task,board);
  for(const s of board.shots)if(s.camera&&(s.camera.span>38000||s.cast.some(m=>m.at.some(v=>Math.abs(v)>10000))))
   s.gap||='同框跨度过大，请拆为两个镜头。';
  for(const failure of task.workshop?.events||[])if(failure.reason)

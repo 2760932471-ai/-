@@ -45,7 +45,7 @@ function sfPublic(row,detail=false,online=false){
  const p=data.production,now=Date.now();
  const status=sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script,rebuild,mismatch);
  if(refit&&status?.canRebuild){
-  status.detail='已保存定稿和补件。总控将自动复核原有镜头，保留旧版本，不会再次写稿或启动 GPU。';
+  status.detail=sfNewInspection(data)?'总控正在用已选模型复核空间和示意角度。保留定稿，不再调用模型或 GPU。':'已保存定稿和补件。总控将自动复核原有镜头，保留旧版本，不会再次写稿或启动 GPU。';
  }
  if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}
  const expired=(data.pair&&row.state==='rendering'&&data.pair.deadline*1000<=now)||p&&((row.state==='rendering'&&row.until<=now)||(row.state==='queued'&&p.expires<=now));
@@ -280,13 +280,14 @@ async function sfVisitor(req,env,ctx,url){
  if(path==='/plan')return sfPlanRequest(req,env,user,owner,body);
  if(path==='/jobs')return sfWrite(req,env,user,owner,body);
  if(path==='/read')return httpError('网页取材由总控根据当前灵感规划，请先选择素材。',409);
- const match=path.match(/^\/jobs\/([\da-f-]+)\/(script|approve|cancel|retry|master|revise|recast|build|recover|design|accept|pair|pair-code|withdraw|sync)$/);
+ const match=path.match(/^\/jobs\/([\da-f-]+)\/(discuss|script|approve|cancel|retry|master|revise|recast|build|recover|design|accept|pair|pair-code|withdraw|sync)$/);
  if(match&&sfId(match[1])){
   const [_,id,op]=match;
-  if(op!=='script')await sfExpireGPU(env,Date.now(),owner);
+  if(op!=='script'&&op!=='discuss')await sfExpireGPU(env,Date.now(),owner);
   const row=await sfCurrent(env,owner,id);
   if(!row)fail('没有找到该记录。',404);
   const data=JSON.parse(row.data);
+  if(op==='discuss')return sfDiscuss(req,env,user,owner,row,data,body);
   if(op==='script')return sfReviewIdea(req,env,user,owner,row,data,body);
   if(!['cancel','withdraw','sync'].includes(op)&&sfOldScreenGap(row,data))fail(sfOldScreenGap(row,data),409);
   if(data.editorial&&op!=='cancel'&&op!=='recover'&&(!data.editorial.approval||data.editorial.phase!=='previs'&&!(data.editorial.phase==='unsupported'&&['design','build','revise'].includes(op))||
