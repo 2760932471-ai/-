@@ -96,16 +96,16 @@ function sfHasTalk(j){
 }
 function sfAllowsQuestion(j){
  return !!(j.editorial&&j.script&&j.model&&['draft','ready'].includes(j.state)&&!j.assembling&&
-  !j.editorial.receipts?.some(x=>x.status==='pending')&&!j.taskStatus?.canRebuild);
+  !j.editorial.receipts?.some(x=>x.status==='pending')&&!j.taskStatus?.canRebuild&&!j.taskStatus?.canResume);
 }
 function sfCanOfferEdit(j){
  return !data.readOnly&&!!(j.script&&j.editorial&&j.state==='draft'&&!j.assembling&&!j.pair&&!j.production&&!j.accepted&&
-  !j.taskStatus?.canRebuild&&['review','unsupported','previs'].includes(j.editorial.phase));
+  !j.taskStatus?.canRebuild&&!j.editorial.receipts?.some(x=>x.status==='pending')&&['review','unsupported','previs'].includes(j.editorial.phase));
 }
 function sfTalkLog(j){
  return (j.discussion||[]).map(turn=>{
-  const shot=turn.shot&&turn.revision===j.revision&&j.board?.shots?.find(x=>x.index===turn.shot&&!x.gap);
-  const canJump=shot&&j.plan.canFilm&&['offline','previs'].includes(j.taskStatus?.code);
+  const shot=turn.shot&&turn.revision===j.revision&&(j.board||j.study)?.shots?.find(x=>x.index===turn.shot&&!x.gap);
+  const canJump=shot&&(j.study||j.plan.canFilm&&['offline','previs'].includes(j.taskStatus?.code));
   const offer=sfCanOfferEdit(j)&&turn.revision===j.revision&&turn===j.discussion.at(-1)&&
     (turn.mode==='local'?turn.suggestion:turn.status==='received');
   const continued=j.editorial?.continuation?.id===turn.id&&j.editorial?.phase==='previs'&&j.plan?.canFilm&&j.board;
@@ -355,7 +355,7 @@ function sfCraftNote(j){
 }
 function sfFocus(j){
  if(j.recoverable)return ['已保留原稿','从已保存的分镜继续，不会重新写稿或扣模型费。','恢复选材','sf-board'];
- if(j.taskStatus)return [j.taskStatus.label,j.taskStatus.detail,j.taskStatus.next,j.board?.version===4?'sf-previs':j.board?'sf-board':'sf-production'];
+ if(j.taskStatus)return [j.taskStatus.label,j.taskStatus.detail,j.taskStatus.next,j.study||j.board?.version===4?'sf-previs':j.board?'sf-board':'sf-production'];
  if(j.assembling)return [j.assembling==='design'?'补充结构设计':'总控正在装配和校验','原稿已保存，正在逐镜核对。','查看分镜','sf-board'];
  if(j.recast?.positionOnly)return ['核对静止位置 · 第 '+j.recast.fixed.join('、')+' 镜',j.positionNotice||j.recast.note,'重新核对动作','sf-refit'];
  if(j.recast)return ['已找到可用补件 · 第 '+j.recast.fixed.join('、')+' 镜',j.recast.note+'保留原稿、口播与时长，不再调用写稿模型。'+(j.recast.gap?'另有待核对项。':''),'采用补件并另存 v'+(j.revision+1),'sf-refit'];
@@ -387,7 +387,7 @@ function sfShowConversation(j,work){
    ${['draft','ready'].includes(j.state)&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&j.board.shots.every(s=>!s.gap&&s.caption?.trim())?`<button type="button" data-dub>${j.result?.verified?'给原片配音':'合成有声预演'}</button>`:''}
    ${j.state==='draft'&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&!data.readOnly?'<button data-dive="sf-link">连接算家云 4090</button>':''}
    ${j.state==='failed'&&!j.board?`<a class="btn" href="/sofia-film?${j.briefId?'brief='+encodeURIComponent(j.briefId):'source='+encodeURIComponent(j.source.id)}">返回委托并调整</a>`:''}
-  </div>${j.taskStatus&&j.board&&!data.readOnly?sfOpinion(j):''}`,'目标总控',j.updated);
+  </div>${j.taskStatus&&j.board&&!data.readOnly&&!j.editorial?.receipts?.some(x=>x.status==='pending')?sfOpinion(j):''}`,'目标总控',j.updated);
  const script=j.board?sfBubble(`<strong>视频标题　${esc(j.script.title)}</strong><p><b>创作思路</b>　${esc(j.script.idea)}</p><p class="note">${esc(j.skill.name)} · ${j.board.shots.length} 镜 · ${(j.board.frames/j.board.fps).toFixed(1)} 秒</p>
   ${sfEvidenceNotes(j.editorial)}<details><summary>阅读脚本和选材</summary><b class="sf17-label">口播脚本</b>${j.script.lines.map(line=>`<p>${esc(line)}</p>`).join('')}<b class="sf17-label">逐镜选材</b>${j.board.shots.map(s=>`<p class="pad">${s.index}. ${esc(sfPanelVoice(j.board,s))}</p><small>${esc(s.gap||s.assets?.join(' · ')||s.visual)}</small>`).join('')}</details>`,'短视频脚本数字员工',j.created):'';
  const final=j.result?.verified&&j.state==='ready'?sfBubble(`<strong>${j.stage==='preview'?'动作预演':'视频成片'}</strong><div class="sf10-answers"><button data-dive="player">播放与核对</button>
@@ -408,11 +408,11 @@ function sfKeepAlive(j){
 }
 function sfWatch(n){
  const started=Date.now();
- let id='',polling=false,progress='';
+ let id='',polling=false,progress='',stage='',since=started;
  const run=async()=>{
   const target=$('sf-saving');if(!target||!busy)return;
   const t=Math.round((Date.now()-started)/1000);
-  target.textContent=(progress||(id?'已创建任务，数字员工正在写稿':'正在核对本次提交'))+' · 已等 '+t+' 秒'+(t>=90?'。可以回任务列表继续查看，请勿重复提交。':'');
+  target.textContent=(progress||(id?'已创建任务，数字员工正在写稿':'正在核对本次提交'))+' · 本步 '+Math.max(0,Math.round((Date.now()-since)/1000))+' 秒'+(t>=90?'。已保留进度，请勿重复提交。':'');
   if(!polling){
    polling=true;
    try{
@@ -421,8 +421,11 @@ function sfWatch(n){
     id=r.id;
     sfRememberSound(id);
     if(typeof history!=='undefined')history.replaceState(null,'',jobPath(r));
+    if(r.taskStatus?.label&&stage!==r.taskStatus.label){
+     since=r.updated||Date.now();stage=r.taskStatus.label;progress=stage;
+    }
     if(r.assembling)progress=r.assembling==='design'?'原稿已保存，正在补设计':'原稿已保存，正在装配并校验';
-    if(r.state!=='writing'||r.recoverable)go(r);
+    if(r.state!=='writing'||r.recoverable||r.taskStatus?.canResume)go(r);
    }catch{}finally{polling=false}
   }
  };
@@ -447,6 +450,16 @@ function sfExportText(j){
  if(j?.editorial){
   const d=j.editorial;
   add('脚本版本',d.revision,d.angleName,d.structure,d.approval?'已经确认':'未启动制作',d.approval?.by,d.approval?.revision,d.hash);
+  if(d.interruption){
+   const r=d.interruption;
+   add('分镜中断',stamp(r.at),r.reason,'原分镜请求',r.receipt,'沿用定稿',r.hash);
+   if(r.late)add('补收分镜回执',stamp(r.late.receivedAt),r.late.request||r.late.client,r.late.input,r.late.output,r.late.sha256,'保留站内结果');
+   add('站内接续',({study:'动态示意',reading:'分段口播',previs:'三维预演'})[r.output],r.digest,'新增调用',r.calls);
+  }
+  if(j.study){
+   add('本地时间轴',j.study.shots.length+' 段',j.study.frames+' 帧',j.study.frames/j.study.fps+' 秒');
+   for(const x of j.study.shots)add('第 '+x.index+' 段',x.phase,x.visual,x.start+'–'+(x.start+x.frames-1)+' 帧');
+  }
   if(d.screen)add('口播检查',d.screen.compared+' 个有效候选',d.screen.links.length+' 段附带观察依据',d.screen.logic.traced?'已对应开头、依据和回应':'未完整对应三处原文');
   for(const c of d.screen?.pending||[])add('能力缺口','第 '+c.line+' 段',c.reason);
   for(const g of d.previousReview?.gaps||[])add('恢复前记录','第 '+g.index+' 镜',g.reason);

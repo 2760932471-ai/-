@@ -138,6 +138,27 @@ export const outcomeSupervisor=(()=>{
   }
   return {nodes,limitations};
  }
+ // Reconcile an uncertain dispatch separately from work whose *only*
+ // dependency is an earlier, approved checkpoint. A pending downstream
+ // receipt can never satisfy repair(), be retried or count as a result.
+ function resumeFrom({input,approval,dispatch,authority,alternatives,attempts,now=Date.now()}={}){
+  const pending=dispatch?.status==='pending';
+  const hold={action:'hold',owner:'system',reconcile:pending};
+  if(!plain(input)||!plain(approval)||!plain(dispatch)||!plain(authority)||
+    authority.authorized!==true||authority.intact!==true||authority.active!==false||
+    !line(authority.scope)||authority.scope!==input.scope||approval.scope!==input.scope||
+    !line(input.version)||input.version!==approval.version||input.version!==authority.version||
+    !input.operation||input.operation!==approval.source||input.status!=='received'||input.pending||!input.sha256||
+    !dispatch.operation||!dispatch.step||dispatch.step===input.step||dispatch.version!==input.version||
+    !['pending','received','unsent'].includes(dispatch.status)||dispatch.settled===true||
+    !Number.isFinite(now)||!Number.isFinite(dispatch.recoverAfter)||now<dispatch.recoverAfter||
+    authority.deadline!=null&&(!Number.isFinite(authority.deadline)||now>=authority.deadline))return hold;
+  const paths=list(alternatives).filter(r=>plain(r)&&r.isolated===true&&r.input===input.version&&
+   r.local===true&&r.cost===0&&r.preserve===true&&r.verified===true&&r.authorized===true&&line(r.key));
+  const decision=diagnose({kind:'unavailable',alternatives:paths,attempts:list(attempts),remaining:0});
+  return decision.action==='switch'?{...decision,source:input.operation,version:input.version,
+   reconcile:pending,external:false}:hold;
+ }
  function diagnose({kind,optional=false,alternatives=[],attempts=[],remaining,deadline,now,receipt,paid=false}){
   if(receipt?.pending||receipt?.status==='pending'||paid&&['timeout','unknown'].includes(kind))return {action:'reconcile',owner:'service',note:'查询原请求回执，结果未明不重复提交。'};
   if(['revoked','denied','authorization','permission_denied'].includes(kind))return {action:'hold',owner:'user',note:'当前没有执行权限，保留其他成果。'};
@@ -286,5 +307,5 @@ export const outcomeSupervisor=(()=>{
   if(receipt.scope)log.at(-1).scope=receipt.scope;
   return true;
  }
- return {parse,catalogue,instructions,decision,requirements,graph,diagnose,repair,sequences,saveReceipt,key};
+ return {parse,catalogue,instructions,decision,requirements,graph,diagnose,resumeFrom,repair,sequences,saveReceipt,key};
 })();

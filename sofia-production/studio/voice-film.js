@@ -1,8 +1,8 @@
 import {voiceRate,speechCues,voicePath} from './studio-voice.js';
 
 // Paint captions from the same cue list used to place samples. The canvas
-// comes directly from the live 3D scene, never from a title card or thumbnail.
-export function paintCaption(ctx,caption){
+// comes from the same live stage (3D or labelled local study) as the viewer.
+export function paintCaption(ctx,caption,study=false){
  ctx.save();
  const {width:w,height:h}=ctx.canvas;
  const size=Math.round(w*.053),limit=w*.86;
@@ -15,10 +15,24 @@ export function paintCaption(ctx,caption){
   current+=ch;
  }
  if(current)lines.push(current);
- const line=size*1.42,bottom=h*.827;
+ if(study&&lines.length===2){
+  // Two lines in the caption band. Prefer a phrase boundary over an
+  // orphaned glyph, and never move punctuation to the next line.
+  const chars=[...caption];
+  let score=Infinity;
+  for(let i=1;i<chars.length;i++){
+   if(/[，。？！：、；,.!?”」]/.test(chars[i])||/[“「（]/.test(chars[i-1]))continue;
+   const left=chars.slice(0,i).join(''),right=chars.slice(i).join('');
+   const a=ctx.measureText(left).width,b=ctx.measureText(right).width;
+   if(Math.max(a,b)>w*.92)continue;
+   const penalty=Math.abs(a-b)+(/[，。？！：、；,.!?]/.test(chars[i-1])?0:4*size);
+   if(penalty<score){score=penalty;lines[0]=left;lines[1]=right}
+  }
+ }
+ const line=size*1.42,bottom=study?h*.86+(lines.length-1)*line*.5:h*.827;
  const fade=ctx.createLinearGradient(0,bottom-lines.length*line-h*.075,0,h);
  fade.addColorStop(0,'rgba(12,15,19,0)');fade.addColorStop(.65,'rgba(12,15,19,.69)');fade.addColorStop(1,'rgba(12,15,19,.8)');
- ctx.fillStyle=fade;ctx.fillRect(0,0,w,h);
+ if(!study){ctx.fillStyle=fade;ctx.fillRect(0,0,w,h)}
  ctx.fillStyle='white';ctx.shadowBlur=6;ctx.shadowColor='#0009';
  lines.forEach((text,i)=>ctx.fillText(text,w/2,bottom-(lines.length-i-1)*line,w*.92));
  ctx.restore();
@@ -207,7 +221,8 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
    input=new m.Input({formats:[m.MP4],source:new m.BufferSource(raw)});
    await copy();
   }else{
-   if(!stage||!screen)throw Error('三维场景还未加载。');
+   if(!stage||!screen)throw Error('预演画面还未加载。');
+   const study=board.version===1&&['study','reading'].includes(board.type);
    if(!await m.canEncodeVideo('avc',{width,height,bitrate}))throw Error('当前浏览器不支持 H.264 导出。请用近期版本的 Chrome 或 Edge 打开。');
    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
    const ctx=canvas.getContext('2d',{alpha:false});
@@ -217,7 +232,7 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
     const examples=board.shots.every(s=>s.cast?.length===1)?new Set(board.shots.map(s=>s.cast[0].id)).size:0;
     for(const shot of board.shots){
      check();await stage.load(shot);check();
-     const name=catalogue?.find(c=>c.id===shot.cast[0].id)?.name;
+     const name=study?'':catalogue?.find(c=>c.id===shot.cast[0].id)?.name;
      const guides=frontGuides(await stage.guides?.(shot,signal),width,height);
      for(let i=0;i<shot.frames;i++){
       check();
@@ -225,11 +240,11 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
       stage.draw(shot,i/Math.max(1,shot.frames-1));
       ctx.drawImage(screen,0,0,width,height);
       const cue=cues.find(c=>frame>=c.start&&frame<c.start+c.frames);
-      paintCaption(ctx,cue.text);
-      paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples,shot.guide?.label);
+      paintCaption(ctx,cue.text,study);
+      if(!study)paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples,shot.guide?.label);
       await video.add(frame/board.fps,1/board.fps,{keyFrame:i===0});
       if(frame%8===0){
-       progress('合成三维预演 · 第 '+shot.index+' 镜 · '+Math.floor(100*frame/board.frames)+'%');
+       progress((study?'合成有声示意 · 第 ':'合成三维预演 · 第 ')+shot.index+' 镜 · '+Math.floor(100*frame/board.frames)+'%');
        await new Promise(resolve=>setTimeout(resolve,0));
       }
      }

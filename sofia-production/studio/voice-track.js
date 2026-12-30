@@ -3,8 +3,10 @@
 export const voiceRate=44100;
 export function speechCues(board){
  const {frames,fps,shots}=board;
+ const local=board.version===1&&['study','reading'].includes(board.type)&&
+  (board.type==='reading'||!!board.layout?.fixture&&!!board.layout?.base);
  const valid=Number.isInteger(fps)&&fps===24&&frames>0&&frames<=24*90&&shots?.length>0&&
-  shots.every((s,i)=>!s.gap&&s.cast?.length&&s.caption?.trim()&&Number.isInteger(s.frames)&&s.frames>0&&
+  shots.every((s,i)=>!s.gap&&(s.cast?.length||local&&s.index===i+1&&!!s.phase&&!!s.visual)&&s.caption?.trim()&&Number.isInteger(s.frames)&&s.frames>0&&
    s.start===(i?shots[i-1].start+shots[i-1].frames:0))&&shots.at(-1).start+shots.at(-1).frames===frames;
  if(!valid)throw Error('请先完成本版分镜校验。');
  const track=board.readingTrack;

@@ -1024,7 +1024,7 @@ function sfHasDirection(d,r){
       [1,2].includes(d.combined.take)&&d.combined.previousTake===3-d.combined.take):
     d.rounds?.at(-1)?.automatic===true));
 }
-function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
+function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=null){
  const d=task.editorial,receipt=d.receipts.at(-1),approval=d.approval;
  const result=outcomeSupervisor.parse(raw)||{};
  const proposed=Array.isArray(result.shots)?result.shots.slice(0,32):[];
@@ -1089,8 +1089,14 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
   }
  }
  const approvalOK=approval?.hash&&approval.hash===d.hash&&approval.revision===d.revision&&approval.scope==='script';
- if(!approvalOK||receipt?.status!=='received'||!sfHasDirection(d,receipt)||receipt.finish!=='stop'||
-   !receipt.sha256||!legacy&&receipt.operation!==d.current||d.receipts.some(r=>r.status==='pending'))
+ // Offline repair may consume the earlier *writing* receipt only. It
+ // neither adopts an unverified response nor fabricates a direction receipt.
+ const local=input&&legacy&&raw===null&&!scope&&d.interruption?.hash===d.hash&&
+  d.interruption.source===input.sha256&&d.interruption.from===d.current&&
+  input.status==='received'&&input.finish==='stop'&&['write_script','revise_script'].includes(input.phase)&&
+  d.receipts.some(r=>r.operation===input.operation&&r.sha256===input.sha256&&r.phase===input.phase&&r.status==='received');
+ if(!approvalOK||!local&&(receipt?.status!=='received'||!sfHasDirection(d,receipt)||receipt.finish!=='stop'||
+   !receipt.sha256||!legacy&&receipt.operation!==d.current||d.receipts.some(r=>r.status==='pending')))
   sfDraftError('原回执或定稿授权不完整，未继续分镜。');
  for(const [i,g] of plan.goals.entries()){
   if(scope&&scope!==g.index)continue;
@@ -1217,7 +1223,7 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
  let paths;
  const sequence=n=>(paths??=sfActionRoutes(task,plan,rows,issues,scope))[n];
  const repaired=outcomeSupervisor.repair({
-  receipt,version:d.hash,operation:legacy?receipt.operation:d.current,
+  receipt:local?input:receipt,version:d.hash,operation:local?input.operation:legacy?receipt.operation:d.current,
   authorized:task.plan.automaticAssets===true,intact:approvalOK,
   limit:plan.goals.some(g=>g.restricted&&plan.stock.some(r=>r.name===g.subject&&r.rig!==g.motion&&!r.fit))?4:8,issues:[...feedback.values()],
   fingerprint:p=>JSON.stringify([!!p.recast,p.shots])

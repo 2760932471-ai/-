@@ -147,3 +147,7 @@ textarea{resize:vertical;font-size:15px}video{background:#172136}
 .sf-pace label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#485b78;white-space:nowrap}
 .sf-pace select{width:auto;padding:.55em .7em}
 .sf-voice [data-progress]:not(:empty){margin-top:10px}
+
+.sf-study #sf-mark,.sf-study .sf-viewport:after{display:none}
+.sf-study .sf-shotlist small{white-space:normal}
+.sf-study #sf-subtitle{text-wrap:balance;bottom:14%;transform:translateY(50%);line-height:1.36;font-size:clamp(12px,1.06vw,16px);text-shadow:none}

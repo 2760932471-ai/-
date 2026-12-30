@@ -27,11 +27,14 @@ function sfStartSound(j){
   const saved=JSON.parse(sessionStorage.getItem(localVoiceKey)||'null');
   if(!saved||saved.id!==j.id)return;
   sessionStorage.removeItem(localVoiceKey);
-  if(!['delegated','user'].includes(saved.by)||!Number.isFinite(saved.until)||saved.until<Date.now()||data.readOnly||j.state!=='draft'||!j.plan?.canFilm||
-     j.editorial?.phase!=='previs'||j.editorial?.approval?.by!==saved.by||
+  if(!['delegated','user'].includes(saved.by)||!Number.isFinite(saved.until)||saved.until<Date.now()||data.readOnly||j.state!=='draft'||
+     !(j.plan?.canFilm&&j.editorial?.phase==='previs'||j.study?.type==='study'&&j.editorial?.phase==='study')||
+     j.editorial?.approval?.by!==saved.by||
      saved.by==='user'&&(!saved.hash||saved.hash!==j.editorial.hash)||
      j.editorial.approval.hash!==j.editorial.hash||j.accepted||j.pair)return;
-  app.querySelector('[data-dub]')?.click();
+  if(j.study){
+   sfSwitchPane('work');app.querySelector('[data-produce]')?.click();
+  }else app.querySelector('[data-dub]')?.click();
  }catch{}
 }
 // This is a separate, local operation on a just-verified master. No
@@ -254,17 +257,51 @@ async function post(path,body,text,onReceipt){
  busy=true;const fields=[...app.querySelectorAll('button,input,select')].filter(b=>!b.disabled);fields.forEach(b=>b.disabled=true);
  const previous=$('submit')?.textContent;
  if($('submit'))$('submit').textContent=text;
+ // Only this explicit submission can carry the second authorisation.
+ // Neither history navigation nor a refresh knows the in-memory key.
+ const staged=path==='jobs'&&body.editorial===15&&body.delegate===true&&body.budget===2;
+ if(staged)body={...body,stageKey:crypto.randomUUID()};
  if(path==='jobs')sfWatch(body.nonce);
- try{const j=await api(path,body);clearInterval(watchWrite);onReceipt?.(j);go(j)}catch(e){
+ try{
+  let j=await api(path,body);
+  if(staged&&j.taskStatus?.handoff&&j.editorial?.receipts?.at(-1)?.operation===body.nonce){
+   sfRememberSound(j.id);
+   if($('sf-saving'))$('sf-saving').textContent='脚本已定稿，正在安排分镜…';
+   try{
+    j=await api('jobs/'+j.id+'/script',{action:'accept_direction',stageKey:body.stageKey,
+     nonce:body.nonce,hash:j.editorial.hash,revision:j.revision,budget:1});
+   }catch{
+    // The second request may have reached the server. Observe, never resend.
+    clearInterval(watchWrite);go(j);return;
+   }
+  }
+  clearInterval(watchWrite);onReceipt?.(j);go(j);
+ }catch(e){
   clearInterval(watchWrite);
   if($('sf-saving'))$('sf-saving').textContent='';
-  if(body?.action==='continue_local'){
+  if(['continue_local','resume_saved'].includes(body?.action)){
    // A second tab may have won. Re-read without re-posting, even after a
    // lost response. An uncertain local repair must not lock conversation.
-   busy=false;fields.forEach(b=>b.disabled=false);
    const id=path.split('/')[1];
+   if(body.action==='resume_saved'&&body.budget===0&&(!e.status||e.status>=500)){
+    // A broken connection may have stopped the free POST before it was
+    // sent. Check the server first. Only that same local claim can be
+    // repeated once, with the exact same nonce and approved version.
+    try{
+     const check=await api('jobs/'+id);
+     if(check.taskStatus?.canResume&&!check.discussionUnavailable&&check.revision===body.revision&&
+        check.editorial?.hash===body.hash&&!data.readOnly){
+      const resumed=await api(path,body);
+      if(resumed?.id===id){go(resumed);return}
+     }
+    }catch{}
+   }
+   busy=false;fields.forEach(b=>b.disabled=false);
    if(e.status===409||!e.status||e.status>=500){
     await detail(id);
+    const note=$('sf-followup-note');
+    if(e.status===409&&note&&!note.hidden&&note.textContent.startsWith('复核还未完成')&&e.message)
+     note.textContent=e.message;
    }else warn(e.message);
    return;
   }

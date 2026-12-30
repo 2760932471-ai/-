@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P21 · 定稿已经保存，分镜请求中断时从定稿继续
+
+[使用说明](specs/023-interrupted-direction/quickstart.md) · [范围与验收](specs/023-interrupted-direction/spec.md) · [验证和回退](specs/023-interrupted-direction/verification.md)
+
+- 任务列表和讨论分别说明写稿、分镜和回执的状态。写稿已完成时，即使后面的服务中断，原文和审批也会保留。
+- 共用总控可以选择只依赖上一个已验证结果的站内方法。它单独记录用量待核对的请求，禁止把未知结果当成功或再次提交。必须具备有效权限，原稿与委托没有变化，并且站内方法不产生新增费用。
+- 普通的总控定稿流程分两次传输。已授权的分镜只由本次提交页接力。浏览历史不会发起新模型调用。符合条件的旧任务在本人打开原任务页后自动检查，按定稿尝试三维预演、动态示意或口播校对。
+- 站内动态示意用于解释相对位置。分段口播只用于核对文稿、字幕和旁白。两者都没有实测依据或三维成片的交付标记。沿用原有本机配音，不改动中转、空间和历史作品。
+
+[下载 P21 · V36 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P21-V36.zip) · [校验值](deliverables/SHA256SUMS-P21-V36.txt)
+
 ## P20 · 总控按检查结果调整计划，视频可选 60 秒和 90 秒
 
 [使用说明](specs/022-plan-continuation/quickstart.md) · [范围与验收](specs/022-plan-continuation/spec.md) · [验证和回退](specs/022-plan-continuation/verification.md)

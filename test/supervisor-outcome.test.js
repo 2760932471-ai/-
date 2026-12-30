@@ -497,3 +497,24 @@ test('P20 修复会吸收上轮失败信息，优先整体验证，排除耗费�
  assert.equal(request.decision.key,'rejoin');assert.equal(request.attempts.length,3);
  assert.equal(S.repair({...policy,authorized:false},[route('local',[],()=>assert.fail())],()=>assert.fail()).ok,false);
 });
+
+test('总控将下游请求对账和独立的本地工作分开，过期、改版、越权和重复都不能接续',()=>{
+ const p={now:4,input:{scope:'team-a',version:'v',operation:'origin',status:'received',sha256:'hash',step:'compose'},
+  approval:{scope:'team-a',version:'v',source:'origin'},authority:{scope:'team-a',version:'v',authorized:true,intact:true,active:false},
+  dispatch:{operation:'op2',version:'v',step:'translate',status:'pending',recoverAfter:4},
+  alternatives:[{key:'notes',local:true,cost:0,isolated:true,input:'v',verified:true,authorized:true,preserve:true}]};
+ const before=structuredClone(p);
+ const ok=S.resumeFrom(p);
+ assert.equal(ok.action,'switch');assert.equal(ok.reconcile,true);assert.equal(ok.source,'origin');
+ assert.equal(ok.external,false);assert.deepEqual(p,before);
+ assert.equal(S.diagnose({receipt:p.dispatch,remaining:0,alternatives:p.alternatives}).action,'reconcile');
+ for(const [key,change] of [['authority',{authorized:false}],['authority',{active:true}],['authority',{deadline:4}],
+  ['input',{status:'pending'}],['input',{sha256:null}],['input',{scope:'team-b'}],['approval',{version:'new'}],
+  ['approval',{source:'other'}],['dispatch',{settled:true}],['dispatch',{step:'compose'}],['dispatch',{recoverAfter:5}]]){
+   assert.equal(S.resumeFrom({...p,[key]:{...p[key],...change}}).action,'hold');
+ }
+ for(const change of [{cost:1},{local:false},{isolated:false},{input:'other'},{verified:false},{preserve:false}]){
+  assert.equal(S.resumeFrom({...p,alternatives:[{...p.alternatives[0],...change}]}).action,'hold');
+ }
+ assert.equal(S.resumeFrom({...p,attempts:[{key:'notes'}]}).action,'hold');
+});

@@ -72,32 +72,34 @@ export function sfReadEdit(i){
 }
 
 export function sfPrevis(j,catalogue){
- const count=j.board.shots.filter(s=>!s.gap&&s.cast?.length).length;
+ const study=j.board.version===1&&['study','reading'].includes(j.board.type);
+ const label=j.board.type==='reading'?'分段口播':'动态示意预演';
+ const count=j.board.shots.filter(s=>!s.gap&&(study||s.cast?.length)).length;
  const retained=j.taskStatus?.code==='unsupported';
- return `<section class="box sf-previs" id="sf-previs"><div class="flex between wrap"><h2>${retained?'历史预演':'分镜预演'}</h2><span class="chip">${retained?'仅供回看':count+' / '+j.board.shots.length+' 镜已匹配'}</span></div>
+ return `<section class="box sf-previs${study?' sf-study':''}" id="sf-previs"><div class="flex between wrap"><h2>${study?label:retained?'历史预演':'分镜预演'}</h2><span class="chip">${study?count+' 段 · '+(j.board.frames/24)+' 秒':retained?'仅供回看':count+' / '+j.board.shots.length+' 镜已匹配'}</span></div>
  ${retained?'<p class="warn pad">'+esc(j.taskStatus.detail)+'</p>':''}
  <div class="sf-reel pad">
   <div class="sf-viewport"><div id="sf-canvas"></div><img alt="" id="sf-fallback" hidden>
    <span id="sf-mark"></span><div id="sf-status" role="status">正在准备第 1 镜</div>
    <p id="sf-subtitle"></p>
   </div>
-  <div class="sf-shotlist"><p class="note">站内三维预演 · 9∶16</p>${j.board.shots.map(s=>{
-   const hero=catalogue.find(c=>c.id===s.assets[0]);
+  <div class="sf-shotlist"><p class="note">${study?label:'站内三维预演'} · 9∶16</p>${j.board.shots.map(s=>{
+   const hero=study?null:catalogue.find(c=>c.id===s.assets[0]);
    return `<button type="button" data-shot="${s.index}" aria-pressed="false">
     <span>${String(s.index).padStart(2,'0')}</span>
-    <div><b>${esc(s.phase)}</b><small>${esc(s.gap?'待处理 · '+s.gap:hero?.name)}${!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small></div>
+    <div><b>${esc(s.phase)}</b><small>${esc(study?s.caption:s.gap?'待处理 · '+s.gap:hero?.name)}${!study&&!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small></div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
     ${j.board.shots.some(v=>v.guide?.kind==='seated')?'<p class="note sf18-guide">坐姿和伸腿动作仅在站内预演与本机导出的有声预演中显示。空间大小请到现场试坐确认。Blender 版本保留实物模型和机位，不含这层人物示意。</p>':''}
-    <p class="note">站内可检查构图、动作和字幕。需要更细的光影、反射和材质时，可另选 Blender 精渲。</p>
+    <p class="note">${study?(j.board.type==='study'?'动态示意只说明位置关系，不能据此确定尺寸。':'这一版用于核对断句、时长和配音。尚无经核对的场景画面。'):'站内可检查构图、动作和字幕。需要更细的光影、反射和材质时，可另选 Blender 精渲。'}</p>
    </div>
  </div>
  <div class="sf-transport"><button class="primary" type="button" id="sf-play">播放</button>
  <input type="range" aria-label="分镜进度" id="sf-seek" min="0" max="${j.board.frames-1}" step="1" value="0">
  <output id="sf-time"></output></div><p class="note" id="sf-detail"></p>
- ${!retained&&count===j.board.shots.length&&j.board.shots.every(s=>s.caption?.trim())&&j.plan?.canFilm?`
+ ${!retained&&count===j.board.shots.length&&j.board.shots.every(s=>s.caption?.trim())&&(study||j.plan?.canFilm)?`
  <div data-sf-voice class="sf-voice">
   <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-pressed="true">旁白已开</button></div>
-  <p class="note">预演、试听和有声版共用一条普通话旁白。按整句合成，首次约下载 62 MB，文稿留在本机。关闭旁白可先看画面。${j.state!=='ready'?'站内可直接导出 540 × 960 有声预演，不用连接 GPU。':''}${j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
+  <p class="note">预演、试听和有声版共用一条普通话旁白。按整句合成，首次约下载 62 MB，文稿留在本机。关闭旁白可先看画面。${study?'可在本机导出'+label+'，保留示意标识。':j.state!=='ready'?'站内可直接导出 540 × 960 有声预演，不用连接 GPU。':''}${study?'':j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
   <div class="flex wrap sf-pace"><label>旁白节奏 <select data-tempo aria-label="旁白节奏">
    <option value="natural">自然讲述</option><option value="calm">舒缓</option><option value="brisk">轻快</option>
   </select></label><button type="button" data-listen>试听旁白</button><button data-produce class="primary" type="button">生成有声版</button>
@@ -299,7 +301,7 @@ function sfNarration(board,root,original,controller){
    url=URL.createObjectURL(blob);
    watch.src=save.href=url;
    watch.hidden=save.hidden=false;make.hidden=true;
-   save.download=(original?'成片':'三维预演')+'-普通话配音.mp4';
+   save.download=(original?'成片':board.type==='study'?'动态示意':board.type==='reading'?'分段口播':'三维预演')+'-普通话配音.mp4';
    progress('已核对 H.264 画面、AAC 旁白与片长。文件仅在本机生成，请保存后再离开。');
   };
   try{await Promise.race([run(),cancelled])}catch(e){
@@ -327,6 +329,7 @@ export function sfMount(board,root,original=null,catalogue=[]){
  const host=$('sf-canvas'),msg=$('sf-status'),poster=$('sf-fallback'),slider=$('sf-seek'),play=$('sf-play'),time=$('sf-time');
  const choices=[...root.querySelectorAll('[data-shot]')];
  const {shots,frames,fps}=board;
+ const study=board.version===1&&['study','reading'].includes(board.type);
  let player,failed=false,active,serial=0,stopped=false,playing=false,raf=0,offset=0,frame=0,engine;
  let narration,locked=false;
  const stop=()=>{playing=false;cancelAnimationFrame(raf);play.textContent='播放';narration?.pause()};
@@ -360,7 +363,7 @@ export function sfMount(board,root,original=null,catalogue=[]){
   raf=requestAnimationFrame(tick);
  }
  function fallback(s){
-  stop();notice('三维预演不可用，当前为主件参考图。',s.assets[0]);play.disabled=true;
+  stop();notice(study?'浏览器无法绘制示意，请查看分段。':'三维预演不可用，当前为主件参考图。',s.assets?.[0]);play.disabled=true;
  }
  function show(s){
   try{
@@ -375,6 +378,12 @@ export function sfMount(board,root,original=null,catalogue=[]){
  }
  async function load(s,token){
   try{
+   if(study){
+    if(!player)player=sfStudyStage(host,board);
+    await player.load(s);
+    if(!stopped&&serial===token&&show(s))arm();
+    return;
+   }
    if(!engine)engine=import('./studio-engine.js');
    await engine;
    if(stopped||serial!==token)return;
@@ -400,14 +409,14 @@ export function sfMount(board,root,original=null,catalogue=[]){
   if($('sf-subtitle').textContent!==caption)$('sf-subtitle').textContent=caption;
   frame=value;slider.value=String(value);
   time.textContent=(value/fps).toFixed(1)+' / '+(frames/fps).toFixed(1)+' s';
-  if(next.gap||!next.cast.length){
+  if(next.gap||!study&&!next.cast.length){
    stop();play.disabled=true;notice('本镜待核对，请调整选材或动作。',next.assets[0]);return false;
   }
   if(failed){fallback(next);return false}
   play.disabled=false;
   if(player?.ready(next))return show(next);
   const token=++serial;
-  narration?.pause();notice('正在读取本镜三维资产…',next.assets[0]);void load(next,token);return false;
+  narration?.pause();notice(study?'正在准备时间轴…':'正在读取本镜三维资产…',next.assets?.[0]);void load(next,token);return false;
  }
  function jump(i){stop();seek(shots[i-1].start)}
  for(const b of choices)b.onclick=()=>jump(+b.dataset.shot);

@@ -37,7 +37,7 @@ async function sfMachine(req,env,url){
  const gpu=type==='film'&&body.gpu&&['/ping','/claim'].includes(path)?await sfUpdateGPU(env,body,now):null;
  if(path==='/ping')return sfReply({ok:true,...(gpu?{quote:gpu}:{})});
  if(path==='/claim'){
-  await sfQuery(env,"UPDATE sf8_jobs SET state='failed',issue='写稿请求超时，未自动重试。请核对本次用量。', updated=? WHERE kind=? AND state='writing' AND owner<>? AND updated<?",now,type,sfProofOwner,now-380000).run();
+  await sfQuery(env,"UPDATE sf8_jobs SET state='failed',issue=CASE json_extract(data,'$.editorial.phase') WHEN 'directing' THEN '已保存定稿，分镜中断，未重复提交。' WHEN 'handoff' THEN '已保存定稿，分镜请求未发出。' WHEN 'revising' THEN '修订中断，已保留前版。' ELSE '请求超时，未自动重试。请核对本次用量。' END, updated=? WHERE kind=? AND state='writing' AND owner<>? AND updated<?",now,type,sfProofOwner,now-380000).run();
   await sfQuery(env,"UPDATE sf8_jobs SET state='failed',issue='节点未能按时完成。已保留原脚本，请检查后重试。',updated=?,lease=NULL WHERE kind=? AND ((state='rendering' AND until<? AND retries>=CASE WHEN kind='read' THEN 2 ELSE 3 END) OR (state IN ('queued','rendering') AND updated<?))",now,type,now,now-86400000).run();
   if(type==='film')await sfExpireGPU(env,now);
   const row=gpu?

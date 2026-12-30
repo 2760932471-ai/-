@@ -64,12 +64,16 @@ async function sfJobDetail(env,row){
   try{
    data.discussion=(await sfReadTalk(env,row)).turns;
    const approval=sfRecoveryDirection(data.discussion,data);
-   if(data.taskStatus?.canRebuild&&(approval?.pause||sfTalkInFlight(data.discussion))){
+   if((data.taskStatus?.canRebuild||data.taskStatus?.canResume||data.taskStatus?.handoff)&&(approval?.pause||sfTalkInFlight(data.discussion))){
     data.taskStatus={code:'waiting',group:'paused',owner:'系统',label:approval?.pause?'按要求暂停':'正等讨论回复',
      detail:approval?.pause?'已保留定稿，想接着做时说“继续制作”。':'回复返回后会核对最新意见。',next:'查看讨论'};
    }
   }
   catch{data.discussionUnavailable=true}
+  if(data.taskStatus?.canResume&&(sfReadOnly(env)||data.discussionUnavailable)){
+   data.taskStatus={code:'waiting',group:'paused',owner:'系统',label:'定稿已保存',
+    detail:sfReadOnly(env)?'当前空间只读，原分镜请求没有重发。':'讨论暂时无法核对，原稿与回执保留。',next:'查看记录'};
+  }
  }
  const thread=data.intake?row.id:data.briefId;
  if(thread)data.attempts=await sfPreviousAttempts(env,row.owner,thread);

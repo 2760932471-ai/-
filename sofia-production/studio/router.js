@@ -24,7 +24,7 @@ export default {
   try{
    return await (machine?sfMachine(req,env,url):sfVisitor(req,env,ctx,url));
   }catch(e){
-   if(e.code==='SITE_STORAGE'||e.code==='SF_SHOTS')return httpError(e.message,e.status||409);
+   if(e.code==='SITE_STORAGE'||e.code==='SF_SHOTS'||e.code==='SF_BRIEF_CHANGED')return httpError(e.message,e.status||409);
    return httpError('服务暂时不可用，请刷新查看记录。请勿重复付费调用。',503);
   }
  }

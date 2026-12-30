@@ -813,6 +813,7 @@ async function sfIdeaRequestKey(b){
 async function sfIdeaStart(body,task,model){
  const d=task.editorial=sfDraftSpec(body,task);
  d.framing=3;
+ if(d.delegated&&sfId(body.stageKey))d.stageKey=await sfHash(body.stageKey);
  d.bindingVersion=model.lastTest?.bindingVersion;
  d.initial=await sfIdeaRequestKey(body);
  d.current=body.nonce;
@@ -1162,10 +1163,17 @@ async function sfContinueProduction({env,owner,id,task,send,checkpoint,guard,ver
    }
    const reuse=!!task.board;
    const fragments=reuse?null:sfProductionPlan(task);
-   d.approval={at:Date.now(),hash:d.hash,revision:d.revision,by:op==='write'?'delegated':'user',scope:'script'};
-   d.phase='directing';
-   sfAudit(task,'approval',(op==='write'?'按本次授权由总控定稿':'已确认脚本')+'，锁定第 '+d.revision+' 版。');
-   await checkpoint(task);
+   if(op!=='direct'){
+    d.approval={at:Date.now(),hash:d.hash,revision:d.revision,by:op==='write'?'delegated':'user',scope:'script'};
+    if(op==='write'&&d.delegated&&d.stageKey&&fragments&&!reuse&&!proposal?.combined&&
+       d.receipts.length===1&&d.receipts[0].phase==='write_script'&&d.limit===2){
+     d.phase='handoff';
+     d.handoff={hash:d.hash,operation:d.current,until:Date.now()+75000,...(proposal?.reserve?{reserve:proposal.reserve}:{})};
+    }else d.phase='directing';
+    sfAudit(task,'approval',(op==='write'?'按本次授权由总控定稿':'已确认脚本')+'，锁定第 '+d.revision+' 版。');
+    await checkpoint(task);
+    if(d.phase==='handoff')return;
+   }
    if(reuse){
     await sfRepairLegacy(env,owner,task,guard);
    }else if(!fragments){
@@ -1195,7 +1203,7 @@ async function sfContinueProduction({env,owner,id,task,send,checkpoint,guard,ver
       {...s,...d.previousTake.intent[i],seconds:s.frames/24})};
      sfAudit(task,'local','只请求第 '+d.changed+' 镜的画面，其他镜头直接沿用，重新核对连续性。');
     }
-    await sfArrangeAutomatic({env,owner,id,task,checkpoint,guard,verify,proposal:op==='write'?proposal:null},raw,fragments,made,partial,prior);
+    await sfArrangeAutomatic({env,owner,id,task,checkpoint,guard,verify,proposal:op==='write'||op==='direct'?proposal:null},raw,fragments,made,partial,prior);
    }
 }
 async function sfIdeaAdvance(req,env,user,owner,id,task,model,op,change){
@@ -1218,6 +1226,7 @@ async function sfIdeaAdvance(req,env,user,owner,id,task,model,op,change){
   await runtime.binding(req,env,user,false);
   await guard();
   const ticket={operation:active,phase,at:Date.now(),status:'pending'};
+  if(phase==='direct_approved_script')ticket.waitMs=sfDirectionLease(model);
   d.receipts.push(ticket);
   await checkpoint(task);
   await guard();
@@ -1235,7 +1244,7 @@ async function sfIdeaAdvance(req,env,user,owner,id,task,model,op,change){
   await sfCheckIdeaRights(req,env,user,owner,task,true);
   return m.content;
  };
- let state='draft',issue=null,proposal;
+ let state='draft',issue=null,proposal=op==='direct'?change:null;
  try{
   if(op==='write'||op==='feedback'){
    proposal=await sfWriteCandidate({env,owner,id,task,send,change,now});
@@ -1273,7 +1282,7 @@ async function sfIdeaAdvance(req,env,user,owner,id,task,model,op,change){
    task.plan.canFilm=false;d.phase='unsupported';
    d.message=sfDraftRisk(d)+' 本次没有可完整呈现的备选稿。保留文字和回执，不自动定稿或追加调用。';
    sfAudit(task,'limit',d.message);
-  }else if(op==='confirm'||op==='write'&&d.delegated){
+  }else if(op==='confirm'||op==='direct'||op==='write'&&d.delegated){
    await sfContinueProduction({env,owner,id,task,send,checkpoint,guard,op,proposal,
     verify:next=>sfCheckIdeaRights(req,env,user,owner,next,false)});
   }
@@ -1282,13 +1291,20 @@ async function sfIdeaAdvance(req,env,user,owner,id,task,model,op,change){
   const diagnosed=outcomeSupervisor.diagnose({kind:pending?'unknown':error.code==='SITE_STORAGE'?'revoked':'invalid',
    paid:pending,remaining:d.limit-d.receipts.length});
   const saved=await sfCurrent(env,owner,id);
-  if(!owns(saved))fail('任务已停止或已保存，未重复执行。');
+  if(!owns(saved)){
+   const late=d.receipts.at(-1);
+   if(late?.operation===active){
+    const kept=await sfKeepLateReceipt(env,owner,id,d.hash,late);
+    if(kept)return kept;
+   }
+   fail('任务已停止或已保存，未重复执行。');
+  }
   const original=JSON.parse(saved.data);
   if(original.pendingAssembly)Object.assign(task,original);
   const ed=task.editorial;
   ed.phase=pending?'reconcile':task.script&&op==='feedback'?ed.operations.at(-1)?.from||'review':'unsupported';
   ed.handling=diagnosed;
-  if(!pending&&!task.board&&ed.approval&&['confirm','write'].includes(op)&&error.code==='SF_SHOTS'&&
+  if(!pending&&!task.board&&ed.approval&&['confirm','write','direct'].includes(op)&&error.code==='SF_SHOTS'&&
     sfPriorFormat.test(error.message)&&sfHasDirection(ed,ed.receipts.at(-1)))ed.boardFormat=true;
   ed.message=pending?'模型请求结果未明，已核对本次记录，未再次发送。保留已有内容，等待服务回执或用量核对。':
    error.code==='SF_BRIEF_CHANGED'?'委托或回答已改变，未采用过期内容。请回到原讨论查看最新要求，系统不会自动重发。':
@@ -1296,11 +1312,16 @@ async function sfIdeaAdvance(req,env,user,owner,id,task,model,op,change){
   sfAudit(task,'stopped',ed.message);
   if(!task.script||task.pendingAssembly){issue=ed.message;state='failed';}
  }
+ // A staged response is a durable hand-off, not a finished operation.
+ if(task.editorial.phase==='handoff')return sfReply(sfPublic(await sfCurrent(env,owner,id),true));
+ delete task.editorial.stageKey;
  task.editorial.operations.at(-1).finished=Date.now();
  await checkpoint(task,state,issue);
- return sfReply(sfPublic(await sfCurrent(env,owner,id),true));
+ return sfResumeCaught(req,env,user,owner,await sfCurrent(env,owner,id));
 }
 async function sfReviewIdea(req,env,user,owner,row,task,b,turnId=null){
+ if(b.action==='accept_direction')return sfAcceptDirection(req,env,user,owner,row,task,b);
+ if(b.action==='resume_saved')return sfResumeDirection(req,env,user,owner,row,task,b,turnId);
  const automatic=b.action==='continue_local'&&b.confirmed===undefined;
  const op=automatic?'recover_board':b.action;
  if(!sfId(b.nonce)||!automatic&&b.confirmed!==true||!['confirm','feedback','only','recover_board'].includes(op)||row.kind!=='film'||task.commission||task.intake)
@@ -1376,10 +1397,14 @@ async function sfReviewIdea(req,env,user,owner,row,task,b,turnId=null){
 function sfEditorialStatus(state,phase,legacy,online=false,note='',hasScript=false,canRebuild=false,mismatch=''){
  if(!phase&&!legacy||['queued','rendering','ready','cancelled'].includes(state))return null;
  const card=(code,group,label,owner,detail,next)=>({code,group,label,owner,detail,next});
+ if(state==='writing'&&phase==='handoff')return {...card('working','active','脚本已定稿 · 接续分镜','系统','已单独保存定稿。原提交页会接着安排画面，若连接中断将改用站内预演。','查看进度'),handoff:true};
+ if(state==='draft'&&['study','reading'].includes(phase))return card(phase,'review',phase==='study'?'动态示意预演已就绪':'分段口播已就绪','你',note,phase==='study'?'查看动态示意':'试听口播');
  if(state==='writing'&&phase==='rebuilding')return card('working','active','正在按定稿重建分镜','系统','正在本地核对资产、字幕与运镜，不调用模型。','查看进度');
  if(state==='writing')return card('working','active',phase==='revising'?'正在修订脚本':phase==='directing'?'总控正在制作分镜':'正在写稿',
-  '系统','正在等待本次回执，不需要重复提交。','查看进度');
- if(phase==='reconcile'||state==='failed'&&['writing','revising','directing'].includes(phase))
+  '系统',phase==='directing'?'定稿已保存。总控在等待分镜回执，若中断会先核对可用的站内方案，不会重复发出请求。':'正在等待本次回执，不需要重复提交。','查看进度');
+ if(phase==='reconcile'&&hasScript||state==='failed'&&['directing','handoff'].includes(phase))
+  return card('reconcile','paused','脚本已保留 · 后续请求待核对','系统',note||sfWriteProblem(phase),'查看记录');
+ if(phase==='reconcile'||state==='failed'&&['writing','revising'].includes(phase))
   return card('reconcile','paused','等待服务回执','服务',note||'未取得完整回执。保留原记录，不重复发送。恢复条件是核对原请求和用量。','查看回执');
  if(state==='failed'&&!['unsupported'].includes(phase))return null;
  if(legacy||phase==='review')return card('review','attention','待你确认脚本','你',note||(legacy?

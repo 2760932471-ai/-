@@ -1,8 +1,7 @@
 // Sofia conversations are projected from the existing private job store. Reading a
 // task never copies an old goal, starts a model, claims a queue, or changes a workspace.
 const sfAnswerFields={platform:'这条视频准备发在哪个平台？',audience:'主要想给谁看？',duration:'这条视频想做多少秒？',goal:'这条片子想重点讲什么？'};
-const sfWriteExpired=r=>r.kind==='film'&&r.state==='writing'&&Date.now()-r.updated>380000;
-const sfTimeoutReason='写稿超过 6 分 20 秒，未收到完整回执。请先核对用量，系统没有重新调用模型。';
+const sfWriteExpired=r=>r.kind==='film'&&r.state==='writing'&&Date.now()-r.updated>sfWriteLease;
 function sfConversationId(data){
  return sfId(data.discussionId)?data.discussionId:sfBriefId(data.source?.id)?data.source.id.slice(6):null;
 }
@@ -104,7 +103,11 @@ async function sfTaskFeed(env,owner,cursor){
    json_type(data,'$.editorial') IS NULL AND json_type(data,'$.pendingAssembly') IS NULL AND
    json_type(data,'$.pair') IS NULL AND json_type(data,'$.production') IS NULL AND
    json_type(data,'$.preview') IS NULL AND json_extract(data,'$.acceptedAt') IS NULL) AS legacy,
-  CASE WHEN state='draft' AND result IS NULL AND json_extract(data,'$.editorial.phase')='unsupported'
+  json_extract(data,'$.editorial.receipts[#-1].phase') AS lastStep,
+  json_extract(data,'$.editorial.receipts[#-1].status') AS lastStatus,
+  CASE WHEN state IN ('writing','draft','failed') AND result IS NULL AND json_extract(data,'$.editorial.phase') IN ('directing','handoff','reconcile')
+    THEN json_remove(data,'$.changes','$.timeline','$.editorial.previousTake','$.editorial.reading','$.editorial.handoff.reserve')
+   WHEN state='draft' AND result IS NULL AND json_extract(data,'$.editorial.phase')='unsupported'
    AND json_extract(data,'$.plan.automaticAssets')=1 AND json_extract(data,'$.board.version')=4
    AND ((json_array_length(data,'$.unavailableShots')>0 AND json_type(data,'$.editorial.inspectionReview') IS NULL)
      OR (json_array_length(data,'$.workshop.rows')>0 AND json_type(data,'$.editorial.rechecked') IS NULL)
@@ -116,13 +119,13 @@ async function sfTaskFeed(env,owner,cursor){
  const online=results.some(r=>r.editorial==='previs'&&r.state==='draft')&&!!await sfGPU(env);
  const jobs=results.slice(0,80).map(r=>{
   const expired=(r.state==='rendering'&&r.until<=Date.now()||r.state==='queued'&&r.expires&&r.expires<=Date.now());
-  const error=sfWriteExpired(r)?sfTimeoutReason:expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
+  const error=sfWriteExpired(r)||r.state==='failed'&&r.editorial==='directing'?sfWriteProblem(r.editorial,r.lastStep,r.lastStatus==='received'):expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
   const taskStatus=r.revisit?sfPublic({...r,owner,data:r.revisit},false,online).taskStatus:sfEditorialStatus(sfWriteExpired(r)?'failed':r.state,r.editorial,r.legacy,online,r.statusNote,!!r.script,
    r.repair&&owner!==sfProofOwner&&sfRebuildReceipt(JSON.parse(r.repair)),r.oldLines&&sfLegacyIssue(JSON.parse(r.oldLines)));
   return {id:r.id,...(taskStatus?{taskStatus}:{}),thread:sfConversationId({discussionId:r.discussionId,source:{id:r.source}})||r.id,
    title:r.title||r.script||'视频任务',script:r.script,employee:r.employee||'目标总控',former:r.former,version:r.version,
    intake:!!r.intake,awaitingDevice:r.phase==='pair'&&r.state==='rendering'&&!expired,phase:sfPairPhases[r.phase]||'',answered:r.answered,accepted:!!r.accepted,stage:r.stage,created:r.created,updated:r.updated,
-   state:expired||sfWriteExpired(r)?'failed':r.state,progress:r.progress,error:sfWords(error||'',210)};
+   state:taskStatus?.canResume?'draft':expired||sfWriteExpired(r)?'failed':r.state,progress:r.progress,error:taskStatus?.canResume?'':sfWords(error||'',210)};
  });
  const last=jobs.at(-1);
  return sfReply({jobs,next:results.length>80?last.created+'_'+last.id:null});
@@ -229,13 +232,19 @@ function sfTalkState(j){
  return j.plan?.gap||j.board&&j.plan?.canFilm&&'已生成分镜，可查看站内预演。'||'请查看已保存的任务进度。';
 }
 function sfTalkShot(text,j){
- const n=/第?\s*(\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段画面)/u.exec(text)?.[1];
+ const n=/第?\s*(\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段(?:画面)?)/u.exec(text)?.[1];
  if(n)return sfTalkIndex(n);
- if(/最后|收尾|结尾/u.test(text))return j.board?.shots.length;
+ if(/最后|收尾|结尾/u.test(text))return (j.board||j.study)?.shots.length;
  return j.board?.shots.find(s=>s.gap)?.index||j.board?.shots.find(s=>s.guide)?.index;
 }
 function sfTalkLocal(j,text){
  const index=sfTalkShot(text,j),s=j.board?.shots?.[index-1];
+ if(j.study){
+  const panel=j.study.shots[index-1];
+  if(panel)return {answer:'第 '+index+' 段口播是「'+panel.caption+'」。'+panel.visual,shot:index};
+  if(/配音|声音|旁白|有声/u.test(text))return {answer:'在「交付物与分镜」中点「试听旁白」。可以调为舒缓，试听与有声版使用同一份本机旁白。'};
+  if(/几镜|多少段|第.{1,3}镜|多少秒|多长/u.test(text))return {answer:'这版已排好 '+j.study.shots.length+' 段，共 '+j.study.frames/24+' 秒。'};
+ }
  const indexAsked=/(?:第?\s*(?:\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段画面)|最后一镜|收尾镜)/u.test(text);
  const intro=s?'第 '+index+' 镜':'这一镜';
  const now=sfTalkState(j);
@@ -278,7 +287,8 @@ function sfTalkPrompt(j,text,turns){
   '只返回 JSON 对象 {"answer":"要说给委托人听的话"}，不含链接、标记、凭据或其他字段，限 600 字。'
  ].join('\n'),{phase:'video_followup',goal:j.plan.goal,platform:j.plan.platform,audience:j.plan.audience,
   state:sfTalkState(j),title:j.script?.title,script:j.script?.lines,
-  shots:j.board?.shots.map(s=>({index:s.index,caption:s.caption,subject:s.subject,visual:s.visual,gap:s.gap,guide:s.guide?.label})),
+  shots:(j.board||j.study)?.shots.map(s=>({index:s.index,caption:s.caption,subject:s.subject,visual:s.visual,gap:s.gap,guide:s.guide?.label})),
+  ...(j.study?{previewType:j.study.type==='study'?'站内动态示意，不能证明实际尺寸':'仅供核对口播，尚无画面'}:{}),
   history:turns.slice(-6).map(({text,answer})=>({text,answer})),question:text}]);
 }
 async function sfDiscuss(req,env,user,owner,row,t,b){
@@ -302,13 +312,13 @@ async function sfDiscuss(req,env,user,owner,row,t,b){
   const direction=sfLocalDirection([...turns,turn],t);
   // The same claim and version guards protect both automatic recovery
   // and user-directed continuation. Never start a fresh paid operation.
-  if(direction?.id&&sfCanRebuild(row,t,direction)&&!sfTalkInFlight(turns)){
+  if(direction?.id&&(j.taskStatus?.canResume||sfCanRebuild(row,t,direction))&&!sfTalkInFlight(turns)){
    turn.resume=true;
    turn.answer='正在按这版定稿重新安排画面，无需手动调整参数。';
    if(!await sfSaveTalk(env,row,prev,[...turns,turn]))fail('讨论已更新，请刷新核对。',409);
    let conflict;
    try{
-    await sfReviewIdea(req,env,user,owner,row,t,{action:'continue_local',revision:turn.revision,
+    await sfReviewIdea(req,env,user,owner,row,t,{action:j.taskStatus?.canResume?'resume_saved':'continue_local',revision:turn.revision,
      nonce:turn.id,hash:turn.hash,budget:0},turn.id);
    }catch(e){
     if(e?.status!==409)throw e;
@@ -318,7 +328,7 @@ async function sfDiscuss(req,env,user,owner,row,t,b){
    if(conflict){
     const after=latest&&JSON.parse(latest.data);
     if(after?.revision!==turn.revision||after.editorial?.hash!==turn.hash||
-       !after.editorial.operations?.some(o=>o.action==='recover_board'&&o.revision===turn.revision))throw conflict;
+       !after.editorial.operations?.some(o=>['recover_board','resume_saved'].includes(o.action)&&o.revision===turn.revision))throw conflict;
    }
    const updated=sfPublic(latest,true);
    const record=await sfReadTalk(env,row);
