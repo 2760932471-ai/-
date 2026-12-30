@@ -170,19 +170,50 @@ export const outcomeSupervisor=(()=>{
    return stop('已确认的版本或授权不再有效。','hold','user');
   const possible=list(adapters).filter(x=>typeof x?.build==='function'&&line(x.key)&&x.preserve===true&&
     x.local===true&&x.cost===0&&x.authorized===true&&x.verified===true).slice(0,8);
-  const limit=Math.min(4,Number.isInteger(policy.limit)?policy.limit:3);
+  // Let the independent verifier steer the next choice. Feedback is a
+  // bounded list of identifiers, never free-form instructions or tools.
+  // Existing callers without feedback keep their order and search limit.
+  const evidence=xs=>{
+   const seen=new Set(),out=[];
+   for(const item of list(xs)){
+    if(!Number.isInteger(item?.step)||item.step<0||item.step>999||
+       typeof item.code!=='string'||!/^[-a-z0-9_]{1,48}$/i.test(item.code))continue;
+    const key=item.step+':'+item.code;
+    if(seen.has(key))continue;
+    seen.add(key);out.push(Object.freeze({step:item.step,code:item.code}));
+    if(out.length===64)break;
+   }
+   return Object.freeze(out);
+  };
+  let feedback=evidence(policy.issues);
+  const seen=new Set();
+  const limit=Math.min(feedback.length?8:4,Number.isInteger(policy.limit)?policy.limit:3);
   const valid=()=>!policy.deadline||(policy.clock?.()??Date.now())<policy.deadline;
   while(attempts.length<limit&&valid()){
-   const next=diagnose({kind:'invalid',remaining:0,alternatives:possible,attempts});
+   const context=Object.freeze({issues:feedback,tried:Object.freeze(attempts.map(a=>a.key))});
+   // Prefer a path covering *all* currently failing requirements. Re-rank
+   // after every check so a newly discovered dependency can change course.
+   const rank=route=>new Set(feedback.filter(p=>list(route.handles).includes(p.code)).map(p=>p.step)).size;
+   const available=possible.filter(r=>!r.when||r.when(context)===true).sort((a,b)=>rank(b)-rank(a));
+   const next=diagnose({kind:'invalid',remaining:0,alternatives:available,attempts});
    const route=possible.find(x=>x.key===next.key);
    if(next.action!=='switch'||!route)break;
    const log={key:route.key,status:'invalid'};
    attempts.push(log);
    let proposal,result;
    try{
-    proposal=route.build();
+    proposal=route.build(context);
     if(!proposal||typeof proposal.then==='function'||!valid())continue;
+    if(typeof policy.fingerprint==='function'){
+     const key=policy.fingerprint(proposal);
+     if(typeof key!=='string'||!key||seen.has(key))continue;
+     seen.add(key);
+    }
     result=inspect(proposal);
+    if(result?.ok===false){
+     const issues=evidence(result.issues);
+     if(issues.length){feedback=issues;log.issues=issues}
+    }
    }catch(error){
     if(error?.code==='INVALID_PROPOSAL')continue;
     throw error;

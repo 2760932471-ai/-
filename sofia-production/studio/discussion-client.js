@@ -108,12 +108,14 @@ function sfTalkLog(j){
   const canJump=shot&&j.plan.canFilm&&['offline','previs'].includes(j.taskStatus?.code);
   const offer=sfCanOfferEdit(j)&&turn.revision===j.revision&&turn===j.discussion.at(-1)&&
     (turn.mode==='local'?turn.suggestion:turn.status==='received');
-  const content=turn.status==='pending'&&Date.now()-turn.at>380000?'尚未取得模型回复，请先核对回执。没有自动重发。':turn.answer;
+  const continued=j.editorial?.continuation?.id===turn.id&&j.editorial?.phase==='previs'&&j.plan?.canFilm&&j.board;
+  const archive=continued&&!turn.resume&&turn.answer?'<details><summary>查看当时的回复</summary><p class="sf18-message">'+esc(turn.answer)+'</p></details>':'';
+  const content=continued?'已沿用定稿完成 '+j.board.shots.length+' 镜复核，站内预演可以查看了。未追加模型或 GPU 调用。':turn.status==='pending'&&Date.now()-turn.at>380000?'尚未取得模型回复，请先核对回执。没有自动重发。':turn.answer;
   const actions=(canJump?'<button type="button" data-talk-shot="'+shot.index+'">看第 '+shot.index+' 镜</button>':'')+
    (offer?'<button type="button" data-talk-edit>用这条意见改稿</button>':'');
   const usage=turn.receipt?.request?'<small>模型讨论 · '+esc(turn.receipt.input??'—')+' 输入 / '+esc(turn.receipt.output??'—')+' 输出 tokens</small>':'';
   return sfBubble('<p class="sf18-message">'+esc(turn.text)+'</p>','我',turn.at)+
-   sfBubble('<p class="sf18-message">'+esc(content)+'</p>'+usage+(actions?'<div class="sf10-answers">'+actions+'</div>':''),'目标总控',turn.at);
+   sfBubble('<p class="sf18-message">'+esc(content)+'</p>'+archive+usage+(actions?'<div class="sf10-answers">'+actions+'</div>':''),'目标总控',turn.at);
  }).join('');
 }
 function sfTalkEnd(j,actions,credit){
@@ -193,6 +195,7 @@ function sfBindTalk(j){
    j.discussion=result.turns;
    log.innerHTML=sfTalkLog(j);
    draft.value='';draft.key=null;input.value='';
+   if(result.refresh){await detail(j.id);return}
    // Ask for an explicit choice before every paid follow-up.
    if(mode)mode.value='local';setMode();
    sfBindTalkActions(j);sfScrollToLast();input.focus({preventScroll:true});
@@ -330,7 +333,7 @@ function sfBindAuthor(){
  if(channels)refresh();
  field.addEventListener?.('input',()=>{if(combine)refresh()});
  if($('other-answer'))$('other-answer').onclick=()=>{
-  field.placeholder=selecting==='duration'?'输入 4–43 的整数，例如 25':nextQuestion()==='platform'?'例如 品牌直播间、线下展会':'例如 有两只猫、准备改造小户型的租客';
+  field.placeholder=selecting==='duration'?'例如 60 秒或 1 分 30 秒（4–90 秒）':nextQuestion()==='platform'?'例如 品牌直播间、线下展会':'例如 有两只猫、准备改造小户型的租客';
   field.focus();
   if(combine&&field.value){
    if(!(channels?/[、，,；;\n]\s*$/u.test(field.value):field.value.endsWith('、'))&&field.value.length<SF_PREFERENCES[selecting].max)field.value+='、';
@@ -446,8 +449,11 @@ function sfExportText(j){
   add('脚本版本',d.revision,d.angleName,d.structure,d.approval?'已经确认':'未启动制作',d.approval?.by,d.approval?.revision,d.hash);
   if(d.screen)add('口播检查',d.screen.compared+' 个有效候选',d.screen.links.length+' 段附带观察依据',d.screen.logic.traced?'已对应开头、依据和回应':'未完整对应三处原文');
   for(const c of d.screen?.pending||[])add('能力缺口','第 '+c.line+' 段',c.reason);
+  for(const g of d.previousReview?.gaps||[])add('恢复前记录','第 '+g.index+' 镜',g.reason);
+  if(d.continuation)add('继续制作','沿用第 '+d.continuation.revision+' 版定稿',d.continuation.source?'参考同版讨论':'直接继续','未追加调用');
+  for(const v of d.continuation?.views||[])add('构图参考','第 '+v.index+' 镜',v.top?'俯视':'',v.simple?'精简构图':'',({hold:'固定机位',push:'推进',slide:'横移'})[v.move]||'');
   const probe=d.replan||d.repairs;
-  const names={repair_fields:'核对分镜字段',align_to_voice:'按定稿重排',sequence:'核对前后动作',second_path:'检查替代顺序'};
+  const names={repair_fields:'核对分镜字段',align_to_voice:'按定稿重排',sequence:'核对前后动作',second_path:'检查替代顺序',recompose:'按依赖重组画面',recompose_next:'复查可选拍法',recast:'匹配同类可动资产',recast_next:'核验备选构图'};
   for(const a of probe?.attempts||[])add('本地复核',names[a.key]||'调整画面',a.status==='verified'?'已通过':'未通过');
   for(const g of d.replan?.gaps||[])add('未解决','第 '+g.index+' 镜',g.reason);
   for(const r of d.repairs?.fixed||[])add('自动修复','第 '+r.index+' 镜',r.reason,'未增加模型调用');

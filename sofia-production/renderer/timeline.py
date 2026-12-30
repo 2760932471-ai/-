@@ -12,7 +12,7 @@ def render_program():
         h.update(name.encode());h.update(p.read_bytes())
     return h.hexdigest()
 def profile(stage,n):
-    if not isinstance(n,int) or not 1<=n<=1036:raise ValueError('invalid duration')
+    if type(n) is not int or not 1<=n<=2160:raise ValueError('invalid duration')
     if stage=='preview':return dict(stage=stage,width=270,height=480,fps=12,frames=(n+1)//2,samples=4)
     if stage=='master':return dict(stage=stage,width=540,height=960,fps=24,frames=n,samples=10)
     raise ValueError('unsupported render stage')

@@ -2,7 +2,7 @@
 import hashlib, math
 from pathlib import Path
 from fractions import Fraction
-from make_film import caption_text
+from make_film import caption_text, video_rate_limits
 from timeline import project
 
 def encode(folder,board,cfg,fontfile):
@@ -39,7 +39,9 @@ def encode(folder,board,cfg,fontfile):
         stream=mp4.add_stream('libx264',rate=rate)
         stream.width=width;stream.height=height;stream.pix_fmt='yuv420p'
         stream.thread_count=4
-        stream.options={'crf':'17','preset':'fast','g':str(2*rate)}
+        maximum,buffer=video_rate_limits(total,rate,16*1024**2)
+        stream.options={'crf':'17','preset':'fast','g':str(2*rate),
+                        'x264-params':f'vbv-maxrate={maximum}:vbv-bufsize={buffer}'}
         for s in output['shots']:
             layer=overlay(s)
             for i in range(s['start'],s['start']+s['frames']):

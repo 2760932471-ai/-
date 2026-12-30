@@ -467,3 +467,33 @@ test('P19 A1 前置条件失配时回看上一项，阻止越权、付费和无�
  assert.ok(set.length>0&&set.length<=32);assert.ok(operations<=6*32);
  assert.deepEqual(S.sequences(Array(33).fill(1),propose),[]);
 });
+
+test('P20 修复会吸收上轮失败信息，优先整体验证，排除耗费、重复方案和未授权路径',()=>{
+ const policy={version:'q',receipt:{status:'received'},authorized:true,intact:true,limit:7,
+  issues:[{step:3,code:'missing_column'},{step:1,code:'invalid header'}],fingerprint:JSON.stringify};
+ const route=(key,handles,build,extras={})=>({key,handles,build,preserve:true,local:true,cost:0,authorized:true,verified:true,...extras});
+ const seen=[],checked=[];
+ const request=S.repair(policy,[
+  route('requery',['missing_column'],()=>assert.fail('no network'),{cost:1,local:false}),
+  route('stale',['missing_column'],()=>assert.fail('no authority'),{authorized:false}),
+  route('one-field',['row_count'],()=>assert.fail('joint solution must take precedence')),
+  route('wrong-type',['missing_column'],ctx=>{
+   seen.push('one');assert.deepEqual(ctx.issues,[{step:3,code:'missing_column'}]);
+   assert.throws(()=>ctx.issues.push('bad'));return {columns:3,rows:0};
+  }),
+  route('equivalent',['row_count','join'],()=>({columns:3,rows:0})),
+  route('rejoin',['row_count','join'],ctx=>{
+   seen.push('two');assert.deepEqual(ctx.tried,['wrong-type','equivalent']);
+   assert.deepEqual(ctx.issues,[{step:2,code:'join'},{step:3,code:'row_count'}]);
+   return {columns:3,rows:6};
+  }),
+  route('not-applicable',[],()=>assert.fail('already fixed'),{when:()=>false})
+ ],proposal=>{
+  checked.push(proposal.rows);
+  return {ok:proposal.rows===6,version:'q',issues:[{step:2,code:'join'},{step:3,code:'row_count'},
+   {step:3,code:'row_count'},null,{step:-1,code:'join'},{step:0,code:'improper action'}]};
+ });
+ assert(request.ok);assert.deepEqual(seen,['one','two']);assert.deepEqual(checked,[0,6]);
+ assert.equal(request.decision.key,'rejoin');assert.equal(request.attempts.length,3);
+ assert.equal(S.repair({...policy,authorized:false},[route('local',[],()=>assert.fail())],()=>assert.fail()).ok,false);
+});

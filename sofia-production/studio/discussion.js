@@ -94,7 +94,7 @@ async function sfTaskFeed(env,owner,cursor){
    AND json_extract(data,'$.preview') IS NULL AND json_extract(data,'$.acceptedAt') IS NULL
    THEN json_object('version',json_extract(data,'$.editorial.version'),'phase','unsupported',
     'message',json_extract(data,'$.editorial.message'),'layoutPolicy',json_extract(data,'$.editorial.layoutPolicy'),
-    'screen',json_extract(data,'$.editorial.screen'),'boardFormat',json_extract(data,'$.editorial.boardFormat'),
+    'screen',json_extract(data,'$.editorial.screen'),'replan',json_extract(data,'$.editorial.replan'),'boardFormat',json_extract(data,'$.editorial.boardFormat'),
     'hash',json_extract(data,'$.editorial.hash'),'revision',json_extract(data,'$.editorial.revision'),
     'approval',json_extract(data,'$.editorial.approval'),'current',json_extract(data,'$.editorial.current'),
     'operations',json_extract(data,'$.editorial.operations'),'receipts',json_extract(data,'$.editorial.receipts')) END AS repair,
@@ -162,8 +162,64 @@ async function sfSaveTalk(env,row,record,turns){
   {onlyIf:record.etag?{etagMatches:record.etag}:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'application/json'}});
  return !!written;
 }
+// The user can ratify a filming suggestion in the conversation. This
+// confers no general permission. Only a local re-plan of the same signed
+// script is eligible. The model's words never become commands or data paths.
+const sfTalkInFlight=turns=>turns.some(v=>v.status==='pending'&&Date.now()-v.at<380000);
+// A question about the job is not a signal to resume a paused plan.
+// The hold lasts for this script revision until an explicit instruction.
+function sfRecoveryDirection(turns,task){
+ for(let i=turns.length-1;i>=0;i--){
+  const last=turns[i];
+  if(last.revision!==task.revision||last.hash&&last.hash!==task.editorial?.hash)continue;
+  const action=sfLocalDirection(turns.slice(Math.max(0,i-1),i+1),task);
+  if(action?.pause)return action;
+  if(action?.id&&!/[?？]/u.test(last.text)){
+   if(i===turns.length-1)return action;
+   if(/继续|往下|恢复/u.test(last.text))return;
+  }
+ }
+}
+function sfLocalDirection(turns,task){
+ const last=turns?.at(-1),d=task.editorial;
+ if(!last||last.mode!=='local'||last.revision!==task.revision||!d?.hash||
+    last.hash&&last.hash!==d.hash||!d.approval||d.approval.hash!==d.hash)return;
+ const v=last.text.normalize('NFKC').replace(/[\s，,。.!！、~～]/gu,'');
+ if(/[?？]$|[了么]吗$|吗$|是否|为什么|怎么回事/u.test(v))return;
+ if(/暂缓|等等|先别|别动|先停|不要继续|不用继续|先不|不继续|暂停|停止|不同意|别继续|取消|不要再做|别再做|停一下|等我/u.test(v))return {pause:true};
+ const yes=/^(?:(?:好的?|行|可以|同意|没问题|对|嗯|就这样)(?:的|啊|呀|啦|吧)?)*(?:请|那就|那|就)?(?:(?:按|照|用|采用|照着)(?:这个|这套|你的|上述|刚才的|上面的|你说的|建议的)(?:拍法|方法|方案|建议|思路|办法|镜头|来|办|做)?)?(?:继续(?:做|制作|执行|往下(?:做|跑)|拍|调整|吧)?|往下(?:做|拍|跑)|执行|开始|做吧|来吧|办吧|做|拍|调整(?:画面|分镜)|换(?:个|一个)?(?:拍法|镜头|构图))?(?:啊|呀|吧|啦|哈)?$/u;
+ if(!v||v.length>48||!yes.test(v)||!/(继续|往下|按|照|采用|执行|拍|调整|换|开始|同意|可以|就这样|好的|没问题)/u.test(v))return;
+ const previous=turns.at(-2);
+ const same=previous?.mode==='model'&&previous.status==='received'&&previous.revision===last.revision&&
+  (!previous.hash||previous.hash===d.hash)&&previous.at<=last.at&&typeof previous.answer==='string';
+ if(!same&&!/(?:继续|往下|调整(?:画面|分镜)|换(?:个|一个)?(?:拍法|构图|镜头))/.test(v))return;
+ // Whitelist a few reversible camera choices. Retain the previous opinion
+ // verbatim in discussion only. Do not consume replacement dialogue.
+ const views=[],text=same?previous.answer:'';
+ for(const m of text.matchAll(/第\s*(\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?镜(?:头)?\s*[：:]?\s*([^\n。]{1,90})/gu)){
+  const index=sfTalkIndex(m[1]),line=m[2].split(/口播|字幕|台词/)[0];
+  if(index<1||index>16||views.some(t=>t.index===index))continue;
+  const top=/(?:俯拍|顶视|俯视|正上方|从上往下)/.test(line)&&!/(?:不|别|避免).{0,4}(?:俯|上方)/.test(line);
+  const move=/(?:不要|不用|不必|无需|避免|别).{0,4}(?:移动|运镜|推进|推近|横移)|静态|固定机位|定镜/.test(line)?'hold':
+   /缓慢推进|推近|拉近/.test(line)?'push':/平移镜头|镜头横移|横向移动/.test(line)?'slide':'';
+  const simple=/不(?:加|要|用|放|拍).{0,8}(?:附件|配件|道具|过程|动作)|去掉.{0,5}配件|已(?:经)?(?:展开|拉出|打开|收回|闭合|关闭)|只拍/.test(line);
+  if(top||move||simple)views.push({index,top,move,simple});
+ }
+ return {id:last.id,revision:last.revision,...(same?{source:previous.id}:{}),views};
+}
+function sfTalkIndex(n){
+ const digit=v=>v==='两'?2:'〇一二三四五六七八九'.indexOf(v);
+ return /^\d+$/.test(n)?Number(n):n[0]==='十'?10+(n[1]?digit(n[1]):0):digit(n);
+}
+function sfContinuedAnswer(j){
+ if(j.editorial?.phase==='previs'&&j.plan.canFilm&&j.board)
+  return '已经按定稿重新安排画面，'+j.board.shots.length+' 镜均通过复核。站内预演已就绪，口播和时长不变，没有追加调用。';
+ if(j.state==='writing')return '已在复核这版画面，不会重复启动。';
+ return sfReviewNote(j)||'原稿已保存。可以查看执行步骤中的记录。';
+}
+
 function sfTalkState(j){
- if(j.taskStatus)return j.taskStatus.label+'。'+j.taskStatus.detail;
+ if(j.taskStatus)return j.taskStatus.label+'。'+sfReviewNote(j);
  if(j.state==='ready')return j.stage==='preview'?'预演已回传，可在交付物中查看。':'已回传成片，可在交付物中查看。';
  if(j.state==='cancelled')return '制作已停止。已保存的内容仍可查看。';
  if(j.state==='failed')return j.error||'未取得完整结果，请查看执行步骤中的最后回执。';
@@ -173,14 +229,14 @@ function sfTalkState(j){
  return j.plan?.gap||j.board&&j.plan?.canFilm&&'已生成分镜，可查看站内预演。'||'请查看已保存的任务进度。';
 }
 function sfTalkShot(text,j){
- const n=/第?\s*(\d{1,2}|[一二三四五六七八九十两])\s*(?:个)?(?:镜|幕|段画面)/u.exec(text)?.[1];
- if(n)return Number(n)||(n==='两'?2:'〇一二三四五六七八九十'.indexOf(n));
+ const n=/第?\s*(\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段画面)/u.exec(text)?.[1];
+ if(n)return sfTalkIndex(n);
  if(/最后|收尾|结尾/u.test(text))return j.board?.shots.length;
  return j.board?.shots.find(s=>s.gap)?.index||j.board?.shots.find(s=>s.guide)?.index;
 }
 function sfTalkLocal(j,text){
  const index=sfTalkShot(text,j),s=j.board?.shots?.[index-1];
- const indexAsked=/(?:第?\s*(?:\d{1,2}|[一二三四五六七八九十两])\s*(?:个)?(?:镜|幕|段画面)|最后一镜|收尾镜)/u.test(text);
+ const indexAsked=/(?:第?\s*(?:\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段画面)|最后一镜|收尾镜)/u.test(text);
  const intro=s?'第 '+index+' 镜':'这一镜';
  const now=sfTalkState(j);
  const direction=s?.guide?.kind==='seated'?'我已按座面和支撑的位置调低机位，在站内预演里加入三维坐姿和伸腿动作。这里演示要看哪里，是否挡腿请现场试坐。':
@@ -237,19 +293,50 @@ async function sfDiscuss(req,env,user,owner,row,t,b){
  const replay=turns.find(a=>a.id===b.nonce);
  if(replay){
   if(replay.text!==text||replay.mode!==b.mode||replay.revision!==b.revision)fail('这条消息的编号已用于其他内容。',409);
-  return sfReply({turns});
+  return sfReply({turns,...(replay.resume?{refresh:true}:{})});
  }
  if(b.revision!==(t.revision||1)||turns.length!==b.version)fail('任务讨论已更新，已保留草稿，请核对后发送。',409);
  const now=Date.now(),j=sfPublic(row,true,(await sfNodes(env,owner)).nodes.film.online);
- const turn={id:b.nonce,revision:b.revision,at:now,text,mode:b.mode};
+ const turn={id:b.nonce,revision:b.revision,at:now,text,mode:b.mode,...(t.editorial?.hash?{hash:t.editorial.hash}:{})};
  if(!paid){
-  Object.assign(turn,sfTalkLocal(j,text));
+  const direction=sfLocalDirection([...turns,turn],t);
+  // The same claim and version guards protect both automatic recovery
+  // and user-directed continuation. Never start a fresh paid operation.
+  if(direction?.id&&sfCanRebuild(row,t,direction)&&!sfTalkInFlight(turns)){
+   turn.resume=true;
+   turn.answer='正在按这版定稿重新安排画面，无需手动调整参数。';
+   if(!await sfSaveTalk(env,row,prev,[...turns,turn]))fail('讨论已更新，请刷新核对。',409);
+   let conflict;
+   try{
+    await sfReviewIdea(req,env,user,owner,row,t,{action:'continue_local',revision:turn.revision,
+     nonce:turn.id,hash:turn.hash,budget:0},turn.id);
+   }catch(e){
+    if(e?.status!==409)throw e;
+    conflict=e;
+   }
+   const latest=await sfCurrent(env,owner,row.id);
+   if(conflict){
+    const after=latest&&JSON.parse(latest.data);
+    if(after?.revision!==turn.revision||after.editorial?.hash!==turn.hash||
+       !after.editorial.operations?.some(o=>o.action==='recover_board'&&o.revision===turn.revision))throw conflict;
+   }
+   const updated=sfPublic(latest,true);
+   const record=await sfReadTalk(env,row);
+   const stored=record.turns.find(v=>v.id===turn.id);
+   if(stored){
+    stored.answer=sfContinuedAnswer(updated);
+    await sfSaveTalk(env,row,record,record.turns);
+   }
+   return sfReply({turns:record.turns,refresh:true});
+  }
+  Object.assign(turn,direction?.pause?{answer:'已记下先暂停的要求。没有启动新的制作步骤。'}:
+   direction?.id?{answer:sfContinuedAnswer(j)}:sfTalkLocal(j,text));
   if(/改写|改成|调整|换成|改为|改一下|希望|优化|去掉|删掉|重新|重写|我想|能否改|建议|替换/u.test(text))turn.suggestion=true;
   if(!await sfSaveTalk(env,row,prev,[...turns,turn]))fail('讨论已更新，请刷新核对。',409);
   return sfReply({turns:[...turns,turn]});
  }
  if(!t.editorial||!t.model||!t.script||!['draft','ready'].includes(row.state)||t.pendingAssembly||
-    t.editorial.receipts?.some(r=>r.status==='pending')||turns.some(v=>v.status==='pending'&&now-v.at<380000))
+    t.editorial.receipts?.some(r=>r.status==='pending')||sfTalkInFlight(turns))
   fail('当前仍在处理任务或缺少模型授权，可以先在本地问进度。',409);
  const model=await sfCheckIdeaRights(req,env,user,owner,t,true);
  const guard=async()=>{

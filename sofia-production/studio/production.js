@@ -17,7 +17,7 @@ export function sfBudget(offer){
  return Math.ceil(offer.hourCents*offer.limit/3600)+offer.reserveCents;
 }
 export function sfProfile(stage,frames){
- if(!Number.isInteger(frames)||frames<=0||frames>1036)return null;
+ if(!Number.isInteger(frames)||frames<=0||frames>2160)return null;
  if(stage==='preview')return {stage,width:270,height:480,fps:12,frames:Math.ceil(frames/2),samples:4};
  if(stage==='master')return {stage,width:540,height:960,fps:24,frames,samples:10};
  return null;

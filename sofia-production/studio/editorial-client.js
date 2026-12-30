@@ -98,7 +98,7 @@ function sfIdeaScreen(j,reload){
  ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
  <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
  const revisit=retained?'<button type="button" data-dive="sf-previs">对照原稿和历史预演</button>':'';
- const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(s.detail)}</p>${revisit}${additions}${actions}`,'目标总控',j.updated);
+ const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(sfReviewNote(j))}</p>${revisit}${additions}${actions}`,'目标总控',j.updated);
  const meta=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(s.label)}</strong><small id="sf-since">${recent(j.updated)} · ${esc(s.owner)}</small></div>
  <button type="button" data-pane="steps">查看步骤详情</button></div>`;
  const receipts=d?.receipts?.length?d.receipts:j.receipt?[j.receipt]:[];

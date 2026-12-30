@@ -1,7 +1,7 @@
 // Optional evidence, completely separate from acceptance or production leases.
 // The station may only publish immutable PNGs from a currently running board.
 const sfFramesPrefix=(job,digest)=>'sofia/v8/contact/'+job+'/'+digest+'/';
-const sfFrameRoute=/^\/still\/([1-7])\/(\d{1,4})$/;
+const sfFrameRoute=/^\/still\/([1-9]|1[0-6])\/(\d{1,4})$/;
 async function sfFrameSession(env,path,a){
  const {job,lease,body,type,now,blob,digest}=a;
  if(type!=='film'||!sfId(job))fail('此节点无法传递分镜。',403);
@@ -61,7 +61,14 @@ async function sfJobDetail(env,row){
   if(suggestion)data.recast=suggestion.summary;
  }
  if(sfTalkable(row,data)){
-  try{data.discussion=(await sfReadTalk(env,row)).turns}
+  try{
+   data.discussion=(await sfReadTalk(env,row)).turns;
+   const approval=sfRecoveryDirection(data.discussion,data);
+   if(data.taskStatus?.canRebuild&&(approval?.pause||sfTalkInFlight(data.discussion))){
+    data.taskStatus={code:'waiting',group:'paused',owner:'系统',label:approval?.pause?'按要求暂停':'正等讨论回复',
+     detail:approval?.pause?'已保留定稿，想接着做时说“继续制作”。':'回复返回后会核对最新意见。',next:'查看讨论'};
+   }
+  }
   catch{data.discussionUnavailable=true}
  }
  const thread=data.intake?row.id:data.briefId;

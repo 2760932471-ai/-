@@ -75,7 +75,7 @@ test('H1/H2 新增渠道、人群、自定义、复用与安全边界',()=>{
  for(const [key,{max,maxEach=max}] of Object.entries(SF_PREFERENCES)){
   if(key==='duration'){
    for(const preset of SF_PREFERENCES.duration.options)assert.equal(sfPreference(key,preset),preset);
-   for(const v of ['3','44','2.5','-15','四百','7到20','12 秒\n','3 秒到 5 秒','中'.repeat(maxEach)])assert.equal(sfPreference(key,v),'');
+   for(const v of ['3','91','2.5','-15','四百','7到20','12 秒\n','3 秒到 5 秒','中'.repeat(maxEach)])assert.equal(sfPreference(key,v),'');
    continue;
   }
   assert.equal(sfPreference(key,'中'.repeat(maxEach)).length,maxEach);
@@ -121,7 +121,10 @@ test('E1 E2 一个写稿技能，自选视角与组织方式独立，片段数�
  for(const [i,a] of example.entries())for(const [j,b] of example.entries())assert.equal(C.duplicate(a,b),i===j);
  const full={lines:['揭开锅盖，蒸汽散了。把盖子往哪儿放？试着单手接住它，顺手落在身旁的小托架上。']};
  for(const n of [2,3,4,5,6])assert.equal(C.segment(full,n).join(''),C.voice(full));
- assert.equal(C.segment(full,7),null);
+ assert.equal(C.segment(full,7).join(''),C.voice(full));
+ const longer={lines:Array.from({length:16},(_,i)=>'观察第'+(i+1)+'处位置的边界。')};
+ assert.deepEqual(C.segment(longer,16),longer.lines);
+ assert.equal(C.segment(longer,17),null);
 });
 test('E3 E4 同义物件换词不能充作新稿，续集可延续元素，不能原文照搬',()=>{
  const a={lines:['冰箱取菜，到水槽洗净。','在岛台上切好，转到灶台下锅。']};
@@ -464,7 +467,9 @@ test('V2 先成句再适配画幅，不能通过截断文案塞进一镜',()=>{
  assert.equal(cuts.map(v=>v.caption).join(''),lines.join(''));
  assert.equal(cuts.at(-1).caption,lines[1]);
  assert.ok(cuts.every(v=>v.caption.length<=32));
- assert.equal(sfUtteranceCuts(lines.concat(lines,lines),C.segment),null);
+ const longer=lines.concat(lines,lines);
+ assert.equal(sfUtteranceCuts(longer,C.segment).map(v=>v.caption).join(''),longer.join(''));
+ assert.equal(sfUtteranceCuts(longer.concat(longer),C.segment),null);
  assert.equal(sfUtteranceCuts(lines,()=>['故意少几个字。']),null);
  assert.equal(sfWholeSentence(lines[0]),true);
 });

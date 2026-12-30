@@ -1,4 +1,4 @@
-import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference,sfBriefDuration,SF_LENGTH_HINT} from './studio-skills.js';
+import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference,sfBriefDuration,SF_LENGTH_HINT,sfReviewNote} from './studio-skills.js';
 import {sfMount,sfPrevis,sfCastingPlan,sfPageOptions,sfSourceCard,sfShotCard,sfEditShot,sfReadEdit,sfPanelVoice} from './studio-panels.js';
 import {PICS} from './sofia-assets.js';
 const $=id=>document.getElementById(id),app=$('screen'),qs=new URLSearchParams(location.search);

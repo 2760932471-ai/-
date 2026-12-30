@@ -50,7 +50,7 @@ def execute(link,home,blender,font):
     spec=json.loads(link.get('pack'))
     board=json.loads(spec['boardText'])
     require(sha(spec['boardText'].encode())==spec['digest'],'board changed')
-    require(board['scene']=='library' and board['fps']==24 and 2<=len(board['shots'])<=6,'unexpected storyboard')
+    require(board['scene']=='library' and board['fps']==24 and 2<=len(board['shots'])<=16,'unexpected storyboard')
     require(type(spec['seconds']) is int and spec['seconds'] in (300,600,1200,2100) and spec['schema']==1 and type(spec['master']) is bool,'invalid time limit')
     require(spec['master'] is False or spec['seconds'] in (1200,2100),'master permit')
     require(spec['session']==link.channel and spec['runnerProgram']==render_program(),'program mismatch')
@@ -60,7 +60,7 @@ def execute(link,home,blender,font):
         require(shot['view'] in ('wide','medium','detail') and shot['move'] in ('slide','push','hold'),'invalid camera')
         require(isinstance(shot['caption'],str) and len(shot['caption'])<=32 and not re.search(r'[<>{}\\\x00-\x1f]',shot['caption']),'invalid caption')
         frames+=shot['frames']
-    require(board['frames']==frames and 0<frames<=1036,'incorrect length')
+    require(board['frames']==frames and 0<frames<=2160,'incorrect length')
     def send(phase,progress=0):
         link.put('status',dict(phase=phase,progress=progress,ts=int(time.time())),tries=2)
     def stop_if_needed():

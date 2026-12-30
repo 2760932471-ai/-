@@ -38,6 +38,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         # Lower title-safe area. No brand, price, or performance claim is added.
         add('Text',r'{\fad(75,85)}'+c,i,j)
     return '\n'.join(lines)+'\n'
+def video_rate_limits(frames, fps, ceiling):
+    """Cap CRF bursts within the return envelope, including the initial VBV."""
+    if frames < 1 or fps < 1 or ceiling < 1024**2:
+        raise ValueError('invalid media budget')
+    # Reserve 5% for muxing and rate-control variation, and allow a
+    # two-second burst inside the budget. x264 uses decimal kilobits.
+    kbps = int(ceiling * 8 * 0.95 / (frames / fps + 2) / 1000)
+    return kbps, 2 * kbps
+
 def encode(folder,board):
     (folder/'caption.ass').write_text(titles(board))
     ass='ass=caption.ass'
@@ -46,7 +55,8 @@ def encode(folder,board):
     vf="[0:v]format=yuv420p[frames];[1:v]format=yuva420p,geq=lum='16':cb='128':cr='128':a='max(0,min(170,(Y/H-0.686)*690))'[shade];[frames][shade]overlay=0:0:shortest=1,"+ass+',format=yuv420p[out]'
     manifest=json.loads((folder/'manifest.json').read_text())
     w,h=manifest['width'],manifest['height']
-    cmd=['ffmpeg','-loglevel','error','-nostdin','-y','-framerate',str(fps),'-i','frames/f%05d.png','-f','lavfi','-i',f'color=c=black:s={w}x{h}:r={fps}','-filter_complex',vf,'-map','[out]','-frames:v',str(total),'-an','-c:v','libx264','-crf','16','-threads','4','-preset','medium','-pix_fmt','yuv420p','-movflags','+faststart','-metadata','title=Sofia | Spatial study','master.mp4']
+    maximum,buffer=video_rate_limits(total,fps,24*1024**2)
+    cmd=['ffmpeg','-loglevel','error','-nostdin','-y','-framerate',str(fps),'-i','frames/f%05d.png','-f','lavfi','-i',f'color=c=black:s={w}x{h}:r={fps}','-filter_complex',vf,'-map','[out]','-frames:v',str(total),'-an','-c:v','libx264','-crf','16','-maxrate',f'{maximum}k','-bufsize',f'{buffer}k','-threads','4','-preset','medium','-pix_fmt','yuv420p','-movflags','+faststart','-metadata','title=Sofia | Spatial study','master.mp4']
     subprocess.run(cmd,cwd=folder,check=True)
     disk=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=codec_name,width,height,nb_frames,r_frame_rate,duration','-of','json','master.mp4'],cwd=folder))['streams'][0]
     if disk['codec_name']!='h264' or (disk['width'],disk['height'])!=(w,h) or disk['r_frame_rate']!=f'{fps}/1' or int(disk['nb_frames'])!=total or abs(float(disk['duration'])-total/fps)>.001:raise ValueError('wrong encoded metadata')

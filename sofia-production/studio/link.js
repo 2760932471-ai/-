@@ -126,7 +126,7 @@ async function sfPairBegin(req,env,user,owner,row,data,body){
  await sfPairCheck(env);
  const board=sfTake(data.board),boardText=JSON.stringify(board);
  const files=[...new Set(board.shots.flatMap(s=>s.cast.map(c=>c.id)))];
- if(files.length<1||files.length>18||board.shots.length>6||board.shots.length<2)fail('本轮最多 6 镜、18 件选材。',422);
+ if(files.length<1||files.length>18||board.shots.length>16||board.shots.length<2||!Number.isSafeInteger(board.frames)||board.frames>2160||board.frames<1)fail('本轮最多 90 秒、16 镜、18 件选材。',422);
  const start=Date.now();
  const p=data.pair={created:start,session:sfHex(crypto.getRandomValues(new Uint8Array(16))),deadline:Math.floor(start/1000)+3300,
   phase:'packing',seconds:body.seconds,master:true,previewId:crypto.randomUUID(),masterId:crypto.randomUUID(),files,stage:'preview',runner:SF_LINK_BUILD.runner};

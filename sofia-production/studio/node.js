@@ -107,7 +107,7 @@ async function sfMachine(req,env,url){
  return sfReply({saved:!issue,verified:result?.verified||false});
 }
 async function sfMedia(req,env,owner,name){
- const png=/^([0-9a-f-]+)\/([1-7])\.png$/.exec(name);
+ const png=/^([0-9a-f-]+)\/([1-9]|1[0-6])\.png$/.exec(name);
  if(png&&sfId(png[1]))return sfReadStill(req,env,owner,png);
  const match=/^([0-9a-f-]+?)(-preview|-v[1-9]\d?-(?:preview|master))?(-download)?\.mp4$/.exec(name);
  if(!match||!sfId(match[1]))return httpError('找不到原片。',404);

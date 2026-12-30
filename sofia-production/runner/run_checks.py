@@ -38,7 +38,7 @@ def approved_run(path):
                 any(item[key]!=response[key] for key in ("request","input","output","prompt","seed","weights"))):
             raise ValueError("Unverified model result")
     fps=board["fps"]
-    if fps!=24 or len(board["shots"]) not in range(1,7) or not 0<board["frames"]<=fps*90:
+    if fps!=24 or len(board["shots"]) not in range(1,17) or not 0<board["frames"]<=fps*90:
         raise ValueError("Shot count, rate or running time outside supported export range")
     n=0
     for i,shot in enumerate(board["shots"],1):

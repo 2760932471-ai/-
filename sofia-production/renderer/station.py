@@ -21,7 +21,7 @@ def validate(t,offer):
     if str(uuid.UUID(p['attempt']))!=p['attempt'] or int(time.time()*1000)>p['expires']:raise ValueError('authorization expired')
     if (offer['limit']*offer['hourCents']+3599)//3600+offer['reserveCents']!=p['maxCents']:raise ValueError('budget mismatch')
     if any(p[k]!=v for k,v in profile(p['stage'],b['frames']).items()):raise ValueError('bad output format')
-    if not 3<=len(b['shots'])<=7:raise ValueError('bad shot count')
+    if not (2<=len(b['shots'])<=16 if dynamic else 3<=len(b['shots'])<=7):raise ValueError('bad shot count')
     if dynamic:
         if set(b)!={'version','scene','variant','library','fps','frames','shots'}:raise ValueError('unknown board fields')
         for shot in b['shots']:

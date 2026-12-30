@@ -227,7 +227,7 @@ export function sfBeatDraft(entry,textOnly=false){
  if(entry?.beats==null)return entry;
  const rows=entry.beats;
  if(textOnly||['lines','voice','narration','show','shots'].some(k=>entry[k]!=null)||
-    !Array.isArray(rows)||rows.length<2||rows.length>6||
+    !Array.isArray(rows)||rows.length<2||rows.length>16||
     rows.some(r=>typeof r?.caption!=='string'||!r.caption.trim()||typeof r?.subject!=='string'||!r.subject.trim()))return null;
  return {...entry,lines:rows.map(r=>r.caption),show:rows.map((r,i)=>({
   line:i+1,anchor:r.caption.trim().slice(0,32),subject:r.subject,mode:r.mode||'shape',zone:r.zone,...(['appearance','check','process','result'].includes(r.witness)?{witness:r.witness}:{})
@@ -247,12 +247,12 @@ export function sfCorrectedDraft(prior,screen,revised){
 // Split only inside a linked utterance. A long caption can use more
 // than one wire slot, but a neighbouring shot must never inherit its words.
 export function sfUtteranceCuts(lines,segment){
- if(!Array.isArray(lines)||lines.length<2||lines.length>6)return null;
+ if(!Array.isArray(lines)||lines.length<2||lines.length>16)return null;
  const pieces=[];
  for(const [i,line] of lines.entries()){
-  if(typeof line!=='string'||!line||line.length>192)return null;
+  if(typeof line!=='string'||!line||line.length>512)return null;
   const n=Math.ceil(line.length/32);
-  if(pieces.length+n>6)return null;
+  if(pieces.length+n>16)return null;
   const parts=n===1?[line]:segment({lines:[line]},n);
   if(!parts||parts.join('')!==line||parts.some(t=>!t||t.length>32||!/[\p{Script=Han}]/u.test(t)))return null;
   for(const caption of parts)pieces.push({sourceLine:i+1,caption});
@@ -289,7 +289,7 @@ export function sfLinkedDraft(doc){
  if(!doc||doc.candidates!=null||!Array.isArray(doc.shots))return null;
  const rows=doc.shots;
  const lines=doc.lines??rows.map(s=>s?.caption);
- if(!Array.isArray(lines)||lines.length<2||lines.length>6||!rows.length||rows.length>lines.length||
+ if(!Array.isArray(lines)||lines.length<2||lines.length>16||!rows.length||rows.length>lines.length||
    lines.some(t=>typeof t!=='string'||!t.trim()))return null;
  const marked=rows.some(s=>s?.index!=null);
  if(!marked&&rows.length!==lines.length)return null;
@@ -435,9 +435,11 @@ function sfActionGoal(task,caption,mode,subject,stock,link){
  const strict=blocked||/过程|现场演示|动作演示|动态|特效|动效|动画展示|慢动作|实拍|真人|特写演示|必须拍|完整演示|连续展示|从.{0,6}(?:打开|闭合|拉开).{0,6}到|一步步|逐步|缓慢|慢慢|看我|看它怎么|同步|接着|然后/u.test(requested+'。'+caption)||
   sfFrameNeed(requested)!=='still'||task.plan.research?.need?.hard||
   task.plan.research?.restricted||link?.witness==='process';
- const sequence=sfOrderedActs(caption);
- const order=sequence.join('');
- const direction=literal==='still'?'':sfScreen.direction(caption);
+ // A description of the starting position is not a preceding movement.
+ // A real two-way instruction ("first close, then open") stays ordered.
+ const described=strict?caption:caption.replace(/(?:关上|合上|关闭|推回|收回|放回|拉出|打开|展开)(?=时|着看|看起来|看着|的状态|的样子)/gu,'');
+ const order=sfOrderedActs(described).join('');
+ const direction=literal==='still'?'':sfScreen.direction(described);
  const poseOnly=literal==='still'&&single&&intent.closed.has(rig)!==intent.open.has(rig);
  const end=poseOnly?Number(intent.open.has(rig)):direction==='open'?1:direction==='close'?0:null;
  const row=stock.find(r=>r.name===subject);
@@ -458,7 +460,7 @@ function sfActionGoal(task,caption,mode,subject,stock,link){
   const witness={rig,end,id:row.id,sha:row.sha,by:known?'rig':'mesh',purpose:asks?'check':'result',locked:!!(poseOnly&&blocked)};
   return {motion:'still',direction:'',witness};
  }
- return {motion:rig,direction,ordered:order,restricted:blocked||strict||/(?:只|保持|一直|始终|停在|别再|先别|不能|静止)/.test(caption)};
+ return {motion:rig,direction,ordered:order,restricted:blocked||strict||/(?:只(?:许|能|准|要|拍|可|展示|看|允许)|保持|一直|始终|停在|别再|先别|不能|静止)/.test(caption)};
 }
 // Event order is retained. A forward-and-back clip cannot depict the
 // opposite order. Repeated references to the same position are one goal.
@@ -496,25 +498,26 @@ function sfObservationText(g){
  const see=w.by==='mesh'&&w.rig==='doors'?'从正面观察闭合的门板、边框与后方层板的相对位置。':
   '从正面观察'+noun+'在'+where+'时的外观和相邻结构。';
  return g.subject+'。'+see+
-  (w.purpose==='check'?'此处指示现场检查的位置，实际表现请到店确认。':'留出时间观察这一状态。');
+  (g.counterpart?'与'+g.counterpart+'同框对照，展示两边轮廓。实际尺寸另行核对。':
+   w.purpose==='check'?'此处指示现场检查的位置，实际表现请到店确认。':'留出时间观察这一状态。');
 }
 function sfStageVariant(g,base,pose,prior){
  const w=g.witness,rig=w?.rig||g.motion;
  const [open,close]=sfPartActs[rig];
- const active=!['show','hold'].includes(pose);
+ const active=!['show','hold'].includes(pose),held=pose==='hold';
  const movement=pose==='cycle'?open+'，稍停后'+close:pose==='open'?open:pose==='close'?close:'';
- const visual=active?g.subject+'。'+movement+'。'+(w?sfObservationText(g):'保持主体和部件在画面内。'):
+ const visual=active?g.subject+'。'+movement+'。'+(w?sfObservationText(g):'让主体和部件全程入画。'):
   sfObservationText(g);
- return {...base,subject:g.subject,visual,motion:active?rig:'still',pose:active?pose:'show',
+ return {...base,subject:g.subject,visual,motion:active||held?rig:'still',pose:active||held?pose:'show',
   phase:w?(w.purpose==='check'?'现场检查位置':'观察目标状态'):sfRigNames[rig],
   ...(prior?.move&&['push','hold','slide'].includes(prior.move)?{move:prior.move}:{})};
 }
 
 // Use actual state transitions for the entire sequence, including valid
 // adjacent shots. Only a genuine conflict can displace a valid choice.
-function sfActionRoutes(task,plan,rows,issues,scope){
+function sfActionRoutes(task,plan,rows,issues,scope,rebuild=false){
  const shots=plan.goals;
- if(!shots.some(g=>g.witness||Object.hasOwn(sfPartActs,g.motion)))return [];
+ if(!rebuild&&!shots.some(g=>g.witness||Object.hasOwn(sfPartActs,g.motion)))return [];
  const paths=outcomeSupervisor.sequences(shots,(g,state,i)=>{
   const raw=rows[i],row=plan.stock.find(r=>r.name===g.subject);
   const role=g.witness?.rig||g.motion;
@@ -535,10 +538,12 @@ function sfActionRoutes(task,plan,rows,issues,scope){
    }
    options.push({choice:{s,reason,index:g.index},effects,allowed:true,local:true,cost});
   };
-  add(raw,0,'');
+  if(!rebuild||frozen||!issues.has(g.index))add(raw,0,'');
   if(frozen||!row||raw?.missing||g.kind||g.route||
      !g.focus.length&&!shots.some(t=>t.focus.includes(g.subject))&&g.subject!==plan.general.names[0])return options;
-  const confirmed=[task.plan.goal,task.script.idea,...task.script.lines].join('。');
+  // A name elsewhere in the story is not an obligation to put that prop
+  // in every shot. Only a local reference or explicit co-presence is binding.
+  const confirmed=rebuild?g.caption+'。'+(sfTogether(task)?task.plan.goal:''):[task.plan.goal,task.script.idea,...task.script.lines].join('。');
   const exact=(Array.isArray(raw?.props)?raw.props:[]).filter(n=>typeof n==='string'&&n&&confirmed.includes(n));
   const required=[...new Set([...g.required,...exact])];
   const base=sfLayoutFrame({...g,required},null,plan.stock,'重新核对');
@@ -546,17 +551,19 @@ function sfActionRoutes(task,plan,rows,issues,scope){
   if(Object.hasOwn(sfPartActs,role)){
    const actual=row.fit?sfKitRoles[row.id]:row.rig;
    const witness=g.witness;
-   const states=witness?(witness.end===1?['show','open']:['show','close']):
+   const states=witness?(witness.end===1?
+     (rebuild&&before===undefined?['hold','open']:['show','open']):['show','close']):
     g.direction?[g.direction,...(g.direction!=='cycle'&&!g.restricted?['cycle']:[])]:['cycle','open','close'];
    for(const pose of states){
+    if(witness?.locked&&before!==undefined&&before!==witness.end)continue;
     if(pose!=='show'&&actual!==role)continue;
     if(pose==='show'&&!witness)continue;
     const s=sfStageVariant(g,base,pose,raw);
     const why=witness?(witness.purpose==='check'?'给出现场检查位置':'按原稿展示部件位置'):
      pose==='cycle'?'补齐动作的起始条件':'按前镜位置衔接部件';
-    add(s,(issues.has(g.index)?1:6)+(pose==='cycle'?2:0),why);
+    add(s,(issues.has(g.index)?1:6)+(pose==='cycle'?2:pose==='open'&&witness&&before===undefined&&rebuild?1:0),why);
    }
-  }else if(issues.has(g.index))add(base,1,issues.get(g.index));
+  }else if(issues.has(g.index)||rebuild&&(!raw||sfFrameFormat(raw,g)))add(base,1,issues.get(g.index)||'按本镜需要重新构图');
   return options;
  });
  const seen=new Set(),outputs=[];
@@ -655,6 +662,70 @@ function sfAbsentFocus(task,stock,subjects){
   sfLocalNames(t).some(v=>v.name===name||v.base===name));
  return seen?'':'委托中点名的「'+name+'」没有出现在画面里。';
 }
+function sfUserConstraints(task){
+ return [task.plan.goal,...(task.editorial?.rounds||[]).filter(r=>!r.automatic).map(r=>r.feedback)].join('。');
+}
+function sfTogether(task){
+ return /同框|放在一起|同时展示|并排|一个画面|不能拆|同一镜|同屏/.test(sfUserConstraints(task));
+}
+// A visual reference is part of the signed script. Keep it intact. A
+// different demonstrator is admissible only for an unnamed category when
+// a specific missing capability is proved and a compatible rig is known.
+// Recompute this mapping both when building and when validating a take.
+function sfDemonstrators(task,goals,stock){
+ const d=task.editorial,change=new Map();
+ if(!d?.recast||d.recast!==d.hash||!task.plan.automaticAssets||task.plan.manual||
+    d.citations?.length||task.plan.research?.restricted||task.plan.research?.need?.hard||
+    Object.keys(task.overrides||{}).length)return change;
+ const intent=sfUserConstraints(task),spoken=[intent,task.script.title,...task.script.lines].join('。');
+ if(sfAssetCodes(spoken).length||sfFindFamily(spoken)||/原件|指定|同款|同一件|同一款|这个型号|本款|这款|原款|实测|实物|原厂|不能换|只能用|必须用|不能替换|禁止替换|固定型号/.test(spoken))return change;
+ for(const g of goals){
+  const {subject,motion}=g,src=stock.find(r=>r.name===subject);
+  if(!src||src.made||src.fit||g.witness||g.kind||g.route||g.restricted||
+    !Object.hasOwn(sfPartActs,motion)||src.rig===motion||!g.required.includes(subject)||
+    sfNormalize(spoken).includes(sfNormalize(subject)))continue;
+  const related=goals.filter(v=>v.required.includes(subject)||v.subject===subject);
+  if(related.some(v=>v.observed||v.kind||v.route||v.witness||v.required.some(n=>n!==subject&&stock.find(r=>r.name===n)?.type===src.type)||
+      v.motion!=='still'&&v.motion!==motion))continue;
+  // Do not transfer directions tied to a named finish, a count or a
+  // distinguishing feature of either exemplar. Require a unique match.
+  const pool=stock.filter(x=>x.type===src.type&&x.rig===motion&&!x.fit&&!x.made&&x.id!==src.id&&
+   !goals.some(v=>v.subject===x.name||v.required.includes(x.name)));
+  if(pool.length!==1)continue;
+  const dst=pool[0];
+  const words=related.map(v=>v.caption).join('。')+'。'+intent;
+  if(/(?:[一二两三四五六七八九十双单\d]+(?:扇|层|格|组|门板|根|列|把手)|玻璃|透明|不透|透光|木纹|金属|皮质|颜色|推拉|折叠|侧开|对开|平开|上翻|下翻)/u.test(words))continue;
+  const own=sfNormalize(src.name);
+  if([...own].slice(1).some((_,i)=>{const pair=own.slice(i,i+2);return !dst.name.includes(pair)&&words.includes(pair)}))continue;
+  change.set(subject,dst.name);
+ }
+ return change;
+}
+// Resolve a comparison such as “compare the first item's edge to the
+// opening” from already linked shots. Do not infer scale or invent a fit.
+// When a pronoun could refer to several products, leave it unresolved.
+function sfComparisonTarget(task,g,prior,stock){
+ if(g.kind||g.route||g.observed||g.mode==='detail'||!g.subject||g.required.length>1||
+    !task.plan.automaticAssets||task.plan.manual||task.overrides?.[g.index]||
+    /分开拍|不(?:要|能|许)?同框|分别(?:展示|看|拍)|单独(?:展示|看|拍)/u.test(sfUserConstraints(task)+g.caption))return;
+ const cmp=g.caption.match(/(.{2,40})(?:跟|和|与|对着|对照)(.{2,40})(?:比一比|比较|一比|对照|对比|核对|比比|比一下)/u);
+ if(!cmp)return;
+ const group=new Map();
+ for(const v of prior){
+  if(!v.subject||!v.required.includes(v.subject)||v.kind||v.route)continue;
+  if(!group.has(v.subject))group.set(v.subject,[]);
+  group.get(v.subject).push(v);
+ }
+ const lhs=cmp[1].replace(/(?:距离|宽度|长度|高度|尺寸|最外面|最外端|两边|两侧|中间|这个|那个|两个)/gu,'');
+ const peers=[...group].filter(([name,seen])=>name!==g.subject&&(
+  sfScreen.related(lhs,name)||seen.filter(x=>sfScreen.related(x.caption,lhs)).length>=2));
+ if(peers.length!==1)return;
+ const other=stock.find(r=>r.name===peers[0][0]),self=stock.find(r=>r.name===g.subject);
+ if(!self||!other||other.type===self.type||other.made||other.fit||self.fit||self.made||
+    !(g.witness||g.motion!=='still'||sfScreen.related(cmp[2],self.name)||
+     group.get(g.subject)?.some(v=>sfScreen.related(v.caption,cmp[2]))))return;
+ return other.name;
+}
 function sfFramePlan(task,fragments,made=[],designs=[]){
  const series=task.plan.series,goal=task.plan.goal;
  const rows=sfIndex([...SF_LIBRARY.rows,...made]);
@@ -699,6 +770,7 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
   // already has the part. An explicit model or product still wins.
   const component=Object.hasOwn(sfPartActs,rig)&&!hits.exact&&row&&
    (row.rig===rig||row.fit&&sfKitRoles[row.id]===rig||
+    stock.some(x=>!x.made&&x.type===row.type&&x.rig===rig)||
     typeof SF_INSPECTION_ANCHORS!=='undefined'&&SF_INSPECTION_ANCHORS[row.sha]?.rest?.[rig])&&
    !sfConcepts(caption.replace(/(?:柜门|门板|抽屉|滑轨|托盘|首饰盘|餐椅|椅子)/gu,'')).length;
   const agree=tagged&&(component||!hits.type||row?.type===hits.type||sfConcepts(tagged).some(t=>t.type===hits.type));
@@ -719,8 +791,26 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
   g.subject||=previous||general.names[0]||first;
   previous=g.subject;
   Object.assign(g,sfActionGoal(task,g.caption,g.mode,g.subject,stock,links[g.index-1]?.find(x=>x.subject===g.subject)));
+  const other=sfComparisonTarget(task,g,goals.slice(0,g.index-1),stock);
+  if(other){
+   g.counterpart=other;
+   g.required=[...new Set([g.subject,other])];
+   g.focus=[...g.required];g.mode='compare';g.whole=true;
+  }
  }
- return {goals,stock,general};
+ const changes=sfDemonstrators(task,goals,stock);
+ if(changes.size)for(const g of goals){
+  const old=g.subject;
+  if(changes.has(old)){
+   g.subject=changes.get(old);g.example=old;
+   const link=links[g.index-1]?.find(x=>x.subject===old);
+   for(const key of ['witness','ordered','restricted'])delete g[key];
+   Object.assign(g,sfActionGoal(task,g.caption,g.mode,g.subject,stock,link));
+  }
+  if(g.counterpart&&changes.has(g.counterpart))g.counterpart=changes.get(g.counterpart);
+  for(const key of ['required','focus'])g[key]=g[key].map(n=>changes.get(n)||n);
+ }
+ return {goals,stock,general,changes};
 }
 
 // Pictorial instructions are suggestions, never additional evidence.
@@ -906,7 +996,7 @@ function sfLayoutFrame(g,s,stock,reason){
   (g.caption.includes(n)||g.required.includes(n))):[];
  const needed=[...new Set([...props,...supported])];
  if(needed.length>2)return null;
- const detail=g.mode==='detail'||g.feature&&!active,compare=g.mode==='compare';
+ const compare=g.mode==='compare',detail=!compare&&!g.whole&&(g.mode==='detail'||g.feature&&!active);
  const view=detail?'detail':compare||needed.length?'wide':active?'medium':'wide';
  const phase=active?sfRigNames[g.motion]:detail?'核对局部':compare?'对照外形':'看清主体';
  const visual=g.witness?sfObservationText(g):keep?s.visual:focus+'。'+(active?g.caption:g.observed&&g.whole&&!needed.length?g.observed+'。':detail?'靠近主体观察局部结构。':compare?'同侧展示完整轮廓，便于对照。':'展示主体全貌'+(needed.length?'，与'+needed.join('、')+'同框':'')+'。');
@@ -937,7 +1027,7 @@ function sfHasDirection(d,r){
 function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
  const d=task.editorial,receipt=d.receipts.at(-1),approval=d.approval;
  const result=outcomeSupervisor.parse(raw)||{};
- const proposed=Array.isArray(result.shots)?result.shots.slice(0,12):[];
+ const proposed=Array.isArray(result.shots)?result.shots.slice(0,32):[];
  const marked=proposed.some(s=>s?.index!=null);
  const rows=fragments.map(({index},i)=>{
   const matches=marked?proposed.filter(v=>Number(v?.index)===index):[proposed[i]];
@@ -948,18 +1038,27 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
  const plan=sfFramePlan(task,fragments,made,designs);
  const approved=[task.plan.goal,task.script.title,task.script.idea,...task.script.lines,...d.rounds.map(v=>v.feedback)].join('，');
  const committed=p=>typeof p==='string'&&!!p&&sfInFrame(approved).includes(sfNormalize(p));
- const issues=new Map();
- const reject=(i,why)=>{if(!issues.has(i))issues.set(i,why)};
+ const issues=new Map(),feedback=new Map();
+ const reject=(i,why)=>{
+  if(!issues.has(i))issues.set(i,why);
+  const kind=/配件|同框|重叠|相交/.test(why)?'composition':
+   /动作|展开|运动|复位|方向|部件|位置/.test(why)?'continuity':'layout';
+  feedback.set(i+':'+kind,{step:i,code:kind});
+ };
  const risk=sfLegacyIssue(task.script.lines)||sfDraftRisk(d)||sfScreen.actor(task.plan.goal)&&sfScreen.actorMsg;
  if(risk)sfDraftError(risk);
  function compile(proposal){
   const draft=structuredClone(task);
+  if(proposal.recast)draft.editorial.recast=d.hash;
+  const proof=proposal.recast?sfFramePlan(draft,fragments,made,designs):plan;
+  if(proposal.recast&&!proof.changes.size)return false;
+  if(proposal.recompose&&proposal.shots.some((s,i)=>sfFrameFormat(s,proof.goals[i])))return false;
   try{
    const blueprints=sfFixedBoard(draft,{shots:proposal.shots,designs:result.designs},fragments);
    const due=sfAskShapes(draft,made,blueprints);
-   const problems=sfProofProblem(draft,plan,false,due);
+   const problems=sfProofProblem(draft,proof,false,due);
    for(const s of draft.board.shots){
-    const g=plan.goals[s.index-1],raw=proposal.shots[s.index-1];
+    const g=proof.goals[s.index-1],raw=proposal.shots[s.index-1];
     if(s.gap&&!raw?.missing&&(g.witness||g.motion!=='still')&&!due.some(shape=>shape.shots.includes(s.index))){
      problems.push({index:s.index,reason:s.gap});continue;
     }
@@ -970,11 +1069,21 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
    for(const {index,reason} of problems)reject(index,reason);
    if(problems.length)return false;
    if(draft.board.shots.map(s=>s.caption).join('')!==sfCreative.voice(task.script))return false;
+   if(proposal.recompose){
+    if(draft.plan.timingGap||draft.board.shots.some(s=>s.gap&&!due.some(f=>f.shots.includes(s.index))))return false;
+    if(!due.length){
+     const remaining=sfProofProblem(draft,proof,true);
+     if(remaining.length){
+      for(const item of remaining)reject(item.index,item.reason);
+      return false;
+     }
+    }
+   }
    Object.assign(proposal,{draft,blueprints});
    return true;
   }catch(e){
    if(e.code!=='SF_SHOTS')throw e;
-   const n=/^第 ([1-6]) 镜/.exec(e.message);
+   const n=/^第 ([1-9]|1[0-6]) 镜/.exec(e.message);
    if(n)reject(Number(n[1]),'未通过分镜校验');
    return false;
   }
@@ -1047,16 +1156,81 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
   }
   return {shots,fixed};
  };
- const adapter=(key,build)=>({key,build,local:true,cost:0,authorized:true,preserve:true,verified:true});
+ const adapter=(key,build,opts={})=>({key,build,local:true,cost:0,authorized:true,preserve:true,verified:true,...opts});
+ // Rebuild the affected dependency chain in one pass. A contradictory
+ // optional item in an otherwise valid shot must not win at cost zero.
+ const multi=!scope&&task.plan.automaticAssets&&!task.pendingAssembly&&!Object.keys(task.overrides||{}).length;
+ let other;
+ function recompose(context,recast=false,path=0){
+  if(!multi)return;
+  let target=plan;
+  if(recast){
+   const temp={...task,editorial:{...d,recast:d.hash}};
+   target=other??=sfFramePlan(temp,fragments,made,designs);
+   if(!target.changes.size)return;
+  }
+  const change=new Map(issues);
+  for(const {step} of context.issues)if(step&&!change.has(step))change.set(step,'复查关联步骤');
+  for(const g of target.goals){
+   if(g.example)change.set(g.index,'按原稿选择同类可动示例');
+   if(d.continuation?.views?.some(v=>v.index===g.index))change.set(g.index,'按讨论中的构图建议复核');
+  }
+  const selected=sfActionRoutes(task,target,rows,change,null,true)[path];
+  if(!selected)return;
+  const proposal=structuredClone(selected);
+  for(const entry of proposal.fixed){
+   const s=proposal.shots[entry.index-1],g=target.goals[entry.index-1],old=rows[entry.index-1];
+   if(g.example)entry.reason='按原稿选择同类可动示例';
+   if(g.motion==='still'&&!g.witness&&s.subject===old?.subject&&['push','slide','hold'].includes(old.move))s.move=old.move;
+   const view=d.continuation?.views?.find(v=>v.index===entry.index);
+   if(g.counterpart)entry.reason='按口播找回前镜的对照物件';
+   if(view?.move)s.move=view.move;
+   if(s.motion==='still'&&!g.witness&&s.view!=='detail'&&!g.feature&&!g.observed&&!s.props.length&&
+      !old?.visual&&!g.kind&&!g.route&&!task.overrides?.[g.index]){
+    // Rebuild the angle from the actual request when the discarded board
+    // supplied no footage. Keep whole outlines intact when changing angle.
+    const last=proposal.shots[entry.index-2],line=g.caption;
+    const repeat=last?.subject===s.subject&&last.motion==='still';
+    const above=view?.top||/俯看|俯拍|顶视|从上(?:方|面|往下)看/.test(line);
+    const side=/侧面|侧方|侧边|进深/.test(line);
+    const edges=/两头|两端|两边|左右|最外|外侧|最宽|边线|轮廓/.test(line);
+    const straight=/正面|正对|平视/.test(line);
+    const angle=above&&!side&&!straight?'从正上方俯看':side?'从斜侧面看':
+     straight||edges?'正面平视':repeat&&s.visual===last.visual?'从侧前方看':'';
+    if(angle){
+     s.visual=s.subject+'。'+angle+'整体轮廓。'+(edges?'让两端完整入画。':'');
+     s.view='wide';
+    }
+    if(!view?.move&&repeat&&s.move===last.move)s.move=edges?'hold':'push';
+   }else if(view?.top&&s.motion==='still'&&!g.witness&&!g.feature&&!g.observed&&!s.props.length&&
+     !/侧面|正面|平视|仰拍/.test(g.caption)){
+    s.visual=s.subject+'。从正上方俯看整体轮廓。';s.view='wide';
+   }
+  }
+  return {...proposal,recompose:true,recast};
+ }
+ const structural={handles:['composition','continuity'],when:({issues:reasons})=>
+  multi&&(!!d.continuation||reasons.some(r=>r.code==='composition')||
+   new Set(reasons.map(v=>v.step)).size>1||legacy)};
+ const fresh={when:()=>multi&&plan.goals.some(g=>Object.hasOwn(sfPartActs,g.motion)&&!g.restricted&&
+   plan.stock.some(r=>r.name===g.subject&&r.rig!==g.motion&&!r.fit))};
  let paths;
  const sequence=n=>(paths??=sfActionRoutes(task,plan,rows,issues,scope))[n];
  const repaired=outcomeSupervisor.repair({
   receipt,version:d.hash,operation:legacy?receipt.operation:d.current,
-  authorized:task.plan.automaticAssets===true,intact:approvalOK,limit:4
- },[adapter('repair_fields',()=>patch()),adapter('align_to_voice',()=>patch(true)),
-   adapter('sequence',()=>sequence(0)),adapter('second_path',()=>sequence(1))],proposal=>({
-  ok:compile(proposal),version:proposal.draft?.editorial.approval.hash
- }));
+  authorized:task.plan.automaticAssets===true,intact:approvalOK,
+  limit:plan.goals.some(g=>g.restricted&&plan.stock.some(r=>r.name===g.subject&&r.rig!==g.motion&&!r.fit))?4:8,issues:[...feedback.values()],
+  fingerprint:p=>JSON.stringify([!!p.recast,p.shots])
+ },[adapter('recompose',ctx=>recompose(ctx),structural),
+   adapter('repair_fields',()=>patch()),adapter('align_to_voice',()=>patch(true)),
+   adapter('sequence',()=>sequence(0)),adapter('second_path',()=>sequence(1)),
+   adapter('recast',ctx=>recompose(ctx,true),fresh),
+   adapter('recompose_next',ctx=>recompose(ctx,false,1),{when:ctx=>structural.when(ctx)&&!plan.goals.some(g=>g.restricted)}),
+   adapter('recast_next',ctx=>recompose(ctx,true,1),fresh)],proposal=>{
+  feedback.clear();
+  const ok=compile(proposal);
+  return {ok,version:proposal.draft?.editorial.approval.hash,issues:[...feedback.values()]};
+ });
  if(!repaired.ok){
   const gaps=[...issues].map(([index,r])=>{
    const g=plan.goals[index-1],part=sfPartActs[g?.motion];

@@ -115,11 +115,11 @@ function sfShotTiming(task,board){
  const min=floors.reduce((a,b)=>a+b,0);
  const locked=task.editorial?.fixedFrames;
  if(locked?.length===shots.length&&locked.every((f,i)=>Number.isInteger(f)&&f>=floors[i]&&f<=432)&&
-    (!target||locked.reduce((a,b)=>a+b,0)===target)&&locked.reduce((a,b)=>a+b,0)<=1036){
+    (!target||locked.reduce((a,b)=>a+b,0)===target)&&locked.reduce((a,b)=>a+b,0)<=2160){
   for(const [i,shot] of shots.entries()){shot.start=start;shot.frames=locked[i];start+=shot.frames;}
   board.frames=start;return;
  }
- if(target&&(target<min||target>1036||target>shots.length*432))task.plan.timingGap='委托时长与本版字幕或制作范围不符，先保留分镜供调整。';
+ if(target&&(target<min||target>2160||target>shots.length*432))task.plan.timingGap='委托时长与本版字幕或制作范围不符，先保留分镜供调整。';
  let weight=0;
  for(const [i,shot] of shots.entries()){
   shot.start=start;shot.frames=Math.max(weights[i],floors[i]);
@@ -145,7 +145,7 @@ function sfShotTiming(task,board){
   for(const shot of shots){shot.start=start;start+=shot.frames;}
  }
  board.frames=start;
- if(start>1036||shots.some(s=>s.frames>432))task.plan.timingGap='分镜超出本次制作时长。请修改时长或拆成两条。';
+ if(start>2160||shots.some(s=>s.frames>432))task.plan.timingGap='分镜超出本次制作时长。请修改时长或拆成两条。';
 }
 function sfBindBoard(task,board){
  sfShotTiming(task,board);

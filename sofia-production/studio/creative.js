@@ -84,7 +84,7 @@ export const sfCreative=(()=>{
   return paths.get(length)?.segments||null;
  }
  function segment(s,target){
-  if(!Number.isInteger(target)||target<2||target>6)return null;
+  if(!Number.isInteger(target)||target<2||target>16)return null;
   return split(s,target,32,true);
  }
  function linked(script,shots,i){
@@ -99,10 +99,10 @@ export const sfCreative=(()=>{
  // validated per-shot captions remain unmodified for older render clients.
  function readingTrack(script,board){
   const full=voice(script),shots=board.shots;
-  if(!full||full.length>192||!shots?.length||shots.map(s=>s.caption).join('')!==full)return null;
+  if(!full||full.length>512||!shots?.length||shots.map(s=>s.caption).join('')!==full)return null;
   if(!shots.some(s=>s.caption.length>24||!terminal(s.caption)))return null;
   let cues;
-  for(let count=Math.max(2,Math.ceil(full.length/16));count<=Math.min(24,full.length);count++){
+  for(let count=Math.max(2,Math.ceil(full.length/16));count<=Math.min(48,full.length);count++){
    cues=split(script,count,21,false);
    if(cues)break;
   }
@@ -122,7 +122,7 @@ export const sfCreative=(()=>{
   const clean=(value,max)=>typeof value==='string'&&value.trim().length<=max&&value.trim()?
    value.trim().normalize('NFC').replace(/\s+/g,' '):'';
   const raw=s.lines||s.narration||s.voice;
-  const lines=(typeof raw==='string'?raw.split(/\n+/):Array.isArray(raw)?raw:[]).map(t=>clean(t,360));
+  const lines=(typeof raw==='string'?raw.split(/\n+/):Array.isArray(raw)?raw:[]).map(t=>clean(t,512));
   const title=clean(s.title,65),idea=clean(s.idea,360);
   if(!title||!idea||!lines.length||lines.length>32||lines.some(t=>!t)||!/\p{Script=Han}/u.test(lines.join(''))||
     lines.join('').length>1200)return null;

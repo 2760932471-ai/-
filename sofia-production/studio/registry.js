@@ -125,7 +125,7 @@ export function sfPlan(source,choice={}){
 // capability. The same limits and selectable values are used on both sides.
 export const SF_PREFERENCES=Object.freeze({
  platform:{max:180,maxEach:56,options:['抖音','小红书','微信视频号','快手','哔哩哔哩（B站）','微信公众号','微博','知乎','YouTube','TikTok','Instagram Reels','线下门店']},
- duration:{max:16,options:['10 秒','15 秒','20 秒','30 秒','40 秒','由总控决定']},
+ duration:{max:16,options:['10 秒','15 秒','20 秒','30 秒','40 秒','45 秒','60 秒','90 秒','由总控决定']},
  audience:{max:120,options:['首次装修的年轻家庭','准备翻新厨房的家庭','正在做全屋定制的业主','小户型住户','有孩子的家庭','与父母同住的家庭','独居青年','租房人群','设计师与装修从业者','门店到访顾客']}
 });
 // Preserve the original string contract for old approvals and discussion
@@ -144,10 +144,16 @@ export function sfChannels(input){
 }
 // Seconds are a production constraint. Never read a sample's run time, a
 // shot hold or a reference's length as a request about the new deliverable.
-export const SF_LENGTH_HINT='单条视频支持 4–43 秒。请选择或输入整数秒数，例如 25，也可以交给总控。';
+export const SF_LENGTH_HINT='单条视频支持 4–90 秒。可输入整秒或分秒，例如 60 秒、1 分 30 秒，也可以交给总控。';
 function sfDurationNumber(input){
  const v=input.normalize('NFKC').trim();
  if(v==='半分钟')return 30;
+ // Parse a single duration, never an interval, a clock or two choices.
+ const minute=v.match(/^(?:一|1)\s*分钟?\s*(半(?:钟)?|(?:\d{1,2}|[一二三四五六七八九两十]{1,3})\s*秒钟?)?$/u);
+ if(minute){
+  const rest=minute[1];
+  return 60+(!rest?0:rest.startsWith('半')?30:sfDurationNumber(rest));
+ }
  const m=v.match(/^(?:(\d{1,3})|([一二三四五六七八九两]?)十([一二三四五六七八九]?)|([一二三四五六七八九两]))\s*(?:秒钟?|s)?$/iu);
  if(!m)return NaN;
  const digit=x=>x==='两'?2:'零一二三四五六七八九'.indexOf(x||'零');
@@ -158,7 +164,7 @@ export function sfBriefDuration(input){
  const found=new Set();
  for(const part of text.split(/[,。；;!?！？]/u)){
   if(/(?:不要|别做|不超过|至少|最多|参考|示例|原片|缩到|每镜|第.{1,3}镜|片头|开头|片尾|停留|停顿|倒计时|前\d|后\d|[-–~～至到或]\d|[一二三四五六七八九十](?:到|至|或|[-–~～])|\d\.\d)/u.test(part))continue;
-  const matches=[...part.matchAll(/(?:\d+|[一二三四五六七八九两十]+)(?:秒钟?|s(?![a-z]))|半分钟/giu)];
+  const matches=[...part.matchAll(/(?:\d+|[一二三四五六七八九两十]+)(?:分钟(?:半|(?:\d+|[一二三四五六七八九两十]+)秒钟?)?|分(?:半(?:钟)?|(?:\d+|[一二三四五六七八九两十]+)秒钟?)|秒钟?|s(?![a-z]))|半分钟/giu)];
   if(matches.length!==1)continue;
   const m=matches[0],before=part.slice(0,m.index),after=part.slice(m.index+m[0].length);
   if(!/(?:^$|片长|总长|时长|长度|成片|视频|短片|整条|(?:做|拍|剪|制|出)(?:个|一条|一个)?|一条|控制在|约)(?:为|要|是|大概|约|:)?$/u.test(before)&&
@@ -175,7 +181,7 @@ export function sfPreference(k,v){
   if(v.length>SF_PREFERENCES.duration.max)return '';
   if(/^(?:由总控决定|总控决定|自动|由你定|不限|你决定|交给总控)$/.test(v.trim()))return '由总控决定';
   const n=sfDurationNumber(v);
-  return Number.isInteger(n)&&n>=4&&n<=43?n+' 秒':'';
+  return Number.isInteger(n)&&n>=4&&n<=90?n+' 秒':'';
  }
  const t=v.normalize('NFC').trim();
  if(t.length>SF_PREFERENCES[k].max||/^(?:其他|其它|其他渠道|其他人群|自定义)$/.test(t)||
@@ -250,3 +256,18 @@ export const SF_STORY_FORMS=[
  origin:{type:'reference',label,evidence:'写法参考，未验证本次投放效果'}
 }));
 export const sfNarrative=id=>SF_STORY_FORMS.find(v=>v.id===id);
+
+// Use the same task-level explanation in the worker and in the discussion.
+export function sfReviewNote(j){
+ const s=j.taskStatus,d=j.editorial;
+ if(!s)return '';
+ if(s.canRebuild)return '我会沿用已确认的口播，重新选择能拍出来的画面，并核对前后镜。你不用修改参数，也不会增加调用。';
+ if(s.code==='unsupported'&&d?.replan?.gaps?.length){
+  const steps=[...new Set(d.replan.gaps.map(g=>g.index))].sort((a,b)=>a-b);
+  const voice=steps.map(k=>d.screen?.links?.find(l=>l.line===k)?.anchor).filter(Boolean);
+  const where=voice.length?'「'+voice[0]+'」':'第 '+steps[0]+' 镜的内容';
+  return '原稿已保存。换过构图和拍法后，现有素材仍不能准确展示'+where+'。我没有改动定稿，也没有追加费用。'+
+   '如果接受改动口播，可以告诉我想保留的重点。具体检查记录在执行步骤里。';
+ }
+ return s.detail;
+}

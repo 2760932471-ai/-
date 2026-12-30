@@ -188,8 +188,11 @@ function sfBlocking(rows){
   }else if(wall&&wall.type==='bed'&&r.type==='headwall'){
    y=-Math.round((wall.dims[1]*1000+d)/2+20);
   }else{
-   if(right<=left){x=right+w/2+150;right+=w+150}
-   else{x=-left-w/2-150;left+=w+150}
+   // Keep a freestanding comparison prop outside the same swept volume
+   // used in sfOverlap. Never waive collision checks for this placement.
+   const aisle=r.support==='台面'&&at.some(v=>rows.find(q=>q.id===v.id)?.rig==='doors')?405:150;
+   if(right<=left){x=right+w/2+aisle;right+=w+aisle}
+   else{x=-left-w/2-aisle;left+=w+aisle}
   }
   if(!placement){
    if(r.support==='台面')pedestal=z=main.support==='台面'&&rows.length===1?0:735;
@@ -312,7 +315,7 @@ export function sfMatchShot(index,shot,ctx={}){
  if(motion!=='still'&&!actor)problems.push('缺少'+(sfRigNames[motion]||'对应')+'动作，需调整画面或补充绑定。');
  const pose=motion==='still'?'show':/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(actionWords)?
   (/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移/.test(actionWords)?'cycle':'close'):
-  /保持|停在|静置/.test(actionWords)?'hold':(['cycle','close','hold','open'].includes(shot.pose)?shot.pose:'open');
+  /保持|停在|静置/.test(actionWords.replace(/保持(?:画面|镜头|构图|机位|视角|焦距|主体|物件|物体|主体和部件)(?=在画|在镜|完整入画|不变|居中|稳定|清晰|和部件)/gu,''))?'hold':(['cycle','close','hold','open'].includes(shot.pose)?shot.pose:'open');
  const result={assets:rows.map(r=>r.id),cast:sfBlocking(rows),motion,actor:actor?.id||null,pose,
   reason:(manual?'手动复核':ranked[0]?.reason||'镜头主体')+' · '+selected.name+(rows.length>1?' · 同框 '+rows.slice(1).map(r=>r.name).join('、'):''),
   gap:[...new Set(problems)].join(' '),alternatives:ranked.filter(x=>x.row.type===selected.type&&x.row.id!==selected.id).slice(0,4).map(x=>x.row.id)};
