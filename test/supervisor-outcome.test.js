@@ -444,3 +444,26 @@ test('R2 未确认、超时、回执未明、授权改变、回放及内容错�
  let time=100;
  assert.equal(S.repair({...policy,deadline:110,clock:()=>time},changed,()=>{time=150;return {ok:true,version:'ver'}}).ok,false);
 });
+
+test('P19 A1 前置条件失配时回看上一项，阻止越权、付费和无效路径',()=>{
+ const steps=['准备资料','处理','交付'];
+ const edge=(choice,cost,to,from)=>({choice,cost,local:true,allowed:true,effects:[{key:'source',from,to}]});
+ const propose=(step,state,i)=>{
+  if(!i)return [edge('略读',0,'summary'),edge('留住原表',1,'table'),
+   {...edge('外发',0,'table'),allowed:false},{...edge('外部转换',0,'table'),local:false},
+   {...edge('损坏',0,'table'),effects:[{key:'source',to:{}}]}];
+  if(i===1)return [edge('核对列名',0,'verified','table'),edge('核对摘要',0,'partial','summary')];
+  return [edge('保留出处导出',0,'result','verified')];
+ };
+ assert.deepEqual(S.sequences(steps,propose),[['留住原表','核对列名','保留出处导出']]);
+ assert.deepEqual(S.sequences(steps,(_s,_st,i)=>i?propose('',null,i):[edge('略读',0,'summary')]),[]);
+ assert.deepEqual(S.sequences(steps,()=>[{...edge('坏记录',0,1),effects:'corrupt'}]),[]);
+ assert.deepEqual(S.sequences(steps,()=>[{...edge('矛盾',0,0),effects:[{key:'x',to:0},{key:'x',to:1}]}]),[]);
+ let operations=0;
+ const set=S.sequences([...steps,...steps],(_s,history,i)=>{
+  operations++;
+  return Array.from({length:60},(_,k)=>edge(i+'-'+k,k,k));
+ });
+ assert.ok(set.length>0&&set.length<=32);assert.ok(operations<=6*32);
+ assert.deepEqual(S.sequences(Array(33).fill(1),propose),[]);
+});

@@ -1,4 +1,13 @@
-# 索菲亚 · 短视频制作模块 P18
+# 索菲亚 · 短视频制作模块 P19
+
+## V34 · 片长、动作与普通话旁白
+
+[操作说明](../specs/021-motion-duration-speech/quickstart.md) · [验收记录](../specs/021-motion-duration-speech/verification.md)
+
+- 讨论中的明确片长随计划进入写稿与分镜。允许用户主动选择由总控安排。固定时长按每秒 24 帧分配，维持每镜可读性，防止单个镜头超长。
+- 共用总控在有界范围内尝试多个本地步骤，保留权限、成本、操作和版本校验。视频模块核对动作前后的位置、静态几何、画面可见性和实际控制的部件。缺乏依据时记录原因。
+- 预演、试听、有声版共用同一条语音。显示字幕可以拆分，朗读尽量按完整句子。仅当原稿和画面核对通过才提供有声版，原片和已有下载不变。
+- 在私站测试环境构建后运行 `node tests/production-goals.mjs` 和 `node tests/voice.mjs`。可把 `SF_V33_WORKER` 指向原版本服务入口，测已保存和未保存分镜的旧任务。仓库根目录运行 `node --test test/supervisor-outcome.test.js test/sofia-outcomes.test.js`。
 
 ## V33 · 画面复核与持续讨论
 

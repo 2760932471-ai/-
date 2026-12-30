@@ -96,9 +96,11 @@ export function sfPrevis(j,catalogue){
  <output id="sf-time"></output></div><p class="note" id="sf-detail"></p>
  ${!retained&&count===j.board.shots.length&&j.board.shots.every(s=>s.caption?.trim())&&j.plan?.canFilm?`
  <div data-sf-voice class="sf-voice">
-  <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-pressed="true">朗读已开</button></div>
-  <p class="note">播放时使用设备本地朗读。生成有声版会在本机用 MeloTTS 按定稿配音，首次约下载 62 MB，文稿不外发。${j.state!=='ready'?'站内可直接导出 540 × 960 有声预演，不用连接 GPU。':''}${j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
-  <div class="flex wrap"><button data-produce class="primary" type="button">生成有声版</button>
+  <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-pressed="true">旁白已开</button></div>
+  <p class="note">预演、试听和有声版共用一条普通话旁白。按整句合成，首次约下载 62 MB，文稿留在本机。关闭旁白可先看画面。${j.state!=='ready'?'站内可直接导出 540 × 960 有声预演，不用连接 GPU。':''}${j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
+  <div class="flex wrap sf-pace"><label>旁白节奏 <select data-tempo aria-label="旁白节奏">
+   <option value="natural">自然讲述</option><option value="calm">舒缓</option><option value="brisk">轻快</option>
+  </select></label><button type="button" data-listen>试听旁白</button><button data-produce class="primary" type="button">生成有声版</button>
    <button type="button" data-cancel hidden>取消合成</button>
    <a class="btn primary" data-save hidden download>下载有声 MP4</a>
    <a class="note" href="/sofia-media/v1/licenses.txt" target="_blank" rel="noopener">配音组件许可</a></div>
@@ -115,71 +117,176 @@ export function sfPanelVoice(board,shot){
   return mid>=shot.start&&mid<shot.start+shot.frames;
  }).map(c=>c.text).join('')||'延续相邻镜头的口播';
 }
-// Browser speech is for quick listening only. Browser speechSynthesis
-// cannot hand us PCM. Never present a read-aloud toggle as an audio file.
+// Preview, listen and export share one take for the mounted board. An OS
+// screen reader cannot supply the audio used by the encoder. Never switch
+// speakers or restart a sentence on a subtitle or camera boundary.
 function sfNarration(board,root,original,controller){
  const area=root.querySelector?.('[data-sf-voice]');
  if(!area||!area.querySelector)return;
  const el=key=>area.querySelector('[data-'+key+']');
  const button=el('speak'),make=el('produce'),notice=el('progress'),save=el('save'),watch=el('watch'),cancel=el('cancel');
- const synth=window.speechSynthesis;
- let active,utterance,closed=false,url,abort,pcm,enabled=true;
- const cues=board.readingTrack?.length?board.readingTrack:board.shots;
- function pause(){
-  if(utterance){synth?.cancel();utterance=null}
-  active=null;
+ const tempo=el('tempo'),listen=el('listen'),player=$('player');
+ let ctx,node,sourceAt,closed=false,url,abort,pcm,enabled=!globalThis.navigator?.connection?.saveData;
+ let waiting=false,parts=[],listening=false,cursor=0,bound=0,whole,token=0,stage='';
+ const rate=44100;
+ const progress=msg=>{if(!closed)notice.textContent=msg};
+ function paint(){
+  button.setAttribute('aria-pressed',String(enabled));
+  button.textContent=enabled?'旁白已开':'旁白已关';
+  listen.textContent=listening?(node?'暂停试听':'取消试听'):cursor?'继续试听':'试听旁白';
+  cancel.hidden=!abort;make.disabled=!!abort;tempo.disabled=!!abort;
+  button.disabled=listen.disabled=stage==='movie';
+ }
+ function silence(){
+  if(node){node.onended=null;node.stop();node.disconnect();node=null}
+  sourceAt=undefined;
+ }
+ function pause(keep=false){
+  if(keep===true&&listening){
+   if(node)cursor=Math.max(0,Math.min(bound,ctx.currentTime-sourceAt));
+  }else cursor=0;
+  waiting=false;silence();
+  if(listening){listening=false;paint()}
+ }
+ function context(){
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)throw Error('设备不支持实时放音。仍可关闭旁白预演或生成有声版。');
+  ctx||=new Audio();
+  if(ctx.state!=='running')ctx.resume().catch(()=>progress('浏览器暂停了声音，请再次点播放。'));
+ }
+ function chunk(samples,start){
+  const buffer=ctx.createBuffer(1,samples.length,rate);
+  buffer.copyToChannel(samples,0);
+  return {start,end:start+buffer.duration,buffer};
+ }
+ function play(part,sec,solo=false){
+  if(!solo&&node&&sec<bound&&Math.abs((ctx.currentTime-sourceAt)-sec)<.145)return;
+  silence();
+  const clip=node=ctx.createBufferSource();
+  clip.buffer=part.buffer;clip.connect(ctx.destination);
+  sourceAt=ctx.currentTime-sec;bound=part.end;
+  clip.onended=()=>{
+   if(node!==clip)return;
+   clip.disconnect();node=null;
+   if(solo&&listening){
+    cursor=part.end;
+    if(cursor+1/rate>=board.frames/board.fps){cursor=0;listening=false}
+    else advance();
+    paint();
+   }
+  };
+  clip.start(0,Math.max(0,sec-part.start));
+ }
+ function available(sec){
+  if(pcm)return whole||=chunk(pcm,0);
+  return parts.find(c=>sec+0.25/rate>=c.start&&sec+0.25/rate<c.end);
+ }
+ function advance(){
+  if(closed||!listening||node)return;
+  const part=available(cursor);
+  if(part)play(part,cursor,true);
+  paint();
  }
  function move(frame){
-  if(!enabled||closed||abort)return;
-  const next=cues.find(c=>frame>=c.start&&frame<c.start+c.frames);
-  if(!next||next===active)return;
-  pause();active=next;
-  const voice=synth?.getVoices?.().find(v=>v.localService&&/^zh[-_](CN|Hans|cmn)/i.test(v.lang));
-  if(!voice||!window.SpeechSynthesisUtterance){
-   notice.textContent='当前设备没有本地普通话朗读。点击「生成有声版」即可自动配音。';
-   return;
+  if(!enabled||closed||stage==='movie'||listening)return;
+  const sec=frame/board.fps;
+  const part=available(sec);
+  if(!part){
+   if(!abort)void build('preview');
+   silence();waiting=true;
+   return false;
   }
-  const words=next.text||next.caption;
-  const value=words.slice(Math.min(words.length-1,Math.floor(Math.max(0,frame-next.start)*words.length/next.frames)));
-  const u=utterance=new SpeechSynthesisUtterance(value);
-  u.lang=voice.lang;u.voice=voice;
-  u.rate=Math.min(1.42,Math.max(.88,words.replace(/[，、。？！…,.?!]/g,'').length*board.fps/next.frames/4.15));
-  u.onerror=()=>{if(u===utterance&&!abort)notice.textContent='本地朗读暂不可用，可以生成带配音的文件。'};
-  synth.speak(u);
+  waiting=false;play(part,sec);
  }
- const progress=msg=>{if(!closed)notice.textContent=msg};
+ function begin(){
+  if(closed||stage==='movie')return false;
+  if(listening||cursor)pause();
+  watch.pause();player?.pause?.();
+  if(enabled){
+   try{context()}catch(e){progress(e.message);enabled=false;paint()}
+  }
+  return true;
+ }
  button.onclick=()=>{
+  const resume=waiting;
   enabled=!enabled;
-  button.setAttribute('aria-pressed',String(enabled));button.textContent=enabled?'朗读已开':'朗读已关';
   if(!enabled)pause();
+  else try{context()}catch(e){enabled=false;progress(e.message)}
+  paint();
+  if(resume)controller.resume();
+ };
+ function clearTake(){
+  pause();pcm=whole=null;parts=[];
+  watch.pause();watch.removeAttribute('src');watch.load();
+  if(url){URL.revokeObjectURL(url);url=null}
+  watch.hidden=save.hidden=true;save.removeAttribute('href');make.hidden=false;
+ }
+ tempo.onchange=()=>{
+  if(abort||closed)return;
+  controller.stop();clearTake();
+  progress('已切换节奏。播放或生成有声版时将重新配音，保留原稿与片长。');
+ };
+ listen.onclick=()=>{
+  if(closed||stage==='movie')return;
+  if(listening){pause(true);return}
+  const resumeAt=cursor;
+  controller.stop();watch.pause();player?.pause?.();
+  try{context()}catch(e){progress(e.message);return}
+  listening=true;cursor=resumeAt;advance();
+  if(!pcm&&!abort)void build('listen');
  };
  cancel.onclick=()=>abort?.abort();
- watch.onplay=()=>controller.lock(true);
- watch.onpause=watch.onended=()=>controller.lock(false);
- const player=$('player');
+ watch.onplay=()=>{player?.pause?.();controller.lock(true)};
+ watch.onpause=watch.onended=()=>{if(stage!=='movie')controller.lock(false)};
+ // The separately downloadable master remains unmodified. If a track has
+ // been prepared, play that same take on the original transport as well.
+ const events=new AbortController();
  if(player&&original){
-  player.addEventListener('play',()=>{watch.pause();controller.stop();if(!player.muted)move(Math.floor(player.currentTime*board.fps))});
-  player.addEventListener('timeupdate',()=>{if(!player.paused&&!player.muted)move(Math.floor(player.currentTime*board.fps))});
-  for(const ev of ['seeking','pause','ended','volumechange'])player.addEventListener(ev,pause);
+  const on=(name,fn)=>player.addEventListener(name,fn,{signal:events.signal});
+  const follow=()=>{
+   if(player.paused||player.muted||!enabled||!pcm||closed||stage==='movie'||player.playbackRate!==1)return;
+   try{context();play(whole||=chunk(pcm,0),player.currentTime)}catch(e){progress(e.message)}
+  };
+  on('play',()=>{watch.pause();controller.stop();follow()});
+  on('timeupdate',follow);
+  for(const ev of ['seeking','pause','ended','volumechange','ratechange'])on(ev,pause);
  }
- make.onclick=async()=>{
+ make.onclick=()=>build('movie');
+ async function build(kind){
   if(abort||closed)return;
-  watch.pause();player?.pause?.();controller.lock(true);
-  make.disabled=true;cancel.hidden=false;
+  const movie=kind==='movie',serial=++token;
+  stage=kind;
+  if(movie){watch.pause();player?.pause?.();controller.lock(true)}
   abort=new AbortController();
   const {signal}=abort;
+  paint();
   let unstick,timedOut=false,step='准备旁白';
   const timeout=()=>{clearTimeout(unstick);unstick=setTimeout(()=>{timedOut=true;abort?.abort()},180000)};
-  const report=t=>{if(!signal.aborted){step=t;timeout();progress(t)}};
+  const report=t=>{if(!signal.aborted&&serial===token){step=t;timeout();progress(t+(movie?'':' 可关闭旁白先看画面。'))}};
   let finish;
   const cancelled=new Promise((_,reject)=>{finish=()=>reject(Error('已取消本机配音。'));signal.addEventListener('abort',finish,{once:true})});
-  // Treat cancel as a completed transition even when a browser module
-  // download or hardware encoder queue never settles.
-  const build=async()=>{
+  const part=({start,samples})=>{
+   if(closed||signal.aborted||serial!==token||!ctx||movie)return;
+   parts.push(chunk(samples,start/rate));
+   if(listening)advance();
+   else if(waiting)controller.resume();
+  };
+  const run=async()=>{
    report('正在按本版定稿准备旁白…');
-   const [{renderSpeech},{videoWithVoice}]=await Promise.all([import('./studio-voice.js'),import('./studio-voice-film.js')]);
+   const {renderSpeech}=await import('./studio-voice.js');
    if(signal.aborted)return;
-   if(!pcm)pcm=await renderSpeech(board,report,signal);
+   if(!pcm){
+    const take=await renderSpeech(board,report,signal,tempo.value,part);
+    if(signal.aborted||closed||serial!==token)return;
+    pcm=take;parts=[];
+   }
+   if(!movie){
+    progress('旁白已准备好，预演和导出将使用这次合成的声音。');
+    if(listening)advance();
+    else if(waiting)controller.resume();
+    return;
+   }
+   const {videoWithVoice}=await import('./studio-voice-film.js');
    if(!original&&!controller.view().stage){
     report('正在等待本镜三维画面…');
     const end=Date.now()+15000;
@@ -195,24 +302,27 @@ function sfNarration(board,root,original,controller){
    save.download=(original?'成片':'三维预演')+'-普通话配音.mp4';
    progress('已核对 H.264 画面、AAC 旁白与片长。文件仅在本机生成，请保存后再离开。');
   };
-  try{await Promise.race([build(),cancelled])}catch(e){
+  try{await Promise.race([run(),cancelled])}catch(e){
+   if(!pcm){parts=[];cursor=0}
+   if(!closed&&(waiting||listening||enabled&&!movie))controller.stop();
    progress(timedOut?'本机合成超过 3 分钟没有进度，已停在「'+step+'」。可重试配音，无需重新写稿。':
     signal.aborted?'本机合成已停止，原稿和分镜都在。':
     /^[\u4e00-\u9fa5]/.test(e.message)?e.message:'当前浏览器未能完成合成。请保持页面打开，使用新版 Chrome 或 Edge。');
   }finally{
    clearTimeout(unstick);
    signal.removeEventListener('abort',finish);
-   abort=null;
-   if(!closed){controller.lock(false);cancel.hidden=true;make.disabled=false}
+   abort=null;stage='';
+   if(!closed){if(movie)controller.lock(false);paint()}
   }
- };
- return {move,pause,dispose(){
-  closed=true;abort?.abort();pause();
-  if(url)URL.revokeObjectURL(url);
+ }
+ paint();
+ return {begin,move,pause,dispose(){
+  closed=true;token++;abort?.abort();events.abort();pause();
   watch.onplay=watch.onpause=watch.onended=null;
+  watch.pause();ctx?.close().catch(()=>{});
+  if(url)URL.revokeObjectURL(url);
  }};
 }
-
 export function sfMount(board,root,original=null,catalogue=[]){
  const host=$('sf-canvas'),msg=$('sf-status'),poster=$('sf-fallback'),slider=$('sf-seek'),play=$('sf-play'),time=$('sf-time');
  const choices=[...root.querySelectorAll('[data-shot]')];
@@ -221,7 +331,7 @@ export function sfMount(board,root,original=null,catalogue=[]){
  let narration,locked=false;
  const stop=()=>{playing=false;cancelAnimationFrame(raf);play.textContent='播放';narration?.pause()};
  narration=sfNarration(board,root,original,{
-  stop,view:()=>({stage:player,screen:host.querySelector('canvas'),catalogue}),
+  stop,resume(){if(playing&&!locked&&!stopped&&player?.ready(active)&&show(active))arm()},view:()=>({stage:player,screen:host.querySelector('canvas'),catalogue}),
   lock(state){
    if(stopped)return;
    if(state)stop();
@@ -256,7 +366,7 @@ export function sfMount(board,root,original=null,catalogue=[]){
   try{
    notice('');
    player.draw(s,(frame-s.start)/(s.frames-1));
-   if(playing)narration?.move(frame);
+   if(playing&&narration?.move(frame)===false)return false;
    const next=shots[s.index];
    if(next&&!next.gap&&s.start+s.frames-frame<=fps*2&&!player.ready(next)&&!navigator.connection?.saveData)
     player.load(next).catch(()=>{});
@@ -307,6 +417,7 @@ export function sfMount(board,root,original=null,catalogue=[]){
  play.onclick=()=>{
   if(locked)return;
   if(playing){stop();return}
+  if(narration?.begin()===false)return;
   if(original)$('player')?.pause?.();
   play.textContent='暂停';playing=true;
   if(seek(frame>=frames-1?0:frame))arm();

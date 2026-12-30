@@ -193,6 +193,42 @@ export const outcomeSupervisor=(()=>{
   }
   return stop('没有通过复核的本地方案，保留已完成内容。');
  }
+ // Search a bounded sequence of local, reversible choices. A later
+ // precondition can change an earlier choice. The adapter owns capability
+ // checks and never performs IO here. A path still needs independent
+ // inspection and a version match in repair() before it can be committed.
+ function sequences(steps,options){
+  if(!Array.isArray(steps)||!steps.length||steps.length>32||typeof options!=='function')return [];
+  const scalar=v=>typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&!!line(v);
+  let paths=[{state:new Map(),choices:[],cost:0}];
+  for(const [i,step] of steps.entries()){
+   const next=[];
+   for(const path of paths){
+    for(const item of list(options(step,new Map(path.state),i)).slice(0,12)){
+     if(!item||!Number.isFinite(item.cost)||item.cost<0||item.choice==null||
+        item.allowed!==true||item.local!==true)continue;
+     if(item.effects!=null&&!Array.isArray(item.effects)||item.effects?.length>32)continue;
+     const state=new Map(path.state);
+     const effects=list(item.effects);
+     if(!effects.every(e=>e&&line(e.key)&&scalar(e.to)&&(e.from===undefined||scalar(e.from))&&
+        (!state.has(e.key)||e.from===undefined||state.get(e.key)===e.from)))continue;
+     if(new Set(effects.map(e=>e.key)).size!==effects.length)continue;
+     for(const e of effects)state.set(e.key,e.to);
+     next.push({state,choices:[...path.choices,item.choice],cost:path.cost+item.cost});
+    }
+   }
+   if(!next.length)return [];
+   // Keep distinct end states ahead of near-identical variants. A cheap
+   // dead end should not evict all routes to a future prerequisite.
+   const signatures=new Set(),unique=[],fallback=[];
+   for(const v of next.sort((a,b)=>a.cost-b.cost)){
+    const id=JSON.stringify([...v.state].sort(([a],[b])=>a.localeCompare(b)));
+    (signatures.has(id)?fallback:unique).push(v);signatures.add(id);
+   }
+   paths=unique.concat(fallback).slice(0,32);
+  }
+  return paths.sort((a,b)=>a.cost-b.cost).map(v=>v.choices);
+ }
  function saveReceipt(flow,node,receipt){
   if(!receipt||!node?.runId||receipt.run!==node.runId||receipt.version!==flow.version)return false;
   const log=flow.outcomeLog??=[];
@@ -219,5 +255,5 @@ export const outcomeSupervisor=(()=>{
   if(receipt.scope)log.at(-1).scope=receipt.scope;
   return true;
  }
- return {parse,catalogue,instructions,decision,requirements,graph,diagnose,repair,saveReceipt,key};
+ return {parse,catalogue,instructions,decision,requirements,graph,diagnose,repair,sequences,saveReceipt,key};
 })();

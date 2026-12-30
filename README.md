@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P19 · 先明确片长，再核对动作和旁白
+
+[使用说明](specs/021-motion-duration-speech/quickstart.md) · [范围与验收](specs/021-motion-duration-speech/spec.md) · [验证和回退](specs/021-motion-duration-speech/verification.md)
+
+- 新视频在任务讨论里确认渠道、人群和片长。支持点选、填写 4–43 整秒，或由总控决定。已写明的片长可以直接带入，最终确认前可改。
+- 总控可以在多步计划中回看前一步，按实际位置和后续要求寻找能走通的顺序。视频模块会检查口播要呈现的是动作、结果还是观众自查。明确要求展示的动作仍须有真实部件支持。
+- 已确认且回执完整的部分旧中断任务，在本人重新打开后可自动复核。原口播和回执不变，复核不增加付费调用。排错记录区分已尝试的方案、目标时长与实际帧数。
+- 站内预演、试听和有声导出使用同一份本机普通话合成结果。可选自然讲述、舒缓和轻快。原始回传文件不变。
+
+[下载 P19 · V34 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P19-V34.zip) · [校验值](deliverables/SHA256SUMS-P19-V34.txt)
+
 ## P18 · 画面受阻时换拍法，任务里可以继续对话
 
 [使用说明](specs/020-visual-alternatives/quickstart.md) · [范围与验收](specs/020-visual-alternatives/spec.md) · [验证和回退](specs/020-visual-alternatives/verification.md)

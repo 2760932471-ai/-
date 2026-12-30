@@ -26,9 +26,8 @@ export const sfScreen=(()=>{
   return /(?:挡住|堵住|截断|堵死|占了|占住|让出|卡住|腾出).{0,4}(?:通道|过道|去路|走道|走廊|通路|路口)|(?:路|通道|过道|走道).{0,4}(?:堵了|被挡|被堵|走不通|被截)|(?:路线|动线|路径).{0,5}(?:标出|标记|穿过|绕过|被挡)|(?:画出|标出|显示|对照|演示|展示).{0,6}(?:动线|路线|路径|绕行)|(?:不得不|需要|必须|只能|得)绕(?:路|过去|开|一圈)/u.test(String(value||''));
  }
  function direction(caption){
-  const opens=/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移|拿起|取出|端起|抬起/.test(caption);
-  const closes=/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(caption);
-  return opens&&closes?'cycle':opens?'open':closes?'close':'';
+  const sides=sfOrderedActs(caption);
+  return sides.length>1?'cycle':sides[0]===1?'open':sides[0]===0?'close':'';
  }
  function story(script,goal,logic){
   const lines=script.lines||[],first=lines[0]||'',last=lines.at(-1)||'',middle=lines.slice(1,-1).join('。');
@@ -231,7 +230,7 @@ export function sfBeatDraft(entry,textOnly=false){
     !Array.isArray(rows)||rows.length<2||rows.length>6||
     rows.some(r=>typeof r?.caption!=='string'||!r.caption.trim()||typeof r?.subject!=='string'||!r.subject.trim()))return null;
  return {...entry,lines:rows.map(r=>r.caption),show:rows.map((r,i)=>({
-  line:i+1,anchor:r.caption.trim().slice(0,32),subject:r.subject,mode:r.mode||'shape',zone:r.zone
+  line:i+1,anchor:r.caption.trim().slice(0,32),subject:r.subject,mode:r.mode||'shape',zone:r.zone,...(['appearance','check','process','result'].includes(r.witness)?{witness:r.witness}:{})
  }))};
 }
 export function sfCorrectedDraft(prior,screen,revised){
@@ -417,6 +416,159 @@ function sfFrameNeed(caption){
  const {explicit}=sfMotionIntent({visual:caption});
  return explicit||'still';
 }
+// A verb can describe a required transition, its visible endpoint, or a
+// check for the viewer. Infer constraints from the approved words. A model
+// suggestion alone never establishes a capability or waives an action.
+const sfPartActs={
+ doors:['打开柜门','合上柜门','柜门'],drawer:['拉出抽屉','推回抽屉','抽屉'],
+ chair:['拉出餐椅','推回餐椅','餐椅'],tray:['提起托盘','放回托盘','托盘']
+};
+function sfActionGoal(task,caption,mode,subject,stock,link){
+ const intent=sfMotionIntent({visual:caption}),literal=intent.explicit||'still';
+ const positions=[...new Set([...intent.open,...intent.closed])];
+ const single=positions.length===1?positions[0]:'';
+ const rig=literal!=='still'?literal:single||(Object.hasOwn(sfPartActs,mode)?mode:'still');
+ if(!Object.hasOwn(sfPartActs,rig))return {motion:rig,direction:''};
+ const requested=[task.plan.goal,...(task.editorial?.rounds||[]).filter(r=>!r.automatic).map(r=>r.feedback)].join('。');
+ const forbidden=/全程|始终|不许|不得|不要|禁止|只许|只拍|只能|不能(?:再|先)?(?:打开|拉|关|收|提)|不准/;
+ const blocked=forbidden.test(requested+'。'+caption);
+ const strict=blocked||/过程|现场演示|动作演示|动态|特效|动效|动画展示|慢动作|实拍|真人|特写演示|必须拍|完整演示|连续展示|从.{0,6}(?:打开|闭合|拉开).{0,6}到|一步步|逐步|缓慢|慢慢|看我|看它怎么|同步|接着|然后/u.test(requested+'。'+caption)||
+  sfFrameNeed(requested)!=='still'||task.plan.research?.need?.hard||
+  task.plan.research?.restricted||link?.witness==='process';
+ const sequence=sfOrderedActs(caption);
+ const order=sequence.join('');
+ const direction=literal==='still'?'':sfScreen.direction(caption);
+ const poseOnly=literal==='still'&&single&&intent.closed.has(rig)!==intent.open.has(rig);
+ const end=poseOnly?Number(intent.open.has(rig)):direction==='open'?1:direction==='close'?0:null;
+ const row=stock.find(r=>r.name===subject);
+ const resting=typeof SF_INSPECTION_ANCHORS==='undefined'||!row||row.fit||row.made?null:SF_INSPECTION_ANCHORS[row.sha]?.rest?.[rig];
+ const contact=/(?:亲自|自己去|到店|去店|来店|门店|挑样|看样|现场|试一试|不妨|挑选时|选购时|挑的时候|可以去|买之前|你可以|建议你|你去)/u.test(caption);
+ const result=/(?:[以后之]后|之后|以后|[开上拢回放好门屉柜盘椅]后|状态|已经|保持|处于|仍然|依然|还能|还会|关了|也能|就能|就会|就看|就不|才知道|看得见|看不见|留意|注意看|再看|看看|再观察|再检查|再确认|能不能|能否|是不是|了吗[？?])/u.test(caption);
+ const asks=contact&&/(?:看|试|检查|留意|观察|确认|对照|感受|量)/u.test(caption);
+ const needsMotion=/(?:动作|速度|顺滑|阻尼|轨迹|运动|滑动|撞|卡住|旋转|联动|碰到|回弹|响声|无声|静音|角度变化|会不会碰|开合时|过程中|的时候|演示|用力)/u.test(caption);
+ const known=!!row&&!!(row.rig===rig||row.fit&&sfKitRoles[row.id]===rig);
+ const grounded=known||end===0&&resting?.closed===true;
+ // The director can suggest an interaction for a passive line. Where the
+ // actual model can only be observed, prefer that view to inventing motion.
+ if(literal==='still'&&!single&&!strict&&!needsMotion&&!known&&resting?.closed&&order===''&&
+    (result||asks||link?.witness==='appearance'||/(?:外观|轮廓|形状|材质|颜色|表面|看见|看清|看出)/u.test(caption)))
+  return {motion:'still',direction:''};
+ if((poseOnly||!strict)&&!needsMotion&&grounded&&end!==null&&(poseOnly||result||asks)&&
+    (!/透过|透光|玻璃|看得见里面/.test(caption)||resting?.transparent===true)){
+  const witness={rig,end,id:row.id,sha:row.sha,by:known?'rig':'mesh',purpose:asks?'check':'result',locked:!!(poseOnly&&blocked)};
+  return {motion:'still',direction:'',witness};
+ }
+ return {motion:rig,direction,ordered:order,restricted:blocked||strict||/(?:只|保持|一直|始终|停在|别再|先别|不能|静止)/.test(caption)};
+}
+// Event order is retained. A forward-and-back clip cannot depict the
+// opposite order. Repeated references to the same position are one goal.
+function sfOrderedActs(text){
+ const sides=[];
+ for(const m of String(text).matchAll(/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移|拿起|取出|端起|抬起|推开|开门|收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/gu)){
+  const dir=/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(m[0])?0:1;
+  if(sides.at(-1)!==dir)sides.push(dir);
+ }
+ return sides;
+}
+function sfAcceptPose(g,pose){
+ if(!g.direction)return true;
+ if(g.ordered?.startsWith('01')||g.ordered?.length>2)return false;
+ if(g.direction===pose)return true;
+ return pose==='cycle'&&!g.restricted&&(g.direction==='open'||g.direction==='close');
+}
+function sfEndpoint(g,s,cast){
+ const w=g.witness;
+ if(!w)return '';
+ const primary=cast[0],actor=s.cast?.find(v=>v.id===w.id);
+ if(primary?.id!==w.id||primary.sha!==w.sha||!actor||actor.sha!==w.sha)
+  return '未能从指定物件核实目标位置。';
+ if(w.locked&&actor.from!==w.end)return '要求全程保持同一位置，不能加入动作。';
+ if(w.by==='mesh'){
+  const anchor=typeof SF_INSPECTION_ANCHORS==='undefined'?null:SF_INSPECTION_ANCHORS[primary.sha];
+  if(!anchor?.rest?.[w.rig]?.closed||w.end!==0||s.motion!=='still'||actor.from||actor.to)return '缺少可验证的静态位置。';
+ }else if(actor.rig!==w.rig||actor.to!==w.end||s.actor&&s.actor!==actor.id)
+  return '部件没有停在口播需要检查的位置。';
+ return '';
+}
+function sfObservationText(g){
+ const w=g.witness;
+ const noun=sfPartActs[w.rig][2],where=w.end?'展开位置':'原位';
+ const see=w.by==='mesh'&&w.rig==='doors'?'从正面观察闭合的门板、边框与后方层板的相对位置。':
+  '从正面观察'+noun+'在'+where+'时的外观和相邻结构。';
+ return g.subject+'。'+see+
+  (w.purpose==='check'?'此处指示现场检查的位置，实际表现请到店确认。':'留出时间观察这一状态。');
+}
+function sfStageVariant(g,base,pose,prior){
+ const w=g.witness,rig=w?.rig||g.motion;
+ const [open,close]=sfPartActs[rig];
+ const active=!['show','hold'].includes(pose);
+ const movement=pose==='cycle'?open+'，稍停后'+close:pose==='open'?open:pose==='close'?close:'';
+ const visual=active?g.subject+'。'+movement+'。'+(w?sfObservationText(g):'保持主体和部件在画面内。'):
+  sfObservationText(g);
+ return {...base,subject:g.subject,visual,motion:active?rig:'still',pose:active?pose:'show',
+  phase:w?(w.purpose==='check'?'现场检查位置':'观察目标状态'):sfRigNames[rig],
+  ...(prior?.move&&['push','hold','slide'].includes(prior.move)?{move:prior.move}:{})};
+}
+
+// Use actual state transitions for the entire sequence, including valid
+// adjacent shots. Only a genuine conflict can displace a valid choice.
+function sfActionRoutes(task,plan,rows,issues,scope){
+ const shots=plan.goals;
+ if(!shots.some(g=>g.witness||Object.hasOwn(sfPartActs,g.motion)))return [];
+ const paths=outcomeSupervisor.sequences(shots,(g,state,i)=>{
+  const raw=rows[i],row=plan.stock.find(r=>r.name===g.subject);
+  const role=g.witness?.rig||g.motion;
+  const key=row?.id;
+  const before=key?state.get(key):undefined;
+  const options=[];
+  const frozen=scope&&scope!==g.index||task.overrides?.[g.index]||raw?.lockAction;
+  const add=(s,cost,reason)=>{
+   if(!s||sfFrameFormat(s,g)||s!==raw&&(frozen||raw?.missing||g.route||g.kind))return;
+   const effects=[];
+   if(key){
+    const driven=s.motion!=='still'&&s.motion!==undefined;
+    const edge=!driven?null:({open:[0,1],close:[1,0],cycle:[0,0],hold:[1,1]})[s.pose];
+    if(driven&&!edge)return;
+    const end=edge?edge[1]:before??0;
+    if(g.witness&&g.witness.end!==end)return;
+    effects.push({key,...(edge?{from:edge[0]}:{}),to:end});
+   }
+   options.push({choice:{s,reason,index:g.index},effects,allowed:true,local:true,cost});
+  };
+  add(raw,0,'');
+  if(frozen||!row||raw?.missing||g.kind||g.route||
+     !g.focus.length&&!shots.some(t=>t.focus.includes(g.subject))&&g.subject!==plan.general.names[0])return options;
+  const confirmed=[task.plan.goal,task.script.idea,...task.script.lines].join('。');
+  const exact=(Array.isArray(raw?.props)?raw.props:[]).filter(n=>typeof n==='string'&&n&&confirmed.includes(n));
+  const required=[...new Set([...g.required,...exact])];
+  const base=sfLayoutFrame({...g,required},null,plan.stock,'重新核对');
+  if(!base)return options;
+  if(Object.hasOwn(sfPartActs,role)){
+   const actual=row.fit?sfKitRoles[row.id]:row.rig;
+   const witness=g.witness;
+   const states=witness?(witness.end===1?['show','open']:['show','close']):
+    g.direction?[g.direction,...(g.direction!=='cycle'&&!g.restricted?['cycle']:[])]:['cycle','open','close'];
+   for(const pose of states){
+    if(pose!=='show'&&actual!==role)continue;
+    if(pose==='show'&&!witness)continue;
+    const s=sfStageVariant(g,base,pose,raw);
+    const why=witness?(witness.purpose==='check'?'给出现场检查位置':'按原稿展示部件位置'):
+     pose==='cycle'?'补齐动作的起始条件':'按前镜位置衔接部件';
+    add(s,(issues.has(g.index)?1:6)+(pose==='cycle'?2:0),why);
+   }
+  }else if(issues.has(g.index))add(base,1,issues.get(g.index));
+  return options;
+ });
+ const seen=new Set(),outputs=[];
+ for(const path of paths){
+  const fixed=path.filter(v=>v.reason).map(({index,reason})=>({index,reason}));
+  const id=JSON.stringify(path.map(v=>[v.s.motion,v.s.pose,v.reason]));
+  if(!fixed.length||seen.has(id))continue;
+  seen.add(id);outputs.push({fixed,shots:path.map(v=>v.s)});
+ }
+ return outputs;
+}
+
 function sfScriptProof(task,script,candidate,made,previous,change){
  const logic=sfScreen.story(script,task.plan.goal,candidate.logic);
  const links=[],pending=[];
@@ -439,7 +591,8 @@ function sfScriptProof(task,script,candidate,made,previous,change){
   if(!corroborated&&(!inVoice||!sfMadeName(subject)))continue;
   if(corroborated)stock++;
   const region=mode==='detail'&&['top','base','left','right','center'].includes(zone)?{zone}:{};
-  links.push({line:i+1,anchor,subject,mode,...region,...(candidate.shots?.[i]?.caption===line&&line.length>32?{lineSpan:true}:{})});
+  const purpose=['process','result','check','appearance'].includes(item.witness)?{witness:item.witness}:{};
+  links.push({line:i+1,anchor,subject,mode,...region,...purpose,...(candidate.shots?.[i]?.caption===line&&line.length>32?{lineSpan:true}:{})});
  }
  for(const [i,line] of script.lines.entries()){
   const reason=sfScreen.actor(line)?sfScreen.actorMsg:sfFrameNeed(line)==='unsupported'?'口播所述动作没有相应的可动部件。':'';
@@ -458,15 +611,13 @@ function sfScriptProof(task,script,candidate,made,previous,change){
 // layout. This is a read-only preference before approval. A director may
 // still supply a missing design, so unproven here does not mean impossible.
 function sfNeedsStage(task,script,screen,inventory){
- const motionModes=new Set(['doors','drawer','tray','chair']);
  const requests=script.lines.map((caption,i)=>{
   const link=screen.links.find(r=>r.line===i+1);
   const subject=link?.subject||caption;
   const route=link?.mode==='route'||sfScreen.route(caption);
-  const rig=sfFrameNeed(caption);
-  const motion=rig!=='still'?rig:motionModes.has(link?.mode)?link.mode:'still';
-  return {index:i+1,subject,caption,props:[],visual:caption,frames:96,view:'wide',move:'hold',
-   motion,pose:motion==='still'?'show':sfScreen.direction(caption)||'cycle',route};
+  const g=sfActionGoal(task,caption,link?.mode,subject,inventory,link);
+  return {index:i+1,subject,caption,props:[],visual:g.witness?sfObservationText({...g,subject}):caption,frames:96,view:'wide',move:'hold',
+   motion:g.motion,pose:g.motion==='still'?'show':g.direction||'cycle',route};
  });
  for(const s of requests)if(sfCreative.representation('',s.caption))return true;
  if(!requests.some(s=>s.route||s.motion!=='still'))return false;
@@ -543,16 +694,21 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
   const whole=task.editorial?.framing===3&&rig==='still'&&(sfWholeShape(caption)||observed&&sfWholeShape(observed))&&
    (!link||['shape','detail','compare'].includes(link.mode));
   const mode=whole&&link?.mode==='detail'?'shape':link?.mode||'';
-  const motion=rig!=='still'?rig:['doors','drawer','tray','chair'].includes(mode)?mode:'still';
-  const direction=rig!=='still'&&rig!=='unsupported'?sfScreen.direction(caption):'';
-  const agree=tagged&&(!hits.type||row?.type===hits.type||sfConcepts(tagged).some(t=>t.type===hits.type));
+  // Mentions of a part can match a catalogue category accidentally.
+  // Before changing subjects, check whether the script's linked object
+  // already has the part. An explicit model or product still wins.
+  const component=Object.hasOwn(sfPartActs,rig)&&!hits.exact&&row&&
+   (row.rig===rig||row.fit&&sfKitRoles[row.id]===rig||
+    typeof SF_INSPECTION_ANCHORS!=='undefined'&&SF_INSPECTION_ANCHORS[row.sha]?.rest?.[rig])&&
+   !sfConcepts(caption.replace(/(?:柜门|门板|抽屉|滑轨|托盘|首饰盘|餐椅|椅子)/gu,'')).length;
+  const agree=tagged&&(component||!hits.type||row?.type===hits.type||sfConcepts(tagged).some(t=>t.type===hits.type));
   const subject=direct||(agree?tagged:'')||variants[i]?.name||hits.names[0]||'';
   const required=[...new Set([...(hits.exact?hits.names:[]),...parts.map(v=>v.subject)
    .filter(n=>!direct||n===direct||caption.includes(n))])];
   const focus=[...new Set([subject,...required].filter(Boolean))];
   const feature=!whole&&(mode==='detail'||/局部|细节|特写|近看|看清/.test(caption));
   const route=mode==='route'||sfScreen.route(caption);
-  return {index,caption,subject,required,focus,type:hits.type,motion,direction,route,feature,whole:!!whole,mode,observed,
+  return {index,caption,subject,required,focus,type:component?row.type:hits.type,route,feature,whole:!!whole,mode,observed,
    traits:task.editorial?.framing===3&&subject&&required.length<=1?sfObjectTraits(subject,stock):[],
    kind:mode==='performance'||performances[i].length||sfScreen.actor(caption)?'performance':mode==='effect'?'effect':'',
    why:link?.anchor||caption};
@@ -562,6 +718,7 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
  for(const g of goals){
   g.subject||=previous||general.names[0]||first;
   previous=g.subject;
+  Object.assign(g,sfActionGoal(task,g.caption,g.mode,g.subject,stock,links[g.index-1]?.find(x=>x.subject===g.subject)));
  }
  return {goals,stock,general};
 }
@@ -677,7 +834,13 @@ function sfFrameFormat(s,goal){
  if(goal.type&&sfConcepts(s.subject).length&&!sfConcepts(s.subject).some(t=>t.type===goal.type)&&!goal.required.includes(s.subject))
   return '主体和口播不一致';
  if(goal.motion!=='still'&&goal.motion!==s.motion&&goal.motion!==sfFrameNeed(s.visual))return '缺少口播要求的动作';
- if(goal.direction&&s.pose&&s.pose!==goal.direction&&!(s.pose==='cycle'&&goal.direction==='open'))return '部件运动方向与口播不符';
+ if(goal.witness){
+  if(s.subject!==goal.subject)return '应当聚焦待检查的物件';
+  const rig=sfFrameNeed(s.visual);
+  if(goal.witness.by==='mesh'&&(rig!=='still'||s.motion&&s.motion!=='still'))return '按原稿核对静态位置';
+  if(s.motion&&s.motion!=='still'&&s.motion!==goal.witness.rig)return '待核对的部件与口播不符';
+ }
+ if(s.pose&&!sfAcceptPose(goal,s.pose))return '部件运动方向与口播不符';
  if(goal.mode==='detail'&&s.view!=='detail')return '缺少对应的局部画面';
  if((goal.mode==='compare'||goal.whole)&&s.view!=='wide')return '缺少可比较的全貌';
  return '';
@@ -711,9 +874,12 @@ function sfProofProblem(task,plan,final=false,due=[]){
    else if(g.required.includes(g.subject)&&['detail','compare'].includes(g.mode)&&!sfCoversSubject(cast[0],g.subject,plan.stock))reason='镜头没有对准口播指定的主体。';
    else if(g.type&&!cast.some(r=>r.type===g.type||sfConcepts(r.name).some(t=>t.type===g.type))&&!g.required.length)reason='实际选材与口播对象不一致。';
    else if(g.motion!=='still'&&(!driver||s.motion!==g.motion||driver.rig!==g.motion||
-      (s.pose!=='cycle'&&driver.from===driver.to)))reason='当前部件没有完成口播要求的动作。';
-   else if(g.direction&&s.pose!==g.direction&&!(s.pose==='cycle'&&g.direction==='open'))reason='部件运动方向与口播不符。';
-   else if((g.mode==='compare'||g.whole)&&s.view!=='wide'||g.mode==='detail'&&s.view!=='detail')reason='构图没有展示口播要求的范围。';
+      (s.pose==='cycle'?driver.from!==0||driver.to!==0:driver.from===driver.to)))reason='当前部件没有完成口播要求的动作。';
+   else if(g.motion!=='still'&&g.required.includes(g.subject)&&cast.some(r=>r.name===g.subject&&
+     (r.rig===g.motion||r.fit&&sfKitRoles[r.id]===g.motion)&&r.id!==driver.id))reason='动作发生在另一个物件上。';
+   else if(!sfAcceptPose(g,s.pose))reason='部件运动方向与口播不符。';
+   else if(g.witness)reason=sfEndpoint(g,s,cast);
+   if(!reason&&(((g.mode==='compare'||g.whole)&&s.view!=='wide')||g.mode==='detail'&&s.view!=='detail'))reason='构图没有展示口播要求的范围。';
   }
   if(reason)found.push({index:s.index,reason});
  }
@@ -740,10 +906,10 @@ function sfLayoutFrame(g,s,stock,reason){
   (g.caption.includes(n)||g.required.includes(n))):[];
  const needed=[...new Set([...props,...supported])];
  if(needed.length>2)return null;
- const detail=g.feature&&!active,compare=g.mode==='compare';
+ const detail=g.mode==='detail'||g.feature&&!active,compare=g.mode==='compare';
  const view=detail?'detail':compare||needed.length?'wide':active?'medium':'wide';
  const phase=active?sfRigNames[g.motion]:detail?'核对局部':compare?'对照外形':'看清主体';
- const visual=keep?s.visual:focus+'。'+(active?g.caption:g.observed&&g.whole&&!needed.length?g.observed+'。':detail?'靠近主体观察局部结构。':compare?'同侧展示完整轮廓，便于对照。':'展示主体全貌'+(needed.length?'，与'+needed.join('、')+'同框':'')+'。');
+ const visual=g.witness?sfObservationText(g):keep?s.visual:focus+'。'+(active?g.caption:g.observed&&g.whole&&!needed.length?g.observed+'。':detail?'靠近主体观察局部结构。':compare?'同侧展示完整轮廓，便于对照。':'展示主体全貌'+(needed.length?'，与'+needed.join('、')+'同框':'')+'。');
  return {subject:focus,index:g.index,props:needed,phase,visual,view,
   move:compare?'hold':detail?'push':active?'hold':'slide',motion:g.motion,pose:active?g.direction||'cycle':'show',
   ...(s?.missing?{missing:s.missing}:{}),...(own&&s?.seconds?{seconds:s.seconds}:{})};
@@ -794,6 +960,9 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
    const problems=sfProofProblem(draft,plan,false,due);
    for(const s of draft.board.shots){
     const g=plan.goals[s.index-1],raw=proposal.shots[s.index-1];
+    if(s.gap&&!raw?.missing&&(g.witness||g.motion!=='still')&&!due.some(shape=>shape.shots.includes(s.index))){
+     problems.push({index:s.index,reason:s.gap});continue;
+    }
     if(!s.gap||raw?.missing||g.route||g.kind||g.motion!=='still'||!g.subject||!raw?.props?.length||
       raw.props.every(p=>committed(p)||g.required.includes(p))||due.some(shape=>shape.shots.includes(s.index)))continue;
     problems.push({index:s.index,reason:'额外配件与画面不匹配'});
@@ -879,17 +1048,32 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false){
   return {shots,fixed};
  };
  const adapter=(key,build)=>({key,build,local:true,cost:0,authorized:true,preserve:true,verified:true});
+ let paths;
+ const sequence=n=>(paths??=sfActionRoutes(task,plan,rows,issues,scope))[n];
  const repaired=outcomeSupervisor.repair({
   receipt,version:d.hash,operation:legacy?receipt.operation:d.current,
-  authorized:task.plan.automaticAssets===true,intact:approvalOK,limit:2
- },[adapter('repair_fields',()=>patch()),adapter('align_to_voice',()=>patch(true))],proposal=>({
+  authorized:task.plan.automaticAssets===true,intact:approvalOK,limit:4
+ },[adapter('repair_fields',()=>patch()),adapter('align_to_voice',()=>patch(true)),
+   adapter('sequence',()=>sequence(0)),adapter('second_path',()=>sequence(1))],proposal=>({
   ok:compile(proposal),version:proposal.draft?.editorial.approval.hash
  }));
  if(!repaired.ok){
-  const reasons=[...issues].map(([i,r])=>'第 '+i+' 镜 · '+r.replace(/。$/,'')).join('。');
+  const gaps=[...issues].map(([index,r])=>{
+   const g=plan.goals[index-1],part=sfPartActs[g?.motion];
+   const row=g&&plan.stock.find(v=>v.name===g.subject);
+   const rig=row?.fit?sfKitRoles[row.id]:row?.rig;
+   const explicit=part&&g.direction&&!g.witness;
+   const reason=explicit&&row&&rig!==g.motion&&g.required.includes(row.name)&&g.required.length===1?
+    '口播要求展示'+part[2]+'动作，「'+row.name+'」没有对应的可动部件。静态画面无法说明这个过程':
+    g?.ordered?.startsWith('01')||g?.ordered?.length>2?'当前部件无法在一镜内按口播顺序完成动作':r.replace(/。$/,'');
+   return {index,reason};
+  });
+  d.replan={gaps,attempts:repaired.attempts,extraCalls:0};
+  const reasons=gaps.map(x=>'第 '+x.index+' 镜 · '+x.reason).join('。');
   sfDraftError(reasons+'。已核对定稿和可用能力，不能在保留原意的前提下自动修复。没有追加调用。');
  }
  const {draft,blueprints,fixed}=repaired.value;
+ delete draft.editorial.replan;
  draft.editorial.repairs={route:repaired.decision.key,fixed,attempts:repaired.attempts,extraCalls:0};
  sfAudit(draft,'local','已按原稿在本地修复'+fixed.map(f=>'第 '+f.index+' 镜（'+f.reason+'）').join('、')+'。口播不变，没有额外调用。');
  Object.assign(task,draft);
@@ -906,7 +1090,9 @@ function sfWitness(task){
   const names=ids.map(id=>plan.stock.find(r=>r.id===id)?.name).filter(Boolean);
   const why=problems.find(p=>p.index===s.index)?.reason||s.gap||'';
   const driver=s.cast?.find(a=>a.id===s.actor),pose=({open:'展开',close:'复位',cycle:'往返',hold:'保持'})[s.pose];
-  const action=(sfRigNames[s.motion]||'待核对')+(driver&&pose?' · '+pose:'');
+  const action=g.witness&&!why?(g.witness.purpose==='check'?'现场检查示意':'核对部件位置')+
+   ' · '+(g.witness.by==='mesh'?'已核对模型位置':'已核对动作终点'):
+   (sfRigNames[s.motion]||'待核对')+(driver&&pose?' · '+pose:'');
   const proof=positions[i].find(v=>v.observed&&names.includes(v.subject));
   return {index:s.index,anchor:g.why,names,action,...(proof?{observed:proof.subject+' · '+proof.observed}:{}),
    framing:({wide:'全景',medium:'中景',detail:'特写'})[s.view],reason:why};

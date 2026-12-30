@@ -1,4 +1,4 @@
-import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference} from './studio-skills.js';
+import {sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference,sfBriefDuration,SF_LENGTH_HINT} from './studio-skills.js';
 import {sfMount,sfPrevis,sfCastingPlan,sfPageOptions,sfSourceCard,sfShotCard,sfEditShot,sfReadEdit,sfPanelVoice} from './studio-panels.js';
 import {PICS} from './sofia-assets.js';
 const $=id=>document.getElementById(id),app=$('screen'),qs=new URLSearchParams(location.search);
@@ -126,7 +126,7 @@ function resetChoice(formula='auto'){
  choice={formula,angle:SF_ANGLES.find(a=>a.id===qs.get('angle'))?.id||'auto',free:false,sequel:false,automaticAssets:source?.platform==='brief'||qs.get('mode')!=='preset',series:'auto',platform:'',goal:'',audience:'',url:source?.url||'',lookup:false};
  checked=null;failedPlan='';allowGap=false;scriptOnly=false;nonce=crypto.randomUUID();
 }
-const taskPlan=()=>({source:source.id,revision:source.revision,...choice,goal:choice.goal.trim(),url:choice.url.trim(),audience:choice.audience.trim()});
+const taskPlan=()=>({source:source.id,revision:source.revision,...choice,...(sfChosenDuration()?{timingVersion:1,duration:sfChosenDuration()}:{}),goal:choice.goal.trim(),url:choice.url.trim(),audience:choice.audience.trim()});
 function field(k,label,n,placeholder){
  return `<label class="pad">${label}<input id="${k}" maxlength="${n}" placeholder="${esc(placeholder)}" value="${esc(choice[k])}"></label>`
 }
@@ -355,7 +355,7 @@ function lineage(j,media){
 function explainPlan(j){
  const p=j.plan;if(!p)return '';
  const e=p.evidence,s=j.scene||p.scene;
- return section('总控计划',`<p class="pad">${esc(p.goal)}</p><p class="note">${esc([p.platform,p.audience].filter(Boolean).join(' · '))}</p>
+ return section('总控计划',`<p class="pad">${esc(p.goal)}</p><p class="note">${esc([p.platform,p.audience,p.duration].filter(Boolean).join(' · '))}</p>
  <p class="pad">${esc(j.skill.name)}</p><p class="note">${esc(p.reason)}</p>
  <p class="note">${esc(j.skill.origin?.label)} · ${esc(j.skill.origin?.evidence)}</p>
  <div class="line"></div><p>${esc(s?.name||'仅建议分镜')}</p>

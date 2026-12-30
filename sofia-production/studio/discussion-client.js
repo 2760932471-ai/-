@@ -1,9 +1,13 @@
 // Bundled into studio.js. The conversational form and the shot editor share
 // the same private task; no second goal or local store of personal data.
 let conversation=null,question='',thread=crypto.randomUUID(),pendingMessage=null,tab='chat',showSettings=false,heartbeat,watchWrite;
-const prompts={platform:'这条视频准备发在哪个平台？',audience:'主要想给谁看？',goal:'这条片子想重点讲什么？'};
+const prompts={platform:'这条视频准备发在哪个平台？',audience:'主要想给谁看？',duration:'这条视频想做多少秒？',goal:'这条片子想重点讲什么？'};
 const answers=()=>Object.fromEntries((conversation?.answers||[]).map(a=>[a.field,a.value]));
-const nextQuestion=()=>question||(!answers().platform?'platform':!answers().audience?'audience':'');
+function sfChosenDuration(){
+ const a=answers();
+ return a.duration||sfBriefDuration(a.goal)||sfBriefDuration(source?.platform==='brief'?source.excerpt:'');
+}
+const nextQuestion=()=>question||(!answers().platform?'platform':!answers().audience?'audience':!sfChosenDuration()?'duration':'');
 function sfBubble(text,who='目标总控',when){
  const mine=who==='我';
  return `<article class="sf10-msg ${mine?'mine':''}"><span class="sf10-avatar" aria-hidden="true">${mine?'我':'AI'}</span><div><div class="sf10-by">${who}${when?'　'+recent(when):''}</div><div class="sf10-text">${text}</div></div></article>`;
@@ -22,14 +26,14 @@ function sfHistoryText(j,s){
 }
 function sfQuestionBox(k){
  const variants=SF_PREFERENCES[k]?.options||[];
- const hint=k==='platform'?'可多选，点一下选中，再点取消。可追加自定义渠道。选好后点确认，共用一条视频，不会自动发布。':k==='audience'?'点选一类人群即可发送。也可开启多选，或点「其他」自己填写。':'写下希望拍到的场景和动作。';
+ const hint=k==='duration'?SF_LENGTH_HINT:k==='platform'?'可多选，点一下选中，再点取消。可追加自定义渠道。选好后点确认，共用一条视频，不会自动发布。':k==='audience'?'点选一类人群即可发送。也可开启多选，或点「其他」自己填写。':'写下希望拍到的场景和动作。';
  return sfBubble(`<strong>${prompts[k]}</strong><small>${hint}</small>
  ${k==='audience'?'<button type="button" class="sf15-multi" id="multiple-audiences" aria-pressed="false" aria-controls="answer-text">多选人群</button>':''}
  <div class="sf10-answers">${variants.map(v=>`<button type="button" data-answer="${esc(v)}"${k==='platform'?' aria-pressed="false"':''}>${esc(v)}</button>`).join('')}${variants.length?'<button type="button" class="sf15-other" id="other-answer" aria-controls="answer-text">其他 · 自定义</button>':''}</div>`);
 }
 function sfForm(k){
  return `<div class="sf10-compose">
- <textarea aria-label="${k?prompts[k]:'补充创作要求'}" rows="2" id="answer-text" maxlength="${SF_PREFERENCES[k]?.max||180}" placeholder="${k?prompts[k]:'补充本条视频想讲的重点…'}">${esc(k==='goal'?choice.goal:question?answers()[k]||'':'')}</textarea>
+ <textarea aria-label="${k?prompts[k]:'补充创作要求'}" rows="2" id="answer-text" maxlength="${SF_PREFERENCES[k]?.max||180}" placeholder="${k?prompts[k]:'补充本条视频想讲的重点…'}">${esc(k==='goal'?choice.goal:question?(k==='duration'?sfChosenDuration():answers()[k])||'':'')}</textarea>
  <div class="sf10-send">${question?'<button type="button" class="btn" id="undo-question">取消修改</button>':''}<small>Enter 发送，Shift + Enter 换行</small><button type="button" class="primary" id="send-answer">${k==='platform'?'确认渠道':'发送 ↑'}</button></div></div>`;
 }
 function sfStepItems(j){
@@ -40,7 +44,7 @@ function sfStepItems(j){
  const judgment=(j?.plan||((!j||j.intake)&&checked))?.decision;
  const rows=[
   ...(j?.continuation?[['复核原任务',sfDecisionNote(j.continuation),'完成']]:[]),
-  ['确认渠道与人群',draft&&nextQuestion()?'等待回答':(j?.plan?.platform||choice?.platform||'')+' · '+(j?.plan?.audience||choice?.audience||''),draft&&nextQuestion()?'待确认':'完成'],
+  ['确认渠道、人群和时长',draft&&nextQuestion()?prompts[nextQuestion()]:[j?.plan?.platform||choice?.platform,j?.plan?.audience||choice?.audience,j?.plan?.duration||(draft?sfChosenDuration():'')].filter(Boolean).join(' · '),draft&&nextQuestion()?'待确认':'完成'],
   ...(judgment?[['判断是否需要补查',sfDecisionNote(judgment),judgment.action==='verify'||judgment.action==='requested'?'需处理':'完成']]:[]),
   ['数字员工原创脚本',receipt?('模型已返回 · '+receipt.seconds+' 秒'):active==='writing'?'已提交模型，等待完整回复':failed&&!board?j.error:'确认后调用本人绑定的模型',receipt||board?'完成':active==='writing'?'进行中':failed?'需处理':'待开始'],
   ['检查分镜与引用',j?.checks?.[0]?.message||(!board&&receipt&&failed?j.error:board?board.shots.length+' 镜 · '+(board.frames/24).toFixed(1)+' 秒':'检查每镜字幕、画面、动作与依据'),j?.checks?.length||!board&&receipt&&failed?'需处理':board?'完成':'待开始'],
@@ -234,13 +238,14 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  ${!checked&&choice.automaticAssets?'<p id="sf-planning" class="note">'+(failedPlan?'规划未完成。请打开创作设置重试。':'正在核对素材与可用依据…')+'</p>':''}
  ${plan.gap?'<p class="warn">'+esc(plan.gap)+'</p>':''}
  ${needs&&!allowGap&&checked?'<p class="warn">请在创作设置中核对来源，或明确选择只写通用草案。</p>':''}
- <div class="sf10-answers"><button data-question="platform">改渠道</button><button data-question="audience">改人群</button><button data-question="goal">改重点</button><button data-dive="source">选择角度与结构</button></div>`;
+ <p><strong>视频时长</strong>　${esc(sfChosenDuration())}${!answers().duration&&sfChosenDuration()?' · 已从委托带入':''}</p>
+ <div class="sf10-answers"><button data-question="platform">改渠道</button><button data-question="audience">改人群</button><button data-question="duration">改时长</button><button data-question="goal">改重点</button><button data-dive="source">选择角度与结构</button></div>`;
  const stream=`<div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(conversation,source)}
  ${k?sfQuestionBox(k):sfBubble(summary)}
  <div id="sf-saving" role="status"></div>
  ${k?'':submit}
  ${sfAttempts(conversation)}</div>${sfForm(k)}</div>`;
- const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':'补充创作重点'):waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':'确认计划后交给数字员工';
+ const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':k==='duration'?'等待确认视频时长':'补充创作重点'):waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':'确认计划后交给数字员工';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong>${next}</strong><small>${brief?'本次委托':'灵感库'} · ${esc(source.title)}</small></div><button type="button" data-dive="source">${conversation?'查看委托':'更换灵感'}</button></div>${stream}`;
  return sfTaskLayout(conversation,chat,options+(k?'<details hidden>'+submit+'</details>':''),'创作设置');
 }
@@ -252,6 +257,10 @@ async function sfSendAnswer(v){
  if(field==='platform'){
   value=sfPreference(field,value.replace(/\r?\n/g,'、'));
   if(!value)return warn('请选择渠道。每个渠道最多 56 字，多个用顿号分隔，合计最多 180 字。请去掉空项、链接、凭据和联系方式。');
+ }
+ if(field==='duration'){
+  value=sfPreference('duration',value);
+  if(!value)return warn(SF_LENGTH_HINT);
  }
  if(field!=='goal'&&!sfPreference(field,value))return warn('请填写'+(field==='platform'?'渠道名称':'目标人群')+'，最多 '+SF_PREFERENCES[field].max+' 字。请去掉链接、凭据和联系方式。');
  if(!value)return warn('请填写回答或选择一个选项。');
@@ -321,7 +330,7 @@ function sfBindAuthor(){
  if(channels)refresh();
  field.addEventListener?.('input',()=>{if(combine)refresh()});
  if($('other-answer'))$('other-answer').onclick=()=>{
-  field.placeholder=nextQuestion()==='platform'?'例如 品牌直播间、线下展会':'例如 有两只猫、准备改造小户型的租客';
+  field.placeholder=selecting==='duration'?'输入 4–43 的整数，例如 25':nextQuestion()==='platform'?'例如 品牌直播间、线下展会':'例如 有两只猫、准备改造小户型的租客';
   field.focus();
   if(combine&&field.value){
    if(!(channels?/[、，,；;\n]\s*$/u.test(field.value):field.value.endsWith('、'))&&field.value.length<SF_PREFERENCES[selecting].max)field.value+='、';
@@ -437,6 +446,10 @@ function sfExportText(j){
   add('脚本版本',d.revision,d.angleName,d.structure,d.approval?'已经确认':'未启动制作',d.approval?.by,d.approval?.revision,d.hash);
   if(d.screen)add('口播检查',d.screen.compared+' 个有效候选',d.screen.links.length+' 段附带观察依据',d.screen.logic.traced?'已对应开头、依据和回应':'未完整对应三处原文');
   for(const c of d.screen?.pending||[])add('能力缺口','第 '+c.line+' 段',c.reason);
+  const probe=d.replan||d.repairs;
+  const names={repair_fields:'核对分镜字段',align_to_voice:'按定稿重排',sequence:'核对前后动作',second_path:'检查替代顺序'};
+  for(const a of probe?.attempts||[])add('本地复核',names[a.key]||'调整画面',a.status==='verified'?'已通过':'未通过');
+  for(const g of d.replan?.gaps||[])add('未解决','第 '+g.index+' 镜',g.reason);
   for(const r of d.repairs?.fixed||[])add('自动修复','第 '+r.index+' 镜',r.reason,'未增加模型调用');
   for(const x of d.observations||[])add('画面复验','第 '+x.index+' 镜',x.anchor,x.names.join('、'),x.framing,x.action,x.observed||'',x.reason);
   if(d.checked)add('近作核对',d.checked,'近似稿排除',d.repeated);
@@ -445,6 +458,7 @@ function sfExportText(j){
  }
  add('主题',s.title);add('创建',stamp(j?.created));add('最后更新',stamp(j?.updated));
  for(const a of j?.answers||[]){add('总控',a.question);add('回答',a.value,stamp(a.at))}
+ if(p?.duration||j?.board?.frames)add('视频时长',p?.duration?'目标 '+p.duration:'未指定',j?.board?.frames?'预演 '+(j.board.frames/24).toFixed(2)+' 秒':'');
  add('渠道和人群',p?.platform,p?.audience);add('公式',j?.skill?.name||skill?.name);add('模型',j?.model?.model||model?.model);
  for(const turn of j?.discussion||[]){
   add('任务追问',stamp(turn.at),'v'+turn.revision,turn.text);

@@ -12,6 +12,10 @@ function sfSelection(source,body){
  if(formula&&formula!=='auto'&&!sfFormula(formula))fail('请选择已登记的脚本公式。',422);
  if(body.series&&body.series!=='auto'&&!SF_SERIES.some(s=>s.series===body.series))fail('请选择已登记的系列。',422);
  const choice={goal,audience,series:body.series||'auto',platform,formula:formula||'auto',lookup:body.lookup===true};
+ if(body.duration!=null&&body.duration!==''){
+  choice.duration=sfPreference('duration',body.duration);
+  if(!choice.duration)fail(SF_LENGTH_HINT,422);
+ }
  if(body.storyForm!=null){
   if(!sfNarrative(body.storyForm)||choice.formula!=='auto'||body.free===true||
      !(body.automaticAssets===true||sfBriefId(source.id)))fail('请选择一种已登记的编剧写法。',422);

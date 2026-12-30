@@ -40,6 +40,7 @@ function sfBindChoices(reset){
 function sfEvidenceNotes(d){
  return ` ${d?.screen?.compared>1?`<small>同次写稿中比较了 ${d.screen.compared} 个候选，检查话题、结尾和可拍性。</small>`:''}
  ${d?.screen?.logic?.traced?`<details><summary>这条片子要说清什么</summary><p>开头　${esc(d.screen.logic.opening)}</p><p>依据　${esc(d.screen.logic.proof)}</p><p>回应　${esc(d.screen.logic.answer)}</p></details>`:''}
+ ${d?.replan?.gaps?.length?`<details><summary>查看总控检查过的方案</summary><p>已按原稿核对选材、动作和机位。没有追加模型调用。</p>${d.replan.gaps.map(x=>`<p>第 ${x.index} 镜　${esc(x.reason)}。</p>`).join('')}<p>原稿已保留。可以在下方说明哪些内容能改，无需填写镜头参数。</p></details>`:''}
  ${d?.repairs?.fixed?.length?`<small>总控已在本地修复第 ${d.repairs.fixed.map(v=>v.index).join('、')} 镜并复核，未追加模型调用。</small>`:''}
  ${d?.observations?.length?`<details><summary>逐镜核对口播和画面</summary>${d.observations.map(x=>`<p>第 ${x.index} 镜　${esc(x.anchor)}<br>${esc([x.names.join('、'),x.framing,x.action,x.observed?'可见依据　'+x.observed:'',x.reason].filter(Boolean).join(' · '))}</p>`).join('')}</details>`:''}
 `;

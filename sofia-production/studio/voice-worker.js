@@ -1,13 +1,17 @@
 // Optional, local-only MeloTTS mode for future tasks. First use downloads
 // the versioned engine and acoustic model. Text never leaves the worker.
-import {voiceRate,phonemes,voicePath,placeVoice} from './studio-voice.js';
+import {voiceRate,phonemes,voicePath,placeVoice,speechLines} from './studio-voice.js';
 const note=text=>postMessage({note:text});
 const load=async name=>{
  const r=await fetch(voicePath+name,{credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(120000)});
  if(!r.ok)throw Error('配音资源读取失败。');
  return r;
 };
-async function speak({units,frames,fps}){
+async function speak({units:cues,frames,fps,style}){
+ const units=speechLines(cues,fps);
+ // One speaker and one pace for the whole take. The default matches the
+ // standalone recording. Speed up only an utterance that would overrun.
+ const base=style==='calm' ? .89 : style==='brisk'?1.055:1/1.01;
  const target=new Float32Array(Math.round(frames*voiceRate/fps));
  note('正在读取本机配音组件，首次约 62 MB…');
  const [ort,packed,dict]=await Promise.all([
@@ -35,11 +39,18 @@ async function speak({units,frames,fps}){
     result.y.dispose?.();
     return samples;
    };
-   let samples=await generate(1);
+   let samples=await generate(base);
    const scale=samples.length*fps/(cue.frames*voiceRate);
-   if(scale>1.12)samples=await generate(Math.min(1.35,scale*1.03));
-   else if(scale<.69&&cue.text.length>=5)samples=await generate(.9);
-   placeVoice(target,samples,cue,fps);
+   if(scale>1.045){
+    note('第 '+(j+1)+' 句稍长，正在核对停顿与片长…');
+    samples=await generate(Math.min(1.16,base*scale*1.035));
+   }
+   if(samples.length*fps>cue.frames*voiceRate*1.18)
+    throw Error('这一段口播过密，第 '+(j+1)+' 句完整读出需要更长时间。可缩短口播或延长片长，原稿和分镜已保留。');
+   placeVoice(target,samples,cue,fps,true);
+   const start=Math.round(cue.start*voiceRate/fps);
+   const clip=target.slice(start,Math.round((cue.start+cue.frames)*voiceRate/fps));
+   postMessage({part:{start,samples:clip}},[clip.buffer]);
   }
  }finally{await engine.release()}
  return target;

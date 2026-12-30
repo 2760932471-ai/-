@@ -14,6 +14,27 @@ export function speechCues(board){
  return (exact?track:shots).map(c=>({text:c.text||c.caption,start:c.start,frames:c.frames}));
 }
 
+// Reading cues are display units, not necessarily utterances. Preserve the
+// exact character stream and frame boundaries. Do not join cuts that carry
+// markedly different speaking rates, or extend a sentence into a long hold.
+export function speechLines(cues,fps){
+ const result=[];
+ const beats=s=>[...spokenForm(s).replace(/[^\p{L}\p{N}]/gu,'')].length||1;
+ for(const cue of cues){
+  const prev=result.at(-1);
+  if(prev&&!/[。！？!?；;.]([”」’》）"]*)$/.test(prev.text)&&prev.text.length+cue.text.length<=38&&
+    prev.frames+cue.frames<=fps*10){
+   const left=beats(prev.text),right=beats(cue.text);
+   const expected=(prev.frames+cue.frames)*left/(left+right);
+   if(Math.abs(expected-prev.frames)<=Math.min(fps*.38,Math.min(prev.frames,cue.frames)*.24)){
+    prev.text+=cue.text;prev.frames+=cue.frames;continue;
+   }
+  }
+  result.push({...cue});
+ }
+ return result;
+}
+
 function numbers(s){
  const digits='零一二三四五六七八九';
  return s.replace(/[0-9]+(?:\.[0-9]+)?/g,(v,at)=>{
@@ -46,6 +67,22 @@ export function spokenForm(text){
    (_,value,unit)=>value+units[unit.toLowerCase()]));
 }
 
+// Longest lexical matches normally resolve polyphones. When the offline
+// dictionary falls back to a single ambiguous character, disambiguate only
+// evidenced readings with another entry of the same syllable and tone.
+// Keep the actual input, captions and offsets intact.
+function reading(words,s,i,key){
+ if(key==='长'&&words['常']){
+  const left=s.slice(Math.max(0,i-4),i),right=s.slice(i+1,i+4);
+  const lengthPhrase=/(?:有多|多|较|太|过|更|很|有点|最|边|全|时|总|米|尺|寸)$/u.test(left)&&
+   !/^(?:大|高|出|成|个|辈|者|官|子|得|进|老)/u.test(right);
+  const dimension=/^(?:边|度|宽|短|方形|条形|轴|距离|时间|久|约|达|为|几米|多少|\d)/u.test(right)&&
+   !/(?:成|增|生|队|组|校|家|班|所|院|会|厂|店|船|市)$/u.test(left);
+  if(lengthPhrase||dimension)return words['常'];
+ }
+ return words[key];
+}
+
 export function phonemes(text,dict){
  const {phones,words}=dict;
  const ids=[0],tones=[0];
@@ -62,7 +99,7 @@ export function phonemes(text,dict){
   if(!english)key=key.split(/[a-z,.?!-]/)[0];
   while(key&&!Object.hasOwn(words,key))key=key.slice(0,-1);
   if(!key||english&&key!==english)throw Error('离线音库暂不能完整读出「'+(english||s[i])+'」，没有跳字导出。');
-  const row=words[key],h=row.length/2;
+  const row=reading(words,s,i,key),h=row.length/2;
   for(let j=0;j<h;j++)add(row[j],row[h+j]);
   i+=key.length;
  }
@@ -99,7 +136,7 @@ export function timeFit(src,n,rate=voiceRate){
  return out;
 }
 
-export function placeVoice(target,signal,cue,fps){
+export function placeVoice(target,signal,cue,fps,phrase=false){
  let peak=0;
  for(const v of signal)peak=Math.max(peak,Math.abs(v));
  if(!(peak>.002&&Number.isFinite(peak)))throw Error('未检出有效语音，未导出静音文件。');
@@ -110,15 +147,19 @@ export function placeVoice(target,signal,cue,fps){
  const raw=signal.subarray(Math.max(0,a-margin),Math.min(signal.length,b+margin));
  if(raw.length<.075*voiceRate)throw Error('配音片段过短。');
  const start=Math.round(cue.start*voiceRate/fps),end=Math.round((cue.start+cue.frames)*voiceRate/fps);
- const pad=Math.min(Math.floor((end-start)*.02),Math.round(voiceRate*.055));
- const samples=timeFit(raw,end-start-2*pad);
+ const space=end-start;
+ const pad=Math.min(Math.floor(space*.02),Math.round(voiceRate*.055));
+ // Leave a breath before the first word. Keep the rest of the available
+ // pause at the end of a statement, without stretching short lines.
+ const samples=timeFit(raw,space-2*pad);
+ const lead=phrase?Math.max(pad,Math.min(Math.round(voiceRate*(cue.start ? .21 : .32)),Math.round((space-samples.length)*.36))):pad;
  const gain=.86/peak;
- for(let k=0;k<samples.length;k++)target[start+pad+k]=samples[k]*gain*Math.min(1,k/180,(samples.length-1-k)/180);
+ for(let k=0;k<samples.length;k++)target[start+lead+k]=samples[k]*gain*Math.min(1,k/180,(samples.length-1-k)/180);
  return samples.length;
 }
 
 export const voicePath='/sofia-media/v1/';
-export async function renderSpeech(board,progress,signal){
+export async function renderSpeech(board,progress,signal,style='natural',part){
  const units=speechCues(board);
  return new Promise((resolve,reject)=>{
   const worker=new Worker('/studio-narration.js',{type:'module'});
@@ -129,10 +170,14 @@ export async function renderSpeech(board,progress,signal){
   signal?.addEventListener('abort',stop,{once:true});
   worker.onmessage=({data:m})=>{
    if(m.note)progress(m.note);
+   if(m.part&&part&&!signal?.aborted){
+    try{part(m.part)}catch{return fail('本机播放未能读取配音。可先关闭旁白预演，再生成有声版。')}
+   }
    if(m.error)fail(m.error);
    if(m.audio){cleanup();resolve(m.audio)}
   };
   worker.onerror=()=>fail('本机无法启动离线配音组件，请使用新版浏览器。');
-  worker.postMessage({units,frames:board.frames,fps:board.fps});
+  worker.onmessageerror=()=>fail('本机语音数据读取失败，请重试。');
+  worker.postMessage({units,frames:board.frames,fps:board.fps,style});
  });
 }

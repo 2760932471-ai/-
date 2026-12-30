@@ -73,6 +73,11 @@ test('H1/H2 新增渠道、人群、自定义、复用与安全边界',()=>{
   }
  }
  for(const [key,{max,maxEach=max}] of Object.entries(SF_PREFERENCES)){
+  if(key==='duration'){
+   for(const preset of SF_PREFERENCES.duration.options)assert.equal(sfPreference(key,preset),preset);
+   for(const v of ['3','44','2.5','-15','四百','7到20','12 秒\n','3 秒到 5 秒','中'.repeat(maxEach)])assert.equal(sfPreference(key,v),'');
+   continue;
+  }
   assert.equal(sfPreference(key,'中'.repeat(maxEach)).length,maxEach);
   assert.equal(sfPreference(key,'中'.repeat(maxEach+1)),'');
   for(const v of ['中'.repeat(max+1),'\u202e隐藏方向','\t',' ','其他'])assert(!sfPreference(key,v));

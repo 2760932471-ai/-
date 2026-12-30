@@ -119,7 +119,7 @@ function sfShotTiming(task,board){
   for(const [i,shot] of shots.entries()){shot.start=start;shot.frames=locked[i];start+=shot.frames;}
   board.frames=start;return;
  }
- if(target&&(target<min||target>1036))task.plan.timingGap='委托时长与本版字幕或制作范围不符，先保留分镜供调整。';
+ if(target&&(target<min||target>1036||target>shots.length*432))task.plan.timingGap='委托时长与本版字幕或制作范围不符，先保留分镜供调整。';
  let weight=0;
  for(const [i,shot] of shots.entries()){
   shot.start=start;shot.frames=Math.max(weights[i],floors[i]);
@@ -129,6 +129,20 @@ function sfShotTiming(task,board){
    weight+=weights[i];shot.frames=floors[i]+after-before;
   }
   start+=shot.frames;
+ }
+ // Unequal weights can overflow one shot even with a feasible total.
+ // Only rebalance the excess. Preserve approved frame boundaries otherwise.
+ if(target&&!task.plan.timingGap&&shots.some(s=>s.frames>432)){
+  let extra=0;
+  for(const shot of shots){extra+=Math.max(0,shot.frames-432);shot.frames=Math.min(432,shot.frames)}
+  while(extra>0){
+   const free=shots.filter(s=>s.frames<432);
+   if(!free.length)break;
+   const step=Math.ceil(extra/free.length);
+   for(const shot of free){const add=Math.min(extra,step,432-shot.frames);shot.frames+=add;extra-=add;}
+  }
+  start=0;
+  for(const shot of shots){shot.start=start;start+=shot.frames;}
  }
  board.frames=start;
  if(start>1036||shots.some(s=>s.frames>432))task.plan.timingGap='分镜超出本次制作时长。请修改时长或拆成两条。';

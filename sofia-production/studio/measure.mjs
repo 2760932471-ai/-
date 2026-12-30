@@ -71,7 +71,11 @@ function readGeometry(bytes){
    }
    require([...lo,...hi].every(Number.isFinite),'invalid bounds');
    require(lo.every((n,k)=>n>=outer.lo[k]-.00001&&hi[k]<=outer.hi[k]+.00001),'vertex exceeds bound');
-   parts.push({lo,hi,outer,label:String(n.name||'').replace(/\.\d+$/u,'')});
+   const transparent=g.meshes[n.mesh].primitives.every(p=>{
+    const m=g.materials?.[p.material],alpha=m?.pbrMetallicRoughness?.baseColorFactor?.[3];
+    return m?.alphaMode==='BLEND'&&alpha>0&&alpha<.98;
+   });
+   parts.push({lo,hi,outer,transparent,label:String(n.name||'').replace(/\.\d+$/u,'')});
   }
   for(const idx of n.children||[])visit(idx,m,depth+1);
  }
@@ -160,6 +164,20 @@ export function inspectionAnchors(parts){
  const mm=(p,k)=>Math.round(1000*(p[k]-origin[k]));
  const boxes=parts.map(p=>[mm(p.lo,0),mm(p.lo,1),mm(p.lo,2),mm(p.hi,0),mm(p.hi,1),mm(p.hi,2)]);
  const out={};
+ // Record only geometry that can actually witness a resting position.
+ // A thin vertical panel enclosing shelves with a latch on its outer face
+ // is evidence of the closed view, never evidence of a working hinge.
+ const depth=max(outer,2)-min(outer,2),height=max(outer,1)-min(outer,1);
+ const faces=parts.filter(p=>span(p,2)<depth*.10&&span(p,0)>.20&&
+  span(p,1)>height*.46&&p.hi[2]>max(outer,2)-depth*.18);
+ const coverings=faces.filter(p=>{
+  const across=q=>centre(q,0)>p.lo[0]&&centre(q,0)<p.hi[0]&&centre(q,1)>p.lo[1]&&centre(q,1)<p.hi[1];
+  const ledges=parts.filter(q=>across(q)&&span(q,1)<.07&&span(q,2)>depth*.35&&
+    span(q,0)>span(p,0)*.55&&q.hi[2]<=p.lo[2]+.003);
+  return ledges.length>=2&&parts.some(q=>across(q)&&q.hi[2]>p.hi[2]+.012&&
+   span(q,0)<.09&&span(q,1)>.075&&span(q,2)<.12&&Math.abs(centre(q,0)-centre(p,0))>span(p,0)*.27);
+ });
+ if(coverings.length)out.rest={doors:{closed:true,transparent:coverings.some(p=>p.transparent)}};
  const seats=boxes.filter(([l,b,f,r,t,z])=>l<=-178&&r>=178&&r-l<750&&
   f<=-143&&z>=130&&t>=365&&t<=540&&t-b<=195&&b>=245).sort((a,b)=>b[4]-a[4]);
  if(seats.length){

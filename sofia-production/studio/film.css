@@ -142,3 +142,8 @@ textarea{resize:vertical;font-size:15px}video{background:#172136}
 .sf-voice [data-speak][aria-pressed=true]{background:#eef5ff;color:#064dcc;border-color:#c6dafa}
 .sf-voice video{max-height:58vh;max-width:100%;margin:12px auto;display:block;border-radius:12px;background:#172130}
 .sf-voice .note:empty{display:none}
+
+.sf-voice .sf-pace{margin-top:12px}
+.sf-pace label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#485b78;white-space:nowrap}
+.sf-pace select{width:auto;padding:.55em .7em}
+.sf-voice [data-progress]:not(:empty){margin-top:10px}

@@ -1,6 +1,6 @@
 // Sofia conversations are projected from the existing private job store. Reading a
 // task never copies an old goal, starts a model, claims a queue, or changes a workspace.
-const sfAnswerFields={platform:'这条视频准备发在哪个平台？',audience:'主要想给谁看？',goal:'这条片子想重点讲什么？'};
+const sfAnswerFields={platform:'这条视频准备发在哪个平台？',audience:'主要想给谁看？',duration:'这条视频想做多少秒？',goal:'这条片子想重点讲什么？'};
 const sfWriteExpired=r=>r.kind==='film'&&r.state==='writing'&&Date.now()-r.updated>380000;
 const sfTimeoutReason='写稿超过 6 分 20 秒，未收到完整回执。请先核对用量，系统没有重新调用模型。';
 function sfConversationId(data){
@@ -12,6 +12,7 @@ async function sfAnswer(req,env,user,owner,b){
  const field=b.field,limit=SF_PREFERENCES[field]?.max||180;
  if(b.value.trim().length>limit)fail('这项回答请控制在 '+limit+' 字以内。',422);
  const value=field==='goal'?sfWords(b.value,limit+1):sfPreference(field,b.value);
+ if(field==='duration'&&!value)fail(SF_LENGTH_HINT,422);
  if(!value||value.length>limit||sfBlocked.test(value))
   fail('请核对回答，去掉链接、账号、联系方式和密钥。',422);
  let row;
@@ -52,6 +53,9 @@ async function sfAttachDiscussion(env,owner,body,task){
  const answers=Object.fromEntries(d.answers.map(a=>[a.field,a.value]));
  if(!answers.audience||!answers.platform||answers.audience!==task.plan.audience||answers.platform!==task.plan.platform||
     answers.goal&&answers.goal!==task.plan.goal)fail('请先在讨论中确认受众、渠道和主题。',422);
+ const duration=answers.duration||sfBriefDuration(answers.goal)||sfBriefDuration(d.source.platform==='brief'?d.source.excerpt:'');
+ if((answers.duration||body.timingVersion===1||body.duration)&&(!duration||duration!==task.plan.duration))
+  fail('讨论中的时长已变化，请核对后再写稿。',422);
  task.answers=d.answers;task.discussionId=id;
  if(d.continuation&&d.previousGoal){
   task.continuation=d.continuation;
@@ -85,10 +89,12 @@ async function sfTaskFeed(env,owner,cursor){
    AND NOT coalesce(json_extract(data,'$.textOnly'),0) AND NOT coalesce(json_extract(data,'$.intake'),0)
    AND json_extract(data,'$.commission') IS NULL AND json_extract(data,'$.pendingAssembly') IS NULL
    AND json_extract(data,'$.board') IS NULL AND json_extract(data,'$.digest') IS NULL
+   AND NOT EXISTS (SELECT 1 FROM json_each(data,'$.overrides')) AND coalesce(json_array_length(data,'$.invalidSources'),0)=0
    AND json_extract(data,'$.production') IS NULL AND json_extract(data,'$.pair') IS NULL
    AND json_extract(data,'$.preview') IS NULL AND json_extract(data,'$.acceptedAt') IS NULL
    THEN json_object('version',json_extract(data,'$.editorial.version'),'phase','unsupported',
-    'message',json_extract(data,'$.editorial.message'),'boardFormat',json_extract(data,'$.editorial.boardFormat'),
+    'message',json_extract(data,'$.editorial.message'),'layoutPolicy',json_extract(data,'$.editorial.layoutPolicy'),
+    'screen',json_extract(data,'$.editorial.screen'),'boardFormat',json_extract(data,'$.editorial.boardFormat'),
     'hash',json_extract(data,'$.editorial.hash'),'revision',json_extract(data,'$.editorial.revision'),
     'approval',json_extract(data,'$.editorial.approval'),'current',json_extract(data,'$.editorial.current'),
     'operations',json_extract(data,'$.editorial.operations'),'receipts',json_extract(data,'$.editorial.receipts')) END AS repair,
@@ -101,7 +107,8 @@ async function sfTaskFeed(env,owner,cursor){
   CASE WHEN state='draft' AND result IS NULL AND json_extract(data,'$.editorial.phase')='unsupported'
    AND json_extract(data,'$.plan.automaticAssets')=1 AND json_extract(data,'$.board.version')=4
    AND ((json_array_length(data,'$.unavailableShots')>0 AND json_type(data,'$.editorial.inspectionReview') IS NULL)
-     OR (json_array_length(data,'$.workshop.rows')>0 AND json_type(data,'$.editorial.rechecked') IS NULL))
+     OR (json_array_length(data,'$.workshop.rows')>0 AND json_type(data,'$.editorial.rechecked') IS NULL)
+     OR (json_type(data,'$.editorial.layoutPolicy') IS NULL AND json_array_length(data,'$.editorial.screen.links')>0))
    THEN json_remove(data,'$.changes','$.timeline','$.unsavedShapes','$.editorial.previousTake','$.editorial.reading') END AS revisit,
   json_extract(data,'$.answers[#-1].field') AS answered,json_extract(data,'$.checks[0].message') AS warning
   FROM sf8_jobs WHERE owner=? AND kind='film' AND (created<? OR (created=? AND id<?))
@@ -180,14 +187,20 @@ function sfTalkLocal(j,text){
   s?.guide?'我已用同框实物演示要核对的位置，实际效果需要现场确认。':'';
  const past=j.editorial?.declaredGaps?.find(x=>x.index===index)?.why;
  const inspect=/为什|为什么|为啥|问题|卡|不动|失败|怎么|修|自动|实拍|处理|解决|改.{0,6}(?:画面|示意|动画)|[3三][dD维]|人物|动作|重试|继续|恢复|替代|不通过|过不了|受阻|腿|哪里/u.test(text);
+ const unresolved=j.editorial?.replan?.gaps?.find(g=>g.index===index);
+ if(indexAsked&&!s&&unresolved)return {answer:'第 '+index+' 镜 · '+unresolved.reason+'。已保留原稿，复核没有追加模型调用。'};
  if(indexAsked&&!s)return {answer:j.board?'当前分镜共 '+j.board.shots.length+' 镜，暂时没有这个镜号。':now};
  if(!indexAsked&&/配音|旁白|声音|有声/u.test(text))return {answer:j.board&&j.plan?.canFilm?
-  '在「交付物与分镜」的普通话旁白区可以朗读、合成并下载有声版。合成在设备上完成，第一次会下载配音组件。':'口播定稿、分镜校验通过后才可合成有声预演。'+now};
+  '在「交付物与分镜」的普通话旁白区点「试听旁白」。预演和有声版使用同一份本机旁白。觉得太快可选「舒缓」。首次会下载配音组件。':'口播定稿、分镜校验通过后才可合成有声预演。'+now};
  if(!indexAsked&&/计费|费用|花了|次数|调用几次|几次模型/u.test(text)){
   const r=j.editorial?.receipts||[j.receipt].filter(Boolean);
   return {answer:'本任务制作记录里有 '+r.filter(v=>v.status!=='pending').length+' 条已返回的模型回执、'+r.filter(v=>v.status==='pending').length+' 条待核对。讨论用量单独记录。进度问答不会调用模型。实际费用以服务商账单为准。'};
  }
  if(!indexAsked&&/时长|多长|多少秒|几秒|几镜|几个镜头/u.test(text)&&j.board)return {answer:'这一版有 '+j.board.shots.length+' 镜，按时间轴共 '+(j.board.frames/j.board.fps).toFixed(1)+' 秒。'};
+ if(!indexAsked&&/时长|多长|多少秒|几秒/u.test(text)&&!j.board&&!/改|调|换/.test(text)){
+  const specified=j.plan?.duration;
+  return {answer:(specified?'讨论中选择的时长是「'+specified+'」。':'这条委托没有指定时长。')+(j.editorial?.seconds?'当前稿预计 '+j.editorial.seconds+' 秒。':'写稿时按讨论中的选择编排。')};
+ }
  if(!indexAsked&&/渠道|受众|人群|平台/u.test(text)&&!/(改|换|调|增加|减少)/.test(text))return {answer:'创作渠道为'+j.plan.platform+'，目标观众是'+j.plan.audience+'。不会自动发布。'};
  if(s&&(indexAsked||inspect||/画面|分镜|模型|素材|资产/u.test(text))){
   if(s.gap)return {answer:intro+'还没有通过。'+(past||s.gap)+' '+(j.taskStatus?.canRebuild?'我会用已保存的定稿在本地复查，保留旧版本。':

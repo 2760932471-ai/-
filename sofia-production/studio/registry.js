@@ -114,7 +114,9 @@ export function sfPlan(source,choice={}){
  const question=need?(goal||'核实当前素材的原文和可见产品信息'):'现有摘录足以规划结构示意';
  const mode=need?((choice.url||source.url)?'read':'missing'):'reuse';
  const browser={mode,question,reason:({reuse:'已授权摘录足以写作，本次不访问网页。',missing:'缺公开详情链接。可补充已授权原文，或保留缺口，仅按现有材料写稿。',read:'只核对这一条公开详情页的可见正文，不推断视频节奏或投放数据。'})[mode]};
- return {version:1,skill:'copy.video',source:{id:source.id,revision:source.revision},goal:goal||source.title,platform,audience,
+ const duration=sfPreference('duration',choice.duration)||sfBriefDuration(goal)||sfBriefDuration(source.platform==='brief'?source.excerpt:'');
+ const lengthSeconds=parseInt(duration,10);
+ return {version:1,skill:'copy.video',...(duration?{duration}:{}),...(lengthSeconds?{lengthSeconds}:{}),source:{id:source.id,revision:source.revision},goal:goal||source.title,platform,audience,
   ...(platform!=='未指定渠道'?{channels:sfChannels(platform)}:{}),
   formula,recommend,reason,recommendReason:why,manual:!!method,series:scene?.series||null,scene,canFilm:!!scene&&!gap,gap,browser};
 }
@@ -123,6 +125,7 @@ export function sfPlan(source,choice={}){
 // capability. The same limits and selectable values are used on both sides.
 export const SF_PREFERENCES=Object.freeze({
  platform:{max:180,maxEach:56,options:['抖音','小红书','微信视频号','快手','哔哩哔哩（B站）','微信公众号','微博','知乎','YouTube','TikTok','Instagram Reels','线下门店']},
+ duration:{max:16,options:['10 秒','15 秒','20 秒','30 秒','40 秒','由总控决定']},
  audience:{max:120,options:['首次装修的年轻家庭','准备翻新厨房的家庭','正在做全屋定制的业主','小户型住户','有孩子的家庭','与父母同住的家庭','独居青年','租房人群','设计师与装修从业者','门店到访顾客']}
 });
 // Preserve the original string contract for old approvals and discussion
@@ -139,9 +142,41 @@ export function sfChannels(input){
  }
  return out;
 }
+// Seconds are a production constraint. Never read a sample's run time, a
+// shot hold or a reference's length as a request about the new deliverable.
+export const SF_LENGTH_HINT='单条视频支持 4–43 秒。请选择或输入整数秒数，例如 25，也可以交给总控。';
+function sfDurationNumber(input){
+ const v=input.normalize('NFKC').trim();
+ if(v==='半分钟')return 30;
+ const m=v.match(/^(?:(\d{1,3})|([一二三四五六七八九两]?)十([一二三四五六七八九]?)|([一二三四五六七八九两]))\s*(?:秒钟?|s)?$/iu);
+ if(!m)return NaN;
+ const digit=x=>x==='两'?2:'零一二三四五六七八九'.indexOf(x||'零');
+ return m[1]?Number(m[1]):m[4]?digit(m[4]):10*(digit(m[2])||1)+digit(m[3]);
+}
+export function sfBriefDuration(input){
+ const text=String(input||'').normalize('NFKC').replace(/\s+/gu,'');
+ const found=new Set();
+ for(const part of text.split(/[,。；;!?！？]/u)){
+  if(/(?:不要|别做|不超过|至少|最多|参考|示例|原片|缩到|每镜|第.{1,3}镜|片头|开头|片尾|停留|停顿|倒计时|前\d|后\d|[-–~～至到或]\d|[一二三四五六七八九十](?:到|至|或|[-–~～])|\d\.\d)/u.test(part))continue;
+  const matches=[...part.matchAll(/(?:\d+|[一二三四五六七八九两十]+)(?:秒钟?|s(?![a-z]))|半分钟/giu)];
+  if(matches.length!==1)continue;
+  const m=matches[0],before=part.slice(0,m.index),after=part.slice(m.index+m[0].length);
+  if(!/(?:^$|片长|总长|时长|长度|成片|视频|短片|整条|(?:做|拍|剪|制|出)(?:个|一条|一个)?|一条|控制在|约)(?:为|要|是|大概|约|:)?$/u.test(before)&&
+     !/^(?:左右)?(?:的)?(?:短?视频|短片|宣传片|片子|成片)/u.test(after))continue;
+  if(/^(?:内|后|前|里|展示|停|讲完|镜头|转场|看完|钟?到)/u.test(after)&&!/^(?:片长|时长|总长)/.test(before))continue;
+  found.add(sfPreference('duration',m[0]));
+ }
+ return found.size===1?[...found][0]:'';
+}
 export function sfPreference(k,v){
  if(!Object.hasOwn(SF_PREFERENCES,k)||typeof v!=='string'||/[\u0000-\u001f\u007f-\u009f]/.test(v))return '';
  if(k==='platform')return sfChannels(v).join('、');
+ if(k==='duration'){
+  if(v.length>SF_PREFERENCES.duration.max)return '';
+  if(/^(?:由总控决定|总控决定|自动|由你定|不限|你决定|交给总控)$/.test(v.trim()))return '由总控决定';
+  const n=sfDurationNumber(v);
+  return Number.isInteger(n)&&n>=4&&n<=43?n+' 秒':'';
+ }
  const t=v.normalize('NFC').trim();
  if(t.length>SF_PREFERENCES[k].max||/^(?:其他|其它|其他渠道|其他人群|自定义)$/.test(t)||
    /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff<>]|(?:https?|file|javascript):|www\.|\b(?:api[_ -]?key|bearer|authorization|password)\b|sk-[a-zA-Z0-9_-]{14,}|\d{11}|[\w.+-]+@[\w-]+\./iu.test(t))return '';

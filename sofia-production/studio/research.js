@@ -157,11 +157,9 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  if(!info.unresolved&&!plan.evidence&&!explicit){
   plan.browser={mode:'reuse',question:info.query,reason:plan.decision.reason};
  }
- info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action]));
+ info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action,...(plan.duration?[plan.duration]:[])]));
  plan.research=info;
  if(sfBriefId(source.id)&&!body.goal)plan.goal=source.excerpt;
- const seconds=Number(plan.goal.match(/(?:^|[^\d])(\d{1,3})\s*秒/)?.[1]);
- if(seconds)plan.lengthSeconds=seconds;
  if(book){
   plan.scene=null;plan.automaticAssets=true;
   if(body.formula==='auto'){

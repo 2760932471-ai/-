@@ -1,7 +1,7 @@
 // Test timing, continuity, text and sample safety without generating speech.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {speechCues,voiceRate,timeFit,placeVoice,phonemes,spokenForm} from '../studio/voice-track.js';
+import {speechCues,speechLines,renderSpeech,voiceRate,timeFit,placeVoice,phonemes,spokenForm} from '../studio/voice-track.js';
 const mod=readFileSync(new URL('../studio/voice-film.js',import.meta.url),'utf8')
  .replace("'./studio-voice.js'",JSON.stringify(new URL('../studio/voice-track.js',import.meta.url).href));
 const {assertAudible,checkDecodedVoice,paintChapter,paintCaption,edgePrefix,frontGuides}=await import('data:text/javascript;base64,'+Buffer.from(mod).toString('base64'));
@@ -94,3 +94,40 @@ await assert.rejects(checkDecodedVoice(board,decoded({silent:true})),/旁白/);
 await assert.rejects(checkDecodedVoice(board,decoded({missing:true})),/回读/);
 await assert.rejects(checkDecodedVoice(board,decoded(),AbortSignal.abort()),/停止/);
 console.log('PASS · audio playback validation, incomplete decode and silent cue rejection');
+
+const fragments=[{text:'从这里，',start:0,frames:24},{text:'往外看。',start:24,frames:24},{text:'再看看。',start:48,frames:24}];
+const lines=speechLines(fragments,24);
+assert.equal(lines.length,2);
+assert.equal(lines[0].text,'从这里，往外看。');
+assert.equal(lines[0].frames,48);
+assert.equal(lines[1].start,48);
+assert.equal(fragments[0].frames,24);
+assert.equal(speechLines([{...fragments[0],text:'看。'},fragments[1]],24).length,2);
+assert.equal(speechLines([fragments[0],{...fragments[1],frames:182}],24).length,2);
+const before=globalThis.Worker;
+let instance;
+try{
+ globalThis.Worker=class{
+  constructor(src){instance=this;assert.equal(src,'/studio-narration.js')}
+  postMessage(p){this.params=p}
+  terminate(){this.terminated=true}
+ };
+ const sd=new AbortController(),pieces=[];
+ const pcm=renderSpeech(board,()=>{},sd.signal,'calm',chunk=>pieces.push(chunk.samples));
+ assert.equal(instance.params.style,'calm');
+ const stream=Float32Array.from({length:voiceRate*2},(_,i)=>i/(voiceRate*2));
+ instance.onmessage({data:{part:{start:0,samples:stream.slice(0,voiceRate)}}});
+ instance.onmessage({data:{part:{start:voiceRate,samples:stream.slice(voiceRate)}}});
+ instance.onmessage({data:{audio:stream}});
+ assert.equal(await pcm,stream);
+ assert.deepEqual(stream.slice(0,voiceRate),pieces[0]);assert.deepEqual(stream.slice(voiceRate),pieces[1]);
+ assert.ok(instance.terminated);
+ const cancelled=renderSpeech(board,()=>{},sd.signal);sd.abort();
+ await assert.rejects(cancelled,/取消/);assert.ok(instance.terminated);
+}finally{if(before)globalThis.Worker=before;else delete globalThis.Worker}
+console.log('PASS P19 · speech phrases respect punctuation and time, single take feeds listener and export, cancellation');
+
+const readingDict={phones:{},words:{'多':[10,1],'边':[14,1],'长':[11,3],'常':[11,2],'大':[12,4],'生':[13,1],'成长':[15,11,2,3]}};
+for(const t of ['多长','长边'])assert.deepEqual(phonemes(t,readingDict),phonemes(t.replace('长','常'),readingDict));
+for(const t of ['长大','生长','成长'])assert.ok(phonemes(t,readingDict).tones.includes(3));
+console.log('PASS P19 · contextual length reading, growth and compound entries unchanged');
