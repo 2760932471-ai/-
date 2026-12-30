@@ -295,6 +295,80 @@ export const supervisorRuntime=(()=>{
   return {valid,pass:confirmed&&valid.length>=gate.minimum&&(!gate.compare||answer?.comparable===true)&&
    (answer.missing==null||Array.isArray(answer.missing)&&!answer.missing.length)&&answer.supported===true};
  }
+ // Diagnose loss introduced by our own ten-item window. Only reorder
+ // material already read in this invocation. Do not expand source scope,
+ // accept partial files or request the same read again.
+ function restoreWindow(pool,gate,receipt,operation,stamp){
+  const first=pool.slice(0,10),facts=gate.observations||[];
+  if(!gate.proof||pool.length<=10||facts.length>63||!operation||!receipt)return;
+  const count=items=>new Set(items.filter(x=>useful(x,gate)).map(x=>x.origin)).size;
+  const enough=items=>count(items)>=(gate.compare?gate.minimum:1)&&covers(items,gate);
+  if(enough(first)||!enough(pool))return;
+  const steps=[0,...facts.map((_,i)=>i+1)];
+  const keys=new Map();
+  const signals=steps.filter(i=>i?!first.some(x=>useful(x,gate)&&supports(x,facts[i-1])):
+   count(first)<(gate.compare?gate.minimum:1)).map(step=>{
+    const subject=step?facts[step-1].subject:'';
+    if(!keys.has(subject))keys.set(subject,'source_'+keys.size);
+    return {step,code:step?'field':'distinct',assumption:'rank_only',dependency:keys.get(subject)};
+   });
+  const candidates=pool.filter(x=>useful(x,gate)).map(item=>({item,
+   hits:facts.map((f,i)=>supports(item,f)?i:-1).filter(i=>i!==-1)}));
+  const choose=uniqueFirst=>{
+   const chosen=new Set(),origins=new Set(),matched=new Set();
+   for(let pass=0;pass<10;pass++){
+    let best,score=0;
+    for(const row of candidates){
+     if(chosen.has(row.item))continue;
+     const gain=row.hits.filter(i=>!matched.has(i)).length;
+     const distinct=Number(!origins.has(row.item.origin)&&gate.compare&&origins.size<gate.minimum);
+     const value=uniqueFirst?distinct*64+gain:gain*2+distinct;
+     if(value>score){best=row;score=value}
+    }
+    if(!best)break;
+    chosen.add(best.item);origins.add(best.item.origin);
+    for(const i of best.hits)matched.add(i);
+   }
+   for(const item of first)if(chosen.size<10)chosen.add(item);
+   return pool.filter(x=>chosen.has(x));
+  };
+  const route=(key,unique)=>({key,changes:['rank_only'],handles:['field','distinct'],preserve:true,
+   authorized:true,verified:true,local:true,cost:0,build:()=>choose(unique)});
+  const result=S.investigate({steps,operation,version:stamp,receipt,authorized:true,intact:true,limit:2,
+   fingerprint:items=>items.map(i=>pool.indexOf(i)).join(',')},signals,
+   [route('restore_fields',false),route('restore_sources',true)],items=>{
+    if(items.length>10||!items.every(item=>pool.includes(item))||!enough(items))return {ok:false};
+    return {ok:true,version:stamp,covered:steps};
+   });
+  if(result.ok)return result;
+ }
+ // Normalize syntax only. Never change an ID number, infer a missing
+ // citation, rewrite the body or resolve a quote by fuzzy matching.
+ function repairReferences(answer,data,gate,run,version){
+  const rows=answer?.citations;
+  if(!run||!Array.isArray(rows)||!rows.length||rows.length>50||typeof answer.body!=='string'||
+    !answer.supported||answer.missing?.length||/(?:^|[^a-z])s0*\d+/i.test(answer.body))return;
+  const signals=[],fixed=[];
+  for(const [i,row] of rows.entries()){
+   if(typeof row?.id!=='string'||typeof row.quote!=='string')return;
+   const m=/^(?:\[([sS]0*[1-9]\d?)\]|([sS]0*[1-9]\d?))$/.exec(row.id.trim());
+   if(!m||row.id.length>14)return;
+   const id='S'+Number((m[1]||m[2]).slice(1)),source=data.find(x=>x.id===id);
+   if(!source||!source.text.includes(row.quote)||!answer.body.includes(row.quote))return;
+   if(id!==row.id)signals.push({step:i,dependency:id,assumption:'spelling',code:'id'});
+   fixed.push({id,quote:row.quote});
+  }
+  if(!signals.length)return;
+  const steps=fixed.map((_,i)=>i);
+  const decision=S.investigate({steps,operation:run,version,authorized:true,intact:true,
+   receipt:{operation:run,status:'received'},limit:1},signals,[{key:'reference_syntax',changes:['spelling'],
+    handles:['id'],local:true,preserve:true,authorized:true,verified:true,cost:0,build:()=>({...answer,citations:fixed})}],
+   draft=>{
+    const proof=verifyProof(draft,data,gate);
+    return {ok:proof.pass&&proof.valid.length===rows.length,version,covered:steps};
+   });
+  if(decision.ok)return verifyProof(decision.value,data,gate);
+ }
  async function run({g,n,observations,modelCall,knowledge,web,check,record,reserveCall,publicAllowed,output,blocked}){
   const plan=g.flow.plan.outcomes,request=plan.results.find(x=>x.id===n.decision.resultId);
   if(!request)throw Error('当前成果与执行版本不匹配');
@@ -347,7 +421,15 @@ export const supervisorRuntime=(()=>{
     catch{check();await trace(path.key,'unavailable');}
    }
   }
-  data=[...new Map(data.map(item=>[item.text,item])).values()].sort((a,b)=>rank(b,gate)-rank(a,gate)||a.source.localeCompare(b.source)||a.text.localeCompare(b.text)).slice(0,10).map((x,i)=>({...x,id:'S'+(i+1)}));
+  const pool=[...new Map(data.map(item=>[item.text,item])).values()].sort((a,b)=>rank(b,gate)-rank(a,gate)||a.source.localeCompare(b.source)||a.text.localeCompare(b.text));
+  const read=attempts.findLast(x=>x.status==='received'&&x.count>0);
+  const restored=restoreWindow(pool,gate,read&&{...read,operation:n.runId},n.runId,stamp);
+  if(restored){
+   await trace(restored.decision.key,'verified',restored.value.length);
+   check();
+   if(stamp!==basis(g,n,knowledge))return hold('evidence','复核期间依据版本已变化，没有提交过期材料。');
+  }
+  data=(restored?.value||pool.slice(0,10)).map((x,i)=>({...x,id:'S'+(i+1)}));
   const available=new Set(data.filter(x=>useful(x,gate)).map(x=>x.origin)).size;
   const insufficient=!covers(data,gate);
   if(gate.proof&&(!available||insufficient||gate.compare&&available<gate.minimum)){
@@ -378,12 +460,24 @@ export const supervisorRuntime=(()=>{
   const raw=line(response?.message?.content,32000);
   if(!raw||response.message.tool_calls?.length||response.finish_reason==='length')return hold('invalid','没有收到完整可用的正文。');
   if(stamp!==basis(g,n,knowledge))return hold('evidence','依据版本已变化，已丢弃过期回复。');
-  const answer=S.parse(raw),proof=gate.proof&&verifyProof(answer,data,gate);
+  const answer=S.parse(raw);
+  let proof=gate.proof&&verifyProof(answer,data,gate);
+  if(gate.proof&&!proof.pass){
+   const corrected=repairReferences(answer,data,gate,n.runId,stamp);
+   if(corrected?.pass){
+    await trace('reference_syntax','verified',corrected.valid.length);
+    check();
+    if(stamp!==basis(g,n,knowledge))return hold('evidence','原件在复核时发生变化，已保留此前内容。');
+    proof=corrected;
+   }
+  }
   if(gate.proof&&!proof.pass)return hold('evidence','原文、数量或可比性核对未通过，未采用缺乏依据的结论。');
   const body=line(answer?.body,30000)||raw;
   if(!body||gate.proof&&!line(answer?.body))return hold('invalid','本次未取得可核验的正文。');
   const evidence=proof?proof.valid.map(x=>x.id+' '+x.source+' · '+x.quote).join('\n'):'按本次委托撰写';
-  const evidenceNote=gate.optional&&!data.length?'已略去没有依据的附加说法。':'';
+  const evidenceNote=[gate.optional&&!data.length?'已略去没有依据的附加说法。':'',
+   restored?'已从原有材料中补回初次筛选遗漏的依据。':'',
+   attempts.some(a=>a.key==='reference_syntax')?'已修正引用编号格式，并逐项核对原文。':''].join('');
   return result(output(n.title,body,evidence),{action:'deliver',owner:'system',note:evidenceNote||'已取得本轮正文。'});
  }
  return {plan,run,readTool,holdPlanning,interrupted,unresolved,enroll,enabled,basis,retryIssue,current,status,effectiveContract,sanitise,recorded,roster,verifyProof};

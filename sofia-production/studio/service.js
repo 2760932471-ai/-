@@ -10,9 +10,10 @@ const sfOwner=async visitor=>sfHash('sofia/studio/v1/'+visitor);
 const sfCurrent=(env,owner,id)=>sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND id=?',owner,id).first();
 function sfPublic(row,detail=false,online=false){
  const data=JSON.parse(row.data);
- const rebuild=sfCanRebuild(row,data),refit=sfMayReassess(row,data);
+ const projection=sfCanResolveScene(row,data),rebuild=projection||sfCanRebuild(row,data),refit=!projection&&sfMayReassess(row,data);
+ const consult=detail&&sfMayConsult(row,data);
  const suspended=sfInterrupted(row,data),ticket=data.editorial?.receipts?.at(-1);
- const issue=sfWriteExpired(row)||row.state==='failed'&&data.editorial?.phase==='directing'?
+ const issue=sfWriteExpired(row)||row.state==='failed'&&['directing','diagnosing'].includes(data.editorial?.phase)?
   sfWriteProblem(data.editorial?.phase,ticket?.phase,ticket?.status==='received'):row.issue;
  const mismatch=sfOldScreenGap(row,data);
  if(mismatch){
@@ -32,7 +33,8 @@ function sfPublic(row,detail=false,online=false){
   }
   delete data.editorial.bindingVersion;delete data.editorial.previousTake;delete data.editorial.initial;
   delete data.editorial.current;delete data.editorial.operations;
-  delete data.editorial.stageKey;delete data.editorial.handoff;
+  delete data.editorial.stageKey;delete data.editorial.handoff;delete data.editorial.consultPermit;
+  if(consult)data.canConsult=true;
  }
  if(data.unsavedShapes){
   data.awaitingStorage=true;
@@ -47,8 +49,11 @@ function sfPublic(row,detail=false,online=false){
  }
  if(data.intake&&data.uploads)data.uploads=data.uploads.map(({id,name,size,kind,clipped,text})=>({id,name,size,kind,clipped,readable:!!text}));
  const p=data.production,now=Date.now();
- const status=suspended?sfRecoveryCard(suspended):sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,data.editorial?.message,!!data.script,rebuild,mismatch);
- if(refit&&status?.canRebuild){
+ const status=suspended?sfRecoveryCard(suspended):sfEditorialStatus(sfWriteExpired(row)?'failed':row.state,data.editorial?.phase,sfReadyLegacy(row,data),online,sfWriteExpired(row)&&data.editorial?.phase==='diagnosing'?issue:data.editorial?.message,!!data.script,rebuild,mismatch);
+ if(status?.canRebuild&&projection){
+  status.label='总控正在复核整组画面';
+  status.detail='已找到新的构图方法。正在核对原口播、主体位置和每段时长，不会请求模型或 GPU。';
+ }else if(refit&&status?.canRebuild){
   status.detail=sfNewInspection(data)?'总控正在用已选模型复核空间和示意角度。保留定稿，不再调用模型或 GPU。':'已保存定稿和补件。总控将自动复核原有镜头，保留旧版本，不会再次写稿或启动 GPU。';
  }
  if(data.pair){data.pair={...data.pair,canWithdraw:sfCanWithdraw(row,data,now),label:sfPairPhases[data.pair.phase]};delete data.pair.session}

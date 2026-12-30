@@ -75,7 +75,7 @@ export function sfPrevis(j,catalogue){
  const study=j.board.version===1&&['study','reading'].includes(j.board.type);
  const label=j.board.type==='reading'?'分段口播':'动态示意预演';
  const count=j.board.shots.filter(s=>!s.gap&&(study||s.cast?.length)).length;
- const retained=j.taskStatus?.code==='unsupported';
+ const retained=j.taskStatus?.code==='unsupported'&&!(study&&j.assist?.reading===j.board);
  return `<section class="box sf-previs${study?' sf-study':''}" id="sf-previs"><div class="flex between wrap"><h2>${study?label:retained?'历史预演':'分镜预演'}</h2><span class="chip">${study?count+' 段 · '+(j.board.frames/24)+' 秒':retained?'仅供回看':count+' / '+j.board.shots.length+' 镜已匹配'}</span></div>
  ${retained?'<p class="warn pad">'+esc(j.taskStatus.detail)+'</p>':''}
  <div class="sf-reel pad">

@@ -518,3 +518,92 @@ test('总控将下游请求对账和独立的本地工作分开，过期、改�
  }
  assert.equal(S.resumeFrom({...p,attempts:[{key:'notes'}]}).action,'hold');
 });
+
+test('不同交付共用依赖诊断，单步成功或漏验原有步骤不能交付',()=>{
+ for(const [assumption,local] of [['one_record','split_records'],['one_track','layered']]){
+  const rule={steps:[1,2,3,4],authorized:true,intact:true,version:'signed',operation:'o',receipt:{operation:'o',status:'received'}};
+  const failures=[1,3,4].map(step=>({step,code:'invalid_source',assumption,dependency:'D1'}));
+  failures.push({step:2,code:'wrong_target',assumption:'auto_select',dependency:'D2'});
+  const called=[];
+  const route=(key,changes,build)=>({key,changes,local:true,cost:0,verified:true,preserve:true,authorized:true,
+   handles:['invalid_source','wrong_target'],build:ctx=>{called.push(key);return build(ctx)}});
+  const options=[
+   route('unchanged',['other'],()=>assert.fail()),
+   {...route('external',[assumption],()=>assert.fail()),cost:1},
+   route('alternative',['auto_select'],()=>({covered:rule.steps})),
+   route('partial',[assumption],({groups})=>({covered:groups[0].steps})),
+   route(local,[assumption,'auto_select'],({steps,groups})=>{
+    assert.equal(groups[1].codes[0],'wrong_target');assert.ok(Object.isFrozen(groups[0].steps));
+    return {covered:steps};
+   })
+  ];
+  const verify=({covered})=>({ok:true,version:'signed',covered});
+  const r=S.investigate(rule,failures,options,verify);
+  assert.deepEqual(called,[local]);assert.equal(r.ok,true);
+  assert.deepEqual(r.groups[0].steps,[1,3,4]);assert.equal(r.decision.key,local);
+  for(const check of [verify,()=>({ok:true,covered:[1,3,4,4],version:'signed'}),
+    ()=>({ok:true,covered:rule.steps,version:'old'}),()=>({ok:true,covered:rule.steps,version:'signed',issues:[{step:2,code:'new_issue'}]})])
+   assert.equal(S.investigate(rule,failures,[options[3]],check).ok,false);
+  called.length=0;
+  for(const patch of [{authorized:false},{intact:false},{steps:[1,2]},{receipt:{status:'pending'}},{deadline:1},{operation:'other'}])
+   assert.equal(S.investigate({...rule,...patch},failures,options,verify).ok,false);
+  assert.deepEqual(called,[]);
+ }
+});
+
+test('J 原件列表截断时，在已读范围内找回遗漏的观测项，引用编号只校正格式',async()=>{
+ const ctx=trial('摘录两份实验室观测记录');
+ const req=ctx.g.flow.plan.outcomes.results[0],field='温度变化';
+ req.gate={minimum:2,proof:true,source:'attachment',compare:true};
+ req.facts=['试验甲室','试验乙室'].map(subject=>({subject,field,classifiedBy:'supervisor'}));
+ ctx.g.attachments=Array.from({length:12},(_,i)=>({id:'a'+i,version:3,kind:'document',name:i===11?'ZZZ 试验乙室':'AAA 试验甲室',
+  text:i===11?'乙室温度变化持续下降':'甲室温度变化逐渐上升 '+i}));
+ const reports=[];let calls=0;
+ ctx.record=async e=>reports.push(e.method);
+ ctx.knowledge={search:async()=>assert.fail('已有获准原文，无需重查')};
+ ctx.modelCall=async(_,messages)=>{
+  const {materials}=JSON.parse(messages[1].content);
+  calls++;
+  assert.equal(materials.length,10);
+  const a=materials[0],b=materials.find(x=>x.source.includes('乙室'));
+  assert(b);
+  return reply({body:a.text+'；'+b.text,citations:[{id:'[s01]',quote:a.text},{id:b.id,quote:b.text}],supported:true,comparable:true});
+ };
+ const done=await R.run(ctx);
+ assert.equal(done.status,'succeeded',JSON.stringify(done.outcomeReceipt));
+ assert.match(done.artifacts[0].evidence,/S1 AAA/);
+ assert.match(done.artifacts[0].evidence,/ZZZ 试验乙室/);
+ assert.deepEqual(reports,['provided','restore_fields','reference_syntax']);
+ assert.equal(calls,1);
+ assert(!JSON.stringify(done.outcomeReceipt).includes('逐渐上升'));
+ // A version change in the middle of proof collection is not implicit permission.
+ ctx.record=async e=>{if(e.method==='restore_fields')ctx.g.attachments[0].version++};
+ assert.equal((await R.run(ctx)).status,'needs_input');
+ assert.equal(calls,1);
+});
+test('J 已读的不同来源必须保持独立，拒绝猜编号、错引、正文不同和缺口',async()=>{
+ const ctx=trial('比较两份已经提交的观测记录');
+ const req=ctx.g.flow.plan.outcomes.results[0];
+ req.gate={minimum:2,proof:true,source:'attachment',compare:true};
+ ctx.g.attachments=[{id:'a',version:1,kind:'table',name:'A',sheets:Array.from({length:12},(_,i)=>({name:'记录'+i,csv:'清晨星图明亮 '+i}))},
+   {id:'b',version:1,kind:'document',name:'Z',text:'傍晚星图偏暗'}];
+ const calls=[];
+ let change;
+ ctx.modelCall=async(_,messages)=>{
+  const {materials}=JSON.parse(messages[1].content),a=materials[0],b=materials.find(m=>m.source==='Z');
+  assert(b);calls.push(1);
+  const draft={body:a.text+'。'+b.text,citations:[{id:'s01',quote:a.text},{id:b.id,quote:b.text}],supported:true,comparable:true};
+  change?.(draft);
+  return reply(draft);
+ };
+ assert.equal((await R.run(ctx)).status,'succeeded');
+ for(const invalid of [d=>d.citations[0].id='s10',d=>d.citations[0].id='x1',d=>d.citations[0].id='s11',
+   d=>d.citations[0].quote='没有这句话',d=>d.supported=false,d=>d.comparable=false,
+   d=>d.missing=['不明确'],d=>d.body='中途更改了内容',d=>d.body+='[S9]']){
+  change=invalid;
+  const result=await R.run(ctx);
+  assert.equal(result.status,'needs_input');
+  assert(!result.artifacts.length);
+ }
+ assert.equal(calls.length,10);
+});

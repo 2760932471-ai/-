@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P22 · 总控排查共同原因，验证后继续
+
+[使用说明](specs/024-scene-diagnosis/quickstart.md) · [范围与验收](specs/024-scene-diagnosis/spec.md) · [验证和回退](specs/024-scene-diagnosis/verification.md)
+
+- 多步同时出错时，总控按共同依赖归类，优先尝试能覆盖更多失败步骤的可用办法。单步成功还需通过整组要求。既有工作流和空间启用范围不变。
+- 资料任务在原授权内找回筛选时遗漏的原件。只修正能够按编号和原文确认的格式偏差。同一原件不能重复计数，缺失资料不能用草稿替代。
+- 视频定稿后会区分实物、构图和位置关系。三维构图失败时，可改用逐段核对的动态示意。无法准确表达画面时，仍可单独核对口播、字幕与时长。分段口播不计入成片。
+- 本人打开符合条件的旧任务即可接续，保留原稿、历史与已有回执。新委托可在提交前另选一次模型排错，默认关闭。历史、刷新和本地修复不会获得这项授权。
+
+[下载 P22 · V37 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P22-V37.zip) · [校验值](deliverables/SHA256SUMS-P22-V37.txt)
+
 ## P21 · 定稿已经保存，分镜请求中断时从定稿继续
 
 [使用说明](specs/023-interrupted-direction/quickstart.md) · [范围与验收](specs/023-interrupted-direction/spec.md) · [验证和回退](specs/023-interrupted-direction/verification.md)

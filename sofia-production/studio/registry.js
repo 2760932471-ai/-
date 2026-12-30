@@ -262,6 +262,11 @@ export function sfReviewNote(j){
  const s=j.taskStatus,d=j.editorial;
  if(!s)return '';
  if(s.canRebuild)return '我会沿用已确认的口播，重新选择能拍出来的画面，并核对前后镜。你不用修改参数，也不会增加调用。';
+ if(s.code==='unsupported'&&j.assist?.reading){
+  const note=d?.consult?d.message:'我已核对分镜和可用资产，保留定稿。';
+  return note+' '+j.assist.cause+'。字幕与口播已单独排好，可以先试听。原任务没有进入渲染。';
+ }
+ if(s.code==='unsupported'&&d?.consult)return d.message;
  if(s.code==='unsupported'&&d?.replan?.gaps?.length){
   const steps=[...new Set(d.replan.gaps.map(g=>g.index))].sort((a,b)=>a-b);
   const voice=steps.map(k=>d.screen?.links?.find(l=>l.line===k)?.anchor).filter(Boolean);

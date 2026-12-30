@@ -125,7 +125,7 @@ function historyCard(limit=36){
 }
 let choice,checked,allowGap=false,scriptOnly=false,checking=false,failedPlan='',disposePrevis,composing=false;
 function resetChoice(formula='auto'){
- sfDelegate=false;sfAutoSound=false;
+ sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;
  choice={formula,angle:SF_ANGLES.find(a=>a.id===qs.get('angle'))?.id||'auto',free:false,sequel:false,automaticAssets:source?.platform==='brief'||qs.get('mode')!=='preset',series:'auto',platform:'',goal:'',audience:'',url:source?.url||'',lookup:false};
  checked=null;failedPlan='';allowGap=false;scriptOnly=false;nonce=crypto.randomUUID();
 }
@@ -198,7 +198,7 @@ function author(){
  sfBindAuthor();
  const reset=()=>{checked=null;failedPlan='';allowGap=false;author()};
  if(dynamic)sfBindChoices(reset);
- if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;reset()};
+ if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;sfConsultOnce=false;reset()};
  if($('retry-plan'))$('retry-plan').onclick=reset;
  app.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{choice.url=plan.research.pages[+b.dataset.page].url;choice.lookup=true;reset()});
  $('source').onchange=e=>{if(!conversation){source=selected(data.sources,e.target.value);const picked=choice.storyForm;resetChoice(choice.formula);if(picked&&choice.automaticAssets)choice.storyForm=picked;question='';author()}};
@@ -218,7 +218,7 @@ function author(){
     author();if(editing&&$(k)){$(k).focus({preventScroll:true});$(k).setSelectionRange(start,end)}},370);
   };
  }
- if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;author()};
+ if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;sfConsultOnce=false;author()};
  if($('gap'))$('gap').onchange=e=>{allowGap=e.target.checked;author()};
  if($('verify'))$('verify').onclick=()=>review(true);
  app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{
@@ -230,7 +230,7 @@ function author(){
  });
  if(waiting)timer=setTimeout(()=>review(false),6500);
  else if(!nextQuestion()&&dynamic&&!checked&&!failed&&!checking&&!busy&&!data.readOnly)timer=setTimeout(()=>review(false),20);
- $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,budget:sfDelegate&&!scriptOnly?2:1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
+ $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,...(sfDelegate&&!scriptOnly&&sfConsultOnce?{consultOnce:true}:{}),budget:sfDelegate&&!scriptOnly?(sfConsultOnce?3:2):1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
 }
 async function review(dispatch){
  if(busy||checking)return;
@@ -259,9 +259,9 @@ async function post(path,body,text,onReceipt){
  if($('submit'))$('submit').textContent=text;
  // Only this explicit submission can carry the second authorisation.
  // Neither history navigation nor a refresh knows the in-memory key.
- const staged=path==='jobs'&&body.editorial===15&&body.delegate===true&&body.budget===2;
- if(staged)body={...body,stageKey:crypto.randomUUID()};
- if(path==='jobs')sfWatch(body.nonce);
+ const staged=path==='jobs'&&body.editorial===15&&body.delegate===true&&(body.budget===2||body.consultOnce===true&&body.budget===3);
+ if(staged)body={...body,stageKey:crypto.randomUUID(),...(body.consultOnce===true?{consultKey:crypto.randomUUID()}:{})};
+ if(path==='jobs')sfWatch(body.nonce,staged&&body.consultOnce===true);
  try{
   let j=await api(path,body);
   if(staged&&j.taskStatus?.handoff&&j.editorial?.receipts?.at(-1)?.operation===body.nonce){
@@ -275,21 +275,31 @@ async function post(path,body,text,onReceipt){
     clearInterval(watchWrite);go(j);return;
    }
   }
+  if(staged&&body.consultOnce===true&&body.budget===3&&j.canConsult&&j.editorial?.receipts?.at(-1)?.operation===body.nonce){
+   if($('sf-saving'))$('sf-saving').textContent='本地方案未通过，正在按本次授权复核分镜…';
+   try{
+    j=await api('jobs/'+j.id+'/script',{action:'accept_diagnosis',nonce:crypto.randomUUID(),
+     operation:body.nonce,consultKey:body.consultKey,hash:j.editorial.hash,revision:j.revision,budget:1});
+   }catch{
+    // The one-shot claim may have been accepted. Only observe the stored state.
+    clearInterval(watchWrite);go(j);return;
+   }
+  }
   clearInterval(watchWrite);onReceipt?.(j);go(j);
  }catch(e){
   clearInterval(watchWrite);
   if($('sf-saving'))$('sf-saving').textContent='';
   if(['continue_local','resume_saved'].includes(body?.action)){
-   // A second tab may have won. Re-read without re-posting, even after a
+   // A second tab may have won. Check current state before replaying a
    // lost response. An uncertain local repair must not lock conversation.
    const id=path.split('/')[1];
-   if(body.action==='resume_saved'&&body.budget===0&&(!e.status||e.status>=500)){
+   if(body.budget===0&&(!e.status||e.status>=500)){
     // A broken connection may have stopped the free POST before it was
     // sent. Check the server first. Only that same local claim can be
     // repeated once, with the exact same nonce and approved version.
     try{
      const check=await api('jobs/'+id);
-     if(check.taskStatus?.canResume&&!check.discussionUnavailable&&check.revision===body.revision&&
+     if((body.action==='resume_saved'?check.taskStatus?.canResume:check.taskStatus?.canRebuild)&&!check.discussionUnavailable&&check.revision===body.revision&&
         check.editorial?.hash===body.hash&&!data.readOnly){
       const resumed=await api(path,body);
       if(resumed?.id===id){go(resumed);return}

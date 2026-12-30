@@ -138,6 +138,28 @@ export function sfBuiltLayout(name){
 const sfMadeKey=t=>sfNormalize(t).replace(/[「」【】“”]/g,'');
 const sfMadeName=t=>typeof t==='string'&&/^[\p{Script=Han}a-zA-Z]{2,18}$/u.test(t)&&
  /\p{Script=Han}/u.test(t)&&!sfBlocked.test(t)&&!/(?:方案|特写|局部|人物|品牌|原款|原厂|官方|厂家|同款|认证|实物|实测|背景|效果|动画|画面|视角|镜头|家庭|素材|待补|未知|示意|占位|型号|样品|通用模型|真人|儿童)/.test(t);
+// A camera instruction is not the name of one rigid body. Split only
+// explicit views. Names of genuine integrated assemblies remain intact.
+function sfViewParts(value){
+ if(typeof value!=='string'||value.length>54)return;
+ const text=value.trim().replace(/\s+/gu,'');
+ const view=text.match(/^(.+?)(?:的)?(?:同框|并排|组合|整体)?(?:正面|侧面|背面|俯视|仰视|正视|侧视|立面|平面|俯拍|全景|对比|对照|关系|位置|构图)(?:示意|对照|对比)?(?:图|视图|画面|构图|照)$/u);
+ if(!view||/^(?:一张|这张|那张|挂着|选择|画出|看看|一幅)/.test(view[1]))return;
+ const names=view[1].split(/和|与|以及|及|、|跟|同框|并排/u);
+ if(names.length>3||names.some(x=>!sfMadeName(x)||/的|之间|上方|下方|中心|前面|右侧|左侧|连着/.test(x)))return;
+ return [...new Set(names)];
+}
+function sfEntityName(value){
+ return sfMadeName(value)&&!sfViewParts(value)&&!/(正视图|侧视图|立面图|俯视图|示意图|全景照|正面图|侧面图|对照图|对比图|平面图|关系图|同框图|位置图)$/u.test(value);
+}
+function sfSeparateView(subject,props,agree){
+ if(!Array.isArray(props)||typeof subject!=='string'||!props.every(n=>typeof n==='string'))return;
+ const original=[subject,...props];
+ if(!original.some(sfViewParts))return;
+ const names=[...new Set(original.flatMap(n=>sfViewParts(n)||[n]))];
+ if(names.length>3||names.some(n=>!sfEntityName(n)||!agree.includes(sfNormalize(n))))return;
+ return {subject:names[0],props:names.slice(1)};
+}
 function sfLocalNames(t){
  const text=sfInFrame(t),names=[];
  for(const [name,rx,family] of sfCraftTypes){

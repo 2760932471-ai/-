@@ -70,10 +70,14 @@ async function sfJobDetail(env,row){
    }
   }
   catch{data.discussionUnavailable=true}
-  if(data.taskStatus?.canResume&&(sfReadOnly(env)||data.discussionUnavailable)){
+  if((data.taskStatus?.canResume||data.taskStatus?.canRebuild)&&(sfReadOnly(env)||data.discussionUnavailable)){
    data.taskStatus={code:'waiting',group:'paused',owner:'系统',label:'定稿已保存',
     detail:sfReadOnly(env)?'当前空间只读，原分镜请求没有重发。':'讨论暂时无法核对，原稿与回执保留。',next:'查看记录'};
   }
+ }
+ if(data.taskStatus?.code==='unsupported'&&!data.discussionUnavailable){
+  const copy=await sfListeningCopy(row).catch(()=>null);
+  if(copy)data.assist=copy;
  }
  const thread=data.intake?row.id:data.briefId;
  if(thread)data.attempts=await sfPreviousAttempts(env,row.owner,thread);

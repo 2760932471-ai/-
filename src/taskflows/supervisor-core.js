@@ -245,6 +245,42 @@ export const outcomeSupervisor=(()=>{
   }
   return stop('没有通过复核的本地方案，保留已完成内容。');
  }
+ // Group independent checks by the dependency they implicate. Adapters
+ // choose opaque dependency IDs and declare which premise they can change.
+ // Only the consumer of the original requirements may certify coverage.
+ function investigate(policy,signals,adapters,verify){
+  const id=v=>typeof v==='string'&&/^[-a-z0-9_]{1,48}$/i.test(v);
+  const steps=new Set(list(policy?.steps)),table=new Map(),issues=[];
+  const invalid=()=>({ok:false,groups:[],attempts:[],decision:{action:'hold',owner:'system',note:'缺少可以复核的完整步骤或依赖。'}});
+  if(!steps.size||steps.size>64||steps.size!==policy.steps.length||[...steps].some(n=>!Number.isInteger(n)||n<0||n>999)||
+    !list(signals).length||signals.length>192||typeof verify!=='function')return invalid();
+  for(const s of signals){
+   if(!steps.has(s?.step)||![s.dependency,s.code,s.assumption].every(id))return invalid();
+   const key=s.dependency+':'+s.assumption;
+   if(!table.has(key))table.set(key,{dependency:s.dependency,assumption:s.assumption,steps:new Set(),codes:new Set()});
+   const item=table.get(key);
+   item.steps.add(s.step);item.codes.add(s.code);
+   issues.push({step:s.step,code:s.code});
+  }
+  const groups=Object.freeze([...table.values()].sort((a,b)=>b.steps.size-a.steps.size).map(g=>
+   Object.freeze({...g,steps:Object.freeze([...g.steps].sort((a,b)=>a-b)),codes:Object.freeze([...g.codes])})));
+  const scope=Object.freeze([...steps]);
+  const score=a=>groups.reduce((n,g)=>n+(list(a.changes).includes(g.assumption)?g.steps.length:0),0);
+  const keys=new Set();
+  const routes=list(adapters).filter(a=>{
+   if(!id(a?.key)||keys.has(a.key)||typeof a.build!=='function'||!score(a))return false;
+   keys.add(a.key);return true;
+  }).sort((a,b)=>score(b)-score(a)).map(a=>({...a,build:ctx=>a.build(Object.freeze({...ctx,groups,steps:scope}))}));
+  const result=repair({...policy,issues},routes,candidate=>{
+   const check=verify(candidate,scope);
+   if(check?.ok!==true||list(check.issues).length)return {ok:false,issues:check?.issues};
+   const covered=new Set(list(check.covered));
+   if(covered.size!==steps.size||covered.size!==check.covered.length||scope.some(n=>!covered.has(n)))
+    return {ok:false,issues:scope.filter(n=>!covered.has(n)).map(step=>({step,code:'unverified'}))};
+   return {ok:true,version:check.version};
+  });
+  return {...result,groups};
+ }
  // Search a bounded sequence of local, reversible choices. A later
  // precondition can change an earlier choice. The adapter owns capability
  // checks and never performs IO here. A path still needs independent
@@ -307,5 +343,5 @@ export const outcomeSupervisor=(()=>{
   if(receipt.scope)log.at(-1).scope=receipt.scope;
   return true;
  }
- return {parse,catalogue,instructions,decision,requirements,graph,diagnose,resumeFrom,repair,sequences,saveReceipt,key};
+ return {parse,catalogue,instructions,decision,requirements,graph,diagnose,resumeFrom,repair,investigate,sequences,saveReceipt,key};
 })();

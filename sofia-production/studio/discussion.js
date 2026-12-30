@@ -108,19 +108,21 @@ async function sfTaskFeed(env,owner,cursor){
   CASE WHEN state IN ('writing','draft','failed') AND result IS NULL AND json_extract(data,'$.editorial.phase') IN ('directing','handoff','reconcile')
     THEN json_remove(data,'$.changes','$.timeline','$.editorial.previousTake','$.editorial.reading','$.editorial.handoff.reserve')
    WHEN state='draft' AND result IS NULL AND json_extract(data,'$.editorial.phase')='unsupported'
-   AND json_extract(data,'$.plan.automaticAssets')=1 AND json_extract(data,'$.board.version')=4
-   AND ((json_array_length(data,'$.unavailableShots')>0 AND json_type(data,'$.editorial.inspectionReview') IS NULL)
+   AND json_extract(data,'$.plan.automaticAssets')=1 AND (json_extract(data,'$.board.version')=4 OR
+    (json_type(data,'$.board') IS NULL AND (json_extract(data,'$.editorial.boardFormat')=1 OR json_array_length(data,'$.editorial.replan.gaps')>0)))
+   AND (json_type(data,'$.board') IS NULL OR (json_array_length(data,'$.unavailableShots')>0 AND json_type(data,'$.editorial.inspectionReview') IS NULL)
      OR (json_array_length(data,'$.workshop.rows')>0 AND json_type(data,'$.editorial.rechecked') IS NULL)
+     OR (json_type(data,'$.editorial.diagnosis') IS NULL AND json_array_length(data,'$.editorial.observations')>0)
      OR (json_type(data,'$.editorial.layoutPolicy') IS NULL AND json_array_length(data,'$.editorial.screen.links')>0))
-   THEN json_remove(data,'$.changes','$.timeline','$.unsavedShapes','$.editorial.previousTake','$.editorial.reading') END AS revisit,
+   THEN json_remove(data,'$.changes','$.timeline','$.editorial.previousTake','$.editorial.reading') END AS revisit,
   json_extract(data,'$.answers[#-1].field') AS answered,json_extract(data,'$.checks[0].message') AS warning
   FROM sf8_jobs WHERE owner=? AND kind='film' AND (created<? OR (created=? AND id<?))
   ORDER BY created DESC,id DESC LIMIT 81`,owner,before,before,tie).all();
  const online=results.some(r=>r.editorial==='previs'&&r.state==='draft')&&!!await sfGPU(env);
  const jobs=results.slice(0,80).map(r=>{
   const expired=(r.state==='rendering'&&r.until<=Date.now()||r.state==='queued'&&r.expires&&r.expires<=Date.now());
-  const error=sfWriteExpired(r)||r.state==='failed'&&r.editorial==='directing'?sfWriteProblem(r.editorial,r.lastStep,r.lastStatus==='received'):expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
-  const taskStatus=r.revisit?sfPublic({...r,owner,data:r.revisit},false,online).taskStatus:sfEditorialStatus(sfWriteExpired(r)?'failed':r.state,r.editorial,r.legacy,online,r.statusNote,!!r.script,
+  const error=sfWriteExpired(r)||r.state==='failed'&&['directing','diagnosing'].includes(r.editorial)?sfWriteProblem(r.editorial,r.lastStep,r.lastStatus==='received'):expired?'制作已超时，保留原分镜。':r.issue||r.warning||r.gap;
+  const taskStatus=r.revisit?sfPublic({...r,owner,data:r.revisit},false,online).taskStatus:sfEditorialStatus(sfWriteExpired(r)?'failed':r.state,r.editorial,r.legacy,online,sfWriteExpired(r)&&r.editorial==='diagnosing'?error:r.statusNote,!!r.script,
    r.repair&&owner!==sfProofOwner&&sfRebuildReceipt(JSON.parse(r.repair)),r.oldLines&&sfLegacyIssue(JSON.parse(r.oldLines)));
   return {id:r.id,...(taskStatus?{taskStatus}:{}),thread:sfConversationId({discussionId:r.discussionId,source:{id:r.source}})||r.id,
    title:r.title||r.script||'视频任务',script:r.script,employee:r.employee||'目标总控',former:r.former,version:r.version,
@@ -215,6 +217,7 @@ function sfTalkIndex(n){
  return /^\d+$/.test(n)?Number(n):n[0]==='十'?10+(n[1]?digit(n[1]):0):digit(n);
 }
 function sfContinuedAnswer(j){
+ if(j.editorial?.consult?.status==='verified'&&j.plan.canFilm&&j.board)return j.editorial.message;
  if(j.editorial?.phase==='previs'&&j.plan.canFilm&&j.board)
   return '已经按定稿重新安排画面，'+j.board.shots.length+' 镜均通过复核。站内预演已就绪，口播和时长不变，没有追加调用。';
  if(j.state==='writing')return '已在复核这版画面，不会重复启动。';
@@ -246,6 +249,17 @@ function sfTalkLocal(j,text){
   if(/几镜|多少段|第.{1,3}镜|多少秒|多长/u.test(text))return {answer:'这版已排好 '+j.study.shots.length+' 段，共 '+j.study.frames/24+' 秒。'};
  }
  const indexAsked=/(?:第?\s*(?:\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段画面)|最后一镜|收尾镜)/u.test(text);
+ if(j.assist?.reading){
+  if(!indexAsked&&/配音|旁白|声音|试听|有声/u.test(text))
+   return {answer:'整组画面还没通过。打开「口播试听与脚本」，点「试听旁白」即可听到定稿和字幕。也能导出分段口播，不会调用渲染节点。'};
+  if(!indexAsked&&/为什么|为啥|卡|不动|失败|能否|解决|排错|下一步|进度/u.test(text))
+   return {answer:sfReviewNote(j)};
+  const fragment=j.assist.reading.shots[index-1];
+  if(indexAsked&&fragment&&(!s||s.gap)){
+   const why=j.assist.faults.find(x=>x.index===index)?.reason;
+   return {answer:'第 '+index+' 段口播是「'+fragment.caption+'」。'+(why||'画面正在等待完整核对。')+' 可以先在「口播试听与脚本」里听这一段。',shot:index};
+  }
+ }
  const intro=s?'第 '+index+' 镜':'这一镜';
  const now=sfTalkState(j);
  const direction=s?.guide?.kind==='seated'?'我已按座面和支撑的位置调低机位，在站内预演里加入三维坐姿和伸腿动作。这里演示要看哪里，是否挡腿请现场试坐。':
@@ -258,7 +272,8 @@ function sfTalkLocal(j,text){
  if(!indexAsked&&/配音|旁白|声音|有声/u.test(text))return {answer:j.board&&j.plan?.canFilm?
   '在「交付物与分镜」的普通话旁白区点「试听旁白」。预演和有声版使用同一份本机旁白。觉得太快可选「舒缓」。首次会下载配音组件。':'口播定稿、分镜校验通过后才可合成有声预演。'+now};
  if(!indexAsked&&/计费|费用|花了|次数|调用几次|几次模型/u.test(text)){
-  const r=j.editorial?.receipts||[j.receipt].filter(Boolean);
+  const r=[...(j.editorial?.receipts||[j.receipt].filter(Boolean))];
+  if(j.designReceipt?.sha256)r.push(j.designReceipt);
   return {answer:'本任务制作记录里有 '+r.filter(v=>v.status!=='pending').length+' 条已返回的模型回执、'+r.filter(v=>v.status==='pending').length+' 条待核对。讨论用量单独记录。进度问答不会调用模型。实际费用以服务商账单为准。'};
  }
  if(!indexAsked&&/时长|多长|多少秒|几秒|几镜|几个镜头/u.test(text)&&j.board)return {answer:'这一版有 '+j.board.shots.length+' 镜，按时间轴共 '+(j.board.frames/j.board.fps).toFixed(1)+' 秒。'};
@@ -309,6 +324,7 @@ async function sfDiscuss(req,env,user,owner,row,t,b){
  const now=Date.now(),j=sfPublic(row,true,(await sfNodes(env,owner)).nodes.film.online);
  const turn={id:b.nonce,revision:b.revision,at:now,text,mode:b.mode,...(t.editorial?.hash?{hash:t.editorial.hash}:{})};
  if(!paid){
+  if(j.taskStatus?.code==='unsupported')j.assist=await sfListeningCopy(row).catch(()=>null);
   const direction=sfLocalDirection([...turns,turn],t);
   // The same claim and version guards protect both automatic recovery
   // and user-directed continuation. Never start a fresh paid operation.

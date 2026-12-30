@@ -104,8 +104,8 @@ function sfCanOfferEdit(j){
 }
 function sfTalkLog(j){
  return (j.discussion||[]).map(turn=>{
-  const shot=turn.shot&&turn.revision===j.revision&&(j.board||j.study)?.shots?.find(x=>x.index===turn.shot&&!x.gap);
-  const canJump=shot&&(j.study||j.plan.canFilm&&['offline','previs'].includes(j.taskStatus?.code));
+  const shot=turn.shot&&turn.revision===j.revision&&(j.assist?.reading||j.board||j.study)?.shots?.find(x=>x.index===turn.shot&&!x.gap);
+  const canJump=shot&&(j.study||j.assist?.reading||j.plan.canFilm&&['offline','previs'].includes(j.taskStatus?.code));
   const offer=sfCanOfferEdit(j)&&turn.revision===j.revision&&turn===j.discussion.at(-1)&&
     (turn.mode==='local'?turn.suggestion:turn.status==='received');
   const continued=j.editorial?.continuation?.id===turn.id&&j.editorial?.phase==='previs'&&j.plan?.canFilm&&j.board;
@@ -380,7 +380,7 @@ function sfFocus(j){
 }
 function sfShowConversation(j,work){
  const [label,why,next,id]=sfFocus(j);
- const edits=(j.changes||[]).map(c=>sfBubble(esc(c.technical?'已在原稿上复验动作和素材。':c.recast?.positionOnly?'总控已复核第 '+c.recast.fixed.join('、')+' 镜，按原稿保持关闭，运镜和口播不变。':c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。',c.recast?.positionOnly?'目标总控':'我',c.at)).join('');
+ const edits=(j.changes||[]).map(c=>sfBubble(esc(c.projection?'总控已保留原分镜，另存一版动态示意。':c.technical?'已在原稿上复验动作和素材。':c.recast?.positionOnly?'总控已复核第 '+c.recast.fixed.join('、')+' 镜，按原稿保持关闭，运镜和口播不变。':c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。',c.recast?.positionOnly?'目标总控':'我',c.at)).join('');
  const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>
   <div class="sf10-answers"><button class="primary" ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
    ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'<button data-dive="sf-link">检查网络</button>':''}
@@ -406,7 +406,7 @@ function sfKeepAlive(j){
   if($('sf-since'))$('sf-since').textContent='上次更新 '+age+' 秒前 · '+(age>90?'正在等待回执，可导出排错记录':'自动检查中');
  };update();heartbeat=setInterval(update,2000);
 }
-function sfWatch(n){
+function sfWatch(n,consult=false){
  const started=Date.now();
  let id='',polling=false,progress='',stage='',since=started;
  const run=async()=>{
@@ -425,6 +425,11 @@ function sfWatch(n){
      since=r.updated||Date.now();stage=r.taskStatus.label;progress=stage;
     }
     if(r.assembling)progress=r.assembling==='design'?'原稿已保存，正在补设计':'原稿已保存，正在装配并校验';
+    // A finished directing POST can race this read. Let the submitting
+    // page use the short-lived opt-in key before leaving. A stale tab
+    // cannot send anything from this read, even after that grace period.
+    if(consult&&r.state==='draft'&&r.taskStatus?.code==='unsupported'&&
+       Date.now()-r.updated<15000&&t<720)return;
     if(r.state!=='writing'||r.recoverable||r.taskStatus?.canResume)go(r);
    }catch{}finally{polling=false}
   }
@@ -467,9 +472,27 @@ function sfExportText(j){
   for(const v of d.continuation?.views||[])add('构图参考','第 '+v.index+' 镜',v.top?'俯视':'',v.simple?'精简构图':'',({hold:'固定机位',push:'推进',slide:'横移'})[v.move]||'');
   const probe=d.replan||d.repairs;
   const names={repair_fields:'核对分镜字段',align_to_voice:'按定稿重排',sequence:'核对前后动作',second_path:'检查替代顺序',recompose:'按依赖重组画面',recompose_next:'复查可选拍法',recast:'匹配同类可动资产',recast_next:'核验备选构图'};
-  for(const a of probe?.attempts||[])add('本地复核',names[a.key]||'调整画面',a.status==='verified'?'已通过':'未通过');
+  for(const g of probe?.groups||[])if(g.steps.length>1)add('共同依赖','第 '+g.steps.join('、')+' 镜',({timeline:'动作衔接',cast:'主体与同框物件',framing:'构图'})[g.assumption]);
+  for(const a of probe?.attempts||[])add('本地复核',names[a.key]||'调整画面',a.status==='verified'?(d.phase==='previs'?'已通过':'分镜字段通过，原画面未通过'):'未通过');
   for(const g of d.replan?.gaps||[])add('未解决','第 '+g.index+' 镜',g.reason);
-  for(const r of d.repairs?.fixed||[])add('自动修复','第 '+r.index+' 镜',r.reason,'未增加模型调用');
+  if(j.assist){
+   add('单独保留口播',j.assist.reading.frames+' 帧','仅用于试听，整组画面仍未通过');
+   for(const v of j.assist.faults)add('保留原因','第 '+v.index+' 镜',v.reason);
+  }
+  for(const q of [...(d.pastConsults||[]),...(d.consult?[d.consult]:[])]){
+   add('单次模型排错',stamp(q.at),q.status,q.from,q.output);
+   for(const x of q.faults)add('原检查','第 '+x.index+' 镜',x.reason);
+   for(const x of q.remaining||[])add('仍未通过','第 '+x.index+' 镜',x.reason);
+  }
+  if(d.diagnosis){
+   const v=d.diagnosis;
+   add('排错依据',v.basis,'原分镜',v.source);
+   for(const g of v.groups)add('关联镜头',g.steps.join('、'),g.assumption,g.codes.join('、'));
+   for(const a of v.attempts)add('替代方案',a.key==='axis'?'中心投影对照':a.key==='positions'?'相对方位示意':'立面位置对照',a.status==='verified'?'整组通过':'未通过');
+   for(const o of v.original||[])add('原画面检查','第 '+o.index+' 镜',o.names.join('、'),o.reason);
+   add('整组复验',v.checked.length+' 段通过','新增调用',v.extraCalls,v.output||'未采用');
+  }
+  for(const r of d.repairs?.fixed||[])add(d.phase==='previs'?'自动修复':'尝试调整','第 '+r.index+' 镜',r.reason,'未增加模型调用');
   for(const x of d.observations||[])add('画面复验','第 '+x.index+' 镜',x.anchor,x.names.join('、'),x.framing,x.action,x.observed||'',x.reason);
   if(d.checked)add('近作核对',d.checked,'近似稿排除',d.repeated);
   for(const r of d.receipts||[])add('模型调用',r.phase,r.status,stamp(r.at),r.request||r.client||r.operation,r.input,r.output,r.sha256);

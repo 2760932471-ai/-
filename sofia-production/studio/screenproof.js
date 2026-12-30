@@ -587,7 +587,9 @@ function sfScriptProof(task,script,candidate,made,previous,change){
   const keep=previous&&change?.field!=='line:'+(i+1);
   const item=(keep?previous.links:entries)?.find(x=>x?.line===i+1);
   if(!item)continue;
-  const {anchor,subject,mode,zone}=item;
+  const {anchor,mode,zone}=item;
+  const entities=keep&&Array.isArray(item.entities)?item.entities:sfViewParts(item.subject);
+  const subject=entities?.[0]||item.subject;
   if(typeof anchor!=='string'||!line.includes(anchor)||anchor.length<2||anchor.length>32||!choices.includes(mode))continue;
   if(mode==='performance'||sfScreen.actor(line))pending.push({line:i+1,reason:sfScreen.actorMsg});
   else if(mode==='effect')pending.push({line:i+1,reason:'口播承诺了尚不能验证的特效。'});
@@ -599,7 +601,7 @@ function sfScriptProof(task,script,candidate,made,previous,change){
   if(corroborated)stock++;
   const region=mode==='detail'&&['top','base','left','right','center'].includes(zone)?{zone}:{};
   const purpose=['process','result','check','appearance'].includes(item.witness)?{witness:item.witness}:{};
-  links.push({line:i+1,anchor,subject,mode,...region,...purpose,...(candidate.shots?.[i]?.caption===line&&line.length>32?{lineSpan:true}:{})});
+  links.push({line:i+1,anchor,subject,mode,...(entities?{entities}:{}),...region,...purpose,...(candidate.shots?.[i]?.caption===line&&line.length>32?{lineSpan:true}:{})});
  }
  for(const [i,line] of script.lines.entries()){
   const reason=sfScreen.actor(line)?sfScreen.actorMsg:sfFrameNeed(line)==='unsupported'?'口播所述动作没有相应的可动部件。':'';
@@ -1008,6 +1010,7 @@ function sfLayoutFrame(g,s,stock,reason){
 // Compile in isolation. The search below never sends a request, creates an
 // asset or updates a job. Only a chosen proposal gets the normal commit path.
 function sfHasDirection(d,r){
+ if(r?.phase==='diagnose_board')return sfConsultReceipt(d,r);
  if(r?.phase==='direct_approved_script')return true;
  const first=d?.receipts?.[0];
  return !!(r?.phase==='rewrite_and_direct'&&d.redraft&&d.delegated&&d.receipts.length===2&&
@@ -1162,7 +1165,8 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
   }
   return {shots,fixed};
  };
- const adapter=(key,build,opts={})=>({key,build,local:true,cost:0,authorized:true,preserve:true,verified:true,...opts});
+ const adapter=(key,build,opts={})=>({key,build,local:true,cost:0,authorized:true,preserve:true,verified:true,
+  changes:['cast','timeline','framing'],...opts});
  // Rebuild the affected dependency chain in one pass. A contradictory
  // optional item in an otherwise valid shot must not win at cost zero.
  const multi=!scope&&task.plan.automaticAssets&&!task.pendingAssembly&&!Object.keys(task.overrides||{}).length;
@@ -1222,12 +1226,22 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
    plan.stock.some(r=>r.name===g.subject&&r.rig!==g.motion&&!r.fit))};
  let paths;
  const sequence=n=>(paths??=sfActionRoutes(task,plan,rows,issues,scope))[n];
- const repaired=outcomeSupervisor.repair({
+ // The same inspection protocol drives field repairs and later decisions
+ // after assembly. A clean field check is only provisional until the
+ // entire scene has been assembled and checked against the narration.
+ const roots=new Map();
+ const signals=[...feedback.values()].map(({step,code})=>{
+  const g=plan.goals[step-1],source=g?.subject||rows[step-1]?.subject||'step-'+step;
+  if(!roots.has(source))roots.set(source,'part_'+(roots.size+1));
+  return {step,code,dependency:roots.get(source),assumption:code==='composition'?'cast':
+   code==='continuity'?'timeline':'framing'};
+ });
+ const repaired=outcomeSupervisor.investigate({steps:fragments.map(f=>f.index),
   receipt:local?input:receipt,version:d.hash,operation:local?input.operation:legacy?receipt.operation:d.current,
   authorized:task.plan.automaticAssets===true,intact:approvalOK,
-  limit:plan.goals.some(g=>g.restricted&&plan.stock.some(r=>r.name===g.subject&&r.rig!==g.motion&&!r.fit))?4:8,issues:[...feedback.values()],
+  limit:plan.goals.some(g=>g.restricted&&plan.stock.some(r=>r.name===g.subject&&r.rig!==g.motion&&!r.fit))?4:8,
   fingerprint:p=>JSON.stringify([!!p.recast,p.shots])
- },[adapter('recompose',ctx=>recompose(ctx),structural),
+ },signals,[adapter('recompose',ctx=>recompose(ctx),structural),
    adapter('repair_fields',()=>patch()),adapter('align_to_voice',()=>patch(true)),
    adapter('sequence',()=>sequence(0)),adapter('second_path',()=>sequence(1)),
    adapter('recast',ctx=>recompose(ctx,true),fresh),
@@ -1235,7 +1249,8 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
    adapter('recast_next',ctx=>recompose(ctx,true,1),fresh)],proposal=>{
   feedback.clear();
   const ok=compile(proposal);
-  return {ok,version:proposal.draft?.editorial.approval.hash,issues:[...feedback.values()]};
+  const covered=proposal.draft?.board.shots.filter((s,i)=>s.index===fragments[i].index&&s.caption===fragments[i].caption).map(s=>s.index);
+  return {ok,covered,version:proposal.draft?.editorial.approval.hash,issues:[...feedback.values()]};
  });
  if(!repaired.ok){
   const gaps=[...issues].map(([index,r])=>{
@@ -1248,14 +1263,14 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
     g?.ordered?.startsWith('01')||g?.ordered?.length>2?'当前部件无法在一镜内按口播顺序完成动作':r.replace(/。$/,'');
    return {index,reason};
   });
-  d.replan={gaps,attempts:repaired.attempts,extraCalls:0};
+  d.replan={gaps,attempts:repaired.attempts,groups:repaired.groups,extraCalls:0};
   const reasons=gaps.map(x=>'第 '+x.index+' 镜 · '+x.reason).join('。');
   sfDraftError(reasons+'。已核对定稿和可用能力，不能在保留原意的前提下自动修复。没有追加调用。');
  }
  const {draft,blueprints,fixed}=repaired.value;
  delete draft.editorial.replan;
- draft.editorial.repairs={route:repaired.decision.key,fixed,attempts:repaired.attempts,extraCalls:0};
- sfAudit(draft,'local','已按原稿在本地修复'+fixed.map(f=>'第 '+f.index+' 镜（'+f.reason+'）').join('、')+'。口播不变，没有额外调用。');
+ draft.editorial.repairs={route:repaired.decision.key,fixed,attempts:repaired.attempts,groups:repaired.groups,extraCalls:0};
+ sfAudit(draft,'local','已按原稿在本地调整'+fixed.map(f=>'第 '+f.index+' 镜（'+f.reason+'）').join('、')+'。口播不变，没有额外调用。');
  Object.assign(task,draft);
  return blueprints;
 }

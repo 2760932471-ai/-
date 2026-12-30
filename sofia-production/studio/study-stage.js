@@ -130,21 +130,143 @@ export function sfStudyStage(host,board){
   c.restore();
  }
 
+ // Local coordinate system, exactly the edges checked by the planner.
+ function section(view,x,y,scale,u,compact,mode){
+  const {edges:[l,m,r],reference:[a,b],axis}=spec.examples[view];
+  const offset=m-axis,ink=offset?clay:green;
+  c.save();c.translate(x,y);c.scale(scale,scale);c.translate(-150,0);
+  const ratio=compact?1.36:1,gloss=spec.shape==='reflective';
+  const panel=(lo,hi)=>{
+   const w=hi-lo-4;
+   c.save();c.beginPath();c.rect(lo+2,4,w,157);c.clip();
+   if(gloss){
+    const bg=c.createLinearGradient(lo,4,hi,161);
+    bg.addColorStop(0,'#91adae');bg.addColorStop(.36,'#e1eeee');bg.addColorStop(.65,'#c5d9d7');bg.addColorStop(1,'#8daaaa');
+    rect(lo+2,3,w,159,bg);
+    const dx=40*ease(u);
+    for(const z of [lo-102+dx,hi-110+dx]){
+     poly([[z,169],[z+49,169],[z+188,0],[z+139,0]],'#ffffff63');
+     poly([[z+57,169],[z+66,169],[z+205,0],[z+196,0]],'#ffffff59');
+    }
+    line(lo+5,8,hi-5,8,'#ffffffac',2);
+   }else{
+    rect(lo+2,3,w,159,'#dbb695');
+    rect(lo+13,16,w-22,131,null,2,'#bd9674',1.8);
+    line(lo+15,147,hi-11,147,'#f3d9b8',2);
+   }
+   c.restore();
+  };
+  shadow(()=>rect(l-4,-4,r-l+8,174,gloss?'#455d5d':'#74543e',6));
+  panel(l,m);panel(m,r);
+  line(l,165,r,165,gloss?'#7c9697':'#a78769',2.4);
+  const centre=ease(.15+u*2.1);
+  c.save();if(mode==='project')c.globalAlpha=.22;
+  for(const [f,g] of [[l,m],[m,r]]){
+   const h=(f+g)/2;
+   line(h-(g-f-14)*centre/2,-21,h+(g-f-14)*centre/2,-21,ink,2.2*ratio);
+   for(const j of [f+5,g-5])line(j,-26,j,-16,ink,2.2*ratio);
+  }
+  c.restore();
+  if(!compact)label(spec.fixture,150,-55,19,muted,'center',600,345);
+  line(m,1,m,164,ink,4.4*ratio);
+  // Lower reference and the centre line are independent of the division.
+  const bowl=spec.style==='bowl',top=bowl?273:259;
+  if(bowl){
+   rect(a+9,303,b-a-18,51,'#d8ba98',4,'#b08b68');
+   line(a+16,319,b-16,319,'#b18a67',1.4);
+   rect(axis-17,326,34,4,'#896949',2);
+   c.beginPath();c.moveTo(a,top);c.lineTo(a+9,top+29);
+   c.quadraticCurveTo(a+13,top+40,a+32,top+41);c.lineTo(b-32,top+41);
+   c.quadraticCurveTo(b-13,top+40,b-9,top+29);c.lineTo(b,top);c.closePath();
+   c.fillStyle='#fffefb';c.fill();c.strokeStyle='#829492';c.lineWidth=2.1;c.stroke();
+   rect(a,top-6,b-a,12,'#fefdf9',5,'#839493',2);
+   // A short neck under the axis marker keeps the projection visible.
+   rect(axis-6,top-34,12,28,'#829391',2);
+   rect(axis-9,top-38,18,9,'#4f6868',3);
+   rect(axis-10,top-10,20,5,'#58716f',2);
+  }else{
+   if(spec.style==='desk'){
+    for(const pos of [a+9,b-20])rect(pos,top+9,11,84,'#977c60',2);
+    rect(a+20,top+11,b-a-40,24,'#c5a27d',1);
+   }else{
+    rect(a+8,top+8,b-a-16,83,'#d7b58d',3,'#b9916b');
+    line(a+10,top+49,b-10,top+49,'#b9916b',2.3);
+   }
+   rect(a,top,b-a,13,'#f1dcc2',2,'#987355',2);
+  }
+  c.save();
+  if(mode==='split')c.globalAlpha=.18;
+  line(axis,186,axis,362,'#0a7166ba',2.5*ratio,[5*ratio,6*ratio]);
+  const end=168+(top-168)*ease((u-.03)*1.85);
+  line(m,165,m,end,ink,3*ratio,[6*ratio,5*ratio]);
+  if(offset){
+   const width=ease((u-.35)*2.5);
+   line(axis,211,axis+offset*width,211,clay,2.3*ratio);
+   dot(axis,211,3.4*ratio,green);dot(axis+offset*width,211,3.4*ratio,clay);
+  }
+  dot(axis,top,8*ratio,'#fffefa');dot(axis,top,5*ratio,green);
+  dot(m,end,6*ratio,ink);
+  c.restore();
+  if(!compact)label(spec.base+'中心',axis,383,19,green,'center',600,345);
+  c.restore();
+ }
+ function alignment(s,u){
+  if(s.mode==='reference'){
+   section('even',270,255,1+.028*ease(u),u,false,s.mode);
+   const r=14+8*ease(u*2);
+   c.beginPath();c.arc(270,255+(spec.style==='bowl'?273:259)*(1+.028*ease(u)),r,0,Math.PI*2);c.strokeStyle=green;c.lineWidth=2;c.stroke();
+  }else if(s.view==='both'){
+   line(270,190,270,640,'#a6907650',1.8,[6,6]);
+   ['even','offset'].forEach((v,i)=>{
+    const x=i?390:150,ink=i?clay:green;
+    label(i?'一宽一窄':'左右等宽',x,229,24,deep,'center');
+    section(v,x,304,.638+.015*ease(u),soft(1.22*u-i*.17),true);
+    rect(x-82,567,164,46,ink+'15',23);
+    label(i?'偏离中心':'对准中心',x,590,22,ink,'center');
+   });
+  }else{
+   section(s.view,270,255,1+.028*ease(u),u,false,s.mode);
+  }
+ }
+
+ function positions(s,u){
+  const [[x,y],[v,w]]=s.points;
+  const loc=(a,b)=>[270+110*a,408+111*b];
+  const [px,py]=loc(x,y),[qx,qy]=loc(v,w);
+  const item=(a,b,fill,term)=>{
+   const [ox,oy]=loc(a,b);
+   c.save();c.translate(ox,oy);
+   shadow(()=>rect(-92,-53,184,106,'#fdfcf8',16,'#dfdcd2'));
+   rect(-80,-39,40,12,fill,6);
+   label(term,0,10,24,deep,'center',650,158);
+   c.restore();
+  };
+  line(qx,qy,px,py,green,2,[4,6]);
+  dot(qx+(px-qx)*ease(u),qy+(py-qy)*ease(u),6,clay);
+  item(v,w,green,s.terms[1]);item(x,y,clay,s.terms[0]);
+  label('●  观察对象',155,614,19,clay,'center',600);
+  label('●  参照对象',374,614,19,green,'center',600);
+ }
+
  function draw(s,t){
   const study=board.type==='study',u=soft(t);
-  const ink=s.view==='overlap'?clay:green;
+  const ink=s.view==='overlap'||s.view==='offset'?clay:green;
   const frame=s.start+u*(s.frames-1),total=board.shots.length;
   c.save();c.lineCap='round';c.lineJoin='round';
   rect(0,0,540,960,paper);
   rect(29,38,9,27,ink,4);
-  label(study?'正面示意':'口播校对',53,51,22,ink);
+  label(study?spec.kind==='positions'?'方位示意':'正面示意':'口播校对',53,51,22,ink);
   label(String(s.index).padStart(2,'0')+'   /   '+String(total).padStart(2,'0'),508,51,19,muted,'right',500);
   label(s.phase,29,115,38,deep,'left',700);
   rect(25,168,490,501,'#f2eee5',22,'#e6e0d4');
   c.save();c.beginPath();c.rect(32,175,476,487);c.clip();
   for(let x=45;x<=498;x+=25)line(x,175,x,667,'#88735312',1);
   for(let y=191;y<=660;y+=25)line(26,y,514,y,'#88735312',1);
-  if(study&&s.view==='both'){
+  if(study&&spec.kind==='positions'){
+   positions(s,u);
+  }else if(study&&spec.kind==='axis'){
+   alignment(s,u);
+  }else if(study&&s.view==='both'){
    line(270,191,270,641,'#a6907650',1.8,[6,6]);
    [spec.left,spec.right].forEach((v,i)=>{
     const x=i?390:150,colour=v==='above'?green:clay;

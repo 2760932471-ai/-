@@ -63,7 +63,7 @@ function sfCheckMade(b){
   for(let i=0;i<indices.count;i++)sfMeshOk(v.getUint32(n+28+view.byteOffset+4*i,true)<verts.count,'索引越界');
  }
 }
-async function sfStoreShape(env,owner,recipe,local,guard,event={}){
+async function sfStoreShape(env,owner,recipe,local,guard,event={},inspect=false){
  let shape;
  try{shape=sfMakeGeometry(recipe,local)}
  catch(e){
@@ -78,6 +78,9 @@ async function sfStoreShape(env,owner,recipe,local,guard,event={}){
  const sha=await sfHash(bytes),svgSha=await sfHash(svg);
  const id='MAKE-'+(await sfHash(sha+'|'+recipe.name)).slice(0,24);
  const data={recipe,dims,pieces,mount:recipe.mount,origin:local?'组件装配':recipe.stacked?'按分镜分层装配':'按分镜设计',bytes:bytes.length,svgSha};
+ // A proposal under inspection can be measured by the same compiler and
+ // cast before it is entitled to write any mesh, preview or catalogue row.
+ if(inspect)return sfMadeRow({id,name:recipe.name,created:0,sha,data:JSON.stringify(data)});
  await guard();
  for(const [suffix,blob,digest] of [['.glb',bytes,sha],['.svg',encoding.encode(svg),svgSha]]){
   const k=sfModelKey(owner,sha)+suffix;
@@ -98,7 +101,7 @@ function sfKeepDesigns(value){
  if(!Array.isArray(value))return [];
  const list=[];
  for(const entry of value.slice(0,6)){
-  if(!entry||!sfMadeName(entry.name)||!['wall','floor','counter'].includes(entry.mount))continue;
+  if(!entry||!sfEntityName(entry.name)||!['wall','floor','counter'].includes(entry.mount))continue;
   if(Array.isArray(entry.layers)&&entry.mount!=='wall'&&Object.keys(entry).every(k=>['name','mount','layers'].includes(k))){
    try{
     const oriented=[],parts=sfStackParts(entry.layers,oriented);
@@ -115,7 +118,7 @@ function sfKeepDesigns(value){
 function sfAskShapes(task,items,designs){
  const needs=new Map(),stock=sfIndex(SF_LIBRARY.rows);
  const add=(name,alias,n)=>{
-  if(!sfMadeName(name)||!sfMadeName(alias)||sfFindFamily(name))return;
+  if(!sfEntityName(name)||!sfEntityName(alias)||sfFindFamily(name))return;
   const obj=needs.get(name)||{name,aliases:[name],shots:[]};
   if(!obj.aliases.includes(alias))obj.aliases.push(alias);
   if(!obj.shots.includes(n))obj.shots.push(n);
@@ -167,7 +170,7 @@ function sfShapeLimit(task,name,index){
  return sfCreative.scopeLimits(task.plan.goal,task.board.shots,task.intent).byShot.get(index)||
   sfCreative.representation('',shot.visual,primary?t.motion||'still':'still');
 }
-async function sfBuildMissing(env,owner,task,designs,guard){
+async function sfBuildMissing(env,owner,task,designs,guard,inspect=false){
  if(task.board?.version!==4||task.textOnly)return;
  const rows=[],events=[],existing=task.workshop?.rows||[];
  let all=[];
@@ -191,7 +194,7 @@ async function sfBuildMissing(env,owner,task,designs,guard){
    let row;
    if(record){
     row=sfMadeRow(record);
-    try{await sfReadModel(env,owner,row.id,row.sha);await sfReadModel(env,owner,row.id,row.sha,true)}
+    if(!inspect)try{await sfReadModel(env,owner,row.id,row.sha);await sfReadModel(env,owner,row.id,row.sha,true)}
     catch{
      const data=JSON.parse(record.data);
      const restored=sfMakeGeometry(data.recipe,data.origin==='组件装配');
@@ -211,7 +214,7 @@ async function sfBuildMissing(env,owner,task,designs,guard){
     const local=sfBuiltLayout(name);
     const design=local||designs.find(v=>v.name===name);
     if(!design)break;
-    row=await sfStoreShape(env,owner,design,!!local,guard,event);
+    row=await sfStoreShape(env,owner,design,!!local,guard,event,inspect);
    }
    rows.push({...row,aliases,inShots:shots});
    Object.assign(event,{action:event.restored?'从设计恢复':record?'复用':'建模入库',id:row.id,sha:row.sha,origin:row.origin,pieces:row.pieces});
@@ -235,13 +238,13 @@ async function sfBuildMissing(env,owner,task,designs,guard){
  sfBindBoard(task,task.board);
  for(const e of events)sfAudit(task,'workshop',(e.retried?'存储重试 · ':'')+e.action+' · '+e.name+' · 第 '+e.shots.join('、')+' 镜 · '+(e.reason||(e.oriented?'已校准 '+e.oriented+' 处朝向，':'')+(e.adjusted?'已贴合并重新校验，':'')+e.origin+'，'+e.pieces+' 个部件，已回读核验'));
 }
-async function sfWorkshop(env,owner,task,designs,guard){
+async function sfWorkshop(env,owner,task,designs,guard,inspect=false){
  const original=structuredClone(task);
  // Retain only non-persisted layouts from the server checkpoint. Never
  // accept a layout supplied by the repair/revise request.
  const names=new Set(designs.map(d=>d.name));
  const available=[...designs,...(task.unsavedShapes||[]).filter(d=>!names.has(d.name))];
- try{await sfBuildMissing(env,owner,task,available,guard)}
+ try{await sfBuildMissing(env,owner,task,available,guard,inspect)}
  catch{
   Object.assign(task,original);
   if(!original.workshop)delete task.workshop;
@@ -259,7 +262,7 @@ function sfPendingShapes(task){
   const t=task.intent[s.index-1];
   for(const name of [t.subject,...t.props]){
    if(name!==t.subject&&sfMountWord(name))continue;
-   if(!sfMadeName(name)||sfBasin.test(name)||sfFindFamily(name)||sfLocalNames(name).length||sfAssetCodes(name).length||
+   if(!sfEntityName(name)||sfBasin.test(name)||sfFindFamily(name)||sfLocalNames(name).length||sfAssetCodes(name).length||
     /(?:人物|演员|人像|儿童|宠物|动物|水流|出水|动画|开关动作|家人|屋主|业主|男孩|女孩|小孩|宝宝|老人|猫咪|小狗|用户|品牌|照片|客厅全景|整个房间)/.test(name))continue;
    if(sfShapeLimit(task,name,s.index))continue;
    const event=events.find(e=>e.name===name);
@@ -371,7 +374,7 @@ async function sfRecoverCast(env,owner,row,data,body){
 function sfDesignOffer(row,task){
  if(row.state!=='draft'||!sfCanRevise(row,task)||row.result||task.board?.version!==4||
     task.preview||task.pair||task.production||task.textOnly||task.pendingAssembly||task.designStatus||task.changes?.length>=48||
-    !task.model?.id||!task.employee?.id||!task.intent||task.awaitingStorage||task.unsavedShapes)return [];
+    task.study||!task.model?.id||!task.employee?.id||!task.intent||task.awaitingStorage||task.unsavedShapes)return [];
  return sfPendingShapes(task).map(n=>n.name);
 }
 // Charge only after an explicit per-draft confirmation. The existing revision
@@ -402,8 +405,8 @@ async function sfSupplementDesign(req,env,user,owner,row,task,body){
  }},vars(env,req));
  await runtime.binding(req,env,user,false);
  await sfCreateCast(env,owner,row.id,task,[],true,runtime,model,names);
- if(task.editorial)await sfFinalizeBoard(task);
- task.digest=await sfHash(JSON.stringify(sfTake(task.board)));
+ if(task.editorial){await sfFinalizeBoard(task);await sfResolveScene(task)}
+ if(task.board)task.digest=await sfHash(JSON.stringify(sfTake(task.board)));
  if(!task.designStatus)sfAudit(task,'design','已复核目录，未发起额外模型请求。');
  sfAudit(task,'cast',task.plan.gap||'已从原分镜完成选材。');
  const ready=await sfQuery(env,"UPDATE sf8_jobs SET state='draft',updated=?,data=?,issue=NULL WHERE id=? AND owner=? AND state='writing' AND json_extract(data,'$.revision')=?",
