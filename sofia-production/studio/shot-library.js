@@ -645,6 +645,40 @@ function sfRequestedView(s){
  const azimuth=oblique?29:straight||above?5:null;
  return {pitch,azimuth};
 }
+// Choose an observation point only when adjacent evidence is staged with
+// exactly the same default composition. Source wording is preserved so the
+// ordinary asset binder can reproduce the effective camera on every load.
+export function sfSuggestViews(shots,positions,brief,instructions=''){
+ const locked=/(?:机位|视角|角度|运镜|镜头|构图|固定|静帧|静止|静物不动|不动|长镜|一镜到底|不切|留白|不转|不变|同款对照|同框对比|前后对比|对比图|正面|侧面|俯|仰|平视|正视|透视|鸟瞰|航拍)/u;
+ if(!brief||brief.mode==='experience'||locked.test(instructions)||positions.length!==shots.length)return [];
+ const exact=s=>JSON.stringify([s.cast,s.view,s.move,s.camera]);
+ const eligible=(s,i)=>{
+  const refs=positions[i];
+  if(!s?.camera||s.camera.path||s.camera.end||s.cast?.length!==1||s.motion!=='still'||
+   s.view!=='wide'||s.pose!=='show'||s.assembly||s.guide||s.gap||s.quote||s.actor||s.continuity||
+   s.cast[0].from||s.cast[0].to||s.visual.length>190||locked.test(s.visual)||sfRequestedView(s))return false;
+  if(refs.length!==1||refs[0].mode!=='shape'||refs[0].zone||refs[0].witness&&refs[0].witness!=='appearance')return false;
+  return !/(?:同一|对比|并列|同框|复现|回到|开场|定格|保持|首尾|之前|之后|不要|不必|避免|禁止|不换|不切)/u.test(s.visual);
+ };
+ const proposals=[];
+ for(let i=1;i<shots.length;i++){
+  const prev=shots[i-1],s=shots[i];
+  if(!eligible(prev,i-1)||!eligible(s,i)||exact(prev)!==exact(s))continue;
+  const ref=positions[i][0];
+  if(ref.line===positions[i-1][0].line||positions[i+1]?.some(l=>l.line===ref.line))continue;
+  const key=ref.line===brief.turn.line;
+  const focus=ref.observed||s.caption;
+  // Front elevation keeps alignments legible. Oblique viewpoints reveal
+  // depth without crossing the axis. Keep the opening and its callback.
+  const front=/(?:上下|左右|上沿|下沿|齐平|竖直|对齐|一排|排成|间隔|两旁|高度)/u.test(focus);
+  const depth=/(?:里面|内侧|外侧|纵深|上面|侧边|两边|两侧|层次|侧边|拐角|转角)/u.test(focus);
+  if(!key&&!front&&!depth||i===shots.length-1&&!key)continue;
+  if(!key&&(positions[i+1]?.some(l=>l.line===brief.turn.line)||proposals.at(-1)?.index===i))continue;
+  const cue=front?'从正面平视看清相对位置。':depth?'从斜前方略高处观察轮廓。':'从斜前方观察整体结构。';
+  proposals.push({index:s.index,cue});
+ }
+ return proposals;
+}
 export function sfCompareView(shots){
  const first=shots[0].camera;
  const asks=shots.map(sfRequestedView).filter(Boolean);

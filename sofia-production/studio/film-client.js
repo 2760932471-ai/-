@@ -393,6 +393,7 @@ function board(j){
  ${j.recast?`<div class="compact pad" id="sf-refit"><b>${j.recast.positionOnly?'可复核静止位置':'已找到可用补件'}</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>${j.recast.positionOnly?'复核动作':'采用补件'}并另存 v${j.revision+1}</button></div>`:''}
  ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}
  ${j.script.idea?`<div class="pad sf17-idea"><strong>创作思路</strong><p>${esc(j.script.idea)}</p></div>`:''}
+ ${sfDirectionPanel(j,true)}
  <section class="compact pad sf17-voice" aria-label="口播脚本"><h3>口播脚本</h3>
  ${j.script.lines.map(line=>`<p>${esc(line)}</p>`).join('')}</section>
  <h3 class="sf17-shots">逐镜画面</h3>${shots}`,tag('v'+j.revision+' · '+j.board.shots.length+' 镜 · '+(j.board.frames/24).toFixed(1)+' 秒'));

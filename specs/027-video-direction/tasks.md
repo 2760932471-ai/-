@@ -7,22 +7,22 @@
 
 ## US1　选题与编剧（P1，最小可用范围）
 
-- [ ] T003 [US1] 在 sofia-production/tests/video-direction.mjs 先固定 A1–A3 的提示语、循环、不同目的、旧格式与不可拍反例。
-- [ ] T004 [US1] 在 sofia-production/studio/screenproof.js 做独立观众意图、引文与内容进展校对，保持事实门槛。
-- [ ] T005 [US1] 更新 sofia-production/studio/editorial.js 所有写稿与重排路径，按可用性与内容选择，并用本版材料构建策划。
-- [ ] T006 [US1] 在 sofia-production/studio/editorial-client.js 展示本版创作思路和原入口，验证旧稿与手动审稿。
+- [x] T003 [US1] 在 sofia-production/tests/video-direction.mjs 先固定 A1–A3 的提示语、循环、不同目的、旧格式与不可拍反例。
+- [x] T004 [US1] 在 sofia-production/studio/screenproof.js 做独立观众意图、引文与内容进展校对，保持事实门槛。
+- [x] T005 [US1] 更新 sofia-production/studio/editorial.js 所有写稿与重排路径，按可用性与内容选择，并用本版材料构建策划。
+- [x] T006 [US1] 在 sofia-production/studio/editorial-client.js 展示本版创作思路和原入口，验证旧稿与手动审稿。
 
 ## US2　导演（P1）
 
-- [ ] T007 [US2] 在 sofia-production/tests/video-direction.mjs 添加 B1–B3 的重复机位、刻意对照、动作和手动修改检查。
-- [ ] T008 [US2] 让 sofia-production/studio/editorial.js 把策划与可见依据交给分镜，按本版原文映射镜头。
-- [ ] T009 [US2] 复用 sofia-production/studio/shot-director.js 的重绑与取景能力，在副本中改善构图，重验实际镜头与摘要，展示实际处理。
+- [x] T007 [US2] 在 sofia-production/tests/video-direction.mjs 添加 B1–B3 的重复机位、刻意对照、动作和手动修改检查。
+- [x] T008 [US2] 让 sofia-production/studio/editorial.js 把策划与可见依据交给分镜，按本版原文映射镜头。
+- [x] T009 [US2] 复用 sofia-production/studio/shot-director.js 的重绑与取景能力，在副本中改善构图，重验实际镜头与摘要，展示实际处理。
 
 ## US3　复核与返工（P1）
 
 - [x] T010 [P] [US3] 在 sofia-production/tests/voice.mjs 先写 C2 的正常静态、瞬时空白、持续异常、取消与读取失败测试。
 - [x] T011 [US3] 在 sofia-production/studio/voice-film.js 对站内实际画面抽查、原位重绘与重验，保持原片校验。
-- [ ] T012 [US3] 在 sofia-production/tests/video-direction.mjs 核实 C1、C3 自动切换、费用边界、旧版读取和确认稿保护。
+- [x] T012 [US3] 在 sofia-production/tests/video-direction.mjs 核实 C1、C3 自动切换、费用边界、旧版读取和确认稿保护。
 
 ## 发布
 

@@ -179,7 +179,59 @@ export async function checkDecodedVoice(board,samples,signal){
  assertAudible(board,pcm);
 }
 
-export async function videoWithVoice({board,pcm,stage,screen,original,signal,progress,catalogue=[]}){
+// Sample the composition, before subtitles or progress bars are overlaid.
+// Deliberate holds, faint pastels and static comparisons have no motion
+// requirement. No pixel samples or images are put on the job or uploaded.
+export function sfPictureCheck({stage,screen,ctx,fps,create=()=>document.createElement('canvas'),check}){
+ const {width,height}=ctx.canvas,period=Math.max(1,Math.round(fps/2));
+ function sampler(w,h){
+  const canvas=create();canvas.width=w;canvas.height=h;
+  const probe=canvas.getContext('2d',{willReadFrequently:true});
+  if(!probe)throw Error('浏览器无法检查预演画面，原稿和分镜已保留。');
+  return (x,y,b,d)=>{
+   try{
+    probe.drawImage(ctx.canvas,x*width,y*height,b*width,d*height,0,0,w,h);
+    const a=probe.getImageData(0,0,w,h).data;
+    let kept=0;
+    for(let i=0;i<a.length;i+=4){
+     if(a[i+3]<16)continue;
+     if(++kept===1){a[0]=a[i];a[1]=a[i+1];a[2]=a[i+2]}
+     if(Math.max(Math.abs(a[i]-a[0]),Math.abs(a[i+1]-a[1]),Math.abs(a[i+2]-a[2]))>1)return true;
+    }
+    return false;
+   }catch{throw Error('无法读取画面进行检查，已保留原稿和分镜。')}
+  };
+ }
+ const center=sampler(24,32);
+ let full=null,recovered=0,sampled=0;
+ async function draw(shot,i){
+  const t=i/Math.max(1,shot.frames-1);
+  const inspect=i%period===0||i===Math.floor(shot.frames/2)||i===shot.frames-1;
+  for(let attempt=0;attempt<2;attempt++){
+   check();
+   let drawn=false;
+   try{
+    // The WebGL drawing buffer can be discarded as soon as we yield.
+    stage.draw(shot,t);
+    ctx.clearRect(0,0,width,height);
+    ctx.drawImage(screen,0,0,width,height);
+    drawn=true;
+   }catch(e){if(e?.name==='AbortError')throw e}
+   if(drawn){
+    if(!inspect&&!attempt)return;
+    if(center(.08,.20,.84,.48)||(full??=sampler(60,106))(0,0,1,1)){
+     sampled++;recovered+=attempt;return;
+    }
+   }
+   check();
+   if(!attempt)await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  throw Error('第 '+shot.index+' 镜重绘后仍没有有效画面，未导出空白视频。原稿和分镜已保留，可重新打开预演。');
+ }
+ return {draw,get recovered(){return recovered},get sampled(){return sampled}};
+}
+
+export async function videoWithVoice({board,pcm,stage,screen,original,signal,progress,catalogue=[],onPictureCheck}){
  assertAudible(board,pcm);
  const m=await import(voicePath+'mediabunny.mjs');
  if(!await m.canEncodeAudio('aac',{sampleRate:voiceRate,numberOfChannels:1,bitrate:112000})){
@@ -188,7 +240,7 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
  }
  const cues=speechCues(board),total=board.frames/board.fps;
  const check=()=>{if(signal?.aborted)throw Error('已停止合成。')};
- let input,render,track,config,raw;
+ let input,render,track,config,raw,pictures;
  const width=540,height=960,bitrate=2900000;
  const output=new m.Output({format:new m.Mp4OutputFormat({fastStart:'in-memory'}),target:new m.BufferTarget()});
  const audio=new m.AudioSampleSource({codec:'aac',bitrate:112000});
@@ -226,6 +278,7 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
    if(!await m.canEncodeVideo('avc',{width,height,bitrate}))throw Error('当前浏览器不支持 H.264 导出。请用近期版本的 Chrome 或 Edge 打开。');
    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
    const ctx=canvas.getContext('2d',{alpha:false});
+   pictures=sfPictureCheck({stage,screen,ctx,fps:board.fps,check});
    video=new m.CanvasSource(canvas,{codec:'avc',bitrate,keyFrameInterval:2});
    render=async()=>{
     stage.exportSize?.(true);
@@ -237,8 +290,7 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
      for(let i=0;i<shot.frames;i++){
       check();
       const frame=shot.start+i;
-      stage.draw(shot,i/Math.max(1,shot.frames-1));
-      ctx.drawImage(screen,0,0,width,height);
+      await pictures.draw(shot,i);
       const cue=cues.find(c=>frame>=c.start&&frame<c.start+c.frames);
       paintCaption(ctx,cue.text,study);
       if(!study)paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples,shot.guide?.label);
@@ -278,6 +330,8 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
     await checkDecodedVoice(board,new m.AudioSampleSink(a).samples(),signal);
    }
   }finally{verify.dispose()}
+  check();
+  if(pictures)onPictureCheck?.({sampled:pictures.sampled,recovered:pictures.recovered});
   return new Blob([data],{type:'video/mp4'});
  }catch(e){
   try{await output.cancel()}catch{}

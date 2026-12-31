@@ -79,9 +79,35 @@ function sfBindChoices(reset){
  }
  bindExtras();
 }
+function sfDirectionPanel(j,onBoard=false){
+ const d=j.editorial,b=d?.brief;
+ if(!j.script?.lines||b?.version!==1)return '';
+ const labels={open:'创作线索',decision:'选择依据',experience:'体验脉络',learn:'讲解重点',story:'故事转折'};
+ const rows=[[b.opening,'切入'],[b.turn,'关键画面'],[b.ending,'收尾']];
+ const valid=ref=>Number.isInteger(ref?.line)&&typeof ref.words==='string'&&ref.words.length>0&&
+  ref.words.length<=64&&j.script.lines[ref.line-1]?.includes(ref.words);
+ if(!Object.hasOwn(labels,b.mode)||!rows.every(([ref])=>valid(ref)))return '';
+ const seen=new Set();
+ const staging=d.staging?.revision===j.revision&&j.board?.version===4&&j.plan?.canFilm?d.staging:null;
+ const shot=staging&&j.board.shots.find(s=>s.index===staging.turn&&s.caption.includes(b.turn.words));
+ const adjusted=staging?.adjusted?.filter(i=>j.board.shots.some(s=>s.index===i&&!s.gap))||[];
+ const evidence=d.screen?.links?.find(r=>r.line===b.turn.line);
+ const focus=evidence?.observed||evidence?.subject||'';
+ return `<details class="sf-direction"><summary>${labels[b.mode]}${shot?' · 第 '+esc(shot.index)+' 镜':''}</summary>
+ <dl>${rows.map(([ref,name],i)=>{
+  if(seen.has(ref.line))return '';
+  seen.add(ref.line);
+  const key=ref.line===b.turn.line;
+  return `<dt>${key&&j.script.lines.length>2?(j.textOnly?'关键句':'关键画面'):name}</dt>
+  <dd>${esc(ref.words)}${key&&focus?'<small>'+esc(focus)+'</small>':''}</dd>`;
+ }).join('')}</dl>
+ ${adjusted.length?`<p class="note">第 ${esc(adjusted.join('、'))} 镜已换角度，保留原口播和动作。</p>`:''}
+ ${shot&&onBoard?`<button class="sf-jump" type="button" data-previs="${esc(shot.index)}">预览关键镜头</button>`:''}
+ </details>`;
+}
 function sfEvidenceNotes(d){
  const evidence=` ${d?.screen?.compared>1?`<small>同次写稿中比较了 ${d.screen.compared} 个候选，检查话题、结尾和可拍性。</small>`:''}
- ${d?.screen?.logic?.traced?`<details><summary>这条片子要说清什么</summary><p>开头　${esc(d.screen.logic.opening)}</p><p>依据　${esc(d.screen.logic.proof)}</p><p>回应　${esc(d.screen.logic.answer)}</p></details>`:''}
+ ${!d?.brief&&d?.screen?.logic?.traced?`<details><summary>这条片子要说清什么</summary><p>开头　${esc(d.screen.logic.opening)}</p><p>依据　${esc(d.screen.logic.proof)}</p><p>回应　${esc(d.screen.logic.answer)}</p></details>`:''}
  ${d?.consult?`<details><summary>模型排错记录</summary><p>${esc(({verified:'新分镜通过了逐镜检查，已保留原口播。',checking:'正在按这次授权复核分镜。',unknown:'回执待核对，已保留原稿，不会重发。',rejected:'新分镜没有通过复核，原稿和已有分镜仍在。',unused:'没有发出排错请求。'})[d.consult.status]||'原稿已保留。')}</p>${d.consult.faults.map(x=>`<p>第 ${x.index} 镜　${esc(x.reason)}</p>`).join('')}</details>`:''}
  ${d?.replan?.gaps?.length?`<details><summary>查看总控检查过的方案</summary><p>已按原稿核对选材、动作和机位。${d.consult?'模型排错另有记录。':'没有追加模型调用。'}</p>${d.replan.gaps.map(x=>`<p>第 ${x.index} 镜　${esc(x.reason)}。</p>`).join('')}<p>原稿已保留。可以在下方说明哪些内容能改，无需填写镜头参数。</p></details>`:''}
  ${d?.diagnosis?`<details><summary>总控如何处理这次冲突</summary><p>${esc(d.diagnosis.basis)}</p><p>${d.diagnosis.output?'已按定稿重新排成位置示意，核对全部 '+d.diagnosis.checked.length+' 段的口播、标记和时长。原三维分镜已保留，示意图不作为实测依据。':'未找到能说明全部口播的画面，已保留原版本。'}没有新增调用。</p></details>`:
@@ -99,6 +125,7 @@ function sfIdeaContent(j){
  const edits=prior?.diff,changed=edits?[edits.title?'标题':'',edits.idea?'创意':'',edits.changed.length?'第 '+edits.changed.join('、')+' 段':''].filter(Boolean).join('、'):'';
  return `<article class="sf15-script"><small>脚本 v${d?.revision||j.revision}　·　估时 ${esc(seconds)} 秒　·　${esc(d?.angleName||'原稿')} / ${esc(j.skill.name)}</small>
  <h3>${esc(script.title)}</h3><p class="note"><strong>创作思路</strong>　${esc(script.idea)}</p>
+ ${sfDirectionPanel(j)}
  ${d?.newPart?'<p>本集新增　'+esc(d.newPart)+'</p>':''}
  <div class="sf15-lines"><strong class="sf17-label">口播脚本</strong>${script.lines.map((t,i)=>`<p class="${edits?.changed.includes(i+1)?'sf15-diff':''}">${esc(t)}</p>`).join('')}</div>
  ${changed?`<p class="sf15-note">本轮只改了${esc(changed)}。保留 v${prior.revision}。</p>`:''}

@@ -303,14 +303,16 @@ function sfNarration(board,root,original,controller){
     while(!controller.view().stage&&!signal.aborted&&!closed&&Date.now()<end)await new Promise(r=>setTimeout(r,100));
    }
    if(closed||signal.aborted)return;
-   const blob=await videoWithVoice({board,pcm,original,...controller.view(),progress:report,signal});
+   let pictures;
+   const blob=await videoWithVoice({board,pcm,original,...controller.view(),progress:report,signal,onPictureCheck:r=>{pictures=r}});
    if(signal.aborted||closed)return;
    if(url)URL.revokeObjectURL(url);
    url=URL.createObjectURL(blob);
    watch.src=save.href=url;
    watch.hidden=save.hidden=false;make.hidden=true;
    save.download=(original?'成片':board.type==='study'?'动态示意':board.type==='reading'?'分段口播':'三维预演')+'-普通话配音.mp4';
-   progress('有声版已生成，请在离开页面前下载保存。');
+   const audit=pictures?.sampled?'已抽查 '+pictures.sampled+' 帧画面'+(pictures.recovered?'，其中 '+pictures.recovered+' 帧重绘后通过':'')+'。':'';
+   progress('有声版已生成。'+audit+'请在离开页面前下载保存。');
   };
   try{await Promise.race([run(),cancelled])}catch(e){
    if(!pcm){parts=[];cursor=0}

@@ -269,7 +269,7 @@ export function sfWholeSentence(line){
 export function sfTakeOptions(doc){
  if(!doc||Object.keys(doc).length!==1||!Array.isArray(doc.takes)||doc.takes.length<1||doc.takes.length>2)return [];
  return doc.takes.flatMap((item,i)=>{
-  if(!item||Object.keys(item).some(k=>!['title','idea','shots','angleId','storyId'].includes(k))||
+  if(!item||Object.keys(item).some(k=>!['title','idea','shots','angleId','storyId','direction'].includes(k))||
      [item.storyId,item.angleId].some(id=>id!=null&&(typeof id!=='string'||id.length>48)))return [];
   const draft=sfLinkedDraft(item);
   if(!draft||!item.shots.every(s=>typeof s?.visual==='string'&&s.visual.trim()&&
@@ -843,7 +843,7 @@ export function sfEvidenceProgress(lines,links){
  if(Number.isInteger(half)&&half>=2&&sequence.slice(0,half).every((key,i)=>key&&key===sequence[i+half]))
   score-=2;
  for(const [index,raw] of lines.entries()){
-  const v=raw.trim();
+  const v=sfSpokenContent(raw);
   if(/^(?:[一二三四五六七八九十\d]+[、.]|(?:旁白|画外音|选购核对|总结|镜头\s*\d+|结论|第一步|第二步|第三步)[：:])/u.test(v))score-=3;
   if(/(?:一定|肯定|绝对|唯一|标准款|标准的|标准矩形|百分之百)/u.test(v)&&!/(?:不一定|不肯定|未必|不是|并非|无法)/u.test(v))score-=2;
   // One observed example cannot establish a universal classification.
@@ -892,22 +892,101 @@ export function sfDigressionCost(lines,links=[]){
  }
  return Math.min(cost,6);
 }
-// A small tie-break inside each production-readiness tier. Score the
-// spoken text (not self-reported intentions, formula IDs, or the title).
-// An explicit explainer brief outranks preferences for a practical payoff.
+// A presentational cue supplies no information by itself. Remove only
+// standalone cues. "量一量柜口" keeps both the verb and what to measure.
+function sfSpokenContent(line){
+ return line.trim().replace(/^(?:(?:最后|然后|记得|接着|请|再|别忘了|我们|一定要|先|你可以|不妨|务必|大家|来){0,3}(?:确认|检查|试试|试一试|核对|看一看|看看|注意|记住|想一想|对照|比一比)(?:清楚|一点|一下|下|看|吧|哦)?[，,、：:。！？!\s]+)+/u,'');
+}
+// A purpose chooses what to look for. It never authorizes rewriting, a
+// factual claim, a camera, a presenter or an extra model request.
+export function sfViewerPurpose(goal='',angle='auto'){
+ const request=String(goal).normalize('NFKC').replace(/(?:不要|不用|无须|无需|别|禁止|不必|避免|不想|不需要|不做)[^，,。！？!?\n；;]{0,24}/gu,'');
+ if(angle==='experience'||/(?:沉浸|氛围|慢镜|安静|留白|舒缓|无声短片|治愈|纯欣赏|第一视角体验|体验短片|意境)/u.test(request))return 'experience';
+ if(/(?:情感|故事|剧情|叙事短片|微电影|回忆|纪念片|情节|人物志)/u.test(request))return 'story';
+ if(/(?:术语|定义|科普|名词|入门|辨认|教学|教程|概念|字面|怎么区分|如何区分|分别指|什么意思|什么是|怎么分辨|怎么看|辨别|识别|讲解.{0,12}(?:方向|方位|尺寸)|区别是什么)/u.test(request))return 'learn';
+ if(/(?:购买|选购|挑选|怎么选|下单|买哪|选哪|怎么挑|避坑|选型|种草|决策|选对|购物|带货|选款|买前|挑款|怎么买)/u.test(request))return 'decision';
+ return 'open';
+}
+function sfViewerPayoff(lines,mode){
+ if(lines.length<2||mode==='learn'||mode==='experience'||mode==='story')return {value:0,applied:false};
+ const content=lines.map(sfSpokenContent),end=content.at(-1),before=content.slice(0,-1).join('。');
+ const context=/(?:每次|平时|经常|最常|手边|日常|总得|总要|正在|想把|打算|的时候|刚要|却|偏偏|来不及|不好拿|容易漏|再也|还得|一到|下次|拿到|明明|你家|你手上|准备把|刚进|出门|回家|到家|下班|一手|腾不出|每当|常用|拎着)/u.test(before);
+ const linked=sfScreen.related(before,end);
+ // A test has an object or criterion and an observable operation. A
+ // generic imperative, even after repeating a keyword, is not a test.
+ const step=/(?:拿出|拿着|贴出|沿着|走一|比一比|摆在|放在|排在|试试|试着|留出|找一找|量一量|量量|记下|画出|问清|拍下|圈出|标出|带上|对着|对照|挪到|选前|按你|按平常|从.{1,7}量到|量.{1,8}(?:宽|高|长|深|距离)|[把用拿量贴].{2,12}[摆贴放量比走试看拍]|(?:如果|要是|习惯).{2,13}(?:就|先|再|选)|再决定|再选)/u.test(end);
+ const empty=/(?:很重要|要注意|别忘了|赶快下单|还在等什么|记得关注|喜欢就好|你学会了吗|关注我|你值得拥有|总有一款|准没错|闭眼买|值得一试)/u.test(end);
+ const explains=t=>/(?:指的是|就是|叫做|才是|看的是|称为|叫作|方向是|从左到右|从前往后|从上到下)/u.test(t);
+ const middle=content.slice(1,-1);
+ const naming=middle.length>=2&&middle.every(explains)&&!context;
+ const applied=!empty&&step&&end.length>=7&&(linked||context&&/(?:你家|家里|常用|习惯|位置|实际|自己|尺寸|现场|轮廓|平时)/u.test(end))&&
+  !/(?:只要|凡是).{1,16}(?:就是|一定|绝对)/u.test(end);
+ return {applied,value:(context?1:0)+(applied?3:0)-(naming&&!applied?5:0)-(empty||!end?3:0)};
+}
 export function sfAudienceValue(lines,goal=''){
- if(!Array.isArray(lines)||lines.length<2||/(?:术语|定义|科普|名词|入门|辨认|教学|概念|字面|怎么区分|如何区分|分别指|什么意思|什么是|怎么分辨|怎么看|辨别|识别|讲解.{0,12}(?:方向|方位|尺寸)|区别是什么)/u.test(goal))return 0;
- const norm=t=>t.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
- const head=lines[0],end=lines.at(-1),middle=lines.slice(1,-1);
- const echo=new Set(lines.map(norm)).size!==lines.length;
- // Prefer a concrete next move over a circular definition or a slogan.
- const context=/(?:每次|平时|经常|最常|手边|日常|总得|总要|正在|想把|打算|的时候|刚要|却|偏偏|来不及|不好拿|容易漏|再也|还得|一到|下次|拿到|明明|你家|你手上|准备把)/u.test(head+middle.join('。'));
- const step=/(?:拿出|拿着|对照|核对|比一比|试试|确认|检查|留出|找一找|量一量|量量|记下|画出|问清|拍下|圈出|标出|带上|按你|如果.{2,13}就|再决定|再选|先别)/u.test(end);
- const linked=sfScreen.related(head,end)||middle.some(t=>sfScreen.related(t,end));
- const definitions=middle.filter(t=>/(?:指的是|就是|叫做|才是|看的是|称为|叫作|方向是|从左到右|从前往后|从上到下)/u.test(t)).length;
- const namesOnly=definitions>=2&&definitions===middle.length&&!step&&!context;
- const filler=/(?:赶快下单|还在等什么|记得关注|喜欢就好|选对.{0,6}很重要|你学会了吗|关注我|你值得拥有|总有一款)/u.test(end);
- return (context?1:0)+(step&&linked?3:0)-(echo?3:0)-(namesOnly?5:0)-(filler?3:0);
+ if(!Array.isArray(lines)||lines.length<2)return 0;
+ const mode=sfViewerPurpose(goal);
+ if(mode!=='decision'&&mode!=='open')return 0;
+ const echo=new Set(lines.map(v=>sfSpokenContent(v).toLowerCase().replace(/[^\p{L}\p{N}]/gu,''))).size!==lines.length;
+ return sfViewerPayoff(lines,mode).value-(echo?3:0);
+}
+// Count contiguous repeated runs, including a loop inside a longer
+// story. A repeated object alone is not a repeated observation.
+function sfStoryCycles(lines,links){
+ const keys=lines.map((_,i)=>{
+  const l=links.find(r=>r.line===i+1);
+  return l?.observed&&[l.subject,l.observed,l.witness||'appearance',l.zone||''].join('\n');
+ });
+ let repeated=0;
+ for(let n=2;n<=Math.floor(keys.length/2);n++){
+  for(let start=0;start+2*n<=keys.length;start++){
+   const run=keys.slice(start,start+n);
+   if(new Set(run).size>1&&run.every((v,i)=>v&&v===keys[i+start+n]))repeated=Math.max(repeated,n);
+  }
+ }
+ return repeated;
+}
+// Free text supplied as a brief is never copied. Only a literal excerpt of
+// the approved line can identify a beat. Ranking does not read this hint.
+export function sfAssessStory({lines,goal='',links=[],raw,angle='auto'}){
+ const mode=sfViewerPurpose(goal,angle),n=lines.length;
+ if(!n)return {brief:null,cycles:0,value:0};
+ const cue=(hint,i)=>{
+  const line=lines[i];
+  const valid=typeof hint==='string'&&hint.trim().length>=3&&hint.length<=32&&line.includes(hint.trim());
+  const words=valid?hint.trim():[...line].slice(0,32).join('');
+  return {line:i+1,words};
+ };
+ const experiential=mode==='experience'||mode==='story';
+ const content=lines.map(sfSpokenContent);
+ const {applied,value}=sfViewerPayoff(lines,mode);
+ const cycles=sfStoryCycles(lines,links);
+ const clean=content.map(t=>t.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase());
+ let repeats=0,turn=0,weight=-Infinity;
+ const reminder=/(?:记得关注|赶快下单|值得拥有|还在等什么|关注我|你学会了吗|很重要)[呀了吗呢哦！。？?]*$/u;
+ for(const [i,t] of content.entries()){
+  const item=links.find(l=>l.line===i+1);
+  const earlier=clean.slice(0,i);
+  const ref=clean[i];
+  const echo=ref.length>=5&&earlier.some(other=>other===ref||
+   (ref.length>=9&&other.length>=9&&(other.includes(ref)||ref.includes(other))&&Math.abs(other.length-ref.length)<=4));
+  if(echo&&!(experiential&&i===n-1))repeats++;
+  if(n>2&&(!i||i===n-1))continue;
+  const bridge=+(sfScreen.related(t,content[0]))+(+sfScreen.related(t,content.at(-1)));
+  const score=bridge+(item?.observed?2:0)+(item&&/^(?:detail|compare|drawer|chair|doors|tray|route)$/.test(item.mode)?2:0)+
+   (/(?:却|发现|换成|原来|直到|反而|才发现|突然|悄悄|这时|再看|拐|挪|挡|露出|移到|转过|留下|渐渐)/u.test(t)?2:0)-
+   (echo?4:0)-Math.abs(i-(n-1)*.5)/n;
+  if(score>weight){weight=score;turn=i}
+ }
+ const turnIndices=typeof raw?.turn==='string'&&raw.turn.trim().length>=3&&raw.turn.length<=32?
+  lines.flatMap((v,i)=>(n<=2||i>0&&i<n-1)&&v.includes(raw.turn.trim())?[i]:[]):[];
+ if(turnIndices.length===1)turn=turnIndices[0];
+ const brief={version:1,mode,opening:cue(raw?.opening,0),turn:cue(raw?.turn,turn),ending:cue(raw?.ending,n-1)};
+ // Purpose is about the request. An immersive or narrative piece may
+ // revisit its first image and is never rewarded for adding a sales tip.
+ const penalty=experiential?0:cycles*(applied?1:3);
+ return {brief,cycles,repeats,applied,value:value-penalty-Math.min(8,repeats*4)-
+  (experiential&&reminder.test(lines.at(-1))?4:0)};
 }
 function sfFrameFormat(s,goal){
  const bad=(v,max)=>typeof v!=='string'||!v.trim()||v.trim().length>max||sfBlocked.test(v)||/[<>{}\\\u0000-\u001f]/.test(v);

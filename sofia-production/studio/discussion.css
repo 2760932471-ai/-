@@ -210,3 +210,13 @@
 .sf-use-note{line-height:1.65;overflow-wrap:anywhere}
 .sf-use-note [data-sf-use-result]{color:#94500d}
 .sf-shotlist button small.sf-credit{white-space:normal;overflow:visible;display:block;line-height:1.45;margin-top:3px;color:#136359}
+
+.sf-direction{font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.sf-direction>summary{font-weight:600;color:#234e94;cursor:pointer}
+.sf-direction>dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:9px 0 6px;padding-left:12px;border-left:2px solid #ccdfff}
+.sf-direction dt{color:#526585}
+.sf-direction dd{margin:0}
+.sf-direction dd small{display:block;margin-top:2px;color:#526585}
+.sf-direction .sf-jump{min-height:36px;padding-inline:0}
+.sf-direction>.note{margin:8px 0}
+@media(max-width:520px){.sf-direction>dl{gap:5px 9px;padding-left:9px}}

@@ -131,3 +131,44 @@ const readingDict={phones:{},words:{'多':[10,1],'边':[14,1],'长':[11,3],'常'
 for(const t of ['多长','长边'])assert.deepEqual(phonemes(t,readingDict),phonemes(t.replace('长','常'),readingDict));
 for(const t of ['长大','生长','成长'])assert.ok(phonemes(t,readingDict).tones.includes(3));
 console.log('PASS P19 · contextual length reading, growth and compound entries unchanged');
+
+// Empty images are checked before any labels are painted. A valid hold is
+// allowed even if every pixel is identical to the preceding frame.
+{
+ const {sfPictureCheck}=await import('data:text/javascript;base64,'+Buffer.from(mod).toString('base64'));
+ const source={},target={canvas:{width:540,height:960},clearRect(){},drawImage(s){assert.equal(s,source)}};
+ const shot={index:3,frames:49};
+ function run(looks,after=()=>{}){
+  let draw=0,reads=0,clock=[];
+  const stage={draw(s,t){assert.equal(s,shot);clock.push(t);draw++;if(looks[draw-1]==='lost')throw Error('lost')}};
+  const create=()=>({getContext(){return {drawImage(c){assert.equal(c,target.canvas)},getImageData(x,y,w,h){
+   reads++;const kind=looks[Math.min(draw-1,looks.length-1)];
+   if(kind==='denied')throw Error('denied');
+   const data=new Uint8ClampedArray(w*h*4);
+   for(let i=0;i<data.length;i+=4){
+    const n=kind==='empty'?255:kind==='black'?0:kind==='faint'?178+(i%8===0?2:0):i%12?110:132;
+    data.set([n,n,n,kind==='clear'?0:255],i);
+   }
+   return {data};
+  }}}});
+  const audit=sfPictureCheck({stage,screen:source,ctx:target,fps:24,create,check:()=>after(draw)});
+  return {audit,clock,reads:()=>reads};
+ }
+ const still=run(['image']);
+ for(let i=0;i<shot.frames;i++)await still.audit.draw(shot,i);
+ assert.equal(still.clock.length,49);assert.ok(still.reads()>=5&&still.reads()<15);
+ for(const fault of ['lost','empty','clear','black']){
+  const healed=run([fault,'image']);
+  await healed.audit.draw(shot,24);
+  assert.deepEqual(healed.clock,[.5,.5]);assert.equal(healed.audit.recovered,1);
+  const failed=run([fault,fault]);
+  await assert.rejects(failed.audit.draw(shot,0),/第 3 镜/);
+  assert.equal(failed.clock.length,2);
+ }
+ const faint=run(['faint']);await faint.audit.draw(shot,48);assert.deepEqual(faint.clock,[1]);
+ const stop=run(['empty','image'],d=>{if(d)throw Error('操作取消')});
+ await assert.rejects(stop.audit.draw(shot,0),/取消/);assert.equal(stop.clock.length,1);
+ const denied=run(['denied']);await assert.rejects(denied.audit.draw(shot,0),/读取|检查/);
+ assert.equal(denied.clock.length,1);
+ console.log('PASS · sampled frames before labels, redraw once, no static false positives, cancellation and read errors');
+}
