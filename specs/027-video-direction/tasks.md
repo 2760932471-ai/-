@@ -42,6 +42,9 @@
 - [ ] T020 [US2] 以构建后的 studio.js 与真实镜头索引验收重点镜头链接、合并拆分、旧版本、不可用选项和文本转义，复查展示的画面信息。
 - [ ] T021 [US3] 核对实际三维模型的走位、渲染遮挡、固定机位和本机抽样。复查在模板之外仍能工作，记录证据和已知范围。
 
+- [ ] T022 [US2] 在 sofia-production/tests/video-direction.mjs 补目录基础模型遗漏口播部件对照，在 studio/shot-director.js、studio/shot-library.js 按本镜资产和已登记关系复核。避免添加产品分支。
+- [ ] T023 [US2] 在 sofia-production/tests/direction-stage.mjs 核对三维试走的可见范围，调整 studio/shot-library.js 的取景与 studio/shot-preview.js 的视觉层级，输出独立的姿态对照。
+
 ## 顺序和并行
 
 先规格和失败用例，按 US1、US2、US3 验收。T010 可独立执行。涉及发布的工作需先通过回归。每个用户故事的验收可按 quickstart.md 单独进入。
