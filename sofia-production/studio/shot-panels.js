@@ -5,7 +5,7 @@ const photo=id=>/^MAKE-[a-f0-9]{24}$/.test(id)?'/api/sofia/studio/media/made/'+i
 const group={NOAH:'诺亚',CALE:'卡乐',ROYAL:'Royal 皇家',NINI:'NINI 轻法式',FAYVEN:'Fayven Master',COMMON:'通用软装'};
 const motion={still:'静物展示',doors:'双门联动',chair:'拉出餐椅',drawer:'抽屉滑轨',tray:'托盘提放'};
 const makeOptions=(items,selected)=>Object.entries(items).map(([v,n])=>`<option value="${esc(v)}" ${selected===v?'selected':''}>${esc(n)}</option>`).join('');
-const link=id=>'/sofia-film?view=assets&amp;model='+encodeURIComponent(id);
+const link=id=>'/#ai-config/assets?model='+encodeURIComponent(id);
 const $=id=>document.getElementById(id);
 const format=t=>new Date(t).toLocaleString('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 function cards(rows,compact=false){
@@ -31,7 +31,7 @@ export function sfCastingPlan(plan,choice,failed){
  return `<p class="sf-decision pad${info.unresolved?' pending':''}">${text}</p>${info.suggestion?`<p class="note pad">${esc(info.suggestion)}</p>`:''}
  <p class="note pad">${first.length?'以下为'+esc(name)+'候选。成稿后按每一镜的主体、配件和动作重新选择。':'成稿后逐镜核对主体和配件。缺少静物时，总控会尝试设计、建模、校验并入库。'}</p>
  ${cards(first,true)}
- <p class="note pad"><a href="/sofia-film?view=assets" target="_blank" rel="noopener">查看全部 81 件重建资产 ↗</a>　<a href="/sofia-film?view=assets&amp;set=made" target="_blank" rel="noopener">自主建模 ↗</a></p>${sfSourceCard(info)}`;
+${sfSourceCard(info)}`;
 }
 export function sfPageOptions(info){
  if(!info?.pages?.length||info.need.local)return '';
@@ -73,7 +73,7 @@ export function sfReadEdit(i){
 
 export function sfPrevis(j,catalogue){
  const study=j.board.version===1&&['study','reading'].includes(j.board.type);
- const label=j.board.type==='reading'?'分段口播':'动态示意预演';
+ const label=j.board.type==='reading'?'分段口播':j.references?.items.length?'三维外观与位置示意':'动态示意预演';
  const count=j.board.shots.filter(s=>!s.gap&&(study||s.cast?.length)).length;
  const retained=j.taskStatus?.code==='unsupported'&&!(study&&j.assist?.reading===j.board);
  return `<section class="box sf-previs${study?' sf-study':''}" id="sf-previs"><div class="flex between wrap"><h2>${study?label:retained?'历史预演':'分镜预演'}</h2><span class="chip">${study?count+' 段 · '+(j.board.frames/24)+' 秒':retained?'仅供回看':count+' / '+j.board.shots.length+' 镜已匹配'}</span></div>
@@ -85,9 +85,13 @@ export function sfPrevis(j,catalogue){
   </div>
   <div class="sf-shotlist"><p class="note">${study?label:'站内三维预演'} · 9∶16</p>${j.board.shots.map(s=>{
    const hero=study?null:catalogue.find(c=>c.id===s.assets[0]);
+   const item=study&&j.references?.items?.find(v=>v.index===s.index);
+   const usage=j.assetUse?.segments.find(v=>v.index===s.index);
+   const credit=item?'外观参考 · '+item.name+'（'+item.source+'）':!study&&usage?
+    (j.assetUse.kind==='full'?'三维主画面':'候选')+' · '+[...new Set(usage.items.map(m=>m.source))].join('、'):'';
    return `<button type="button" data-shot="${s.index}" aria-pressed="false">
     <span>${String(s.index).padStart(2,'0')}</span>
-    <div><b>${esc(s.phase)}</b><small>${esc(study?s.caption:s.gap?'待处理 · '+s.gap:hero?.name)}${!study&&!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small></div>
+    <div><b>${esc(s.phase)}</b><small>${esc(study?s.caption:s.gap?'待处理 · '+s.gap:hero?.name)}${!study&&!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small>${credit?`<small class="sf-credit">${esc(credit)}<span data-sf-playback="${s.index}"></span></small>`:''}</div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
     ${j.board.shots.some(v=>v.guide?.kind==='seated')?'<p class="note sf18-guide">坐姿和伸腿动作仅在站内预演与本机导出的有声预演中显示。空间大小请到现场试坐确认。Blender 版本保留实物模型和机位，不含这层人物示意。</p>':''}
     <p class="note">${study?(j.board.type==='study'?'动态示意只说明位置关系，不能据此确定尺寸。':'这一版用于核对断句、时长和配音。尚无经核对的场景画面。'):'站内可检查构图、动作和字幕。需要更细的光影、反射和材质时，可另选 Blender 精渲。'}</p>
@@ -325,7 +329,12 @@ function sfNarration(board,root,original,controller){
   if(url)URL.revokeObjectURL(url);
  }};
 }
-export function sfMount(board,root,original=null,catalogue=[]){
+export function sfMount(board,root,original=null,catalogue=[],usage={}){
+ const report=(i,state)=>{if(!stopped)usage.report?.(i,state)};
+ // In the configuration page the trial is in a shadow root. In a film
+ // the existing controls are part of the page document.
+ const scope=root.getRootNode?.()||document;
+ const $=id=>scope.getElementById(id);
  const host=$('sf-canvas'),msg=$('sf-status'),poster=$('sf-fallback'),slider=$('sf-seek'),play=$('sf-play'),time=$('sf-time');
  const choices=[...root.querySelectorAll('[data-shot]')];
  const {shots,frames,fps}=board;
@@ -363,12 +372,14 @@ export function sfMount(board,root,original=null,catalogue=[]){
   raf=requestAnimationFrame(tick);
  }
  function fallback(s){
+  if(!study)report(s.index,'poster');
   stop();notice(study?'浏览器无法绘制示意，请查看分段。':'三维预演不可用，当前为主件参考图。',s.assets?.[0]);play.disabled=true;
  }
  function show(s){
   try{
    notice('');
-   player.draw(s,(frame-s.start)/(s.frames-1));
+   player.draw(s,(frame-s.start)/Math.max(1,s.frames-1));
+   if(!study)report(s.index,'drawn');
    if(playing&&narration?.move(frame)===false)return false;
    const next=shots[s.index];
    if(next&&!next.gap&&s.start+s.frames-frame<=fps*2&&!player.ready(next)&&!navigator.connection?.saveData)
@@ -379,7 +390,7 @@ export function sfMount(board,root,original=null,catalogue=[]){
  async function load(s,token){
   try{
    if(study){
-    if(!player)player=sfStudyStage(host,board);
+    if(!player)player=sfStudyStage(host,board,usage.references,report);
     await player.load(s);
     if(!stopped&&serial===token&&show(s))arm();
     return;

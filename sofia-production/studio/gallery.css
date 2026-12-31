@@ -81,3 +81,14 @@
 .sg .sg-examples img{display:block;width:100%;aspect-ratio:9/16;object-fit:contain;border-radius:8px}
 .sg .sg-examples figcaption{margin-top:7px;text-align:center}
 @media(max-width:690px){.sg .sg-examples{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* The same gallery is scoped inside the configuration pane. */
+:host{display:block;min-width:0;max-width:100%;color:#172034;font:16px/1.62 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;--ink:#172034;--dim:#65728a;--line:#e6eaf2;--blue:#0755df}
+.sf-config-gallery{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.sf-config-gallery .sg-head{border:0;padding:4px 0 16px;margin:0}
+.sf-config-gallery .sg-kicker{display:none}
+.sf-config-gallery .sg-head h2{font-size:18px}
+.sf-config-gallery .sg-issue{padding:12px 0;color:#904816}
+.sf-config-gallery .sg-issue button{margin-left:12px}
+.sf-config-gallery .sg-made [disabled]{opacity:.5;cursor:not-allowed}
+@media(max-width:640px){.sf-config-gallery .sg-body{padding:12px}.sf-config-gallery .sg-item{min-width:0}.sf-config-gallery .sg-grid{gap:10px}}

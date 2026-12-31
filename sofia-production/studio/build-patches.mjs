@@ -17,7 +17,10 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
  ${read('workspace.js')}
  function directorySkills(){`);
   s=once(s,'   const pack=(data().contentPacks||[]).find','   content+=sfEmployeeFormulas(e);\n   const pack=(data().contentPacks||[]).find');
-  s=once(s,"if(tab==='connectors')body=connectorsUI.page();","if(tab==='connectors')body=sfStudioConnectors()+connectorsUI.page();");
+  s=once(s,"if(tab==='connectors')body=connectorsUI.page();",`if(tab==='assets'&&sofiaStudioEnabled())body='<section data-sf-library aria-label="三维资产库"></section>';
+ else if(tab==='connectors')body=sfStudioConnectors()+connectorsUI.page();`);
+  s=once(s,"'配置总控和数字员工可以调用的技能、模型与连接器。'","sofiaStudioEnabled()?'管理总控和数字员工可用的技能、模型、连接器和三维资产。':'配置总控和数字员工可以调用的技能、模型与连接器。'");
+  s=once(s,"const primaryTab=['market'","if(sofiaStudioEnabled())sections.push(['assets','三维资产库']);\n const primaryTab=['market'");
   s=once(s,'return {detachEditor,attachEditor,routeModelForm','return {sfRefreshNodes,detachEditor,attachEditor,routeModelForm');
   s=once(s,"const local=data().skills.filter(item=>!item.id.startsWith('planning.'))",
    "const local=data().skills.filter(item=>!item.id.startsWith('planning.')&&(!sofiaStudioEnabled()||(!['browser.investigate','copy.video'].includes(item.id)&&!sfFormulas.some(f=>f.id===item.id))))");
@@ -36,7 +39,6 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
   const link="${r.usable?'<a class=\"sv-link\" href=\"/sofia-film?source='+encodeURIComponent(r.id)+'\">写脚本</a>':btn('info','查看原因','sv-link',r.id)}";
   s=once(s,"${r.usable?btn('write',icon('edit')+'写脚本','sv-link',r.id):btn('info','查看原因','sv-link',r.id)}",link);
   s=once(s,"${r.usable?btn('write','写脚本','sv-primary',r.id):","${r.usable?btn('write','打开原任务表单','sv-btn',r.id)+'<a class=\"sv-primary\" href=\"/sofia-film?source='+encodeURIComponent(r.id)+'\">写脚本</a>':");
-  s=once(s,"const tools=btn('about'","const tools='<a class=\"sv-btn\" href=\"/sofia-film?view=assets\">三维资产</a>'+btn('about'");
   s=once(s,' ${ctx.config.hostedLibrary&&!saved?',` <div class="sv-host-intro"><strong>原创短视频</strong><span>选一条灵感，总控会列出可用资料、推荐写法和能拍的动作。</span><a class="sv-btn" href="/sofia-film?source=studio-royal">看皇家餐厨选题</a><a class="sv-link" href="/sofia-film?view=works">查看制作记录</a></div>
  <details class="sf8-examples"><summary>历史试片与原任务入口</summary>
  \${ctx.config.hostedLibrary&&!saved?`);
@@ -56,7 +58,14 @@ export function applyPatches({backend,once,patch,put,read,SF_SKILLS}){
  patch('app.js',s=>once(s,'${recordUI.bin()}<button class="primary" data-new>',`\${browserWorkspace()==='sofia'&&state.agentBrowserStatus?.sofiaConnection?.runtime==='sites'?'<a class="staff-link" href="/sofia-film">短视频任务</a> <a class="staff-link" href="/sofia-film?view=works">制作记录</a>':''}\${recordUI.bin()}<button class="primary" data-new>`));
  patch('app.js',s=>once(s,'  await videoUI?.tick();','  await videoUI?.tick();\n  void workforceUI.sfRefreshNodes();'));
  patch('app.js',source=>{
-  let s=once(source,'function workspaceHome(){',read('intent.js').replace(/^export /gm,'')+'\n'+read('task-bridge.js')+'\nfunction workspaceHome(){');
+  let s=once(source,'function workspaceHome(){',read('library-config.js')+'\n'+read('intent.js').replace(/^export /gm,'')+'\n'+read('task-bridge.js')+'\nfunction workspaceHome(){');
+  s=once(s,"const [view,tab,section,item]=route.split('/');",`const sfAssets=sfLibrarySuffix(route);
+ const [view,tab,section,item]=(route.startsWith('ai-config/assets?')?'ai-config/assets':route).split('/');`);
+  s=once(s,"state.configTab=['connectors','market'",`state.configTab=state.view==='ai-config'&&tab==='assets'&&browserWorkspace()==='sofia'?'assets':['connectors','market'`);
+  s=once(s,"'ai-config/'+state.configTab:state.view;","'ai-config/'+state.configTab+(state.configTab==='assets'?sfAssets:''):state.view;");
+  s=once(s,'if(videoPage)videoUI.show(videoPage);',`if(sfKeepDirectory(videoPage)){ /* Preserve the current search, dialog and WebGL context. */ }
+ else if(videoPage)videoUI.show(videoPage);`);
+  s=once(s,'}[state.view])();}', '}[state.view])();if(sfInDirectory())void sfOpenDirectory();}');
   s=once(s,'function historyRow({g,status,detail}){','function historyRow({g,status,detail}){\n if(g.sfLink&&sofiaVideoHere())return sfHistoryVideo({g,status,detail});');
   s=once(s,'function historyParts(){\n const rows=state.goals.map(g=>{','function historyParts(){\n const rows=sfJoinInbox(state.goals.map(g=>{');
   s=once(s,' });\n const filters=inboxFilters.filter',' }));\n const filters=inboxFilters.filter');

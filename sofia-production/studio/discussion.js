@@ -242,9 +242,16 @@ function sfTalkShot(text,j){
 }
 function sfTalkLocal(j,text){
  const index=sfTalkShot(text,j),s=j.board?.shots?.[index-1];
+ if(j.assetUse&&/资产|选材|模型文件|三维物件|三维参考|用.{0,3}(?:哪个|哪些|什么|哪几).{0,3}模型|模型.{0,3}(?:用了|用到|来源)/u.test(text)&&
+   !/计费|费用|单价|调用|用量|回执/u.test(text)){
+  const explicit=/第?\s*(?:\d{1,2}|十[一二三四五六]?|[一二三四五六七八九两])\s*(?:个)?(?:镜|幕|段)|最后|收尾|结尾/u.test(text);
+  const selected=explicit&&(j.board||j.study)?.shots?.some(x=>x.index===index);
+  if(!explicit||selected)return {answer:sfAnswerAssets(j,selected?index:null),...(selected?{shot:index}:{})};
+ }
  if(j.study){
   const panel=j.study.shots[index-1];
-  if(panel)return {answer:'第 '+index+' 段口播是「'+panel.caption+'」。'+panel.visual,shot:index};
+  if(panel)return {answer:'第 '+index+' 段口播是「'+panel.caption+'」。'+
+   (j.references?.items.some(v=>v.index===index)?sfAnswerAssets(j,index):'')+panel.visual,shot:index};
   if(/配音|声音|旁白|有声/u.test(text))return {answer:'在「交付物与分镜」中点「试听旁白」。可以调为舒缓，试听与有声版使用同一份本机旁白。'};
   if(/几镜|多少段|第.{1,3}镜|多少秒|多长/u.test(text))return {answer:'这版已排好 '+j.study.shots.length+' 段，共 '+j.study.frames/24+' 秒。'};
  }
@@ -355,6 +362,7 @@ async function sfDiscuss(req,env,user,owner,row,t,b){
    }
    return sfReply({turns:record.turns,refresh:true});
   }
+  if(!direction?.pause&&!direction?.id)await sfDescribeAssets(env,row,j);
   Object.assign(turn,direction?.pause?{answer:'已记下先暂停的要求。没有启动新的制作步骤。'}:
    direction?.id?{answer:sfContinuedAnswer(j)}:sfTalkLocal(j,text));
   if(/改写|改成|调整|换成|改为|改一下|希望|优化|去掉|删掉|重新|重写|我想|能否改|建议|替换/u.test(text))turn.suggestion=true;

@@ -99,7 +99,7 @@ function sfTaskName(j){
  return j.taskTitle||j.source?.title||j.title||'视频任务';
 }
 function nav(id,title,filmTitle=''){
- const area=id==='works'||id==='assets'?'works':id==='read'?'inspiration/discover':'overview';
+ const area=id==='works'?'works':id==='read'?'inspiration/discover':'overview';
  document.querySelectorAll('[data-rail]').forEach(a=>a.classList.toggle('active',a.dataset.rail===area));
  if($('recents'))$('recents').innerHTML=jobs().slice(0,4).map(j=>`<a href="${jobPath(j)}" title="${esc([sfTaskName(j),j.title!==sfTaskName(j)&&j.title].filter(Boolean).join(' · '))}">${esc(j.title||sfTaskName(j))}</a>`).join('')||'<a href="/#inspiration/discover">从灵感库开始 →</a>';
  $(id).className='on';$('head').textContent=title;document.title=title+' · 索菲亚';
@@ -134,7 +134,7 @@ function field(k,label,n,placeholder){
  return `<label class="pad">${label}<input id="${k}" maxlength="${n}" placeholder="${esc(placeholder)}" value="${esc(choice[k])}"></label>`
 }
 function assetLinks(ids){
- return (ids||[]).map(id=>`<a href="/sofia-film?view=assets&amp;model=${encodeURIComponent(id)}">${esc((data.catalogue||data.inventory)?.find(r=>r.id===id)?.name||id)}</a>`).join(' · ');
+ return (ids||[]).map(id=>`<a href="/#ai-config/assets?model=${encodeURIComponent(id)}">${esc((data.catalogue||data.inventory)?.find(r=>r.id===id)?.name||id)}</a>`).join(' · ');
 }
 function scopeNote(plan){
  const info=plan.research,ev=plan.evidence,check=plan.check,waiting=['queued','rendering'].includes(check?.state);
@@ -185,7 +185,6 @@ function author(){
   ${dynamic?sfCastingPlan(checked,choice,failed):`<p class="pad">${esc(scene?.name||'缺匹配资产')}</p>`}
   ${scene?`<p class="note">${esc(scene.fix)}</p>`:''}
   ${scene?.rebuilt?`<p class="note pad">${assetLinks(scene.assets)}</p><p class="note">R1 按参考图重建，尺寸待实物复核。</p>`:''}
-  ${dynamic?'':'<p class="note pad"><a href="/sofia-film?view=assets">查看三维资产库 →</a></p>'}
   ${plan.gap?`<p class="warn pad">${esc(plan.gap)}</p>`:''}
   ${dynamic?'':`<label class="check"><input type="checkbox" id="script-only" ${scriptOnly||!plan.canFilm?'checked':''} ${!plan.canFilm?'disabled':''}>仅写脚本与建议分镜</label>`}
   <div class="line"></div>${dynamic&&!checked?'':scopeNote(plan)}`,tag(dynamic?'81 件原库 · 可自主建模':plan.canFilm?cover:'仅分镜'));
@@ -383,7 +382,7 @@ function board(j){
  ${j.designStatus?`<p class="note pad">${esc(j.designStatus)}${j.designReceipt?` · 输入 ${j.designReceipt.input} / 输出 ${j.designReceipt.output} tokens`:''}</p>`:''}
  ${j.buildAvailable?`<div class="compact pad"><b>可重新装配</b><p class="note">保留原稿，不调用写稿模型或 GPU。</p><button class="primary pad" data-build>核对模型并另存 v${j.revision+1}</button></div>`:''}
  ${j.recast?`<div class="compact pad" id="sf-refit"><b>${j.recast.positionOnly?'可复核静止位置':'已找到可用补件'}</b><p>${esc(j.recast.note)}</p><p class="note">原稿保留，不会再次调用模型。${esc(j.recast.gap)}</p><button class="primary pad" data-refit>${j.recast.positionOnly?'复核动作':'采用补件'}并另存 v${j.revision+1}</button></div>`:''}
- ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。<a href="/sofia-film?view=assets&amp;set=kitchen" target="_blank" rel="noopener">查看厨房补件</a>${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}
+ ${j.board.shots.some(s=>s.cast?.some(c=>c.fit))?`<p class="note pad">已加载试作补件。口播不变，设备和动线仅供内部示意。${j.board.shots.some(s=>s.cast?.some(c=>c.fit&&c.id==='FAYVEN.K01'))?`　<a href="${route}media/fittings/SINK.01.glb" download>下载水槽与龙头 GLB</a>`:''}</p>`:''}
  ${j.script.idea?`<div class="pad sf17-idea"><strong>创作思路</strong><p>${esc(j.script.idea)}</p></div>`:''}
  <section class="compact pad sf17-voice" aria-label="口播脚本"><h3>口播脚本</h3>
  ${j.script.lines.map(line=>`<p>${esc(line)}</p>`).join('')}</section>
@@ -515,7 +514,7 @@ function show(j){
  if(film)panel+=sfRelayPanel(j)+(j.pair&&j.state!=='ready'||!j.pair&&j.board?.version===4&&j.plan?.canFilm&&j.state==='draft'&&!data.nodes?.film?.online?'':reviewPanel(j));
  if(!film&&j.link)panel+=`<p class="note pad">${esc(j.link.question)}</p><a href="/sofia-film?resume=${esc(j.id)}" class="btn pad">返回原创作计划 →</a>`;
  if(!j.commission&&(active||j.state==='draft'))panel+='<button class="push" id="cancel">停止本次任务</button>';
- if(film&&!j.scene&&j.board)panel+='<p class="muted pad">该素材没有匹配的三维资产，已保存脚本与分镜。</p>';
+ if(film&&!j.scene&&j.board&&j.board.version!==4)panel+='<p class="muted pad">该素材没有匹配的三维资产，已保存脚本与分镜。</p>';
  if(j.commission)panel='<p class="note pad">独立联调 · 使用云机 Qwen3-8B 现场写稿，仅用灵感库演示素材，未使用个人绑定。</p>'+panel;
  let proof=film?section('创作依据',`<p class="pad">${esc(j.source.title)}</p><p class="note smalltop">${esc(j.source.rights)}</p><div class="line"></div><p>${esc(j.employee.name)}</p><p class="note">${esc(j.skill.name)} v${j.skill.version} · ${esc(j.model.model)}</p>
   ${j.receipt?`<details class="pad"><summary>模型回执与用量</summary><p class="note">${j.receipt.engine?esc(j.receipt.engine)+' · 本地模型推理<br>':''}${j.receipt.input} 输入 · ${j.receipt.output} 输出 tokens<br>${j.receipt.seconds} 秒 · ${esc(j.receipt.finish)}<br>${j.receipt.request?'请求编号':'任务编号'}　${esc(j.receipt.request||j.receipt.client)}<br>文稿 SHA-256　${esc(j.receipt.sha256)}<br>分镜 SHA-256　${esc(j.digest)}<br>${result?.sha256?'成片 SHA-256　'+esc(result.sha256):''}</p></details>`:''}`):section('页面来源',`<a class="readurl" target="_blank" rel="noopener noreferrer" href="${esc(j.url)}">${esc(j.url)}</a>`);
@@ -528,7 +527,7 @@ function show(j){
  if(film)bindProduction(j);
  if(j.editorial)sfBindIdea(j);
  if(film&&j.board?.version===4){
-  disposePrevis=sfMount(j.board,app,ready&&result?.verified?{url:media+'.mp4',sha:result.sha256}:null,data.catalogue);
+  disposePrevis=sfMount(j.board,app,ready&&result?.verified?{url:media+'.mp4',sha:result.sha256}:null,data.catalogue,sfMediaSession(j));
   for(const dub of app.querySelectorAll('[data-dub]'))dub.onclick=()=>{
    sfSwitchPane('work');
    const target=app.querySelector('[data-sf-voice]');
@@ -577,16 +576,6 @@ function reader(){
 async function init(){
  const view=qs.get('view'),job=qs.get('job');
  if(job)return detail(job);
- if(view==='assets'){
-  data={jobs:[]};nav('assets','三维资产库');
-  const [book]=await Promise.all([api('archive'),import('./studio-gallery.js')]);
-  window.sfGallery(app,book);
-  if(book.rows?.every(x=>x.casting)){
-   const {connectTrial}=await import('./studio-try.js');
-   connectTrial(app,book,qs.get('try')==='1');
-  }
-  return;
- }
  data=await api(view==='works'||view==='read'||view==='example'?'events':'options');
  if(view==='example'){const current=await api('example');return detail(current.id)}
  if(view==='works'){nav('works','制作记录');app.innerHTML=historyCard();watchHistory();return}

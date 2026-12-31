@@ -1,6 +1,71 @@
-// A standalone 9:16 elevation study. Each pose comes from a checked
-// narration fragment. This renderer has no network access or 3D asset IDs.
-export function sfStudyStage(host,board){
+// Optional GLB cutaways. The detached WebGL stage uses the same checksums,
+// session and camera implementation as a complete 3D take. The single
+// visible 2D canvas is also the source for the voiced export.
+function sfReferencePlayer(items,report){
+ const parts=new Map(items.map(v=>[v.index,v]));
+ const loaded=new Map(),pending=new Map();
+ let stage,screen,disposed=false,large=false,epoch=0;
+ function drop(){
+  epoch++;
+  try{stage?.dispose()}catch{}
+  stage=screen=null;
+  for(const [i,v] of loaded)if(v)loaded.delete(i);
+ }
+ function fail(i){
+  if(disposed)return;
+  loaded.set(i,false);report(i,'fallback');
+ }
+ async function prepare(item){
+  const {index:i,take}=item,version=epoch;
+  if(!window.sfStage)await import('./studio-engine.js');
+  if(disposed||epoch!==version)return;
+  if(!stage){
+   const host=document.createElement('div');
+   stage=window.sfStage(host);screen=host.querySelector('canvas');
+   if(large)stage.exportSize(true);
+  }
+  await stage.load(take);
+  if(disposed||epoch!==version)return;
+  if(!screen||!stage.ready(take))throw Error('三维外观参考未就绪');
+  loaded.set(i,true);report(i,'ready');
+ }
+ function load(s){
+  const item=parts.get(s.index);
+  if(!item||disposed||loaded.has(s.index))return Promise.resolve();
+  if(pending.has(s.index))return pending.get(s.index).promise;
+  const i=s.index;
+  report(i,'loading');
+  let timer,finish;
+  const until=new Promise(ok=>{finish=ok;timer=setTimeout(()=>{
+   if(!disposed){drop();fail(i)}
+   ok();
+  },6500)});
+  const promise=Promise.race([prepare(item),until]).catch(()=>fail(i)).finally(()=>{
+   clearTimeout(timer);pending.delete(i);
+  });
+  pending.set(i,{promise,finish});
+  return promise;
+ }
+ function paint(s,t,blit){
+  const item=parts.get(s.index);
+  if(!loaded.get(s.index)||!item||disposed)return;
+  const frame=t*(s.frames-1),end=item.take.frames;
+  if(frame>=end)return;
+  try{
+   stage.draw(item.take,frame/Math.max(1,end-1));
+   if(screen.dataset.models!==item.id)throw Error('三维参考物件未匹配');
+   blit(screen,item,Math.min(1,(end-frame)/6));
+   report(s.index,'drawn');
+  }catch{fail(s.index)}
+ }
+ return {paint,load,ready:s=>!parts.has(s.index)||loaded.has(s.index),
+  length:s=>loaded.get(s.index)?parts.get(s.index).take.frames:0,
+  exportSize(b){large=b;stage?.exportSize(b)},
+  dispose(){disposed=true;for(const item of pending.values())item.finish();drop()}};
+}
+
+export function sfStudyStage(host,board,references,report=()=>{}){
+ const refs=board.type==='study'&&references?.items?.length?sfReferencePlayer(references.items,report):null;
  const canvas=document.createElement('canvas');
  canvas.width=540;canvas.height=960;
  const c=canvas.getContext('2d',{alpha:false});
@@ -249,9 +314,11 @@ export function sfStudyStage(host,board){
  }
 
  function draw(s,t){
-  const study=board.type==='study',u=soft(t);
+  const study=board.type==='study',elapsed=soft(t)*(s.frames-1);
+  const intro=Math.max(0,(refs?.length(s)||0)-6);
+  const u=intro?soft((elapsed-intro)/(s.frames-1-intro)):soft(t);
   const ink=s.view==='overlap'||s.view==='offset'?clay:green;
-  const frame=s.start+u*(s.frames-1),total=board.shots.length;
+  const frame=s.start+elapsed,total=board.shots.length;
   c.save();c.lineCap='round';c.lineJoin='round';
   rect(0,0,540,960,paper);
   rect(29,38,9,27,ink,4);
@@ -293,6 +360,26 @@ export function sfStudyStage(host,board){
   }
   c.restore();
   label(study?'位置关系示意  ·  尺寸以现场为准':'仅校对口播与字幕  ·  尚未确认画面',270,708,20,muted,'center',500);
+  refs?.paint(s,t,(source,item,alpha)=>{
+   c.save();
+   try{
+    c.globalAlpha=alpha;
+    rect(0,0,540,735,paper);
+    rect(29,38,9,27,green,4);
+    label('三维外观参考',53,51,22,green);
+    label(String(s.index).padStart(2,'0')+'   /   '+String(total).padStart(2,'0'),508,51,19,muted,'right',500);
+    label(item.name,29,115,36,deep,'left',700);
+    rect(25,168,490,501,'#f2eee5',22,'#e6e0d4');
+    c.save();
+    try{
+     c.beginPath();c.roundRect?.(28,171,484,495,20);
+     if(c.roundRect)c.clip();
+     const size=source.width;
+     c.drawImage(source,0,(source.height-size)/2,size,size,28,171,484,495);
+    }finally{c.restore()}
+    label('仅展示外观  ·  位置关系见示意图',270,708,20,muted,'center',500);
+   }finally{c.restore()}
+  });
   rect(0,748,540,212,deep);
   rect(0,739,540,12,deep);
   const width=470;
@@ -303,5 +390,6 @@ export function sfStudyStage(host,board){
   }
   c.restore();
  }
- return {draw,ready:s=>!!s,load:async()=>{},dispose(){canvas.remove()}};
+ return {draw,ready:s=>!!s&&(!refs||refs.ready(s)),load:async s=>{if(refs)await refs.load(s)},
+  exportSize:b=>refs?.exportSize(b),dispose(){refs?.dispose();canvas.remove()}};
 }

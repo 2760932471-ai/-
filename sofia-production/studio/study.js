@@ -420,3 +420,176 @@ async function sfResumeScene(req,env,user,owner,row,t,b,turnId,key){
   fail('该任务已有更新，保留新版本。',409);
  return sfReply(sfPublic(current,true));
 }
+
+// A reference is derived at read time. It is never a render job or a write
+// to the signed study. Recheck the original take, not the public redaction.
+async function sfStudySource(t){
+ const d=t.editorial,b=t.study,local=t.plan?.localPreview;
+ if(!b||b.type!=='study'||d?.phase!=='study'||!d.approval||d.hash!==await sfIdeaKey(t)||
+    t.board||t.digest||t.plan.canFilm||t.plan.manual||local?.kind!=='study'||local.shots!==b.shots.length||
+    local.frames!==b.frames||local.extraCalls!==0)return;
+ const output=await sfHash(JSON.stringify(b)),last=d.operations?.at(-1),r=d.receipts?.at(-1);
+ if(!last?.finished||last.id!==d.current)return;
+ const restore={...t,study:null};
+ const diag=d.diagnosis;
+ if(diag){
+  if(diag.version!==1||diag.output!==output||diag.script!==d.hash||diag.extraCalls!==0||
+     diag.method!==local.method||diag.checked?.join()!==b.shots.map(s=>s.index).join())return;
+  const recovered=last.action==='recover_board';
+  if(recovered){
+   const ops=d.operations.slice(0,-1);
+   if(last.by!=='system'||!ops.at(-1)?.finished)return;
+   restore.editorial={...d,operations:ops,current:ops.at(-1).id};
+  }
+  if(!sfSceneReceipt(restore))return;
+  if(diag.source===r.sha256){
+   const reading=sfStudyInput(restore)?.reading;
+   if(!reading)return;
+   restore.reading=reading;
+  }else{
+   const old=recovered?t.changes?.findLast(x=>x.technical&&x.projection&&x.previous?.digest===diag.source)?.previous:d.previousTake;
+   if(!old?.board||old.digest!==diag.source||await sfHash(JSON.stringify(sfTake(old.board)))!==diag.source)return;
+   Object.assign(restore,{board:old.board,intent:old.intent,digest:old.digest});
+  }
+ }else{
+  // Interrupted direction has no signed 3D take. Verify the local recovery
+  // receipt and reconstruct its timeline from the approved script alone.
+  const x=d.interruption;
+  if(!x||x.version!==1||x.digest!==output||x.output!=='study'||x.hash!==d.hash||x.calls!==0||
+     x.nonce!==last.id||last.action!=='resume_saved'||last.by!=='system'||r?.phase!==x.step||
+     x.source!==r.input?.sha256||x.from!==r.operation||x.receipt!==r.status)return;
+  const media={editorial:{},script:t.script,plan:{lengthSeconds:t.plan.lengthSeconds}},pieces=sfProductionPlan(t);
+  if(!pieces?.length||!sfReadingStudy(media,pieces,null))return;
+  restore.reading=media.study;
+  restore.editorial={...d,interruption:null};
+ }
+ if(sfSceneAllowed(restore)&&sfCheckStudy(restore,b).ok)return restore;
+}
+
+// Match concrete nouns in the verified illustration. A proposed composite,
+// a related product and an unselected member of a category are not evidence.
+function sfReferenceChoices(t,prior,stock){
+ const {shots,layout:l}=t.study,terms=l.kind==='positions'?l.labels:[l.fixture,l.base,l.prop];
+ const locked=sfNormalize([t.script.title,t.script.idea,...t.script.lines].join('。'));
+ const assigned=new Set(),items=[];
+ const workshop=t.workshop?.rows||[],links=t.editorial.screen?.links||[];
+ for(const term of new Set(terms)){
+  const key=sfNormalize(term);
+  if(key.length<2||!locked.includes(key)||sfViewParts(term))continue;
+  const linked=name=>links.some(x=>sfNormalize(x.subject)===sfNormalize(name));
+  const recorded=workshop.filter(m=>sfNormalize(m.name)===key||
+   sfNormalize(m.name).endsWith(key)&&(linked(m.name)||locked.includes(sfNormalize(m.name))));
+  // If an explicit version went away, never silently substitute a namesake.
+  if(recorded.some(m=>!stock.some(a=>a.id===m.id&&a.name===m.name&&a.sha===m.sha)))continue;
+  const linkedTo=m=>recorded.some(a=>a.id===m.id);
+  const hits=stock.flatMap(m=>{
+   const name=sfNormalize(m.name);
+   if(!name.endsWith(key)||assigned.has(m.id))return [];
+   const named=locked.includes(name)||linked(name),own=linkedTo(m);
+   const confirmed=prior.board?.shots.some(s=>!s.gap&&s.cast?.some(a=>a.id===m.id&&a.sha===m.sha&&!a.fit));
+   const type=!m.made&&sfConcepts(key).some(c=>c.word===key&&c.type===m.type);
+   const rank=own&&named?6:name===key&&own?5:name===key?4:named?3:confirmed&&type?2:type?1:0;
+   return rank?[{m,rank}]:[];
+  }).sort((a,b)=>b.rank-a.rank);
+  if(!hits.length||hits[1]?.rank===hits[0].rank)continue;
+  const m=hits[0].m;
+  const opportunities=shots.filter(s=>s.frames>=72&&!items.some(x=>x.index===s.index)).map(s=>{
+   const caption=sfNormalize(s.caption);
+   const has=caption.includes(key),exact=caption.includes(sfNormalize(m.name));
+   const visible=s.terms?.includes(term)||!s.terms&&(term!==l.prop||s.prop);
+   const context=['context','reference','mark'].includes(s.mode);
+   return {s,score:!visible?0:exact?6:has?4:context?1:0};
+  }).filter(a=>a.score).sort((a,b)=>b.score-a.score||a.s.index-b.s.index);
+  const shot=opportunities[0]?.s;
+  if(!shot)continue;
+  const frames=Math.min(54,Math.floor(shot.frames*.4));
+  const [take]=sfCastTimeline([m],[{index:1,start:0,frames,view:'wide',move:'slide',motion:'still',pose:'show',
+   subject:m.name,visual:'正面完整外观',phase:'外观参考',caption:'',props:[]}],{fit:false,overrides:{1:m.id}});
+  if(!take?.camera||take.gap||take.cast?.length!==1||take.cast[0].sha!==m.sha||take.cast[0].id!==m.id||
+    take.cast[0].fit||take.actor||take.motion!=='still')continue;
+  // The centre of a portrait frame will be shown in a square inset.
+  take.reason='外观参考 · '+m.name;
+  const [w,depth,h]=m.dims;
+  take.camera.span=Math.ceil(Math.max(take.camera.span,(Math.max(w,h,depth)+Math.min(w,h,depth)*.29)*2420));
+  items.push({id:m.id,source:m.made?'自建':'原库',name:m.name,term,index:shot.index,take});
+  assigned.add(m.id);
+ }
+ return items.sort((a,b)=>a.index-b.index);
+}
+async function sfStudyReferences(env,row){
+ if(row.kind!=='film'||row.state!=='draft'||!row.owner||row.owner===sfProofOwner||row.result)return;
+ const t=JSON.parse(row.data);
+ if(t.study?.type!=='study')return;
+ const source=await sfStudySource(t);
+ if(!source)return;
+ const made=await sfModels(env,row.owner);
+ const matches=sfReferenceChoices(t,source,sfIndex([...SF_LIBRARY.rows,...made]));
+ const items=[];
+ let ready;
+ for(const item of matches){
+  try{
+   if(item.source==='自建')await sfReadModel(env,row.owner,item.id,item.take.cast[0].sha);
+   else if(!(ready??=await sfArchiveReady(env)))continue;
+   items.push(item);
+  }catch{/* Each reference is optional. The signed diagram stays usable. */}
+ }
+ return {items,...(items.length<matches.length?{unavailable:true}:{})};
+}
+async function sfAttachReferences(env,row,data){
+ if(data.study?.type!=='study')return;
+ try{data.references=await sfStudyReferences(env,row)}
+ catch{data.references={items:[],unavailable:true}}
+}
+// A selection is not a playback receipt. Describe the plan once on the
+// server, then let the local player report what it actually managed to draw.
+function sfAssetUse(j){
+ const b=j.board,refs=j.references?.items||[];
+ if(j.study?.type==='study'){
+  const segments=refs.map(({index,id,source,name})=>({index,items:[{id,name,source}]}));
+  const note=segments.length?segments.map(s=>'第 '+s.index+' 镜安排「'+s.items[0].name+'」（'+s.items[0].source+'）作三维外观参考').join('，')+'。位置关系由示意图说明。':
+   j.references?.unavailable?'三维参考文件暂不可用，当前只显示位置示意。':'这版只用位置示意，没有匹配到可核对的三维参考。';
+  return {kind:segments.length?'reference':'diagram',note:note+(j.references?.unavailable&&segments.length?'部分参考未能读取，相关段落保留示意。':''),segments};
+ }
+ if(j.study?.type==='reading'||j.assist?.reading||j.textOnly)
+  return {kind:'reading',note:'这版仅校对口播和字幕，没有采用三维画面。',segments:[]};
+ if(b?.version!==4||!b.shots?.length)return;
+ const library=new Map([...SF_LIBRARY.rows,...j.workshop?.rows||[]].map(r=>[r.id,r]));
+ const segments=[];
+ for(const s of b.shots){
+  if(s.gap||!s.cast?.length||!s.camera)continue;
+  const items=s.cast.map(a=>{
+   const m=library.get(a.id);
+   if(!m||a.sha!==m.sha||a.fit&&a.fit!==m.fit?.sha)return;
+   return {id:a.id,name:m.name,source:a.fit?'原库＋补件':m.made?'自建':'原库'};
+  }).filter(Boolean);
+  if(items.length===s.cast.length)segments.push({index:s.index,items});
+ }
+ const accepted=j.plan?.canFilm&&segments.length===b.shots.length;
+ const tally=new Map();
+ for(const {items} of segments)for(const m of items){
+  if(!tally.has(m.source))tally.set(m.source,new Set());
+  tally.get(m.source).add(m.id);
+ }
+ const counts=[...tally].map(([source,ids])=>source+' '+ids.size+' 件').join('、');
+ const note=accepted?'三维主画面选用'+counts+'，共 '+b.shots.length+' 镜。':
+  (counts?'已匹配的候选有'+counts+'。':'')+'整组尚未通过核对，候选不计入成片。';
+ return {kind:accepted?'full':'candidate',note,segments};
+}
+async function sfDescribeAssets(env,row,data){
+ if(data.kind!=='film')return;
+ await sfAttachReferences(env,row,data);
+ const use=sfAssetUse(data);
+ if(use)data.assetUse=use;
+}
+function sfAnswerAssets(j,index){
+ const result=j.assetUse;
+ if(!result)return '';
+ const {segments,note,kind}=result;
+ const names=items=>items.map(v=>'「'+v.name+'」（'+v.source+'）').join('、');
+ const segment=segments.find(s=>s.index===index);
+ if(index&&segment)return '第 '+index+' 镜'+(kind==='candidate'?'仅匹配了候选':kind==='reference'?'先展示外观参考':'选用')+names(segment.items)+
+  (kind==='reference'?'，再看位置示意。':'。');
+ if(index&&j.study?.type==='study')return '第 '+index+' 镜仅用位置示意。';
+ const all=[...new Map(segments.flatMap(s=>s.items).map(m=>[m.source+m.id,m])).values()];
+ return note+(kind==='full'&&all.length?'选材包括'+names(all.slice(0,8))+(all.length>8?'等':'')+'。':'');
+}

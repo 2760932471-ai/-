@@ -14,6 +14,14 @@ export default {
   if(env.SOFIA_VIDEO_MODE!=='demo'||url.protocol!=='https:'||env.SOFIA_SITE_TRIALS!=='fayven-v4')return httpError('当前站点未启用索菲亚试拍。',404);
   if(front){
    if(!['GET','HEAD'].includes(req.method))return httpError('仅允许查看。',405);
+   if(p==='/sofia-film'&&url.searchParams.get('view')==='assets'&&!url.searchParams.has('job')){
+    const q=new URLSearchParams();
+    for(const key of ['set','series','model','proof','try','photo']){
+     const v=url.searchParams.get(key);
+     if(v&&/^[\w.-]{1,80}$/.test(v))q.set(key,v);
+    }
+    return new Response(null,{status:302,headers:{Location:'/#ai-config/assets'+(q.size?'?'+q:''),'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+   }
    const res=asset(p,req.method);
    res.headers.set('cache-control','private, no-store');
    res.headers.set('referrer-policy','no-referrer');

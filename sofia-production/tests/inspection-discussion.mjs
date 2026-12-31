@@ -70,6 +70,10 @@ const a=await solve();
 const ready=(j,index)=>{
  assert.equal(j.editorial.phase,'previs',j.editorial.message);assert.equal(j.plan.canFilm,true);
  assert.equal(j.board.shots.length,4);
+ assert.equal(j.assetUse?.kind,'full',JSON.stringify(j.assetUse));
+ assert.equal(j.assetUse.segments.length,j.board.shots.length);
+ for(const {index:i,items} of j.assetUse.segments)
+  assert.deepEqual(items.map(x=>x.id),j.board.shots[i-1].cast.map(a=>a.id));
  assert.deepEqual(j.editorial.inspectionReview.fixed,[index]);
  const s=j.board.shots[index-1];
  assert.equal(s.guide.kind,'seated');
@@ -107,6 +111,8 @@ console.log('PASS • no substitute for promised performance, dimensions, missin
  assert.equal(j.editorial.phase,'previs',j.editorial.message);
  assert.equal(j.board.shots.at(-1).visual,alternative.visual);
  assert.deepEqual(j.editorial.reframed.alternate,[4]);
+ assert.equal(j.assetUse.kind,'full');assert(!j.study);
+ assert.equal(j.assetUse.segments[3].items[0].name,main);
  assert.deepEqual(j.script.lines,screen.copybook);
  for(const invalid of [{alternative:{...alternative,subject:'不同的主体'}},{alternative,issue:'缺少尺寸实测和真人出镜素材。'},
   {alternative,prompt:'做一条介绍岛台的视频，要求真人出镜。',expectedCalls:1}]){

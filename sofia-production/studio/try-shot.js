@@ -60,4 +60,5 @@ export function connectTrial(root,book,open){
  };
  area.querySelector('details').ontoggle=e=>{if(!e.target.open&&dispose)clear()};
  window.addEventListener('pagehide',stop,{once:true});
+ return ()=>{window.removeEventListener('pagehide',stop);stop();delete area.previewFit};
 }

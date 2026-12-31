@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P23 · 在 AI 基础能力配置管理三维资产
+
+[使用说明](specs/025-asset-continuity/quickstart.md) · [范围与验收](specs/025-asset-continuity/spec.md) · [验证和回退](specs/025-asset-continuity/verification.md)
+
+- 管理模型请进「AI基础能力配置 → 三维资产库」。这项能力与技能、模型、连接器并列，仅在已启用的空间显示。可以按品名或编号搜索，查看系列和动作、试镜、下载或装配入库。旧的单件链接仍可定位模型。
+- 「原库」可单独查找 81 件重建资产。「厨房补件」有 4 件，个人自建物件按登录身份读取。两套组合场景单列。个人目录读取失败时可以重试。
+- 任务只列本片选材。总控优先尝试用已有模型完成整组镜头。需要图解时，能核对来源的三维物件可作外观参考。要说明的相对位置仍由图解呈现，无法核对的物件不会替代原物。
+- 在讨论中问“这条片子用了哪些资产”，或在「执行步骤」查看结果。分镜和排错记录会区分候选、三维主画面、外观参考和本次实际显示情况。
+
+[下载 P23 · V38 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P23-V38.zip) · [校验值](deliverables/SHA256SUMS-P23-V38.txt)
+
 ## P22 · 总控排查共同原因，验证后继续
 
 [使用说明](specs/024-scene-diagnosis/quickstart.md) · [范围与验收](specs/024-scene-diagnosis/spec.md) · [验证和回退](specs/024-scene-diagnosis/verification.md)

@@ -54,8 +54,27 @@ function sfStepItems(j){
  ];
  return j?.taskStatus?sfEditorialSteps(j,rows):rows;
 }
+// Local playback is ephemeral and is never merged into the saved task.
+const sfMediaReports=new WeakMap();
+function sfUseNote(j){
+ const u=j?.assetUse;
+ if(!u)return '';
+ return `<div class="note pad sf-use-note"><b>本片选材</b>　${esc(u.note)}<span data-sf-use-result></span></div>`;
+}
+function sfMediaSession(j){
+ const log=new Map();
+ sfMediaReports.set(j,log);
+ return {references:j.references,report(index,state){
+  const label=({loading:'正在读取',ready:'已载入',drawn:'已显示三维',fallback:'三维未能显示，已用示意',poster:'三维未能显示，已切到参考图'})[state];
+  if(!label||log.get(index)===label)return;
+  log.set(index,label);
+  for(const el of app.querySelectorAll('[data-sf-playback="'+index+'"]'))el.textContent=' · '+label;
+  const notes=[...log.entries()].filter(([i,v])=>v.includes('未能显示')).map(([i,v])=>'第 '+i+' 镜'+v+'。');
+  for(const el of app.querySelectorAll('[data-sf-use-result]'))el.textContent=notes.length?' 本次预演中，'+notes.join(''):'';
+ }};
+}
 function sfStepPane(j){
- return `<section class="sf10-steps box"><h2>视频制作进度</h2>${sfStepItems(j).map(([name,detail,status],i)=>`<div class="sf10-step"><span class="seq">${i+1}</span><div><strong>${name}</strong><p class="note">${esc(detail)}</p></div>${tag(status,status==='完成'?'ok':status==='需处理'?'off':'')}</div>`).join('')}${sfAttempts(j)}</section>`;
+ return `<section class="sf10-steps box"><h2>视频制作进度</h2>${sfUseNote(j)}${sfStepItems(j).map(([name,detail,status],i)=>`<div class="sf10-step"><span class="seq">${i+1}</span><div><strong>${name}</strong><p class="note">${esc(detail)}</p></div>${tag(status,status==='完成'?'ok':status==='需处理'?'off':'')}</div>`).join('')}${sfAttempts(j)}</section>`;
 }
 function sfAttempts(j){
  const history=(j?.attempts||[]).filter(x=>x.id!==j?.id);
@@ -347,11 +366,11 @@ function sfBindAuthor(){
 function sfCraftNote(j){
  const details=j.workshop.events.map(e=>{
   const name=esc(e.name),where='第 '+e.shots.join('、')+' 镜';
-  const what=e.id?`<a href="/sofia-film?view=assets&amp;set=made&amp;model=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">${name} ↗</a>`:name;
+  const what=e.id?`<a href="/#ai-config/assets?set=made&amp;model=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">${name} ↗</a>`:name;
   const note=(e.retried?'存储已重试 · ':'')+(e.oriented?'朝向校准 '+e.oriented+' 处 · ':'')+(e.reason||((e.adjusted?'贴合后复核 · ':'')+e.origin+' · '+e.pieces+' 个部件'));
   return `<p class="note pad">${esc(e.action)}　${what} · ${esc(where)} · ${esc(note)}</p>`;
  }).join('');
- return `<div class="compact pad"><b>自主建模</b>　<a href="/sofia-film?view=assets&amp;set=made" target="_blank" rel="noopener">查看个人目录</a>${details}<p class="note pad">自建静物用于画面示意，不能作为实物效果依据。</p></div>`;
+ return `<div class="compact pad"><b>自主建模</b>${details}<p class="note pad">自建静物用于画面示意，不能作为实物效果依据。</p></div>`;
 }
 function sfFocus(j){
  if(j.recoverable)return ['已保留原稿','从已保存的分镜继续，不会重新写稿或扣模型费。','恢复选材','sf-board'];
@@ -381,7 +400,7 @@ function sfFocus(j){
 function sfShowConversation(j,work){
  const [label,why,next,id]=sfFocus(j);
  const edits=(j.changes||[]).map(c=>sfBubble(esc(c.projection?'总控已保留原分镜，另存一版动态示意。':c.technical?'已在原稿上复验动作和素材。':c.recast?.positionOnly?'总控已复核第 '+c.recast.fixed.join('、')+' 镜，按原稿保持关闭，运镜和口播不变。':c.build?'已让总控重新装配。':c.recast?'已补齐第 '+c.recast.fixed.join('、')+' 镜的选材。':c.meta?'已调整标题或创意。':'已调整第 '+c.index+' 镜。')+'已保留 v'+c.revision+'。',c.recast?.positionOnly?'目标总控':'我',c.at)).join('');
- const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>
+ const focus=sfBubble(`<strong>${esc(label)}</strong><p>${esc(why)}</p>${sfUseNote(j)}
   <div class="sf10-answers"><button class="primary" ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'data-recover-pair':j.recast?'data-refit':j.buildAvailable?'data-build':j.recoverable?'data-recover':`data-dive="${id}"`}>${next}</button>
    ${j.state==='failed'&&j.pair?.canWithdraw&&!data.readOnly?'<button data-dive="sf-link">检查网络</button>':''}
    ${['draft','ready'].includes(j.state)&&j.plan?.canFilm&&j.board?.version===4&&!j.commission&&j.board.shots.every(s=>!s.gap&&s.caption?.trim())?`<button type="button" data-dub>${j.result?.verified?'给原片配音':'合成有声预演'}</button>`:''}
@@ -446,6 +465,13 @@ function sfExportText(j){
  const stamp=t=>t?new Date(t).toISOString():'';
  const s=j?.source||source||{},p=j?.plan||checked||choice;
  add('任务',j?.id||'尚未提交',j?.state||'讨论中','v'+(j?.revision||1));
+ if(j?.assetUse){
+  add('本片选材',j.assetUse.note);
+  for(const v of j.assetUse.segments){
+   const label=j.assetUse.kind==='reference'?'外观参考':j.assetUse.kind==='full'?'三维主画面':'候选';
+   add('第 '+v.index+' 镜',label,...v.items.map(m=>m.source+' / '+m.name+' / '+m.id),sfMediaReports.get(j)?.get(v.index)||'本页尚无显示记录');
+  }
+ }
  if(j?.continuation)add('沿用原委托',j.former||j.previousGoal?.id,j.continuation.origin,sfDecisionNote(j.continuation));
  if(p?.direction)add('创作方向',p.direction);
  if(p?.decision)add('总控判断',p.decision.action,sfDecisionNote(p.decision));

@@ -1,6 +1,6 @@
 // The offline and the authenticated editions use the same catalogue and viewer.
-window.sfGallery=function sfGallery(root,book,offline=false){
- const qs=new URLSearchParams(location.search),scope=offline?'./':'/api/sofia/studio/media/v4r1/';
+window.sfGallery=function sfGallery(root,book,offline=false,config=null){
+ const qs=config?.params||new URLSearchParams(location.search),scope=offline?'./':'/api/sofia/studio/media/v4r1/';
  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const el=id=>root.querySelector('#sg-'+id);
  const supplement=!offline&&book.online&&book.supplement?.version==='F1'?book.supplement:null;
@@ -19,18 +19,21 @@ window.sfGallery=function sfGallery(root,book,offline=false){
  };
  const link=(name,title,s='')=>`<a class="${s}" href="${path(name)}" download>${esc(title)}</a>`;
  const codes={'NINI':'NINI','ROYAL':'Royal','CALE':'卡乐','NOAH':'诺亚','FAYVEN':'Fayven Master','COMMON':'通用'};
- const castable=book.rows.some(x=>x.casting),sets={all:'全部模型',...(own?{made:'自主建模'}:{}),...(supplement?{kitchen:'厨房补件'}:{}),...(castable?{dynamic:'可做指定动作'}:{}),new:'V4 新增',motion:'动作场景用件',spaces:'组合场景'};
+ const castable=book.rows.some(x=>x.casting),sets={all:'全部模型',...(config?{base:'原库'}:{}),...(own?{made:'自主建模'}:{}),...(supplement?{kitchen:'厨房补件'}:{}),...(castable?{dynamic:'可做指定动作'}:{}),new:'V4 新增',motion:'动作场景用件',spaces:'组合场景'};
  const tabs=(list,current)=>Object.entries(list).map(([k,v])=>`<button type="button" data-pick="${k}" aria-pressed="${current===k}">${esc(v)}</button>`).join('');
  let series=Object.hasOwn(codes,qs.get('series'))?qs.get('series'):'all';
  let set=Object.hasOwn(sets,qs.get('set'))?qs.get('set'):'all';
  let selection=[],interact=null,serial=0,mode='3d',last,alive=null;
  const rows=[...book.spaces,...book.rows,...additions,...made];
- const rowsFor=k=>k==='made'?made:k==='all'&&own?[...made,...book.rows]:k==='kitchen'?additions:k==='spaces'?book.spaces:book.rows.filter(x=>k==='new'?x.new:k==='motion'?x.action:k==='dynamic'?x.casting?.rig!=='still':true);
+ const rowsFor=k=>k==='made'?made:k==='base'?book.rows:k==='all'&&config?[...made,...book.rows,...additions]:
+  k==='all'&&own?[...made,...book.rows]:k==='kitchen'?additions:k==='spaces'?book.spaces:book.rows.filter(x=>k==='new'?x.new:k==='motion'?x.action:k==='dynamic'?x.casting?.rig!=='still':true);
  const byId=id=>rows.find(x=>x.id===id);
  const card=x=>`<button type="button" class="sg-item" data-card="${esc(x.id)}"><img src="${path(x.photo)}" alt="" loading="lazy" decoding="async"><b>${esc(x.name)}</b><span>${esc(x.id)}<i>${x.made?esc(x.pieces+' 部件'):x.edition==='F1'?esc(x.feature):x.casting?esc(x.casting.motion):x.action?'有场景演示':x.space?'组合 · 6 项':esc(x.kind)}</i></span></button>`;
  const quota=book.online?`${link(book.zip,(supplement?'下载 R1 原库 · ':'下载整库 · ')+(book.size/1e6).toFixed(1)+' MB','sg-main')}`:'';
  root.innerHTML=`<div class="sg"><section class="sg-head">
-  <div class="sg-wrap"><div><span class="sg-kicker">SOFIA　/　V4 · 重建版 R1</span><h2>81 件模型，5 个系列${made.length?' · 自建 '+made.length+' 件':''}</h2>
+  <div class="sg-wrap"><div><span class="sg-kicker">SOFIA　/　V4 · 重建版 R1</span><h2>原库 ${book.rows.length} 件${supplement?' · 补件 '+additions.length+' 件':''}${own?' · 自建 '+made.length+' 件':''}</h2>
+  ${book.madeUnavailable?'<p class="sg-issue" role="alert">个人目录未能读取，已有模型会保留。<button type="button" id="sg-reload">重新读取</button></p>':''}
+  ${book.readOnly?'<p class="sg-mute">当前空间只读，可浏览和下载。</p>':''}
   <p class="sg-mute">${castable?'原库可逐镜选用和运镜，其中 7 件可做指定动作。':'含 3 件通用软装。'}另有两套组合场景、五份 Blender 动作工程。${supplement?'厨房补件单独保存。':''}</p></div><div class="sg-links">${quota}${supplement?link(supplement.zip,'下载厨房补件 · '+(supplement.bytes/1e6).toFixed(1)+' MB'):''}${link('comparison.csv','逐件核对表')}</div></div>
   <div class="sg-rule sg-wrap"><span class="sg-title">沿用历史编号。81 件均为重建示意，原文件待找回。仅供内部预览和动作测试。</span>${link('review.txt','查看对照结论')}</div>
  </section>
@@ -42,7 +45,7 @@ window.sfGallery=function sfGallery(root,book,offline=false){
  ${own?`<div class="sg-made" id="sg-workshop" hidden>
  <div class="sg-wrap"><div><b>自主建模</b><p class="sg-mute">这里可快速试装常用物件，不调用付费模型或 GPU。其他静物可直接在视频任务里描述外形和位置，由总控按分镜尝试建模。</p></div>
  <div class="sg-links"><select id="sg-shape" aria-label="选择装配物件">${['花洒','哑黑方形花洒','黄铜花洒','毛巾架','双层毛巾架','台灯','壁灯','墙面置物架','洗手液瓶'].map(v=>'<option>'+v+'</option>').join('')}</select>
- <button class="sg-main" type="button" id="sg-build">装配并入库</button></div></div>
+ <button class="sg-main" type="button" id="sg-build"${book.readOnly?' disabled':''}>装配并入库</button></div></div>
  <p class="sg-mute" id="sg-feedback" role="status"></p>
  <details ${qs.get('proof')==='1'?'open':''}><summary>查看 Blender 实测图</summary>
  <p class="sg-mute">前四张使用模拟分镜。耳机架由本地 Qwen3 8B 提出五层结构，总控校准朝向并装配。均由 Blender 5.1.2 实际渲染，未写入你的个人目录。</p>
@@ -58,13 +61,21 @@ window.sfGallery=function sfGallery(root,book,offline=false){
  </details>
  <dialog class="sg-modal" aria-labelledby="sg-name" id="sg-dialog"></dialog></div>`;
  const dialog=el('dialog');
+ if(book.madeUnavailable&&config)el('reload').onclick=()=>config.reopen();
  function sync(id){
+  if(config){
+   const p=new URLSearchParams(qs);
+   for(const [k,v] of Object.entries({model:id,series:series==='all'?null:series,set:set==='all'?null:set,photo:id&&mode==='photo'?'1':null}))
+    if(v)p.set(k,v);else p.delete(k);
+   config.save(p);return;
+  }
   const url=new URL(location.href);
   for(const [key,val] of Object.entries({model:id,series:series==='all'?null:series,set:set==='all'?null:set}))
    if(val)url.searchParams.set(key,val);else url.searchParams.delete(key);
   try{history.replaceState(null,'',url)}catch{/* Some file URLs cannot change their query. */}
  }
- if(own&&el('build'))el('build').onclick=async()=>{
+ if(own&&!book.readOnly&&el('build'))el('build').onclick=async()=>{
+  if(config&&!config.current())return;
   const button=el('build'),feedback=el('feedback');
   button.disabled=true;
   feedback.textContent='正在装配并回读校验…';
@@ -74,7 +85,8 @@ window.sfGallery=function sfGallery(root,book,offline=false){
     body:JSON.stringify({name:el('shape').value,confirmed:true})});
    const data=await r.json();
    if(!r.ok||!/^MAKE-[a-f0-9]{24}$/.test(data.id))throw Error(data.error||'未找到新模型。');
-   location.assign('/sofia-film?view=assets&set=made&model='+encodeURIComponent(data.id));
+   if(config)config.reopen(new URLSearchParams({set:'made',model:data.id}));
+   else location.assign('/#ai-config/assets?set=made&model='+encodeURIComponent(data.id));
   }catch(e){feedback.textContent=e.message||'未入库，请稍后再试。';button.disabled=false}
  };
  const updateTabs=(group,key)=>group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick===key));
@@ -117,7 +129,7 @@ window.sfGallery=function sfGallery(root,book,offline=false){
   }catch{result.textContent='当前浏览器不支持本地校验。可下载核对表，使用系统工具核对 SHA-256。'}
   finally{input.disabled=false}
  };
- el('archive').previousElementSibling.querySelector('a[href="#sg-archive"]').onclick=()=>{el('archive').open=true};
+ el('archive').previousElementSibling.querySelector('a[href="#sg-archive"]').onclick=e=>{if(config)e.preventDefault();el('archive').open=true;if(config)el('archive').scrollIntoView({block:'start'})};
  const load=url=>new Promise((ok,bad)=>{
   const s=document.createElement('script');s.onload=()=>{s.remove();ok()};s.onerror=()=>{s.remove();bad(Error('查看器文件缺失'))};
   s.src=url;document.head.appendChild(s)
@@ -232,5 +244,11 @@ window.sfGallery=function sfGallery(root,book,offline=false){
   }
  };
  measure();if(qs.has('model'))open(byId(qs.get('model')),qs.get('photo')==='1'?'photo':'3d');
- window.addEventListener('pagehide',stop,{once:true})
+ window.addEventListener('pagehide',stop,{once:true});
+ return ()=>{
+  window.removeEventListener('pagehide',stop);
+  dialog.onclose=dialog.oncancel=null;
+  if(dialog.open)dialog.close();
+  stop();
+ };
 };

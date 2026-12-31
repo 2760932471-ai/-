@@ -1080,6 +1080,7 @@ async function sfRestage({task,attempt,fragments,env,owner,check,response}){
  const confirmed=[task.plan.goal,task.script.title,task.script.idea,...task.script.lines,
   ...task.editorial.rounds.filter(x=>!x.automatic).map(x=>x.feedback)].join('，');
  if(sfCreative.representation('',confirmed)||sfScreen.actor(confirmed))return false;
+ if(!fragments?.length||fragments.length!==attempt.board.shots.length||attempt.intent?.length!==fragments.length)return false;
  const stock=await sfModels(env,owner);
  const plan=sfFramePlan(task,fragments,stock);
  const held=attempt.unavailableShots||[];
@@ -1110,17 +1111,28 @@ async function sfRestage({task,attempt,fragments,env,owner,check,response}){
  if(rows.some(r=>!r))return false;
  const alt=structuredClone(task);
  try{
+  alt.editorial.fixedFrames=attempt.board.shots.map(s=>s.frames);
   const blueprints=sfDirectSafely(alt,{shots:rows},fragments,stock);
   const verify=()=>check(alt);
   await verify();
-  await sfWorkshop(env,owner,alt,blueprints,verify);
+  // This is a stock-only retry, never persist a tentative object. Require
+  // the exact version to be readable, including for retained good shots.
+  await sfWorkshop(env,owner,alt,blueprints,verify,true);
+  if(alt.workshop?.rows.some(m=>!stock.some(r=>r.id===m.id&&r.name===m.name&&r.sha===m.sha)))return false;
+  for(const m of alt.workshop?.rows||[]){
+   try{await sfReadModel(env,owner,m.id,m.sha)}catch{return false}
+  }
   sfExplainMissing(alt);
   await sfFinalizeBoard(alt);
-  if(alt.editorial.phase!=='previs'||!alt.plan.canFilm||sfWitness(alt).problems.length||
-     sfReviewChecks(alt,alt.board).length||alt.editorial.hash!==task.editorial.hash)return false;
+  if(alt.editorial.phase!=='previs'||!alt.plan.canFilm||alt.unsavedShapes?.length||sfWitness(alt).problems.length||
+     sfReviewChecks(alt,alt.board).length||alt.editorial.hash!==task.editorial.hash||
+     alt.board.shots.length!==rows.length||alt.board.frames!==attempt.board.frames)return false;
   for(let i=0;i<rows.length;i++){
    const before=attempt.board.shots[i],after=alt.board.shots[i];
+   if(before.start!==after.start||before.frames!==after.frames||before.caption!==after.caption||
+     !after.cast?.length||!after.camera||after.gap)return false;
    if(!before.gap&&(before.subject!==after.subject||before.motion!==after.motion||before.visual!==after.visual||
+     before.pose!==after.pose||before.move!==after.move||before.view!==after.view||
      before.assets.join()!==after.assets.join()))return false;
   }
   await verify();
@@ -1162,10 +1174,12 @@ async function sfArrangeAutomatic({env,owner,id,task,checkpoint,guard,verify,pro
   alternative.editorial.phase='unsupported';
   if(await sfResolveScene(alternative)){await check(alternative);Object.assign(task,alternative);return}
  }
+ // Retain an executable take if the verified stock can carry the whole
+ // script. A full change of representation is the next alternative.
+ if(!issue&&!partial&&await sfRestage({task,attempt:next,fragments,env,owner,check,response:raw}))return;
  if(!issue&&!partial&&await sfResolveScene(next)){
   await check(next);Object.assign(task,next);return;
  }
- if(!issue&&!partial&&await sfRestage({task,attempt:next,fragments,env,owner,check,response:raw}))return;
  if(!partial&&proposal?.reserve&&(issue||next.editorial.phase==='unsupported')){
   if(await sfTryOtherDraft({env,owner,task,proposal,check,checkpoint},next,issue?.message||next.editorial.message))return;
   sfAudit(issue?task:next,'local','已核对同轮备选稿，仍无法满足原委托。沿用原稿，未重复请求。');

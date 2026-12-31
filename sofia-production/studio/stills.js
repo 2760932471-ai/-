@@ -79,6 +79,7 @@ async function sfJobDetail(env,row){
   const copy=await sfListeningCopy(row).catch(()=>null);
   if(copy)data.assist=copy;
  }
+ await sfDescribeAssets(env,row,data);
  const thread=data.intake?row.id:data.briefId;
  if(thread)data.attempts=await sfPreviousAttempts(env,row.owner,thread);
  const stills=await sfGetStills(env,row,data.digest);

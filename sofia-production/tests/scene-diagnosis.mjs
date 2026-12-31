@@ -180,12 +180,42 @@ if(process.env.SF_V36_WORKER)await scenario({prior:true,split:true},async({saved
  ]);
  assert.equal((await api('tasks')).jobs.find(x=>x.id===first.id).taskStatus.code,'study');
  const updated=await read();
+ const result=JSON.parse(updated.data);
+ assert.equal(done.assetUse?.kind,'reference',JSON.stringify(done.assetUse));
+ const [ref]=done.references.items;
+ const source=old.workshop.rows.find(a=>a.id===ref.id);
+ assert.equal(ref.name,wall.solo);assert.equal(ref.source,'自建');
+ assert(!result.references&&!result.assetUse);
+ assert.equal(ref.take.cast.length,1);assert.equal(ref.take.cast[0].sha,source.sha);
+ assert(ref.take.frames<done.study.shots[ref.index-1].frames/2);
+ assert.equal(ref.take.motion,'still');assert.equal(ref.take.actor,null);
+ const beforeFiles=env.BUCKET.docs.size,stored=[...env.BUCKET.docs].find(([name])=>name.endsWith(source.sha+'.glb'));
+ assert(stored);
+ env.BUCKET.docs.delete(stored[0]);
+ const held=await details();
+ assert.equal(held.assetUse.kind,'diagram');assert.equal(held.references.unavailable,true);
+ assert.equal(env.BUCKET.docs.size,beforeFiles-1,'opening an old study may not write or restore a file');
+ assert.deepEqual(held.study,done.study);env.BUCKET.docs.set(...stored);
+ for(const tamper of [
+  t=>t.editorial.receipts.at(-1).status='unknown',t=>t.editorial.diagnosis.source='changed',
+  t=>t.changes.at(-1).previous.board.shots[0].frames++,t=>t.study.shots[0].caption='changed',
+  t=>t.editorial.approval.hash='changed',t=>t.workshop.rows[0].sha='changed',
+  t=>t.plan.research.need.hard=true,t=>t.editorial.approval.revision++
+ ]){
+  const altered=structuredClone(result);tamper(altered);await set(altered);
+  assert(!(await details()).references?.items.length,'unverified version '+String(tamper));
+ }
+ await set(result);
+ assert.deepEqual((await details()).references,done.references);
  assert.equal((await post(winner)).status,200);
  await reject(post({...winner,budget:1}));await reject(post(claim(first)));
  assert.equal((await read()).data,updated.data);
  const chat=await api(path+'/discuss',{revision:done.revision,nonce:id(),text:'第3镜说的是什么？',version:0,mode:'local',budget:0});
  assert.equal(chat.turns.at(-1).shot,3);
+ const choices=await api(path+'/discuss',{revision:done.revision,nonce:id(),text:'用到了什么三维资产？',version:1,mode:'local',budget:0});
+ assert(choices.turns.at(-1).answer.includes('外观参考')&&choices.turns.at(-1).answer.includes(wall.solo));
  assert.equal(calls.length,3);
+ console.log('PASS original model, optional read, missing bytes, changed approval and receipts, local answer');
  console.log('PASS prior assembled draft, grouped causes, old revision and assets, negative controls, single commit, no paid call');
 });
 if(process.env.SF_V36_WORKER)await scenario({prior:true},async({path,details,post,api,read,calls,previous})=>{
@@ -234,6 +264,30 @@ await scenario({story:positions},async({saved,calls})=>{
  assert.equal(calls.length,2);console.log('PASS unrelated objects and three different locations');
 });
 
+// A different format and product class. Exercise the original R1 archive
+// through the authenticated media route, not a suggested title or a render ID.
+const exhibit=JSON.parse(JSON.stringify(positions).replaceAll('登记台','黑陶石纹餐桌'));
+await scenario({story:exhibit},async({env,saved,details,calls,request,read})=>{
+ const lib=JSON.parse(readFileSync('archive/v4r1/manifest.json','utf8'));
+ const root='sofia/archive/v4r1/';
+ const initial=await read();
+ validate(saved);
+ assert.equal(saved.assetUse.kind,'diagram');
+ for(const part of lib.blocks)await env.BUCKET.put(root+part.sha256,readFileSync('archive/v4r1/'+part.file));
+ await env.BUCKET.put(root+lib.digest+'.ready',JSON.stringify({size:lib.size,digest:lib.digest}));
+ const view=await details();
+ const r=view.references?.items[0];
+ assert.equal(view.assetUse.kind,'reference',JSON.stringify(view.assetUse));
+ assert.equal(r.source,'原库');assert.equal(r.name,'黑陶石纹餐桌');assert.equal(r.take.cast.length,1);
+ const media=base+'media/v4r1/glb/'+r.id+'.glb';
+ const response=await request(media);
+ assert.equal(response.status,200);
+ assert.equal(Buffer.from(await crypto.subtle.digest('SHA-256',await response.arrayBuffer())).toString('hex'),r.take.cast[0].sha);
+ assert.equal((await request(media,null,{headers:{'x-workspace-id':'muyaju'}})).status,403);
+ assert.equal((await read()).data,initial.data);
+ assert.equal(calls.length,2);
+ console.log('PASS original archive association, real bytes and digest, no added call or historical change');
+});
 const piece={
  title:'从底座看到枝杈',idea:'展示玄关钥匙树的上下轮廓。',
  subject:'玄关钥匙树',solo:'玄关钥匙树',seconds:18,

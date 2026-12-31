@@ -122,7 +122,7 @@ function sfIdeaScreen(j,reload){
  ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
  <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
  const revisit=take?'<div class="sf10-answers"><button type="button" class="primary" data-dive="sf-previs">'+esc(dive)+'</button></div>':retained?'<button type="button" data-dive="sf-previs">对照原稿和历史预演</button>':'';
- const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(sfReviewNote(j))}</p>${revisit}${additions}${actions}`,'目标总控',j.updated);
+ const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(sfReviewNote(j))}</p>${sfUseNote(j)}${revisit}${additions}${actions}`,'目标总控',j.updated);
  const meta=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(s.label)}</strong><small id="sf-since">${recent(j.updated)} · ${esc(s.owner)}</small></div>
  <button type="button" data-pane="steps">查看步骤详情</button></div>`;
  const receipts=d?.receipts?.length?d.receipts.map(c=>c.status==='pending'&&d.interruption?.late?.operation===c.operation&&d.interruption.late.at===c.at?
@@ -138,8 +138,8 @@ function sfIdeaScreen(j,reload){
  app.innerHTML=sfTaskLayout(j,chat,`<div class="grid"><div class="stack">${take?sfPrevis({...j,board:take},[]):''}${text?section('脚本原文',text):''}${retained?sfPrevis(j,data.catalogue):''}${sfStepPane(j)}</div><div class="stack">${summary}</div></div>`,study?'交付物与分镜':excerpt?'口播试听与脚本':retained?'脚本与历史预演':'脚本与回执');
  sfBindTask(j);sfBindIdea(j);
  if(take&&$('sf-canvas')){
-  disposePrevis=sfMount(take,app);if(study)sfStartSound(j);
- }else if(retained&&$('sf-canvas'))disposePrevis=sfMount(j.board,app,null,data.catalogue);
+  disposePrevis=sfMount(take,app,null,[],sfMediaSession(j));if(study)sfStartSound(j);
+ }else if(retained&&$('sf-canvas'))disposePrevis=sfMount(j.board,app,null,data.catalogue,sfMediaSession(j));
  if(additions)bindProduction(j);
  if($('cancel'))$('cancel').onclick=()=>{if(confirm('停止本次任务？已发生的模型调用无法撤回。'))post('jobs/'+j.id+'/cancel',{})};
  if($('sf-copy-script'))$('sf-copy-script').onclick=()=>{

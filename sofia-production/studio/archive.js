@@ -45,7 +45,9 @@ async function sfArchiveIndex(env,owner){
  const {rows,spaces,version,size,digest,zip}=SF_LIBRARY;
  if(!await sfArchiveReady(env))return httpError('整库正在核对，请稍后再打开。',503);
  const catalogue=sfCatalogue();
- return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true,supplement:sfSupplementIndex(),made:await sfModels(env,owner).catch(()=>[])});
+ let made,unavailable=false;
+ try{made=await sfModels(env,owner)}catch{unavailable=true}
+ return sfReply({version,rows:rows.map((r,i)=>({...r,casting:catalogue[i]})),spaces,size,digest,zip,online:true,supplement:sfSupplementIndex(),readOnly:sfReadOnly(env),...(unavailable?{madeUnavailable:true}:{made})});
 }
 async function sfArchiveFile(req,env,name){
  const {media,blocks,block,zip,digest,size}=SF_LIBRARY;
