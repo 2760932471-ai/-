@@ -14,6 +14,18 @@ const outline=row=>({index:1,frames:144,motion:'still',pose:'show',view:'wide',m
  visual:'展示物件与前方的地面。',caption:'按轮廓摆好，自己试走一趟。',
  camera:{azimuth:12,pitch:17,lens:44,span:6400,look:[0,0,500]},
  cast:[{id:row.id,sha:row.sha,rig:'still',from:0,to:0,at:[0,0,0],turn:0,pedestal:0}]});
+const trial={...stock[0],fit:{label:'可拆把手、旋钮与双面盖',sha:'1'.repeat(64)}};
+assert.deepEqual(cast.sfNamedParts('请看旋钮与双面盖。',trial),['旋钮','双面盖']);
+for(const mention of ['不看可拆把手。','不要增加旋钮。','要是没有双面盖会怎样？','不带旋钮的款式。','旋钮以外的部分。','双面盖不在这儿。','只拍整体。']){
+ assert.deepEqual(cast.sfNamedParts(mention,trial),[],mention);
+}
+assert.deepEqual(cast.sfNamedParts('看旋钮。',stock[0]),[]);
+for(const text of ['靠近旋钮，不要拍双面盖。','禁止展示可拆把手。','请别加旋钮','旋钮以外的配件','不要带任何配件']){
+ assert.equal(cast.sfFittingAllowed(trial,text),false,text);
+}
+assert.ok(cast.sfFittingAllowed(trial,'无论怎样，先看旋钮。','保留这个把手。'));
+assert.ok(!cast.sfFittingAllowed(trial,'请拍旋钮。','请不要双面盖。'));
+assert.ok(!cast.sfFittingAllowed(stock[0],'讲讲旋钮。'));
 const eligible=stock.filter(r=>cast.sfWalkingStudy(outline(r),r,''));
 assert.ok(eligible.length>=6);
 const sample=eligible[0],base=outline(sample);
@@ -67,20 +79,24 @@ try{
   const rows=[...eligible].sort((a,b)=>a.dims[k]-b.dims[k]);
   tests.add(rows[0]);tests.add(rows.at(-1));
  }
- let samples=0,grounded=0,contact=0;
- for(const row of tests){
-  const shot=outline(row);
+ let samples=0,grounded=0,contact=0,adjacent=0;
+ for(const row of eligible)for(const move of ['hold','slide','push']){
+  const shot={...outline(row),move};
+  const full=tests.has(row)&&move==='hold';
   const {dims:[w,d,h]}=row;
   const guide=shot.guide=cast.sfWalkingStudy(shot,row,'');
   assert.ok(walkBoundsOK(guide,new T.Vector3(w,h,d)));
   assert.ok(!walkBoundsOK(guide,new T.Vector3(w+.1,h,d)));
+  assert.ok(guide.camera.span<10800,'too distant '+row.id+' '+guide.camera.span);
   let priorFeet=null;
   for(let i=0;i<shot.frames;i++){
+   if(!full&&i%6&&i!==shot.frames-1)continue;
    const t=i/(shot.frames-1);
    cameraPose(cam,shot,t);cam.updateMatrixWorld();
    walker.pose(shot,t);walker.root.updateMatrixWorld(true);
    const feet=walker.feet.map(part=>part.getWorldPosition(new T.Vector3()));
-   if(priorFeet){
+   if(full&&priorFeet){
+    adjacent++;
     const distance=Math.min(...feet.map((f,j)=>f.distanceTo(priorFeet[j])));
     if(distance<.0005)contact++;
     assert.ok(distance<.025,'no planted foot, '+distance);
@@ -94,15 +110,15 @@ try{
    for(const volume of [box,geometry]){
     for(const x of [volume.min.x,volume.max.x])for(const y of [volume.min.y,volume.max.y])for(const z of [volume.min.z,volume.max.z]){
      const point=new T.Vector3(x,y,z).project(cam);
-     assert.ok(Math.abs(point.x)<1&&Math.abs(point.y)<.8&&point.z<1,'crop '+row.id+' '+i+' '+point.toArray().join('/'));
+     assert.ok(Math.abs(point.x)<1&&point.y>-.535&&point.y<.81&&point.z<1,'crop '+row.id+' '+i+' '+point.toArray().join('/'));
     }
    }
    samples++;
   }
  }
  assert.equal(grounded,samples);
- assert.ok(contact>.93*samples,'planted '+contact+'/'+samples);
- console.log('PASS ·',tests.size,'extreme sizes,',samples,'actual poses and camera projections,',contact,'planted transitions');
+ assert.ok(contact>.93*adjacent,'planted '+contact+'/'+adjacent);
+ console.log('PASS ·',eligible.length,'envelopes in three moves,',samples,'actual poses and projections,',contact+'/'+adjacent,'planted transitions over',tests.size,'extreme sizes');
 }finally{
  globalThis.fetch=priorFetch;
  if(prior===undefined)delete globalThis.window;else globalThis.window=prior;

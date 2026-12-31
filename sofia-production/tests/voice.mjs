@@ -79,6 +79,28 @@ paintChapter(canvas,3,5,'不应遮挡',{...guide,headroom:.15,line:[]},1);
 assert.ok(!writes.includes('不应遮挡'));assert.equal(arcs.length,4);assert.equal(depth,0);
 console.log('PASS · chapter, empty headroom, projected edge and caption composition');
 console.log('PASS · narration timeline, text integrity, boundaries, silence, sample safety and pronunciation input');
+{
+ writes.length=0;
+ const boxes=[],screen={...canvas,fillRect:(...args)=>boxes.push(args)};
+ paintChapter(screen,2,5,'重复品名',guide,1,1,'',true);
+ assert.deepEqual(writes,['三维示意']);
+ assert.equal(depth,0);
+ assert.ok(!boxes.some(([,y])=>y>800),'no editor timeline in delivery');
+ assert.equal(arcs.length,8,'projected outline kept');
+ writes.length=0;
+ paintChapter(screen,3,5,'重复品名',null,1,1,'试走示意 · 请到现场核对',true);
+ assert.deepEqual(writes,['试走示意 · 请到现场核对']);
+ writes.length=0;
+ paintChapter(screen,1,2,'对照物品',guide,1,2,'',true);
+ assert.deepEqual(writes,['三维示意 · 仅对比片中 2 款','对照物品']);
+ assert.equal(depth,0);
+ writes.length=0;
+ const text='挑选的时候别急着定，先把摆放的位置找出来。';
+ paintCaption(screen,text,false,true);
+ assert.deepEqual(writes,['挑选的时候别急着定，','先把摆放的位置找出来。']);
+ assert.equal(writes.join(''),text);
+ console.log('PASS · caption break, clean export with mandatory notice, no editor numbers, comparison retained');
+}
 const closed=[];
 async function* decoded({silent=false,missing=false}={}){
  for(let offset=0;offset<voiceRate*2;offset+=1024){
@@ -141,7 +163,7 @@ console.log('PASS P19 · contextual length reading, growth and compound entries 
  function run(looks,after=()=>{}){
   let draw=0,reads=0,clock=[];
   const stage={draw(s,t){assert.equal(s,shot);clock.push(t);draw++;if(looks[draw-1]==='lost')throw Error('lost')}};
-  const create=()=>({getContext(){return {drawImage(c){assert.equal(c,target.canvas)},getImageData(x,y,w,h){
+  const create=()=>({getContext(){return {clearRect(){},drawImage(c){assert.equal(c,target.canvas)},getImageData(x,y,w,h){
    reads++;const kind=looks[Math.min(draw-1,looks.length-1)];
    if(kind==='denied')throw Error('denied');
    const data=new Uint8ClampedArray(w*h*4);

@@ -2,7 +2,7 @@ import {voiceRate,speechCues,voicePath} from './studio-voice.js';
 
 // Paint captions from the same cue list used to place samples. The canvas
 // comes from the same live stage (3D or labelled local study) as the viewer.
-export function paintCaption(ctx,caption,study=false){
+export function paintCaption(ctx,caption,study=false,film=false){
  ctx.save();
  const {width:w,height:h}=ctx.canvas;
  const size=Math.round(w*.053),limit=w*.86;
@@ -15,7 +15,7 @@ export function paintCaption(ctx,caption,study=false){
   current+=ch;
  }
  if(current)lines.push(current);
- if(study&&lines.length===2){
+ if((study||film)&&lines.length===2){
   // Two lines in the caption band. Prefer a phrase boundary over an
   // orphaned glyph, and never move punctuation to the next line.
   const chars=[...caption];
@@ -25,13 +25,20 @@ export function paintCaption(ctx,caption,study=false){
    const left=chars.slice(0,i).join(''),right=chars.slice(i).join('');
    const a=ctx.measureText(left).width,b=ctx.measureText(right).width;
    if(Math.max(a,b)>w*.92)continue;
+   if(film&&(/[a-zA-Z0-9]/.test(chars[i-1])&&/[a-zA-Z0-9%]/.test(chars[i])||
+    Math.min(a,b)<2*size))continue;
    const penalty=Math.abs(a-b)+(/[，。？！：、；,.!?]/.test(chars[i-1])?0:4*size);
    if(penalty<score){score=penalty;lines[0]=left;lines[1]=right}
   }
  }
- const line=size*1.42,bottom=study?h*.86+(lines.length-1)*line*.5:h*.827;
+ const line=size*1.42,bottom=study?h*.86+(lines.length-1)*line*.5:film?h*.836+Math.min(1,lines.length-1)*line*.35:h*.827;
  const fade=ctx.createLinearGradient(0,bottom-lines.length*line-h*.075,0,h);
- fade.addColorStop(0,'rgba(12,15,19,0)');fade.addColorStop(.65,'rgba(12,15,19,.69)');fade.addColorStop(1,'rgba(12,15,19,.8)');
+ fade.addColorStop(0,'rgba(12,15,19,0)');
+ if(film){
+  fade.addColorStop(.52,'rgba(12,15,19,.60)');fade.addColorStop(1,'rgba(12,15,19,.58)');
+ }else{
+  fade.addColorStop(.65,'rgba(12,15,19,.69)');fade.addColorStop(1,'rgba(12,15,19,.8)');
+ }
  if(!study){ctx.fillStyle=fade;ctx.fillRect(0,0,w,h)}
  ctx.fillStyle='white';ctx.shadowBlur=6;ctx.shadowColor='#0009';
  lines.forEach((text,i)=>ctx.fillText(text,w/2,bottom-(lines.length-i-1)*line,w*.92));
@@ -97,7 +104,7 @@ export function edgePrefix(points,part,w,h){
 
 // Draw the observed edge only in the screen coordinates of this frame.
 // Overlays do not change the camera, model, script or approval digest.
-export function paintChapter(ctx,index,count,name,guide,progress,examples=0,notice=''){
+export function paintChapter(ctx,index,count,name,guide,progress,examples=0,notice='',film=false){
  const {width:w,height:h}=ctx.canvas,x=w*.067,y=h*.067;
  ctx.save();
  const phase=Math.max(0,Math.min(1,(progress-.055)/.63));
@@ -115,22 +122,23 @@ export function paintChapter(ctx,index,count,name,guide,progress,examples=0,noti
    }
   }
  }
- const font='"PingFang SC","Microsoft YaHei",sans-serif',show=guide?.headroom>.205&&name;
+ const font='"PingFang SC","Microsoft YaHei",sans-serif',show=guide?.headroom>.205&&name&&(!film||examples>1);
  const wash=ctx.createLinearGradient(0,0,0,h*(show?.242:.127));
  wash.addColorStop(0,'#121a17a2');wash.addColorStop(.35,'#121a1794');wash.addColorStop(1,'#121a1700');
  ctx.fillStyle=wash;ctx.fillRect(0,0,w,h*.245);
- ctx.fillStyle='#9bebd3';ctx.fillRect(x,y-w*.003,w*.039,w*.006);
+ if(!film){ctx.fillStyle='#9bebd3';ctx.fillRect(x,y-w*.003,w*.039,w*.006)}
  ctx.font=Math.round(.033*w)+'px '+font;ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillStyle='#fffef9';
- ctx.fillText(notice||(guide?.line?.length&&examples>1?'三维示意 · 仅对比片中 '+examples+' 款':'三维示意'),x+w*.061,y);
- ctx.textAlign='right';ctx.fillText(String(index).padStart(2,'0')+'  /  '+String(count).padStart(2,'0'),w-x,y);
+ ctx.fillText(notice||(guide?.line?.length&&examples>1?'三维示意 · 仅对比片中 '+examples+' 款':'三维示意'),film?x:x+w*.061,y);
+ if(!film){ctx.textAlign='right';ctx.fillText(String(index).padStart(2,'0')+'  /  '+String(count).padStart(2,'0'),w-x,y)}
  if(show){
   ctx.textAlign='left';ctx.shadowColor='#14191699';ctx.shadowBlur=w*.008;
-  for(let size=Math.round(.074*w);size>=.042*w;size--){
+  for(let size=Math.round((film?.056:.074)*w);size>=.042*w;size--){
    ctx.font='600 '+size+'px '+font;
    if(ctx.measureText(name).width<=w-2*x){ctx.fillText(name,x,h*.132);break}
   }
   ctx.shadowBlur=0;
  }
+ if(film){ctx.restore();return}
  const gap=w*.009,span=(w-2*x-gap*(count-1))/count;
  for(let j=0;j<count;j++){
   ctx.fillStyle=j===index-1?'#9bebd3':'#f6f9f270';
@@ -190,13 +198,14 @@ export function sfPictureCheck({stage,screen,ctx,fps,create=()=>document.createE
   if(!probe)throw Error('浏览器无法检查预演画面，原稿和分镜已保留。');
   return (x,y,b,d)=>{
    try{
+    probe.clearRect(0,0,w,h);
     probe.drawImage(ctx.canvas,x*width,y*height,b*width,d*height,0,0,w,h);
     const a=probe.getImageData(0,0,w,h).data;
-    let kept=0;
+    let first=-1;
     for(let i=0;i<a.length;i+=4){
      if(a[i+3]<16)continue;
-     if(++kept===1){a[0]=a[i];a[1]=a[i+1];a[2]=a[i+2]}
-     if(Math.max(Math.abs(a[i]-a[0]),Math.abs(a[i+1]-a[1]),Math.abs(a[i+2]-a[2]))>1)return true;
+     if(first<0){first=i;continue}
+     if(Math.max(Math.abs(a[i]-a[first]),Math.abs(a[i+1]-a[first+1]),Math.abs(a[i+2]-a[first+2]))>1)return true;
     }
     return false;
    }catch{throw Error('无法读取画面进行检查，已保留原稿和分镜。')}
@@ -282,18 +291,22 @@ export async function videoWithVoice({board,pcm,stage,screen,original,signal,pro
    video=new m.CanvasSource(canvas,{codec:'avc',bitrate,keyFrameInterval:2});
    render=async()=>{
     stage.exportSize?.(true);
+    const film=!study&&board.version===4&&board.presentation==='film_v1';
     const examples=board.shots.every(s=>s.cast?.length===1)?new Set(board.shots.map(s=>s.cast[0].id)).size:0;
     for(const shot of board.shots){
      check();await stage.load(shot);check();
-     const name=study?'':catalogue?.find(c=>c.id===shot.cast[0].id)?.name;
+     // A single subject needs no catalogue heading at each cut. Keep
+     // identifying labels when the viewer is comparing different items.
+     const repeated=film&&shot.index>1&&board.shots[shot.index-2]?.cast?.[0]?.id===shot.cast[0].id;
+     const name=study||repeated?'':catalogue?.find(c=>c.id===shot.cast[0].id)?.name;
      const guides=frontGuides(await stage.guides?.(shot,signal),width,height);
      for(let i=0;i<shot.frames;i++){
       check();
       const frame=shot.start+i;
       await pictures.draw(shot,i);
       const cue=cues.find(c=>frame>=c.start&&frame<c.start+c.frames);
-      paintCaption(ctx,cue.text,study);
-      if(!study)paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples,shot.guide?.label);
+      paintCaption(ctx,cue.text,study,film);
+      if(!study)paintChapter(ctx,shot.index,board.shots.length,name,guides?.[i],i/Math.max(1,shot.frames-1),examples,shot.guide?.label,film);
       await video.add(frame/board.fps,1/board.fps,{keyFrame:i===0});
       if(frame%8===0){
        progress((study?'合成有声示意 · 第 ':'合成三维预演 · 第 ')+shot.index+' 镜 · '+Math.floor(100*frame/board.frames)+'%');

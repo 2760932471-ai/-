@@ -258,6 +258,25 @@ export const SF_STORY_FORMS=[
 export const sfNarrative=id=>SF_STORY_FORMS.find(v=>v.id===id);
 
 // Use the same task-level explanation in the worker and in the discussion.
+// Match a quoted cue by absolute offsets in the locked script. Captions
+// can be cut or joined between shots. Never guess from a repeated word.
+export function sfTurnShot(lines,shots,ref){
+ if(!Array.isArray(lines)||!Array.isArray(shots)||!Number.isSafeInteger(ref?.line)||
+   ref.line<1||ref.line>lines.length||!lines.every(s=>typeof s==='string')||
+   typeof ref.words!=='string'||!ref.words.trim()||
+   !shots.every((s,i)=>s?.index===i+1&&typeof s.caption==='string')||
+   lines.join('')!==shots.map(s=>s.caption).join(''))return;
+ const from=ref.line-1,line=lines[from],local=line.indexOf(ref.words);
+ if(local<0||local!==line.lastIndexOf(ref.words))return;
+ const start=lines.slice(0,from).join('').length+local,end=start+ref.words.length;
+ let offset=0;
+ for(const shot of shots){
+  const next=offset+shot.caption.length;
+  if(offset<=start&&end<=next)return shot.gap?undefined:shot;
+  offset=next;
+ }
+}
+
 export function sfReviewNote(j){
  const s=j.taskStatus,d=j.editorial;
  if(!s)return '';

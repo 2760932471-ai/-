@@ -82,17 +82,18 @@ function sfBindChoices(reset){
 function sfDirectionPanel(j,onBoard=false){
  const d=j.editorial,b=d?.brief;
  if(!j.script?.lines||b?.version!==1)return '';
- const labels={open:'创作线索',decision:'选择依据',experience:'体验脉络',learn:'讲解重点',story:'故事转折'};
- const rows=[[b.opening,'切入'],[b.turn,'关键画面'],[b.ending,'收尾']];
+ const labels={open:'创作线索',appeal:'动人之处',decision:'选择依据',experience:'体验脉络',learn:'讲解重点',story:'故事转折'};
+ const rows=[[b.opening,'切入'],[b.turn,j.textOnly?'关键句':'关键画面'],[b.ending,'收尾']];
  const valid=ref=>Number.isInteger(ref?.line)&&typeof ref.words==='string'&&ref.words.length>0&&
   ref.words.length<=64&&j.script.lines[ref.line-1]?.includes(ref.words);
  if(!Object.hasOwn(labels,b.mode)||!rows.every(([ref])=>valid(ref)))return '';
  const seen=new Set();
  const staging=d.staging?.revision===j.revision&&j.board?.version===4&&j.plan?.canFilm?d.staging:null;
- const shot=staging&&j.board.shots.find(s=>s.index===staging.turn&&s.caption.includes(b.turn.words));
+ const target=staging&&sfTurnShot(j.script.lines,j.board.shots,b.turn);
+ const shot=target&&target.index===staging.turn?target:null;
  const adjusted=staging?.adjusted?.filter(i=>j.board.shots.some(s=>s.index===i&&!s.gap))||[];
  const evidence=d.screen?.links?.find(r=>r.line===b.turn.line);
- const focus=evidence?.observed||evidence?.subject||'';
+ const focus=shot?.partFocus?.join('、')||evidence?.observed||evidence?.subject||'';
  return `<details class="sf-direction"><summary>${labels[b.mode]}${shot?' · 第 '+esc(shot.index)+' 镜':''}</summary>
  <dl>${rows.map(([ref,name],i)=>{
   if(seen.has(ref.line))return '';

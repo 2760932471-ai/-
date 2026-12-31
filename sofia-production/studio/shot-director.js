@@ -150,8 +150,15 @@ function sfShotTiming(task,board){
 function sfBindBoard(task,board){
  sfShotTiming(task,board);
  const {plan}=task;
- const decisions=sfCastTimeline(sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]),board.shots.map((s,i)=>({...s,...task.intent[i]})),
-  {goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,frameKitchen:task.autoFit===2,positionAware:!!task.positionPolicy,reconcile:task.positionPolicy===2});
+ const index=sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]);
+ const requests=board.shots.map(({partFocus,...s},i)=>({...s,...task.intent[i]}));
+ const options={goal:plan.goal,series:plan.series,overrides:task.overrides,fit:task.autoFit===1||task.autoFit===2,
+  frameKitchen:task.autoFit===2,positionAware:!!task.positionPolicy,reconcile:task.positionPolicy===2};
+ const decisions=sfCastTimeline(index,requests,options);
+ if(task.editorial?.directionPolicy===1&&options.fit&&!plan.manual&&plan.automaticAssets&&!task.textOnly&&
+   !Object.keys(task.overrides||{}).length&&!task.changes?.length&&!task.editorial.fixedFrames){
+  sfBindVisibleParts(index,requests,decisions,options,[plan.goal,...task.editorial.rounds.map(r=>r.feedback)].join('。'));
+ }
  board.shots=decisions.map(({motion,pose,...s})=>({...s,motion,pose,action:motion==='still'?'show':motion}));
  sfAimEvidence(task,board);
  sfRestoreInspections(task,board);

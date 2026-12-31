@@ -30,14 +30,19 @@ export const sfScreen=(()=>{
   return sides.length>1?'cycle':sides[0]===1?'open':sides[0]===0?'close':'';
  }
  function story(script,goal,logic){
-  const lines=script.lines||[],first=lines[0]||'',last=lines.at(-1)||'',middle=lines.slice(1,-1).join('。');
+  const original=script.lines||[],lines=original.map(sfSpokenContent);
+  const first=lines[0]||'',last=lines.at(-1)||'',middle=lines.slice(1,-1).join('。');
   const body=lines.join('。'),opening=text(logic?.opening),proof=text(logic?.proof),answer=text(logic?.answer);
-  const traced=[opening,proof,answer].every(t=>t.length>=2&&t.length<=32)&&first.includes(opening)&&
-   (middle||body).includes(proof)&&last.includes(answer);
+  // Quoted text is still literal. Only use the substance of a quote to
+  // decide if two parts of the story actually have anything in common.
+  const traced=original.length>0&&[opening,proof,answer].every(t=>t.length>=2&&t.length<=32)&&
+   original[0]?.includes(opening)&&(original.length>2?original.slice(1,-1):original).some(v=>v.includes(proof))&&
+   original.at(-1).includes(answer);
   const leads=related(first,middle||last)||related(first,script.title);
   const closes=related(last,middle||first)||related(first,last)||related(last,script.title);
   const topical=related(goal,body)||related(goal,script.title);
-  const chain=traced&&related(opening,proof+'。'+answer)&&related(answer,proof+'。'+opening)&&related(proof,opening+'。'+answer);
+  const chain=traced&&first.includes(opening)&&(middle||body).includes(proof)&&last.includes(answer)&&
+   related(opening,proof+'。'+answer)&&related(answer,proof+'。'+opening)&&related(proof,opening+'。'+answer);
   const isolated=lines.length>=3&&first.length>=8&&!leads&&!related(first,last)&&!related(goal,first);
   // Repeating the subject in the title and the last line is weak evidence.
   // Reward a middle section which actually connects the two ends.
@@ -829,7 +834,7 @@ export function sfProjectionOverreach(visual,traits){
 // can carry a new observation. A second paraphrase of the same point in
 // the body is weaker than an actual progression. Keep the opener and
 // the final callback distinct from the body.
-export function sfEvidenceProgress(lines,links){
+export function sfEvidenceProgress(lines,links,purpose='open'){
  if(!Array.isArray(lines)||!Array.isArray(links)||lines.length<2||!links.some(l=>l.observed))return 0;
  const seen=new Set();
  let score=0;
@@ -863,7 +868,7 @@ export function sfEvidenceProgress(lines,links){
    // feature and ending on an empty observation is less informative.
    const variety=new Set(links.filter(l=>l.observed).map(l=>l.subject+'\n'+l.observed));
    if(!method&&variety.size===1&&/(?:能|就|一眼|很容易).{0,6}(?:看出|认出|发现|分辨|辨认|明白)/u.test(v))score-=3;
-   if(method&&/(?:带|拿|找|选|看|拍|核对|比较|对照|试|留意|记住|问)/u.test(v)&&
+   if(!['appeal','learn'].includes(purpose)&&method&&/(?:带|拿|找|选|看|拍|核对|比较|对照|试|留意|记住|问)/u.test(v)&&
        !/(?:替你|才适合|准没错|一定对|随便挑)/u.test(v))score++;
    if(/(?:才适合你|才是对的|才是最佳|闭眼买|直接下单|无脑选|听我的)/u.test(v))score-=3;
    continue;
@@ -882,6 +887,7 @@ export function sfEvidenceProgress(lines,links){
 // be quite coherent without any overlapping words.
 export function sfDigressionCost(lines,links=[]){
  if(!Array.isArray(lines)||lines.length<4)return 0;
+ lines=lines.map(sfSpokenContent);
  const subject=i=>links?.find(r=>r.line===i+1)?.subject;
  let cost=0;
  for(let i=1;i<lines.length-1;i++){
@@ -900,11 +906,15 @@ function sfSpokenContent(line){
 // A purpose chooses what to look for. It never authorizes rewriting, a
 // factual claim, a camera, a presenter or an extra model request.
 export function sfViewerPurpose(goal='',angle='auto'){
- const request=String(goal).normalize('NFKC').replace(/(?:不要|不用|无须|无需|别|禁止|不必|避免|不想|不需要|不做)[^，,。！？!?\n；;]{0,24}/gu,'');
+ const request=String(goal).normalize('NFKC').replace(/(?:不要|不用|无须|无需|(?<![区分差类特识辨鉴个])别(?![人致处墅家名的样])|禁止|不必|避免|不想|不希望|不需要|不做)[^，,。！？!?\n；;]{0,24}/gu,'');
  if(angle==='experience'||/(?:沉浸|氛围|慢镜|安静|留白|舒缓|无声短片|治愈|纯欣赏|第一视角体验|体验短片|意境)/u.test(request))return 'experience';
  if(/(?:情感|故事|剧情|叙事短片|微电影|回忆|纪念片|情节|人物志)/u.test(request))return 'story';
  if(/(?:术语|定义|科普|名词|入门|辨认|教学|教程|概念|字面|怎么区分|如何区分|分别指|什么意思|什么是|怎么分辨|怎么看|辨别|识别|讲解.{0,12}(?:方向|方位|尺寸)|区别是什么)/u.test(request))return 'learn';
- if(/(?:购买|选购|挑选|怎么选|下单|买哪|选哪|怎么挑|避坑|选型|种草|决策|选对|购物|带货|选款|买前|挑款|怎么买)/u.test(request))return 'decision';
+ // A viewer choosing between options wants an answer. A commission to
+ // spark interest may leave a question or an image in the viewer's mind.
+ if(/(?:选购|挑选|怎么选|买哪|选哪|怎么挑|避坑|选型|决策|选对|选款|怎么买|怎么购买|如何买|如何选|购买建议|购买指南)/u.test(request))return 'decision';
+ if(/(?:种草|购买欲|想买|想要拥有|心动|向往|带货|(?:吸引|促使|希望|激发|引起|引导|让).{0,14}(?:下单|购买|想要|感兴趣|爱上|喜欢上))/u.test(request))return 'appeal';
+ if(/(?:购买|下单|购物|买前)/u.test(request))return 'decision';
  return 'open';
 }
 function sfViewerPayoff(lines,mode){
@@ -921,12 +931,20 @@ function sfViewerPayoff(lines,mode){
  const naming=middle.length>=2&&middle.every(explains)&&!context;
  const applied=!empty&&step&&end.length>=7&&(linked||context&&/(?:你家|家里|常用|习惯|位置|实际|自己|尺寸|现场|轮廓|平时)/u.test(end))&&
   !/(?:只要|凡是).{1,16}(?:就是|一定|绝对)/u.test(end);
+ if(mode==='appeal'){
+  const pitch=empty||/(?:赶紧|抓紧|马上|现在就|立即|快来|放心|冲鸭|快去|快点).{0,3}(?:下单|抢|买|入手)|(?:手慢无|买它|赶快入手|错过就没)/u.test(end);
+  // A meaningful callback can work as well as an actionable ending.
+  // Exact repetitions and commands do not earn the callback bonus.
+  const echo=content.slice(0,-1).some(t=>t.replace(/\p{P}/gu,'')===end.replace(/\p{P}/gu,''));
+  const callback=!pitch&&!echo&&context&&linked&&end.length>=6;
+  return {applied:!pitch&&applied,value:(context?1:0)+(pitch||!end?-4:callback||applied?3:0)};
+ }
  return {applied,value:(context?1:0)+(applied?3:0)-(naming&&!applied?5:0)-(empty||!end?3:0)};
 }
 export function sfAudienceValue(lines,goal=''){
  if(!Array.isArray(lines)||lines.length<2)return 0;
  const mode=sfViewerPurpose(goal);
- if(mode!=='decision'&&mode!=='open')return 0;
+ if(!['decision','open','appeal'].includes(mode))return 0;
  const echo=new Set(lines.map(v=>sfSpokenContent(v).toLowerCase().replace(/[^\p{L}\p{N}]/gu,''))).size!==lines.length;
  return sfViewerPayoff(lines,mode).value-(echo?3:0);
 }
@@ -986,7 +1004,7 @@ export function sfAssessStory({lines,goal='',links=[],raw,angle='auto'}){
  // revisit its first image and is never rewarded for adding a sales tip.
  const penalty=experiential?0:cycles*(applied?1:3);
  return {brief,cycles,repeats,applied,value:value-penalty-Math.min(8,repeats*4)-
-  (experiential&&reminder.test(lines.at(-1))?4:0)};
+  ((experiential||mode==='learn')&&reminder.test(lines.at(-1))?4:0)};
 }
 function sfFrameFormat(s,goal){
  const bad=(v,max)=>typeof v!=='string'||!v.trim()||v.trim().length>max||sfBlocked.test(v)||/[<>{}\\\u0000-\u001f]/.test(v);
@@ -1409,8 +1427,11 @@ function sfAimEvidence(task,board){
  if(!links.length&&!measured||!task.script?.lines)return;
  const index=sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]);
  const anchors=sfScreen.map(task.script,board.shots,links),compare=[];
+ const directed=task.editorial?.directionPolicy===1;
+ const held=directed&&/(?:同一|固定|不换|保持|锁定|沿用|别动|不要改变).{0,5}(?:构图|机位|视角|镜头)|(?:构图|角度|镜头|视角|机位).{0,4}(?:不变|一致|固定|别动)/u
+  .test([task.plan.goal,...task.editorial.rounds.map(r=>r.feedback)].join('。'));
  for(const [i,s] of board.shots.entries()){
-  if(s.gap||s.assembly||!s.cast?.length||!s.camera||s.camera.path||s.camera.end||task.overrides?.[s.index])continue;
+  if(s.gap||(s.assembly&&!(directed&&sfSingleFitting(s)))||!s.cast?.length||!s.camera||s.camera.path||s.camera.end||task.overrides?.[s.index])continue;
   // Include both ends of the registered movement, plus the intervening
   // envelope. A static medium crop can cut the actor off as it approaches.
   if(s.motion!=='still'){
@@ -1422,7 +1443,10 @@ function sfAimEvidence(task,board){
    }
    continue;
   }
-  if(oriented)s.camera=sfObserveAngle(s,sfCastBounds(s,index));
+  if(oriented&&(!held||sfRequestedView({...s,caption:''}))){
+   const view=directed&&sfSingleFitting(s)?{...s,assembly:null}:s;
+   s.camera=sfObserveAngle(view,sfCastBounds(s,index));
+  }
   if(s.cast.length!==1)continue;
   const row=index.find(r=>r.id===s.cast[0].id);
   if(!row)continue;

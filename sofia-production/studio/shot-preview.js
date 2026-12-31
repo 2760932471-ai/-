@@ -271,8 +271,8 @@ function walkingGuide(){
  const root=new T.Group(),{root:figure,body,legs,arms,head}=seatedGuide(true);
  root.add(figure);
  const up=new T.Vector3(0,1,0),down=up.clone().negate();
- const paint=new T.MeshBasicMaterial({color:0x14796e}),future=new T.MeshBasicMaterial({color:0x8db7ad});
- const dash=new T.BoxGeometry(.022,.003,.074);
+ const paint=new T.MeshBasicMaterial({color:0x006a59}),future=new T.MeshBasicMaterial({color:0x51857f});
+ const dash=new T.BoxGeometry(.032,.003,.084);
  const marks=Array.from({length:40},()=>{
   const mark=new T.Mesh(dash,future);root.add(mark);return mark;
  });
@@ -484,6 +484,9 @@ window.sfStage=function(host){
   if(panel.visible)panel.position.set(0,5.95,Math.min(...(backs.length?backs:s.cast).map(c=>c.at[1]/1000-assets.get(c.id).depth*.5))-(backs.length?.0276:.31));
   trail(s,t);
   setLight(s.studioLight);
+  // The existing tall display slats can obscure the study from a high,
+  // lateral viewpoint. Keep the plain wall and the same contact shadows.
+  for(const part of joinery.children)if(part!==back)part.visible=!s.studioLight&&s.guide?.kind!=='walking';
   if(s.guide?.kind==='walking'){
    if(!walkBoundsOK(s.guide,assets.get(s.cast[0].id).size))throw Error('物件范围与试走示意不符。');
    if(!walker){walker=walkingGuide();stage.add(walker.root)}

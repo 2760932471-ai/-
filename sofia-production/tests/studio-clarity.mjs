@@ -48,13 +48,63 @@ try{
    post=(path,body)=>posted.push({path,body});
    author();
   }
-  export {sfBindIdea,sfRememberSound,sfStartSound,sfRelayPanel,sfBindTask};
+  export {sfDirectionPanel,sfBindIdea,sfRememberSound,sfStartSound,sfRelayPanel,sfBindTask};
   `;
   writeFileSync(temp+name,code);
  }
  if(process.env.SF_CHECK_PART!=='voice'){
   const mod=await import(temp+'/studio.js');
   assert.equal(get('alert').textContent,'');
+  // Use the actual compiled markup and seek handler. No WebGL or network.
+  {
+   const {sfPrevis,sfMount}=await import(temp+'/studio-panels.js');
+   const direct=mod.sfDirectionPanel;
+   const lines=['先看位置。','位置在哪里？看<b>上沿</b>。','回到原处。'];
+   const brief={version:1,mode:'learn',opening:{line:1,words:'位置'},
+    turn:{line:2,words:'位置'},ending:{line:3,words:'原处'}};
+   const make=(captions,turn)=>({revision:1,script:{lines},plan:{canFilm:true},state:'draft',
+    editorial:{brief,screen:{links:[{line:2,observed:'<img>边界'}]},staging:{revision:1,turn,adjusted:[2]}},
+    board:{version:4,fps:24,frames:captions.length*48,shots:captions.map((caption,i)=>({
+      caption,index:i+1,frames:48,start:i*48,assets:['A'],cast:[{id:'A'}],visual:'边界和方向'
+    }))}});
+   const task=make(lines,2),root=get('screen');
+   const jump=(j)=>direct(j,true).includes('data-previs=');
+   assert.equal(direct({...task,editorial:undefined},true),'');
+   assert.ok(!direct({...task,textOnly:true,board:null}).includes('关键画面'));
+   assert.ok(!jump({...task,revision:2}));
+   assert.ok(!jump({...task,plan:{canFilm:false}}));
+   assert.ok(!direct(task).includes('data-previs='));
+   assert.ok(!jump(make(lines,1)),'same word in a different line');
+   assert.ok(!jump(make([lines[0]+'位',lines[1].slice(1),lines[2]],1)),'split reference');
+   assert.ok(!jump(make([lines[0],lines[1]+'修改',lines[2]],2)),'unverified text');
+   assert.ok(!jump(make(['先看位置。','位置。',lines[2]],2)));
+   const denied=make(lines,2);denied.board.shots[1].gap='缺失';
+   assert.ok(!jump(denied),'unavailable shot');
+   assert.ok(jump(make([lines[0]+lines[1],lines[2]],1)),'merged source lines');
+   assert.ok(jump(make(['先看','位置。',lines[1],lines[2]],3)),'split before the reference');
+   assert.ok(jump(task));
+   root.innerHTML=sfPrevis(task,[{id:'A',name:'单椅'}])+direct(task,true);
+   const panel=root.querySelector('.sf-direction');
+   assert.equal(panel.querySelector('img'),null);
+   assert.ok(panel.textContent.includes('<img>边界'));
+   const detail=make(lines,2);
+   detail.board.shots[1].partFocus=['<b>线条</b>'];
+   const box=d.createElement('div');box.innerHTML=direct(detail,true);
+   assert.ok(!box.querySelector('b')&&box.textContent.includes('<b>线条</b>'));
+   const original=globalThis.cancelAnimationFrame,pause=win.HTMLMediaElement.prototype.pause;
+   win.HTMLMediaElement.prototype.pause=()=>{}; // jsdom has no audio decoder
+   globalThis.cancelAnimationFrame=()=>{};
+   try{
+    const release=sfMount(task.board,root,null,[{id:'A',name:'单椅'}]);
+    try{
+     panel.querySelector('button[data-previs]').click();
+     assert.equal(get('sf-seek').value,'48');
+     assert.equal(get('sf-subtitle').textContent,lines[1]);
+     assert.ok(!get('sf-subtitle').querySelector('b'));
+    }finally{release()}
+   }finally{globalThis.cancelAnimationFrame=original;win.HTMLMediaElement.prototype.pause=pause}
+   console.log('PASS exact cue, split, repeated and merged text, stale revision, escaping and seek');
+  }
   mod.mountForm();
   const inputs=()=>[...d.querySelectorAll('input[name=sf-delivery]')];
   assert.equal(inputs().length,3);assert(inputs().every(x=>x.type==='radio'));

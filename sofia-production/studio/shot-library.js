@@ -330,7 +330,7 @@ const sfBasin=/水槽|洗涤池|洗菜槽|洗菜池|洗菜盆|厨房水池|水�
 const sfFitTerms=t=>sfInFrame(t).replace(/\bsink\.01\b/gi,'厨房水槽')
  .replace(/fayven\.([ikx]\d\d)-f1\b/gi,(_,c)=>({'k01':'双炉背光收纳墙带水槽','i01':'浮光格栅岛台切配板','x02':'双门冷藏柜带内胆'})[c]||_);
 const sfFitWords=shot=>[shot.subject,...(shot.props||[]),shot.visual].filter(Boolean).map(sfFitTerms).join('，');
-function sfKitchenSet(index,shots,{series,goal,overrides,positionAware}){
+function sfKitchenSet(index,shots,{series,goal,overrides,positionAware,matchFit}){
  const compatible=index.filter(r=>sfKitRoles[r.id]&&r.fit);
  if(compatible.length!==3||series&&series!=='auto'&&series!=='FAYVEN')return;
  const find=id=>compatible.find(r=>r.id===id);
@@ -353,7 +353,7 @@ function sfKitchenSet(index,shots,{series,goal,overrides,positionAware}){
  const coldWork=/(冰箱|冷藏柜)/.test(signal)&&shots.some((s,i)=>valid[i]&&(s.motion==='doors'||sfExplicitMotion(texts[i])==='doors'));
  const slide=/(双炉背光收纳墙|浮光格栅岛台|双门冷藏柜|FAYVEN\.[IKX]0[12])/i.test(signal)&&
   shots.some((s,i)=>valid[i]&&(s.motion==='drawer'||sfExplicitMotion(texts[i])==='drawer'));
- const explicitFit=shots.some((s,i)=>valid[i]&&/fayven\.(?:k01|i01|x02)-f1\b/i.test([s.subject,...(s.props||[]),s.visual].join(' ')));
+ const explicitFit=!!find(matchFit)||shots.some((s,i)=>valid[i]&&/fayven\.(?:k01|i01|x02)-f1\b/i.test([s.subject,...(s.props||[]),s.visual].join(' ')));
  if(!wash&&!coldWork&&!slide&&!explicitFit)return;
  if(!/岛台|备菜|洗菜|水槽|洗涤池|洗涤区|冷藏柜|冰箱|厨|双炉背光收纳墙|FAYVEN\./i.test(signal))return;
  const island=/岛台|中岛|砧板|菜板|切配|切菜|FAYVEN\.I01/i.test(signal);
@@ -423,7 +423,7 @@ function sfCastBounds(shot,index){
   return b;
  });
 }
-function sfWideSpan(shot,bounds,{x,y,z,lens,azimuth,pitch,span}){
+function sfWideSpan(shot,bounds,{x,y,z,lens,azimuth,pitch,span},portrait=false){
  const rad=Math.PI/180,up=pitch*rad;
  const range=shot.move==='slide'?[-5,0,5]:[0];
  for(const offset of range){
@@ -432,7 +432,8 @@ function sfWideSpan(shot,bounds,{x,y,z,lens,azimuth,pitch,span}){
    const dx=b.x+i*b.w/2-x,dy=b.y+j*b.d/2-y,dz=b.z+k*b.h-z;
    const right=dx*Math.cos(a)-dy*Math.sin(a),plane=dx*Math.sin(a)+dy*Math.cos(a);
    const high=dz*Math.cos(up)-plane*Math.sin(up),forward=plane*Math.cos(up)+dz*Math.sin(up);
-   const framing=Math.max(Math.abs(right)*16/9,Math.abs(high))*2/.91;
+   const framing=portrait?Math.max(Math.abs(right)*16/9/.937,high/.736,-high/.49)*2:
+    Math.max(Math.abs(right)*16/9,Math.abs(high))*2/.91;
    span=Math.max(span,(framing+forward*36/lens)/(shot.move==='push'?.945:1));
   }
  }
@@ -545,9 +546,9 @@ function sfApplyState(cast,intent,history,index,shot,goal){
  if(fixes.length)cast.continuity=fixes;
 }
 
-export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true,positionAware=true,reconcile=false}={}){
+export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true,positionAware=true,reconcile=false,matchFit}={}){
  const intents=reconcile?shots.map(sfMotionIntent):null;
- const kit=fit&&sfKitchenSet(index,intents?intents.map(x=>x.projected):shots,{goal,series,overrides,positionAware});
+ const kit=fit&&sfKitchenSet(index,intents?intents.map(x=>x.projected):shots,{goal,series,overrides,positionAware,matchFit});
  const result=[],poses=new Map();
  const hasKitchen=fit&&Object.keys(sfKitRoles).every(id=>index.some(v=>v.id===id&&v.fit));
  for(const shot of shots){
@@ -648,6 +649,10 @@ function sfRequestedView(s){
 // Choose an observation point only when adjacent evidence is staged with
 // exactly the same default composition. Source wording is preserved so the
 // ordinary asset binder can reproduce the effective camera on every load.
+function sfSingleFitting(s){
+ return s.assembly?.focus==='room'&&!s.assembly.walk&&!s.assembly.marker&&s.cast?.length===1&&s.cast[0].fit&&
+  s.motion==='still'&&s.view==='wide'&&!s.camera?.end&&!s.camera?.path;
+}
 export function sfSuggestViews(shots,positions,brief,instructions=''){
  const locked=/(?:机位|视角|角度|运镜|镜头|构图|固定|静帧|静止|静物不动|不动|长镜|一镜到底|不切|留白|不转|不变|同款对照|同框对比|前后对比|对比图|正面|侧面|俯|仰|平视|正视|透视|鸟瞰|航拍)/u;
  if(!brief||brief.mode==='experience'||locked.test(instructions)||positions.length!==shots.length)return [];
@@ -655,7 +660,7 @@ export function sfSuggestViews(shots,positions,brief,instructions=''){
  const eligible=(s,i)=>{
   const refs=positions[i];
   if(!s?.camera||s.camera.path||s.camera.end||s.cast?.length!==1||s.motion!=='still'||
-   s.view!=='wide'||s.pose!=='show'||s.assembly||s.guide||s.gap||s.quote||s.actor||s.continuity||
+   s.view!=='wide'||s.pose!=='show'||(s.assembly&&!sfSingleFitting(s))||s.guide||s.gap||s.quote||s.actor||s.continuity||
    s.cast[0].from||s.cast[0].to||s.visual.length>190||locked.test(s.visual)||sfRequestedView(s))return false;
   if(refs.length!==1||refs[0].mode!=='shape'||refs[0].zone||refs[0].witness&&refs[0].witness!=='appearance')return false;
   return !/(?:同一|对比|并列|同框|复现|回到|开场|定格|保持|首尾|之前|之后|不要|不必|避免|禁止|不换|不切)/u.test(s.visual);
@@ -674,10 +679,36 @@ export function sfSuggestViews(shots,positions,brief,instructions=''){
   const depth=/(?:里面|内侧|外侧|纵深|上面|侧边|两边|两侧|层次|侧边|拐角|转角)/u.test(focus);
   if(!key&&!front&&!depth||i===shots.length-1&&!key)continue;
   if(!key&&(positions[i+1]?.some(l=>l.line===brief.turn.line)||proposals.at(-1)?.index===i))continue;
-  const cue=front?'从正面平视看清相对位置。':depth?'从斜前方略高处观察轮廓。':'从斜前方观察整体结构。';
+  const cue=s.partFocus?.length?'从斜前方轻微俯视，观察选定部位。':front?'从正面平视看清相对位置。':depth?'从斜前方略高处观察轮廓。':'从斜前方观察整体结构。';
   proposals.push({index:s.index,cue});
  }
  return proposals;
+}
+// Only the optional candidate may fail here. Validation of the approved
+// board and the final render take happen independently in the caller.
+export function sfTryViews(task,edits,{bind,take,canUse}){
+ if(!edits.length)return;
+ try{
+  const draft=structuredClone(task);
+  for(const e of edits)draft.board.shots[e.index-1].visual+=' '+e.cue;
+  bind(draft,draft.board);
+  if(!canUse(draft))return;
+  const before=take(task.board),after=take(draft.board),original=[];
+  for(const {index} of edits){
+   const mark=after.shots[index-1].camera,prior=before.shots[index-1].camera;
+   if(!mark||!prior||![mark.azimuth,mark.pitch,mark.span].every(Number.isFinite)||
+      !Number.isSafeInteger(mark.span)||mark.span<60||mark.span>38000||
+      JSON.stringify(mark)===JSON.stringify(prior)||mark.span>prior.span*1.4)return;
+   original.push({index,azimuth:prior.azimuth,pitch:prior.pitch,span:prior.span});
+   before.shots[index-1].camera=mark;
+  }
+  // Do not adopt any incidental changes to assets, timing, poses or text.
+  if(JSON.stringify(before)!==JSON.stringify(after))return;
+  const proof=structuredClone(draft);
+  bind(proof,proof.board);
+  if(!canUse(proof)||JSON.stringify(take(proof.board))!==JSON.stringify(after))return;
+  return {board:draft.board,before:original};
+ }catch{return}
 }
 export function sfCompareView(shots){
  const first=shots[0].camera;
@@ -757,8 +788,8 @@ export function sfLens(shot,index){
 // These two optional presentation cues never enter sfTake. Neither cue
 // counts as evidence for a performance, an aisle or a measured clearance.
 export function sfStudioLight(mode,request=''){
- if(/(?:灯光|打光|布光|照明|侧光|光线|光源|背光|光照|柔光|日光|逆光|暖光|冷光|反光|夜景|剪影|调色|颜色|色温|色差|原色|原样|原貌|保持原|保持同|固定光|亮度|曝光|阴影|明暗|材质|通透|透光)/u.test(request))return null;
- return mode==='experience'?'soft':mode==='story'?'late':mode==='learn'||mode==='decision'?'day':null;
+ if(/(?:灯光|打光|布光|照明|侧光|光线|光源|背光|光照|柔光|日光|逆光|暖光|冷光|反光|夜景|剪影|调色|颜色|色温|色差|原色|原样|原貌|保持原光|同一束光|原来的光|固定光|亮度|曝光|阴影|明暗|材质|通透|透光)/u.test(request))return null;
+ return mode==='experience'||mode==='appeal'?'soft':mode==='story'?'late':mode==='learn'||mode==='decision'?'day':null;
 }
 export function sfWalkingStudy(s,row,request=''){
  const item=s.cast?.[0];
@@ -780,13 +811,110 @@ export function sfWalkingStudy(s,row,request=''){
  const radius=.77,approach=Math.min(d*.4,.54),distance=approach+radius*Math.PI/2+w*.9;
  const steps=Math.ceil(distance/.51);
  if((steps+1)*24>s.frames*2.55||s.frames>24*10)return null;
- const [cx,cy]=item.at;
- const x=Math.round(cx-radius*500),y=Math.round(cy+radius*500),z=Math.round(Math.max(h,1.75)*480);
- const lens=46,azimuth=-17,pitch=30;
- const bounds=[{x:cx,y:cy,z:0,w:w*1000,d:d*1000,h:h*1000},
-  {x,y:cy+(d/2-approach/2+radius/2)*1000,z:0,w:(w+radius+1.05)*1000,d:(approach+radius+1.02)*1000,h:1830}];
- const span=Math.ceil(sfWideSpan(s,bounds,{x,y,z,lens,azimuth,pitch,span:60}));
- if(span>38000)return null;
- return {kind:'walking',label:'试走示意 · 请到现场核对',dims:[w,d,h],radius,approach,steps,distance,
-  camera:{look:[x,y,z],lens,azimuth,pitch,span}};
+ const camera=sfWalkView(s,w,d,h,radius,approach);
+ if(!camera||camera.span>38000)return null;
+ return {kind:'walking',label:'试走示意 · 请到现场核对',dims:[w,d,h],radius,approach,steps,distance,camera};
+}
+// Portrait staging of two distinct volumes. A single box for the whole
+// move would also include its empty corners and waste most of the frame.
+function sfWalkView(s,w,d,h,r,approach){
+ const [cx,cy]=s.cast[0].at,lens=50;
+ const bounds=[{x:cx,y:cy,z:0,w:w*1000,d:d*1000,h:h*1000}];
+ function body(x,y){
+  bounds.push({x:cx+1000*x,y:cy+1000*y,z:0,w:900,d:900,h:1700});
+ }
+ body(-w/2-r,d/2-approach);
+ for(let i=0;i<=6;i++)body(-w/2-r*Math.cos(i*Math.PI/12),d/2+r*Math.sin(i*Math.PI/12));
+ body(.4*w,d/2+r);
+ // For each camera, solve the projected edges for a common look point.
+ // The narrower lower half leaves room for two lines of subtitles.
+ let best=null;
+ for(const azimuth of [-22,-39,-54,-63])for(const pitch of [39,48]){
+  const a=azimuth*Math.PI/180,p=pitch*Math.PI/180;
+  const sa=Math.sin(a),ca=Math.cos(a),sp=Math.sin(p),cp=Math.cos(p);
+  let right=-Infinity,left=Infinity,top=-Infinity,bottom=Infinity;
+  for(const b of bounds)for(const i of [-1,1])for(const j of [-1,1])for(const k of [0,1]){
+   const x=b.x+i*b.w/2-cx,y=b.y+j*b.d/2-cy,z=k*b.h;
+   const plane=x*sa+y*ca,u=x*ca-y*sa,v=z*cp-plane*sp;
+   const depth=(plane*cp+z*sp)*36/lens;
+   right=Math.max(right,u+.937*9/32*depth);left=Math.min(left,u-.937*9/32*depth);
+   top=Math.max(top,v+.368*depth);bottom=Math.min(bottom,v-.245*depth);
+  }
+  const u=(right+left)/2,v=(top*.245+bottom*.368)/.613;
+  const z=Math.min(h*.5,.78)*1000,plane=(z*cp-v)/sp;
+  const look=[cx+ca*u+sa*plane,cy-sa*u+ca*plane,z].map(Math.round);
+  const span=Math.ceil(sfWideSpan(s,bounds,{x:look[0],y:look[1],z:look[2],lens,azimuth,pitch,span:60},true));
+  // Keep a readable front as well as a path. A slight elevation lets
+  // viewers separate the actor in front from the object behind them.
+  const cost=span*(1+.0015*Math.abs(azimuth+40)+.005*(48-pitch));
+  if(!best||cost<best.cost)best={cost,mark:{look,lens,azimuth,pitch,span}};
+ }
+ return best?.mark;
+}
+
+// A static model may have a separate, verified version with additional
+// parts. Its catalogue entry is the only vocabulary for this check.
+function sfPartExcluded(clause,part){
+ const i=clause.indexOf(part);
+ if(i<0)return false;
+ return /(?:不要|不用|不含|不带|不加|不装|不拍|不看|不选|不可|禁止|没有|无须|无需|避免|取消|去掉|除去|除开|其余|别加|别拍|省去|无(?!论|疑|关|意)|未装|缺少|不显示|不展示|不出现|不包括|不需要|还没|拿走|拆掉|拆除|移走)[^。！？；]{0,12}$/u.test(clause.slice(0,i))||
+  /^(?:以外|除外|之外|不在|没有|不装|无需|不用|缺失|缺少|不出现|不要|先别|不入镜|去掉|拆除|移走|不存在|还没|不需要|不拍)/u.test(clause.slice(i+part.length));
+}
+function sfFittingParts(row){
+ return (row?.fit?.label||'').split(/[、和与及，,]/u).map(v=>v.trim()).filter(v=>v.length>1);
+}
+export function sfFittingAllowed(row,...text){
+ const terms=sfFittingParts(row);
+ if(!terms.length||!row?.fit?.sha)return false;
+ // An otherwise relevant edition can contain another part that is
+ // expressly forbidden. It is an indivisible, signed asset.
+ const clauses=text.join('。').split(/[，,。！？；!?;]/u);
+ return !clauses.some(c=>/(?:不添|禁止|避免|不要|不带|不用|不加|不要增加|别加|不含).{0,6}(?:配件|补件|附件)/u.test(c)||
+  terms.some(part=>sfPartExcluded(c,part)));
+}
+export function sfNamedParts(caption,row){
+ if(!caption)return [];
+ const terms=sfFittingParts(row);
+ const clauses=caption.split(/[，,。！？；!?;]/u);
+ return terms.filter(part=>clauses.some(c=>c.includes(part)&&!sfPartExcluded(c,part)));
+}
+export function sfBindVisibleParts(index,requests,decisions,options,request=''){
+ const required=new Map();
+ for(const s of decisions){
+  if(s.gap||!s.cast?.length||s.cast.some(v=>v.fit))continue;
+  for(const item of s.cast){
+   const row=index.find(r=>r.id===item.id&&r.sha===item.sha);
+   const parts=sfNamedParts(s.caption,row);
+   if(!parts.length)continue;
+   if(!required.has(item.id))required.set(item.id,new Map());
+   required.get(item.id).set(s.index,parts);
+  }
+ }
+ for(const [id,cues] of required){
+  // Keep the edition consistent across the whole timeline. Ask the normal
+  // assembly code to bind a verified variant. Never build filenames here.
+  const row=index.find(r=>r.id===id);
+  const group=decisions.flatMap((s,i)=>s.cast?.some(c=>c.id===id)?[i]:[]);
+  if(group.some(i=>decisions[i].cast.length!==1||decisions[i].motion!=='still'||
+      decisions[i].gap||decisions[i].pose!=='show'||decisions[i].actor||decisions[i].assembly||
+      decisions[i].cast[0].from||decisions[i].cast[0].to||decisions[i].cast[0].turn||
+      decisions[i].cast[0].pedestal||decisions[i].cast[0].at[2]||options.overrides?.[decisions[i].index]))continue;
+  const groupRequests=group.map(i=>requests[i]);
+  if(!sfFittingAllowed(row,request,...groupRequests.flatMap(s=>[s.visual,s.caption])))continue;
+  const staged=sfCastTimeline(index,groupRequests,{...options,matchFit:id});
+  if(staged.some((s,i)=>s.index!==decisions[group[i]].index||s.gap||s.cast?.length!==1||s.cast[0].id!==id||
+   s.cast[0].fit!==row.fit.sha||s.motion!=='still'||s.pose!=='show'||s.actor||s.camera?.path||s.camera?.end)){
+   for(const i of group){
+    const s=decisions[i],parts=cues.get(s.index);
+    if(parts)s.gap||='口播提到的'+parts.join('、')+'尚未匹配到当前主体的配套模型。';
+   }
+   continue;
+  }
+  for(const [j,i] of group.entries()){
+   const s=staged[j],parts=cues.get(s.index);
+   delete s.partFocus;
+   if(parts)s.partFocus=parts;
+   decisions[i]=s;
+  }
+ }
 }
