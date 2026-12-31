@@ -96,6 +96,7 @@ export function sfPrevis(j,catalogue){
     <div><b>${esc(s.phase)}</b><small>${esc(study?s.caption:s.gap?'待处理 · '+s.gap:hero?.name)}${!study&&!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small>${credit?`<small class="sf-credit">${esc(credit)}<span data-sf-playback="${s.index}"></span></small>`:''}</div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
     ${j.board.shots.some(v=>v.guide?.kind==='seated')?'<p class="note sf18-guide">坐姿和伸腿动作仅在站内预演与本机导出的有声预演中显示。空间大小请到现场试坐确认。Blender 版本保留实物模型和机位，不含这层人物示意。</p>':''}
+    ${j.board.shots.some(v=>v.guide?.kind==='walking')?'<p class="note sf18-guide">人物走位仅用于站内预演和本机导出，方便你到现场试走。实际通行空间需现场核对，云端渲染不含这层示意。</p>':''}
     <p class="note">${study?(j.board.type==='study'?'动态示意只说明位置关系，不能据此确定尺寸。':'这一版用于核对断句、时长和配音。尚无经核对的场景画面。'):'预演用于核对画面、动作和字幕。'}</p>
    </div>
  </div>

@@ -409,7 +409,7 @@ function sfStoryResources(task,made){
  const stock=sfIndex(SF_LIBRARY.rows).filter(r=>!task.plan.series||task.plan.series==='auto'||r.series===task.plan.series||r.series==='COMMON');
  return {focus:sfVisibleResources(task,stock,brief),stock:stock.map(r=>[r.name,r.rig,...(r.fit?[r.fit.label]:[])]),shapes:sfCraftTypes.map(r=>r[0]),
   personal:made.filter(r=>brief.includes(sfNormalize(r.name))).slice(0,12).map(r=>r.name),
-  available:['静态外观、轮廓、整体与局部','已登记的部件运动','同一角度对照可见差异','可设计普通新静物'],
+  available:['静态外观、轮廓、整体与局部','已登记的部件运动','同一角度对照可见差异','可设计普通新静物',...(task.editorial?.directionPolicy===1?['单件落地模型可选现场试走示意，只提示如何检查，不证明通行效果']:[])],
   unavailable:['真人、表情、交互表演、台词对口型','特效、实测、任意可动零件','未经装配验证的环境关系或路线']};
 }
 function sfFrameNeed(caption){

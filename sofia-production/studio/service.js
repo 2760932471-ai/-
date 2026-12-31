@@ -24,6 +24,7 @@ function sfPublic(row,detail=false,online=false){
     data.board.shots.every(s=>typeof s.caption==='string'&&Array.isArray(s.cast)))
    data.editorial.observations=sfWitness(data).observations;
  }
+ if(detail&&!mismatch&&row.kind==='film')sfPresentDirection(data);
  if(data.editorial){
   const info=data.editorial.reading;
   if(info){

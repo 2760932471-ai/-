@@ -46,9 +46,9 @@ console.log('PASS · concrete payoff, links, purpose, literal anchors and repeat
 if(!process.argv.includes('--unit')){
  const {fixture}=await import('./runtime.mjs');
  const root='/api/sofia/studio/',real=globalThis.fetch;
- async function create(text,write,{view='wide',visual,auto,scriptOnly,second,previous}={}){
+ async function create(text,write,{view='wide',visual,auto,scriptOnly,second}={}){
   // A clean visitor and store per example. No shared history.
-  const {json}=fixture(),api=(name,b)=>json(root+name,b);
+  const {json,env}=fixture(),api=(name,b)=>json(root+name,b);
   const bind='/api/sofia/openai-binding';
   await json(bind,{action:'save',confirmed:true,value:'sk-'+randomBytes(34).toString('hex'),revision:(await json(bind)).revision});
   const model=await json('/api/models',{name:'local',provider:'api',connection:'site-openai',timeoutMs:120000,model:'gpt-synthetic-test'});
@@ -86,7 +86,7 @@ if(!process.argv.includes('--unit')){
   const plan=await api('plan',entry);
   const args={...entry,skill:plan.formula,research:plan.research.fingerprint};
   const job=await api('jobs',args);
-  return {job,api,posts,confirm:()=>api('jobs/'+job.id+'/script',{action:'confirm',confirmed:true,nonce:uuid(),revision:job.revision,budget:1,hash:job.editorial.hash})};
+  return {job,api,posts,stored:async()=>JSON.parse((await env.DB.prepare('SELECT data FROM sf8_jobs WHERE id=?').bind(job.id).first()).data),confirm:()=>api('jobs/'+job.id+'/script',{action:'confirm',confirmed:true,nonce:uuid(),revision:job.revision,budget:1,hash:job.editorial.hash})};
  }
  const subject='双炉背光收纳墙';
  const request='帮我制作一条介绍橱柜的视频';
@@ -129,6 +129,30 @@ if(!process.argv.includes('--unit')){
   assert.equal(viable.job.script.title,practical.title);
   assert.equal(viable.posts.length,2);
   assert.ok(!viable.job.editorial.staging?.adjusted?.length);
+  const sofa='月弧组合沙发',idea=['准备把沙发摆在客厅，中间留给谁走？','看看沙发两边的轮廓。','按沙发轮廓摆好，自己试走一趟。'];
+  const content=()=>({candidates:[{title:'给平时走的路留个位置',idea:'顺着沙发边缘找到平时经过的位置。',
+   storyId:'custom',angleId:'detail',beats:idea.map(caption=>({caption,subject:sofa,mode:'shape'}))}]});
+  const second=prompt=>({shots:prompt.segments.map(({index})=>({
+   index,phase:'看外形',subject:sofa,props:[],visual:sofa+'。展示完整外形与前方地面。',
+   view:'wide',move:'hold',motion:'still',pose:'show',seconds:6}))});
+  const choose='帮我做一条选购沙发的视频';
+  const walk=await create(choose,content,{auto:true,second});
+  const w=walk.job;
+  assert.equal(w.editorial.phase,'previs',w.editorial.message);
+  assert.equal(w.board.shots.at(-1).guide?.kind,'walking',JSON.stringify(w.board.shots.at(-1)));
+  assert.equal(w.board.shots.filter(v=>v.guide).length,1);
+  assert.ok(w.board.shots.every(v=>v.studioLight==='day'));
+  assert.deepEqual(w.script.lines,idea);
+  assert.equal(walk.posts.length,2);
+  const archived=await walk.stored();
+  assert.equal(archived.digest,w.digest);
+  assert.ok(!archived.board.shots.some(v=>v.guide||v.studioLight));
+  assert.deepEqual((await walk.api('jobs/'+w.id)).board,w.board);
+  assert.deepEqual(await walk.stored(),archived);
+  const empty=await create(choose+'，保持原来的光线，空镜，不要人物',content,{auto:true,second});
+  assert.equal(empty.job.editorial.phase,'previs',empty.job.editorial.message);
+  assert.ok(!empty.job.board.shots.some(v=>v.guide||v.studioLight));
+  console.log('PASS · real library binding, walking study and matched light, opt-out and immutable replay');
   const only=await create('帮我写一条介绍灯光的沉浸体验短视频',()=>({candidates:[
    {title:'灯下',idea:'光线沿书页移动，最后回到留白。',lines:quiet,angleId:'experience',storyId:'custom',direction:poison}
   ]}),{scriptOnly:true});

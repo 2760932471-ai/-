@@ -32,8 +32,8 @@
 
 ## 视觉导演的补充验收（发布前）
 
-- [ ] T016 [US2] 在 sofia-production/tests/direction-stage.mjs 以不同尺寸、镜次、动作和用户禁用条件验证 B4、B5，包含步幅、脚底接地与取景范围。
-- [ ] T017 [US2] 在 sofia-production/studio/shot-library.js、editorial.js、service.js 选择可用的站内示意，在 sofia-production/studio/shot-preview.js 中基于模型实际范围布光与试走，预演、合成共用画面，旧版与渲染协议不变。
+- [x] T016 [US2] 在 sofia-production/tests/direction-stage.mjs 以不同尺寸、镜次、动作和用户禁用条件验证 B4、B5，包含步幅、脚底接地与取景范围。
+- [x] T017 [US2] 在 sofia-production/studio/shot-library.js、editorial.js、service.js 选择可用的站内示意，在 sofia-production/studio/shot-preview.js 中基于模型实际范围布光与试走，预演、合成共用画面，旧版与渲染协议不变。
 - [ ] T018 [US2] 在 sofia-production/studio/shot-panels.js 标注适用范围，记录实际镜头与不同产品的验证结果到 specs/027-video-direction/verification.md。
 
 ## 顺序和并行

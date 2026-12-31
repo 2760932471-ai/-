@@ -52,7 +52,7 @@ async function member(spec,signal){
   return {joint,angle:joint.rotation.y,depth:joint.position.z};
  });
  base.visible=false;root.visible=false;
- return {root,base,joints,sha,depth:size.z};
+ return {root,base,joints,sha,size,depth:size.z};
 }
 // A guide is derived only from the loaded, digest-checked meshes. Keep
 // concavities and stop at gaps. A bounding rectangle is not a footprint.
@@ -132,9 +132,9 @@ function guideAt(g,cam){
 
 // A clothed, stylized adult, not a scanned person. Units are metres. The
 // guide is a separate, disposable layer. No actor is stored as a SKU.
-function seatedGuide(){
+function seatedGuide(walking=false){
  const root=new T.Group();
- root.name='Seated space study';
+ root.name=walking?'Walking space study':'Seated space study';
  const fabric=new T.MeshStandardMaterial({color:0x285362,roughness:.89}),
   rib=new T.MeshStandardMaterial({color:0x194050,roughness:.81}),
   knit=new T.MeshStandardMaterial({color:0xd78650,roughness:.94}),
@@ -186,16 +186,27 @@ function seatedGuide(){
  round(head,hair,0,.053,.015,.094,.08,.099);
  round(head,hair,0,.015,.056,.084,.087,.055);
  round(head,mannequin,0,-.021,-.093,.017,.021,.017);
- const legs=[];
+ const legs=[],arms=[];
  for(const sign of [-1,1]){
   round(head,mannequin,sign*.085,-.007,.009,.012,.021,.016);
   const shoulder=[sign*.17,.433,-.062],elbow=[sign*.18,.21,-.144],hand=[sign*.11,.154,-.294];
   round(body,knit,...shoulder,.058,.062,.06);
-  link(body,knit,shoulder,elbow,.057,.047);
-  round(body,knit,...elbow,.048,.048,.048);
-  link(body,knit,elbow,hand,.048,.035);
-  round(body,cuff,...hand,.035,.033,.041);
-  round(body,mannequin,sign*.1,.148,-.337,.037,.022,.052);
+  if(walking){
+   const arm=new T.Group();arm.position.set(...shoulder);body.add(arm);
+   const bend=[.024*sign,-.255,.026],wrist=[.02*sign,-.484,-.071];
+   link(arm,knit,[0,0,0],bend,.057,.047);
+   round(arm,knit,...bend,.048,.048,.048);
+   link(arm,knit,bend,wrist,.048,.035);
+   round(arm,cuff,...wrist,.037,.036,.042);
+   round(arm,mannequin,.019*sign,-.548,-.092,.027,.068,.043);
+   arms.push({sign,arm});
+  }else{
+   link(body,knit,shoulder,elbow,.057,.047);
+   round(body,knit,...elbow,.048,.048,.048);
+   link(body,knit,elbow,hand,.048,.035);
+   round(body,cuff,...hand,.035,.033,.041);
+   round(body,mannequin,sign*.1,.148,-.337,.037,.022,.052);
+  }
   const thigh=new T.Group(),knee=new T.Group(),ankle=new T.Group();
   root.add(thigh,knee);knee.add(ankle);
   // Thigh extends along local -Z, knee and ankle around the lateral axis.
@@ -217,6 +228,7 @@ function seatedGuide(){
   }
   legs.push({sign,thigh,knee,ankle});
  }
+ if(walking)return {root,body,legs,arms,head};
  const marker=new T.Group();root.add(marker);
  // A small open bracket marks what to inspect, not a dimension or a verdict.
  const ink=new T.MeshBasicMaterial({color:0x116e65});
@@ -251,7 +263,85 @@ function seatedGuide(){
  }
  return {root,pose};
 }
+function walkBoundsOK(guide,size){
+ const [w,d,h]=guide.dims||[];
+ return !!size&&Math.max(Math.abs(size.x-w),Math.abs(size.y-h),Math.abs(size.z-d))<=.002;
+}
+function walkingGuide(){
+ const root=new T.Group(),{root:figure,body,legs,arms,head}=seatedGuide(true);
+ root.add(figure);
+ const up=new T.Vector3(0,1,0),down=up.clone().negate();
+ const paint=new T.MeshBasicMaterial({color:0x14796e}),future=new T.MeshBasicMaterial({color:0x8db7ad});
+ const dash=new T.BoxGeometry(.022,.003,.074);
+ const marks=Array.from({length:40},()=>{
+  const mark=new T.Mesh(dash,future);root.add(mark);return mark;
+ });
+ // Parameterise the bend by surface distance, not polar angle per frame.
+ // Thus a larger object never makes the walker accelerate around a corner.
+ function path(g,u,side=0){
+  const {radius:r,dims:[w,d],approach:b}=g;
+  const a=Math.max(0,Math.min(Math.PI/2,(u-b)/r));
+  const x=-w/2-(r+side)*Math.cos(a)+Math.max(0,u-b-r*Math.PI/2);
+  const z=d/2+(r+side)*Math.sin(a)+Math.min(0,u-b);
+  return {x,z,yaw:a-Math.PI};
+ }
+ const boneA=.45,boneB=.431;
+ for(const {thigh,ankle} of legs){
+  thigh.scale.y=boneA/.333;
+  ankle.position.set(0,-boneB,0);
+ }
+ function pose(s,t){
+  const g=s.guide,{distance,steps}=g;
+  const [x,z]=s.cast[0].at;
+  root.position.set(x*.001,0,z*.001);
+  const n=Math.max(0,Math.min(1,(t-.035)/.92))*(steps+1);
+  const j=Math.min(steps,Math.floor(n)),u=n-j,stride=distance/steps;
+  const station=stride*(j===0?u*u/2:j===steps?steps-.5*(1-u)**2:j-.5+u);
+  const now=path(g,station),c=Math.cos(now.yaw),sn=Math.sin(now.yaw);
+  figure.rotation.y=now.yaw;figure.position.set(now.x,0,now.z);
+  const count=Math.min(marks.length,Math.ceil(distance/.139));
+  for(const [i,m] of marks.entries()){
+   m.visible=i<count;if(!m.visible)continue;
+   const at=distance*(i+.5)/count,point=path(g,at);
+   m.position.set(point.x,.002,point.z);m.rotation.y=point.yaw;m.material=at<=station?paint:future;
+  }
+  const sway=Math.min(1,n,steps+1-n);
+  const swing=Math.cos(n*Math.PI)*sway;
+  body.rotation.y=.08*swing;body.rotation.z=.015*Math.sin(n*Math.PI)*sway;
+  head.rotation.x=-.078;
+  head.rotation.y=.64*(path(g,station+.27).yaw-now.yaw)-body.rotation.y*.7;
+  for(const {sign,arm} of arms)arm.rotation.x=-.325*sign*swing;
+  let height=.913-.012*Math.cos(2*Math.PI*n);
+  // One planted sole. Only the swinging foot changes its station. Short
+  // entry/exit steps bring the feet together without sliding on the floor.
+  for(const [i,leg] of legs.entries()){
+   const moving=i===j%2,from=Math.max(0,j-1),to=Math.min(steps,j+1);
+   const where=moving?from+(to-from)*smooth(u):j;
+   const p=path(g,where*stride,leg.sign*.09);
+   const dx=p.x-now.x,dz=p.z-now.z;
+   const target=leg.target||=new T.Vector3();
+   target.set(dx*c-dz*sn,.082+(moving?.073*Math.sin(u*Math.PI)**2:0),dx*sn+dz*c);
+   leg.angle=p.yaw-now.yaw;
+   const horizontal=(target.x-leg.sign*.09)**2+target.z**2;
+   height=Math.min(height,target.y+Math.sqrt(.875**2-horizontal));
+  }
+  body.position.y=height-.075;
+  for(const {sign,thigh,knee,ankle,target,angle} of legs){
+   const hip=thigh.position.set(sign*.09,height,0);
+   const axis=target.clone().sub(hip),length=axis.length();
+   axis.normalize();
+   const first=(boneA**2-boneB**2+length**2)/(2*length);
+   const front=new T.Vector3(0,0,-1).addScaledVector(axis,axis.z).normalize();
+   knee.position.copy(hip).addScaledVector(axis,first).addScaledVector(front,Math.sqrt(Math.max(0,boneA**2-first**2)));
+   thigh.quaternion.setFromUnitVectors(up,knee.position.clone().sub(hip).normalize());
+   knee.quaternion.setFromUnitVectors(down,target.clone().sub(knee.position).normalize());
+   ankle.quaternion.setFromAxisAngle(up,angle).premultiply(knee.quaternion.clone().invert());
+  }
+ }
+ return {root,figure,feet:legs.map(v=>v.ankle),pose};
+}
 function inspectionCamera(s,t){
+ if(s.guide?.kind==='walking')return s.guide.camera;
  if(s.guide?.kind!=='seated')return s.camera;
  const {seat,near,level}=s.guide;
  const [x,z]=s.cast.find(v=>v.id===seat).at;
@@ -349,7 +439,23 @@ window.sfStage=function(host){
   spots[0].position.set(x+(a-x)*r,0,y+(b-y)*r);
   spots[1].visible=path==='share';spots[1].position.set(1.191,0,.983);
  }
- let figure=null,closed=false;
+ let figure=null,walker=null,closed=false,lighting;
+ // Keep light colour neutral on the subject. The direction, key/fill
+ // ratio and backdrop carry the change of mood. Never recolour the GLB.
+ function setLight(hint){
+  const next=hint||'original';
+  if(lighting===next)return;
+  lighting=next;
+  const [pos,key,soft,env,wall,ground,flat]=
+   next==='soft'?[[-4.7,3.6,2.3],1.94,.88,.69,0xe2e4de,0xcabfb1,0xadb6b3]:
+   next==='late'?[[4.6,3.45,2.05],2.41,.65,.53,0xecdcc5,0xc7b396,0xaa9281]:
+   next==='day'?[[-4.2,5,3.6],2.22,1.23,.59,0xe7e6e3,0xd4cdc0,0x94a4ac]:
+   [[-3.5,5.2,4.5],2.26,1.08,.52,0xe4ded5,0xd1c3b0,0x73818a];
+  light.position.set(...pos);light.intensity=key;fill.intensity=soft;stage.environmentIntensity=env;
+  fill.position.set(pos[0]>0?-4:4,3.1,1.7);
+  light.color.setHex(next==='original'?0xfff0df:0xfff9f3);
+  back.material.color.setHex(wall);floor.material.color.setHex(ground);panel.material.color.setHex(flat);
+ }
  function load(spec){
   if(pending.has(spec.id))return pending.get(spec.id);
   const promise=member(spec,abort.signal).then(data=>{
@@ -377,6 +483,12 @@ window.sfStage=function(host){
   panel.visible=single||!!backs.length;
   if(panel.visible)panel.position.set(0,5.95,Math.min(...(backs.length?backs:s.cast).map(c=>c.at[1]/1000-assets.get(c.id).depth*.5))-(backs.length?.0276:.31));
   trail(s,t);
+  setLight(s.studioLight);
+  if(s.guide?.kind==='walking'){
+   if(!walkBoundsOK(s.guide,assets.get(s.cast[0].id).size))throw Error('物件范围与试走示意不符。');
+   if(!walker){walker=walkingGuide();stage.add(walker.root)}
+   walker.root.visible=true;walker.pose(s,t);
+  }else if(walker)walker.root.visible=false;
   if(s.guide?.kind==='seated'){
    if(!figure){figure=seatedGuide();stage.add(figure.root)}
    figure.root.visible=true;figure.pose(s,t);
@@ -388,6 +500,7 @@ window.sfStage=function(host){
  function guides(s,signal){
   if(closed||!ready(s))return [];
   draw(s,0);
+  if(s.guide?.kind==='walking')return [];
   return guideSequence(guideFor(s,assets.get(s.cast[0].id).root),cam,s,signal);
  }
  function exportSize(enabled){

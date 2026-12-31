@@ -753,3 +753,40 @@ export function sfLens(shot,index){
  }
  return {look:[x,y,z].map(Math.round),span:Math.round(span),lens,azimuth,pitch};
 }
+
+// These two optional presentation cues never enter sfTake. Neither cue
+// counts as evidence for a performance, an aisle or a measured clearance.
+export function sfStudioLight(mode,request=''){
+ if(/(?:灯光|打光|布光|照明|侧光|光线|光源|背光|光照|柔光|日光|逆光|暖光|冷光|反光|夜景|剪影|调色|颜色|色温|色差|原色|原样|原貌|保持原|保持同|固定光|亮度|曝光|阴影|明暗|材质|通透|透光)/u.test(request))return null;
+ return mode==='experience'?'soft':mode==='story'?'late':mode==='learn'||mode==='decision'?'day':null;
+}
+export function sfWalkingStudy(s,row,request=''){
+ const item=s.cast?.[0];
+ if(!item||s.cast.length!==1||item.id!==row?.id||item.sha!==row.sha||!/^[0-9a-f]{64}$/.test(row.sha)||
+   (row.made?row.mount!=='floor'||item.mount!=='floor':row.support!=='地面')||
+   item.pedestal||item.fit||item.turn!==0||item.from!==0||item.to!==0||
+   item.at?.length!==3||!item.at.every(Number.isSafeInteger)||item.at[2]!==0||
+   s.motion!=='still'||s.action!=='show'||s.pose!=='show'||s.view!=='wide'||s.guide||s.assembly||
+   s.gap||s.actor||s.quote||!s.camera||s.camera.end||s.camera.path||!['push','slide','hold'].includes(s.move)||
+   !Number.isSafeInteger(s.frames)||s.frames<72||sfRequestedView(s))return null;
+ const text=s.caption||'',all=[request,text,s.visual].join('。');
+ if(!/(?:试走|走一(?:遍|趟|圈)|走两步|走几步|来回走|走走看)/u.test(text)||
+    /(?:空镜|无人|不要人|不加人|不含人|不出镜|不许人|(?:没有|不|别|禁止|避免|无须|无需|取消).{0,8}(?:人(?:物|体|影|形|像|出镜)|角色|行人|演员|模特|动[画作物]|走|示意)|纯(?:产品|静物|物件|空景)|只(?:要|拍|展示|看|有|保留|呈现).{0,5}(?:物|品|模型|主体|静物)|真人|实拍|实测|实际尺寸|尺寸标注|特写|俯拍|俯视|平视|侧拍|正面|仰拍|角度不变|(?:固定|同一|不变|不动|机位|锁定|镜头不动|角度不改).{0,5}(?:机位|镜头|构图|视角|不变|锁定|不动)|(?:保持|沿用|保留|改变).{0,6}(?:机位|镜头|角度|构图)|对比|对照|相同视角|同机位|左右分屏|第一人称|第一视角)/u.test(all)||
+    /(?:测过|实景|足够|证明|保证|肯定|绝对|一定能|不会|完全能|轻松|通行|走得|走不|能走|走过去|试走了|挡住|堵|碰到|撞|卡住|放得|放不|左右|向[左右]|逆时针|顺时针|全程|通道|厘米|毫米|米宽|公分|多人|两人|孩子|小孩|儿童|轮椅|老人|抱|背着|提着|拿着|捧|拎|搬|推着|拉着|端着|跨过|伸手|触碰|抬腿|跑步|蹲下|坐下|上下楼|走一圈)/u.test(text+'。'+s.visual))return null;
+ const [w,d,h]=row.dims||[];
+ if(![w,d,h].every(Number.isFinite)||w<.55||w>3.65||d<.32||d>2.2||h<.40||h>2.6)return null;
+ // One open bend around an external corner, on an otherwise empty set.
+ // Do not imply a full lap, a floor plan or a pass/fail threshold.
+ const radius=.77,approach=Math.min(d*.4,.54),distance=approach+radius*Math.PI/2+w*.9;
+ const steps=Math.ceil(distance/.51);
+ if((steps+1)*24>s.frames*2.55||s.frames>24*10)return null;
+ const [cx,cy]=item.at;
+ const x=Math.round(cx-radius*500),y=Math.round(cy+radius*500),z=Math.round(Math.max(h,1.75)*480);
+ const lens=46,azimuth=-17,pitch=30;
+ const bounds=[{x:cx,y:cy,z:0,w:w*1000,d:d*1000,h:h*1000},
+  {x,y:cy+(d/2-approach/2+radius/2)*1000,z:0,w:(w+radius+1.05)*1000,d:(approach+radius+1.02)*1000,h:1830}];
+ const span=Math.ceil(sfWideSpan(s,bounds,{x,y,z,lens,azimuth,pitch,span:60}));
+ if(span>38000)return null;
+ return {kind:'walking',label:'试走示意 · 请到现场核对',dims:[w,d,h],radius,approach,steps,distance,
+  camera:{look:[x,y,z],lens,azimuth,pitch,span}};
+}

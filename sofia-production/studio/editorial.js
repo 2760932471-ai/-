@@ -625,6 +625,7 @@ function sfBoardPrompt(task,made,fragments,neighbors=[]){
   'subject 只填一个独立实物，其他同框物件分别填入 props。方位、视角、对照图、连线或投影写入 visual。多件物体同框不代表它们应当粘合，不能把整幅构图列作单个待建的模型。',
   '独立核对文稿。按每段的实际意思安排看得见的证据。show 是逐段观察要求，若与定稿冲突，以定稿为准。比较同一属性时用可比的取景，不用空镜加字幕代替动作、对话或现场。如果内容依赖演员或无从呈现，必须用 missing 说明。不要偷换成不相干的画面。',
   '先区分用户的交付要求和导演自己提出的拍法。口播请观众亲自检查某处时，安排看得清的实物关系、局部细节或方位示意，明确提示去现场核对。不预判检查结果，不把可选的真人实拍列为缺项。座面与前方支撑能配对时可同时选用这两件，站内会核对是否适合用三维坐姿指示检查位置。用户要求的现场证据不得用示意替代。',
+  d.directionPolicy===1?'只有口播本身建议到现场试走时，可以选一个落地物的静态全景，留出前方地面，时长足够时站内可按模型范围标示试走动作。无需添加人物、虚构走道或预测通行结果。不要为了使用示意而改写场景。':'',
   '如果某镜的可选拍法需要额外演员或现场素材，优先直接给出可实现的拍法。仍有疑虑时，同一镜附 alternative:{subject,props,visual,view,move,motion:"still",pose:"show"}。用相同物件和可见特征换一个可核对的角度，不引入新的事实。不能把用户指定的真人、结构、动作或测量降级。',
   '先解决呈现困难，再决定是否标记缺项。区分观察方位、部件的既有状态、镜头运动与物件真实运动。若只问能从哪里看见或怎样选择，可用实际结构的清晰特写和视角变化证明。明确要求人物、动作或实测时不能删减。不要把物体每个部件当成一件新配件。各镜应有独立观察目标，写明主体位置、视角和结束构图。',
   plan.lengthSeconds>43?'保持返回紧凑。每镜 phase 不超过十二字，visual 用一到两句说明构图和动作，不重抄口播，不附加解释。':'',
@@ -1539,4 +1540,32 @@ function sfEditorialStatus(state,phase,legacy,online=false,note='',hasScript=fal
   card('previs','review','站内预演可以查看','你',note+' 可在站内审稿、配音。需要更细的光影和材质时，可另行授权 Blender 精渲。','查看预演'):
   card('offline','paused','站内预演就绪 · 精渲可选','服务',note+' 可在站内审稿、配音。Blender 节点离线，未启动 GPU。需要更细的光影和材质时，配对后可从本版继续。','查看站内预演');
  return null;
+}
+
+// Project a labelled aid only on a *copy* returned for the local player.
+// No writes on read, no extra witnesses and no changes to the GPU contract.
+function sfPresentDirection(task){
+ const {editorial:d,board,plan}=task;
+ if(d?.directionPolicy!==1||!d.brief||!d.hash||d.approval?.scope!=='script'||d.approval.hash!==d.hash||
+   d.approval.revision!==d.revision||d.phase!=='previs'||!task.digest||!plan.canFilm||task.textOnly||
+   !plan.automaticAssets||plan.manual||task.invalidSources?.length||task.unavailableShots?.length||sfDraftRisk(d)||
+   task.pendingAssembly||task.unsavedShapes||task.changes?.length||Object.keys(task.overrides||{}).length||
+   d.fixedFrames||board?.version!==4||board.library!==SF_LIBRARY.digest||!board.shots?.length||
+   board.shots.some(s=>s.gap)||board.shots.map(s=>s.caption).join('')!==sfCreative.voice(task.script))return;
+ const text=[plan.goal,task.source?.title,task.source?.excerpt,...d.rounds.map(r=>r.feedback)].filter(Boolean).join('。');
+ const light=sfStudioLight(d.brief.mode,[text,...board.shots.map(s=>s.visual+'。'+s.caption)].join('。'));
+ if(light)for(const shot of board.shots)shot.studioLight=light;
+ if(plan.research?.hard||plan.research?.need?.hard||plan.research?.restricted||sfScreen.actor(text)||
+   sfCreative.representation('',text)||sfScreen.route(text)||!d.screen?.links?.length)return;
+ const inventory=sfIndex([...SF_LIBRARY.rows,...task.workshop?.rows||[]]);
+ const refs=sfScreen.map(task.script,board.shots,d.screen.links);
+ for(const [i,s] of board.shots.entries()){
+  const claims=s.caption+'。'+s.visual;
+  if(refs[i].length!==1||refs[i][0].mode!=='shape'||refs[i][0].zone||s.continuity||
+    sfMotionIntent(s).explicit||sfScreen.actor(claims)||sfScreen.route(claims)||
+    sfCreative.representation('',claims)||sfUnsupportedInference(s.caption))continue;
+  const row=inventory.find(v=>v.id===s.cast?.[0]?.id);
+  const guide=row&&sfWalkingStudy(s,row,text);
+  if(guide){s.guide=guide;break}
+ }
 }
