@@ -36,6 +36,12 @@
 - [x] T017 [US2] 在 sofia-production/studio/shot-library.js、editorial.js、service.js 选择可用的站内示意，在 sofia-production/studio/shot-preview.js 中基于模型实际范围布光与试走，预演、合成共用画面，旧版与渲染协议不变。
 - [ ] T018 [US2] 在 sofia-production/studio/shot-panels.js 标注适用范围，记录实际镜头与不同产品的验证结果到 specs/027-video-direction/verification.md。
 
+## 创作复核
+
+- [ ] T019 [US1] 在 sofia-production/tests/video-direction.mjs 验证不同目的的首稿与重排、检验词与同题选择，更新 studio/screenproof.js 和 studio/editorial.js，消除与委托相冲突的通用要求。
+- [ ] T020 [US2] 以构建后的 studio.js 与真实镜头索引验收重点镜头链接、合并拆分、旧版本、不可用选项和文本转义，复查展示的画面信息。
+- [ ] T021 [US3] 核对实际三维模型的走位、渲染遮挡、固定机位和本机抽样。复查在模板之外仍能工作，记录证据和已知范围。
+
 ## 顺序和并行
 
 先规格和失败用例，按 US1、US2、US3 验收。T010 可独立执行。涉及发布的工作需先通过回归。每个用户故事的验收可按 quickstart.md 单独进入。
