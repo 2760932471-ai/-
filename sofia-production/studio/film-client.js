@@ -49,8 +49,8 @@ function sfMasterCheck(j){
 function sfMasterChoice(j,id){
  if(!sfMasterCheck(j))return '';
  const enabled=!(typeof navigator!=='undefined'&&navigator.connection?.saveData);
- return `<label class="check"><input type="checkbox" id="${id}" ${enabled?'checked':''}>正式片回传后，在本页自动合成普通话旁白</label>
- <p class="note">请保持本页打开。设备会读取校验通过的原片和配音组件（首次约 62 MB），合成后可下载有声 MP4。原片单独保留。</p>`;
+ return `<label class="check"><input type="checkbox" id="${id}" ${enabled?'checked':''}>正式片回传后自动配普通话旁白</label>
+ <p class="note">在本机配音，首次下载约 62 MB。原片会单独保留。</p>`;
 }
 function sfExpectMaster(j,selection,binding){
  try{
@@ -179,25 +179,34 @@ function author(){
   <ol class="steps pad">${skill.steps.map((p,i)=>`<li><span>${i+1}</span>${esc(p)}</li>`).join('')}</ol>
   <p class="note pad">${esc(skill.instructions)}</p>
   <p class="note pad">来源　${esc(skill.origin.label)}。${esc(skill.origin.evidence)}。</p><p class="note">${esc(skill.contra)}</p>`}`,tag('脚本公式 · v'+skill.version));
- const scene=plan.scene,cover=scene?.rebuilt?'仅内部示意 · R1':'已验证场景';
+ const scene=plan.scene,cover=scene?.rebuilt?'仅供内部示意':'已验证场景';
  const recommendation=section('总控计划',`${brief?'':`<label class="pad">选材方式<select id="casting"><option value="auto" ${dynamic?'selected':''}>逐镜匹配三维资产</option><option value="preset" ${!dynamic?'selected':''}>沿用旧版预设场景</option></select></label>`}
   <label class="pad">三维系列<select id="series"><option value="auto">按分镜自动选择</option>${opts(SF_SERIES.map(s=>({id:s.series,name:dynamic?s.series:s.name})),choice.series)}</select></label>
   ${dynamic?sfCastingPlan(checked,choice,failed):`<p class="pad">${esc(scene?.name||'缺匹配资产')}</p>`}
   ${scene?`<p class="note">${esc(scene.fix)}</p>`:''}
-  ${scene?.rebuilt?`<p class="note pad">${assetLinks(scene.assets)}</p><p class="note">R1 按参考图重建，尺寸待实物复核。</p>`:''}
+  ${scene?.rebuilt?`<p class="note pad">${assetLinks(scene.assets)}</p><p class="note">模型按参考图重建，尺寸以实物为准。</p>`:''}
   ${plan.gap?`<p class="warn pad">${esc(plan.gap)}</p>`:''}
   ${dynamic?'':`<label class="check"><input type="checkbox" id="script-only" ${scriptOnly||!plan.canFilm?'checked':''} ${!plan.canFilm?'disabled':''}>仅写脚本与建议分镜</label>`}
-  <div class="line"></div>${dynamic&&!checked?'':scopeNote(plan)}`,tag(dynamic?'81 件原库 · 可自主建模':plan.canFilm?cover:'仅分镜'));
- const submit=section('交给数字员工',`<div class="pad"><strong>${esc(data.employee?.name||'短视频脚本员工未启用')}</strong></div>
-  ${model?`<label class="push">已测试的对话模型<select id="model">${opts(data.models,model.id)}</select></label>`:'<p class="warn pad">请先<a href="/sofia-openai">绑定个人凭据</a>并测试对话模型。</p>'}
-  ${!scriptOnly&&plan.canFilm?`<div class="flex wrap pad">${station('film')}</div><p class="note">${dynamic?'生成分镜后可在浏览器预演。站外渲染需另行确认费用。':'先审分镜，再单独确认预演和费用。GPU 未就绪时可以保留分镜。'}</p>`:''}
-  ${dynamic?sfDraftActions(plan):'<p class="note pad">旧版预设会调用模型一次，同步生成脚本和分镜，按预设的镜头表创作。</p>'}
-  <button id="submit" class="primary large pad" ${modelOk&&!checking&&(!dynamic||checked)&&(!waiting||dynamic&&allowGap)&&(!needs||allowGap)?'':'disabled'}>${dynamic?(scriptOnly?'生成并交付脚本':sfDelegate?'授权本次定稿并制作':'生成脚本草稿'):'使用旧版预设写稿并生成分镜'}</button>`);
+  <div class="line"></div>${dynamic&&!checked?'':scopeNote(plan)}`,tag(dynamic?'自动选材':plan.canFilm?cover:'仅分镜'));
+ const modelField=model?`<label class="sf-order-model">创作模型<select id="model">${opts(data.models,model.id)}</select></label>`:'<p class="warn pad">请先<a href="/sofia-openai">绑定个人凭据</a>并测试对话模型。</p>';
+ const enabled=modelOk&&!checking&&(!dynamic||checked)&&(!waiting||dynamic&&allowGap)&&(!needs||allowGap);
+ const submit=dynamic?`<section class="box sf-order" aria-label="制作设置">
+  <div class="sf-order-heading"><h2>制作设置</h2>${modelField}</div>
+  ${!data.employee?'<p class="warn pad">短视频脚本员工未启用</p>':data.readOnly?'<p class="warn pad">当前空间只读。</p>':''}
+  ${sfDraftActions(plan)}
+  <div class="sf-order-end"><div id="sf-saving" role="status"></div>
+  <button id="submit" type="button" class="primary" ${enabled?'':'disabled'}>${sfSubmitTitle()}</button></div></section>`:
+  section('交给数字员工',`<div class="pad"><strong>${esc(data.employee?.name||'短视频脚本员工未启用')}</strong></div>
+  ${modelField}
+  ${!scriptOnly&&plan.canFilm?`<div class="flex wrap pad">${station('film')}</div><p class="note">先审分镜，再单独确认预演和费用。GPU 未就绪时可以保留分镜。</p>`:''}
+  <p class="note pad">旧版预设会调用模型一次，同步生成脚本和分镜，按预设的镜头表创作。</p>
+  <div id="sf-saving" role="status"></div>
+  <button id="submit" class="primary large pad" ${enabled?'':'disabled'}>使用旧版预设写稿并生成分镜</button>`);
  app.innerHTML=sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting,modelOk});
  sfBindAuthor();
  const reset=()=>{checked=null;failedPlan='';allowGap=false;author()};
  if(dynamic)sfBindChoices(reset);
- if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;sfConsultOnce=false;reset()};
+ if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;reset()};
  if($('retry-plan'))$('retry-plan').onclick=reset;
  app.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{choice.url=plan.research.pages[+b.dataset.page].url;choice.lookup=true;reset()});
  $('source').onchange=e=>{if(!conversation){source=selected(data.sources,e.target.value);const picked=choice.storyForm;resetChoice(choice.formula);if(picked&&choice.automaticAssets)choice.storyForm=picked;question='';author()}};
@@ -217,7 +226,7 @@ function author(){
     author();if(editing&&$(k)){$(k).focus({preventScroll:true});$(k).setSelectionRange(start,end)}},370);
   };
  }
- if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;sfConsultOnce=false;author()};
+ if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;author()};
  if($('gap'))$('gap').onchange=e=>{allowGap=e.target.checked;author()};
  if($('verify'))$('verify').onclick=()=>review(true);
  app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{
@@ -401,14 +410,20 @@ function lineage(j,media){
 function explainPlan(j){
  const p=j.plan;if(!p)return '';
  const e=p.evidence,s=j.scene||p.scene;
- return section('总控计划',`<p class="pad">${esc(p.goal)}</p><p class="note">${esc([p.platform,p.audience,p.duration].filter(Boolean).join(' · '))}</p>
- <p class="pad">${esc(j.skill.name)}</p><p class="note">${esc(p.reason)}</p>
- <p class="note">${esc(j.skill.origin?.label)} · ${esc(j.skill.origin?.evidence)}</p>
- <div class="line"></div><p>${esc(s?.name||'仅建议分镜')}</p>
- ${s?.assets?`<p class="note pad">${assetLinks(s.assets)}</p><p class="note">R1 重建资产 · 限内部示意，尺寸待核对</p>`:''}
+ const fields=[['渠道',p.platform],['受众',p.audience],['时长',p.duration],['叙事方式',j.skill?.name]];
+ const origin=[j.skill?.origin?.label,j.skill?.origin?.evidence].filter(Boolean).join(' · ');
+ return section('制作信息',`<dl class="sf-meta-list">
+ ${fields.filter(([,v])=>v).map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}
+ ${s?.assets?.length?`<dt>分镜选材</dt><dd>${assetLinks(s.assets)}<small>仅供内部示意，尺寸以实物为准。</small></dd>`:''}
+ </dl>
  ${p.gap?`<p class="warn pad">${esc(p.gap)}</p>`:''}
- <p class="note pad">S1 · ${esc(j.source.title)}</p>${sfSourceCard(p.research)}
- ${e?`<details class="pad"><summary>P1 · ${esc(e.platform)} · ${recent(e.readAt)}</summary><p class="note">${esc(e.text)}</p><a class="readurl" href="${esc(e.url)}" rel="noreferrer" target="_blank">查看原文 ↗</a></details>`:`<p class="note">${esc(p.browser?.gap?'未核实网页 · '+p.browser.gap:p.browser?.reason)}</p>`}`);
+ <details class="sf-meta-more"><summary>创作思路与参考资料</summary>
+ <p class="note">${esc(p.goal)}</p><p class="note">${esc(p.reason)}</p>
+ ${origin?`<p class="note">${esc(origin)}</p>`:''}
+ <p class="note">${esc(s?.name||'仅建议分镜')}</p>
+ <p class="note">S1 · ${esc(j.source.title)}</p>${sfSourceCard(p.research)}
+ ${e?`<details class="pad"><summary>P1 · ${esc(e.platform)} · ${recent(e.readAt)}</summary><p class="note">${esc(e.text)}</p><a class="readurl" href="${esc(e.url)}" rel="noreferrer" target="_blank">查看原文 ↗</a></details>`:`<p class="note">${esc(p.browser?.gap?'未核实网页 · '+p.browser.gap:p.browser?.reason)}</p>`}
+ </details>`);
 }
 function reviewPanel(j){
  if(!j.scene||!j.board||j.commission||data.readOnly||j.accepted)return '';

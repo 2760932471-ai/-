@@ -16,7 +16,7 @@ export default {
    if(!['GET','HEAD'].includes(req.method))return httpError('仅允许查看。',405);
    if(p==='/sofia-film'&&url.searchParams.get('view')==='assets'&&!url.searchParams.has('job')){
     const q=new URLSearchParams();
-    for(const key of ['set','series','model','proof','try','photo']){
+    for(const key of ['set','series','model','proof','try','photo','category','action','example','edition']){
      const v=url.searchParams.get(key);
      if(v&&/^[\w.-]{1,80}$/.test(v))q.set(key,v);
     }

@@ -10,7 +10,7 @@ function sfChosenDuration(){
 const nextQuestion=()=>question||(!answers().platform?'platform':!answers().audience?'audience':!sfChosenDuration()?'duration':'');
 function sfBubble(text,who='目标总控',when){
  const mine=who==='我';
- return `<article class="sf10-msg ${mine?'mine':''}"><span class="sf10-avatar" aria-hidden="true">${mine?'我':'AI'}</span><div><div class="sf10-by">${who}${when?'　'+recent(when):''}</div><div class="sf10-text">${text}</div></div></article>`;
+ return `<article class="sf10-msg ${mine?'mine':''}"><span class="sf10-avatar" aria-hidden="true">${mine?'我':'<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path opacity=".55" d="M2 16.5 12 22l10-5.5-3.1-1.7-6.9 3.8-6.9-3.8z"/><path opacity=".8" d="M2 12l10 5.5L22 12l-3.1-1.7-6.9 3.8-6.9-3.8z"/><path d="M2 7.5 12 13l10-5.5L12 2z"/></svg>'}</span><div><div class="sf10-by">${who}${when?'　'+recent(when):''}</div><div class="sf10-text">${text}</div></div></article>`;
 }
 function sfDecisionNote(d){
  return d?[d.reason,d.omitted].filter(Boolean).join(' '):'';
@@ -19,14 +19,14 @@ function sfHistoryText(j,s){
  let html=sfBubble(esc(s.platform==='brief'?s.excerpt:'从灵感库创作 · '+s.title),'我',j?.created);
  if(j?.continuation)html+=sfBubble('<strong>沿用原委托</strong><p>'+esc(sfDecisionNote(j.continuation))+'</p>');
  if(j?.plan?.direction&&j.plan.direction!==j.script?.idea)html+=sfBubble('<strong>创作思路 · '+esc(j.skill?.name||'创作方向')+'</strong><p>'+esc(j.plan.direction)+'</p>');
- if(j?.plan?.decision)html+=sfBubble('<strong>总控判断</strong><p>'+esc(sfDecisionNote(j.plan.decision))+'</p>');
+ if(j?.plan?.decision)html+=sfBubble('<details><summary>总控判断</summary><p>'+esc(sfDecisionNote(j.plan.decision))+'</p></details>');
  for(const a of j?.answers||[])html+=sfBubble(esc(a.question))+sfBubble(esc(a.value),'我',a.at);
  if(!j?.answers?.length&&j?.plan)html+=sfBubble(esc([j.plan.platform,j.plan.audience].filter(Boolean).join(' · ')),'我');
  return html;
 }
 function sfQuestionBox(k){
  const variants=SF_PREFERENCES[k]?.options||[];
- const hint=k==='duration'?SF_LENGTH_HINT:k==='platform'?'可多选，点一下选中，再点取消。可追加自定义渠道。选好后点确认，共用一条视频，不会自动发布。':k==='audience'?'点选一类人群即可发送。也可开启多选，或点「其他」自己填写。':'写下希望拍到的场景和动作。';
+ const hint=k==='duration'?SF_LENGTH_HINT:k==='platform'?'可多选。所选渠道共用一条视频，不会自动发布。':k==='audience'?'单选后直接发送。要选多类人群，请先点「多选人群」。':'写下希望拍到的场景和动作。';
  return sfBubble(`<strong>${prompts[k]}</strong><small>${hint}</small>
  ${k==='audience'?'<button type="button" class="sf15-multi" id="multiple-audiences" aria-pressed="false" aria-controls="answer-text">多选人群</button>':''}
  <div class="sf10-answers">${variants.map(v=>`<button type="button" data-answer="${esc(v)}"${k==='platform'?' aria-pressed="false"':''}>${esc(v)}</button>`).join('')}${variants.length?'<button type="button" class="sf15-other" id="other-answer" aria-controls="answer-text">其他 · 自定义</button>':''}</div>`);
@@ -48,7 +48,7 @@ function sfStepItems(j){
   ...(judgment?[['判断是否需要补查',sfDecisionNote(judgment),judgment.action==='verify'||judgment.action==='requested'?'需处理':'完成']]:[]),
   ['数字员工原创脚本',receipt?('模型已返回 · '+receipt.seconds+' 秒'):active==='writing'?'已提交模型，等待完整回复':failed&&!board?j.error:'确认后调用本人绑定的模型',receipt||board?'完成':active==='writing'?'进行中':failed?'需处理':'待开始'],
   ['检查分镜与引用',j?.checks?.[0]?.message||(!board&&receipt&&failed?j.error:board?board.shots.length+' 镜 · '+(board.frames/24).toFixed(1)+' 秒':'检查每镜字幕、画面、动作与依据'),j?.checks?.length||!board&&receipt&&failed?'需处理':board?'完成':'待开始'],
-  ['按镜头匹配三维资产',board?.version===4?matched+' / '+board.shots.length+' 镜已匹配 · 81 件原库与个人目录'+(j.workshop?.rows.length?' · 自建 '+j.workshop.rows.length+' 件':'')+(gap?' · '+gap:''):board?'历史分镜':'待分镜生成',board?(gap?'需处理':'完成'):'待开始'],
+  ['按镜头匹配三维资产',board?.version===4?matched+' / '+board.shots.length+' 镜已匹配'+(j.workshop?.rows.length?' · 自建 '+j.workshop.rows.length+' 件':'')+(gap?' · '+gap:''):board?'历史分镜':'待分镜生成',board?(gap?'需处理':'完成'):'待开始'],
   ['云端 Blender 预演',j?.awaitingDevice?'等待设备配对，暂未收到渲染回执':j?.preview?.verified?(j.pair?'预演已回读 · '+j.preview.frames+' 帧':'已保留上版预演'):j?.stage==='preview'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':'确认设备与时限后发送',j?.preview?.verified||j?.stage==='preview'&&outcome?'完成':j?.stage==='preview'?(failed?'需处理':j.awaitingDevice?'待配对':'进行中'):'待开始'],
   ['正式渲染与回传',j?.stage==='master'?outcome||j.error||filmStatus(j)+' · '+(j.progress||0)+'%':(j?.pair?'预演文件核验后开始':'审阅预演后提交，回传时校验文件'),j?.stage==='master'?(outcome?'完成':failed?'需处理':'进行中'):'待开始']
  ];
@@ -256,7 +256,7 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  ${plan.decision?'<p class="note"><b>总控判断</b>　'+esc(sfDecisionNote(plan.decision))+'</p>':''}
  <p class="note">${esc(plan.reason)}</p><p class="note">${esc(skill.steps.join(' → '))}</p>
  ${plan.autoStory?'<p class="note">数字员工会结合你的委托选择写法，也可自行编排。要固定写法，请在创作设置中指定。</p>':''}
- <p class="note">${choice.automaticAssets?'总控会逐镜查找原库 81 件模型、补件和个人目录。缺少的静物会尝试建模入库。':'按已选预设场景制作。'}</p>`}
+ <p class="note">按已选预设场景制作。</p>`}
  ${!checked&&choice.automaticAssets?'<p id="sf-planning" class="note">'+(failedPlan?'规划未完成。请打开创作设置重试。':'正在核对素材与可用依据…')+'</p>':''}
  ${plan.gap?'<p class="warn">'+esc(plan.gap)+'</p>':''}
  ${needs&&!allowGap&&checked?'<p class="warn">请在创作设置中核对来源，或明确选择只写通用草案。</p>':''}
@@ -264,10 +264,9 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  <div class="sf10-answers"><button data-question="platform">改渠道</button><button data-question="audience">改人群</button><button data-question="duration">改时长</button><button data-question="goal">改重点</button><button data-dive="source">选择角度与结构</button></div>`;
  const stream=`<div class="sf10-discuss"><div id="sf-thread" tabindex="0">${sfHistoryText(conversation,source)}
  ${k?sfQuestionBox(k):sfBubble(summary)}
- <div id="sf-saving" role="status"></div>
  ${k?'':submit}
  ${sfAttempts(conversation)}</div>${sfForm(k)}</div>`;
- const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':k==='duration'?'等待确认视频时长':'补充创作重点'):waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':'确认计划后交给数字员工';
+ const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':k==='duration'?'等待确认视频时长':'补充创作重点'):waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':choice.automaticAssets?'请选择制作方式':'确认计划后交给数字员工';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong>${next}</strong><small>${brief?'本次委托':'灵感库'} · ${esc(source.title)}</small></div><button type="button" data-dive="source">${conversation?'查看委托':'更换灵感'}</button></div>${stream}`;
  return sfTaskLayout(conversation,chat,options+(k?'<details hidden>'+submit+'</details>':''),'创作设置');
 }

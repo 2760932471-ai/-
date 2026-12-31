@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P24 · 视频制作方式、旁白与三维资产库
+
+[使用说明](specs/026-studio-clarity/quickstart.md) · [范围与验收](specs/026-studio-clarity/spec.md) · [验证和回退](specs/026-studio-clarity/verification.md)
+
+- 选好渠道、受众和时长后，选择「我来审稿」「自动制作」或「只要脚本」。默认先审稿。自动制作可选普通话旁白。额外一次分镜修复可能计费，默认关闭，切换方式后授权失效。云端精渲另行确认。
+- 旁白区可以调整节奏、试听和下载。生成、取消和下载共用同一位置。配音许可和本机保存提示见「配音与下载说明」。
+- 从「AI基础能力配置 → 三维资产库」按物品类别浏览模型。组合场景单列。用「筛选」组合来源、系列、模型动作和演示案例。查找自建物件时选择「来源 → 我的模型」。
+- 「更多」中可以预览镜头、下载模型包或核对版本。在模型详情中可以单独预览该件。使用前请阅读模型的示意范围和使用限制。
+
+[下载 P24 · V39 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P24-V39.zip) · [校验值](deliverables/SHA256SUMS-P24-V39.txt)
+
 ## P23 · 在 AI 基础能力配置管理三维资产
 
 [使用说明](specs/025-asset-continuity/quickstart.md) · [范围与验收](specs/025-asset-continuity/spec.md) · [验证和回退](specs/025-asset-continuity/verification.md)

@@ -11,7 +11,7 @@ const format=t=>new Date(t).toLocaleString('zh-CN',{month:'short',day:'numeric',
 function cards(rows,compact=false){
  if(!rows?.length)return '';
  return `<div class="sf-cast${compact?' candidates':''}">${rows.map(x=>`<a href="${x.fitted?link(x.id+'-F1')+'&amp;set=kitchen':link(x.id)}" target="_blank" rel="noopener">
- <img src="${x.fitted?'/api/sofia/studio/media/fittings/'+encodeURIComponent(x.id)+'.jpg':photo(x.id)}" width="84" height="68" loading="lazy" decoding="async" alt=""><div><b>${esc(x.name||x.id)}</b><small>${esc(x.id)} · ${esc(x.motion)}</small></div></a>`).join('')}</div>`;
+ <img src="${x.fitted?'/api/sofia/studio/media/fittings/'+encodeURIComponent(x.id)+'.jpg':photo(x.id)}" width="84" height="68" loading="lazy" decoding="async" alt=""><div><b>${esc(x.name||x.id)}</b><small>${esc([x.made?'我的模型':x.fitted?'厨房补件':group[x.series]||x.series,x.motion].filter(Boolean).join(' · '))}</small></div></a>`).join('')}</div>`;
 }
 export function sfSourceCard(info){
  if(!info)return '';
@@ -42,9 +42,11 @@ export function sfShotCard(shot,catalogue){
  const rows=shot.assets.map(id=>catalogue.find(x=>x.id===id)).filter(Boolean).map(row=>shot.cast?.find(c=>c.id===row.id)?.fit?{...row,fitted:true,motion:row.feature||'已补件'}:row);
  const pose=({show:'',open:'展开',close:'复位',hold:'保持',cycle:'往返'})[shot.pose];
  return `<div class="sf-shot-pick">${cards(rows)}
- ${shot.reason?`<p class="note">选材依据　${esc(shot.reason)}</p>`:''}
- ${shot.gap?`<div class="warn pad">${esc(shot.gap)}</div>`:`<p class="note">${esc(motion[shot.motion])}${pose?' · '+pose:''}　${shot.camera?.lens} mm　同侧机位</p>`}
- <button class="sf-jump" type="button" data-previs="${shot.index}">查看第 ${shot.index} 镜 →</button></div>`;
+ ${shot.gap?`<div class="warn pad">${esc(shot.gap)}</div>`:''}
+ ${shot.reason||shot.camera?.lens?`<details class="sf-shot-source"><summary>选材与机位</summary>
+ ${shot.reason?`<p class="note">${esc(shot.reason)}</p>`:''}
+ ${!shot.gap&&shot.camera?.lens?`<p class="note">${esc(motion[shot.motion])}${pose?' · '+pose:''}　${esc(shot.camera.lens)} mm　同侧机位</p>`:''}</details>`:''}
+ <button class="sf-jump" type="button" data-previs="${shot.index}">预览第 ${shot.index} 镜</button></div>`;
 }
 export function sfEditShot(j,s,catalogue){
  const i=s.index,intent=j.intent[i-1],manual=j.overrides?.[i]||'auto';
@@ -94,7 +96,7 @@ export function sfPrevis(j,catalogue){
     <div><b>${esc(s.phase)}</b><small>${esc(study?s.caption:s.gap?'待处理 · '+s.gap:hero?.name)}${!study&&!s.gap&&s.assets.length>1?' 等 '+s.assets.length+' 件':''}</small>${credit?`<small class="sf-credit">${esc(credit)}<span data-sf-playback="${s.index}"></span></small>`:''}</div>
     <time>${(s.frames/24).toFixed(1)}s</time></button>`}).join('')}
     ${j.board.shots.some(v=>v.guide?.kind==='seated')?'<p class="note sf18-guide">坐姿和伸腿动作仅在站内预演与本机导出的有声预演中显示。空间大小请到现场试坐确认。Blender 版本保留实物模型和机位，不含这层人物示意。</p>':''}
-    <p class="note">${study?(j.board.type==='study'?'动态示意只说明位置关系，不能据此确定尺寸。':'这一版用于核对断句、时长和配音。尚无经核对的场景画面。'):'站内可检查构图、动作和字幕。需要更细的光影、反射和材质时，可另选 Blender 精渲。'}</p>
+    <p class="note">${study?(j.board.type==='study'?'动态示意只说明位置关系，不能据此确定尺寸。':'这一版用于核对断句、时长和配音。尚无经核对的场景画面。'):'预演用于核对画面、动作和字幕。'}</p>
    </div>
  </div>
  <div class="sf-transport"><button class="primary" type="button" id="sf-play">播放</button>
@@ -102,15 +104,17 @@ export function sfPrevis(j,catalogue){
  <output id="sf-time"></output></div><p class="note" id="sf-detail"></p>
  ${!retained&&count===j.board.shots.length&&j.board.shots.every(s=>s.caption?.trim())&&(study||j.plan?.canFilm)?`
  <div data-sf-voice class="sf-voice">
-  <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-pressed="true">旁白已开</button></div>
-  <p class="note">预演、试听和有声版共用一条普通话旁白。按整句合成，首次约下载 62 MB，文稿留在本机。关闭旁白可先看画面。${study?'可在本机导出'+label+'，保留示意标识。':j.state!=='ready'?'站内可直接导出 540 × 960 有声预演，不用连接 GPU。':''}${study?'':j.state==='ready'?'保留回传原片。':'导出三维预演，无需等待渲染节点。'}</p>
+  <div class="flex between wrap"><b>普通话旁白</b><button type="button" data-speak aria-label="播放预演时使用旁白" aria-pressed="true">旁白已开</button></div>
   <div class="flex wrap sf-pace"><label>旁白节奏 <select data-tempo aria-label="旁白节奏">
    <option value="natural">自然讲述</option><option value="calm">舒缓</option><option value="brisk">轻快</option>
   </select></label><button type="button" data-listen>试听旁白</button><button data-produce class="primary" type="button">生成有声版</button>
    <button type="button" data-cancel hidden>取消合成</button>
    <a class="btn primary" data-save hidden download>下载有声 MP4</a>
-   <a class="note" href="/sofia-media/v1/licenses.txt" target="_blank" rel="noopener">配音组件许可</a></div>
+  </div>
   <p class="note" role="status" data-progress></p>
+  <details><summary>配音与下载说明</summary>
+   <p class="note">试听、预演和导出使用同一条旁白。配音在本机完成，首次需下载约 62 MB，请保持页面打开。${study?'导出的'+label+'保留示意标识。':j.state==='ready'?'下载有声版后仍会保留原片。':'可直接导出 540 × 960 有声预演，无需连接云端。'}<a href="/sofia-media/v1/licenses.txt" target="_blank" rel="noopener">配音组件许可</a></p>
+  </details>
   <video data-watch hidden playsinline controls aria-label="含普通话旁白的视频"></video>
  </div>`:''}</section>`;
 }
@@ -140,7 +144,7 @@ function sfNarration(board,root,original,controller){
   button.setAttribute('aria-pressed',String(enabled));
   button.textContent=enabled?'旁白已开':'旁白已关';
   listen.textContent=listening?(node?'暂停试听':'取消试听'):cursor?'继续试听':'试听旁白';
-  cancel.hidden=!abort;make.disabled=!!abort;tempo.disabled=!!abort;
+  cancel.hidden=!abort;make.disabled=!!abort;make.hidden=!!abort||!save.hidden;tempo.disabled=!!abort;
   button.disabled=listen.disabled=stage==='movie';
  }
  function silence(){
@@ -230,7 +234,7 @@ function sfNarration(board,root,original,controller){
  tempo.onchange=()=>{
   if(abort||closed)return;
   controller.stop();clearTake();
-  progress('已切换节奏。播放或生成有声版时将重新配音，保留原稿与片长。');
+  progress('节奏已更新，下次播放或导出时会重新配音。');
  };
  listen.onclick=()=>{
   if(closed||stage==='movie')return;
@@ -287,7 +291,7 @@ function sfNarration(board,root,original,controller){
     pcm=take;parts=[];
    }
    if(!movie){
-    progress('旁白已准备好，预演和导出将使用这次合成的声音。');
+    progress('旁白已就绪，可以播放或导出。');
     if(listening)advance();
     else if(waiting)controller.resume();
     return;
@@ -306,7 +310,7 @@ function sfNarration(board,root,original,controller){
    watch.src=save.href=url;
    watch.hidden=save.hidden=false;make.hidden=true;
    save.download=(original?'成片':board.type==='study'?'动态示意':board.type==='reading'?'分段口播':'三维预演')+'-普通话配音.mp4';
-   progress('已核对 H.264 画面、AAC 旁白与片长。文件仅在本机生成，请保存后再离开。');
+   progress('有声版已生成，请在离开页面前下载保存。');
   };
   try{await Promise.race([run(),cancelled])}catch(e){
    if(!pcm){parts=[];cursor=0}

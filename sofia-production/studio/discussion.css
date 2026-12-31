@@ -73,12 +73,64 @@
 .sf10-relay textarea{width:100%;display:block;overflow-wrap:anywhere}
 .sf10-relay .sf10-actions{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}
 .sf10-relay .check input{flex-shrink:0}
+.sf10-relay.sf-render-choice{padding:14px 16px;background:white;border-color:#dde3ee}
+.sf-render-choice>summary{font-size:14px;color:var(--ink);font-weight:600}
+.sf-render-choice>summary span{display:inline-block;margin-left:6px;font-size:13px;font-weight:400;color:#875207}
+.sf-render-choice .sf-limit{display:flex;align-items:center;justify-content:space-between;margin-top:16px;gap:10px;flex-wrap:wrap}
+.sf-render-choice .sf-limit select{width:auto}
+.sf-render-choice .note,.sf-render-choice .check{font-size:13px;line-height:1.65}
+.sf-render-choice .check{margin:14px 0 4px}
+.sf-render-choice button{margin-top:16px}
+.sf-evidence[open]>details,.sf-evidence[open]>small{display:block;margin:6px 0 8px 12px}
+.sf-evidence>summary{font-size:13px;color:#506486}
 .sf10-task #sf-link:target{outline:2px solid var(--blue)}
 
 .sf15-angle{margin:10px 0}
-.sf15-choice{padding:10px 0;display:grid;gap:8px}
-.sf15-choice .check{margin:0;font-size:14px}
-.sf15-choice .note{line-height:1.65}
+#sf-thread .sf-order{padding:20px 22px;color:var(--ink);container-type:inline-size}
+.sf-order-heading,.sf-order-model,.sf-order-end{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.sf-order-model{font-size:13px;font-weight:500;color:#535d6d;gap:10px;max-width:100%;margin:0}
+.sf-order-model select{width:clamp(170px,31cqi,280px);text-overflow:ellipsis}
+.sf-order-mode{min-inline-size:0;padding:0;border:none;margin:18px 0 0}
+.sf-order-mode legend{padding:0;font-weight:600;font-size:14px;margin-bottom:8px}
+.sf-order-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sf-order-options label{display:flex;align-items:flex-start;gap:9px;min-width:0;padding:12px;border:1px solid #dce2eb;border-radius:8px;cursor:pointer}
+.sf-order-options small{display:block;font-size:13px;line-height:20px;margin-top:3px;color:#535d6d;font-weight:400}
+.sf-order-options label:hover{border-color:#85aff6}
+.sf-order-options label:has(:checked){background:#f1f6ff;color:#0849bc;border-color:var(--blue)}
+.sf-order-options label:has(:focus-visible){outline:2px solid #0755df;outline-offset:3px}
+.sf-order-options label:has(:disabled){cursor:default}
+.sf-order-options input[type=radio],.sf-order-extras input[type=checkbox]{width:16px;height:16px;flex:none;margin:3px 0 0}
+.sf-order-extras{margin-top:14px}
+.sf-order-extras .check{margin:10px 0 0;cursor:pointer;gap:8px;line-height:22px}
+.sf-order .note,.sf-order-billing,.sf-order-billing summary{font-size:13px;line-height:20px;color:#535d6d}
+.sf-order-extras .note{padding:2px 0 0 24px}
+.sf-charge{white-space:nowrap;color:#935100;font-weight:500;font-size:12px}
+.sf-order-billing{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.sf-order-billing>div{display:flex;gap:3px 14px;flex-wrap:wrap}
+#sf-cost{color:var(--ink);font-weight:600}
+#sf-scope-details{margin-top:6px}
+#sf-scope-details summary{color:var(--blue);width:fit-content;cursor:pointer}
+#sf-order-scope{background:#f6f8fb;border-radius:7px;padding:10px 14px}
+#sf-order-scope p+p{margin-top:4px}
+.sf-order-end{margin-top:14px}
+.sf-order-end #sf-saving{margin:0;padding:0;flex:1 1 180px;background:none;font-size:13px}
+.sf-order-end #sf-saving:empty{display:none}
+.sf-order-end #submit{min-height:40px;margin-left:auto}
+@container (max-width:575px){
+ .sf-order-options{grid-template-columns:1fr;gap:8px}
+ .sf-order-options label{padding:10px 12px}
+ .sf-order-options label span{display:flex;gap:2px 12px;align-items:baseline;flex-wrap:wrap}
+ .sf-order-options small{margin:0}
+}
+@container (max-width:380px){
+ .sf-order-model,.sf-order-model select{width:100%}
+ .sf-order-end #submit{width:100%}
+}
+@media(max-width:640px){
+ #sf-thread .sf-order{padding:14px}
+ .sf-order-mode{margin-top:12px}
+ .sf-order-options{grid-template-columns:1fr}
+}
 .sf15-script{display:grid;gap:7px;max-width:670px;overflow-wrap:anywhere}
 .sf15-script h3{font-size:18px;margin:0}
 .sf15-script .sf15-lines{background:#fff;border:1px solid #e4eaf4;border-radius:9px;padding:13px 17px;font-size:16px}

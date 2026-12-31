@@ -16,14 +16,16 @@ function sfRelayPanel(j){
  const p=j.pair;
  if(!p){
   if(j.state!=='draft'||j.production)return '';
-  return `<div class="sf10-relay" id="sf-link">
-  <h3>连接算家云 4090</h3><p class="note">只用你已开机的实例。将本次分镜、选中的 ${j.scene.assets.length} 件模型和受信渲染程序加密传给一台设备。不传账号或模型密钥。</p>
-  <p class="note">先渲染 24 帧基准，再做低清预演。私站校验预演后，自动制作同版 540 × 960 正式片，并回传任务。请保持任务页打开。</p>
+  return `<details class="sf10-relay sf-render-choice" id="sf-link">
+  <summary>云端精渲 <span>算家云 4090 · 单独计费</span></summary>
+  <p class="note">适合需要精细光影和材质的成片。仅使用已开机的实例，按开机时间计费。</p>
+  <p class="note">预演通过后自动制作并回传 540 × 960 正式片。请保持任务页打开。</p>
+  <details><summary>传输内容与制作流程</summary><p class="note">本次分镜、选中的 ${j.scene.assets.length} 件模型和渲染程序会加密传给一台设备，不含账号或模型密钥。先测试 24 帧，再制作低清预演，校验通过后继续精渲。</p></details>
   ${sfNetworkPanel(j)}
-  <label>本次程序总时限<select id="sf-minutes"><option value="1200">20 分钟</option><option value="2100">35 分钟</option></select></label>
+  <label class="sf-limit">渲染时限<select id="sf-minutes"><option value="1200">20 分钟</option><option value="2100">35 分钟</option></select></label>
   <label class="check"><input type="checkbox" id="sf-permit">我已核对本版分镜和所选时限，同意本次内部试拍。实例按开机时间计费，结束后我会手动关机。</label>
   ${sfMasterChoice(j,'sf-link-sound')}
-  <button class="primary pad" id="sf-enrol" disabled>生成一次性配对码</button><small id="sf-link-hint" role="status"></small></div>`;
+  <button class="primary pad" id="sf-enrol" disabled>生成一次性配对码</button><small id="sf-link-hint" role="status"></small></details>`;
  }
  const pending=p.phase==='pair'&&j.state==='rendering',waiting=pending&&Date.now()<p.created+895000;
  const reset=p.canWithdraw&&j.state==='failed';

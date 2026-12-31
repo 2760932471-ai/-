@@ -4,7 +4,7 @@ let sfDirectorySession;
 function sfLibrarySuffix(route){
  if(!route.startsWith('ai-config/assets?'))return '';
  const values=new URLSearchParams(route.slice(route.indexOf('?')+1)),out=new URLSearchParams();
- for(const k of ['set','series','model','proof','try','photo']){
+ for(const k of ['set','series','model','proof','try','photo','category','action','example','edition']){
   const v=values.get(k);
   if(v&&/^[\w.-]{1,80}$/.test(v))out.set(k,v);
  }
@@ -60,7 +60,11 @@ async function sfOpenDirectory(){
   let releaseTrial;
   const releaseGallery=window.sfGallery(screen,book,false,{params,save,reopen,current,signal:session.cancel.signal});
   session.dispose=()=>{releaseTrial?.();releaseGallery?.()};
-  if(book.rows.every(x=>x.casting))releaseTrial=trial.connectTrial(screen,book,params.get('try')==='1');
+  if(book.rows.every(x=>x.casting)){
+   const trialLink=params.get('try')==='1';
+   releaseTrial=trial.connectTrial(screen,book,trialLink);
+   if(trialLink&&!params.has('model')){params.delete('try');params.delete('proof');save(params)}
+  }
  }catch{
   if(!current())return;
   session.dispose?.();screen.replaceChildren();
