@@ -45,6 +45,10 @@
 - [ ] T022 [US2] 在 sofia-production/tests/video-direction.mjs 补目录基础模型遗漏口播部件对照，在 studio/shot-director.js、studio/shot-library.js 按本镜资产和已登记关系复核。避免添加产品分支。
 - [ ] T023 [US2] 在 sofia-production/tests/direction-stage.mjs 核对三维试走的可见范围，调整 studio/shot-library.js 的取景与 studio/shot-preview.js 的视觉层级，输出独立的姿态对照。
 
+- [ ] T024 [US1] 在 sofia-production/tests/video-direction.mjs 增加向往、选购、一般介绍、负面指令与混合委托的同题对照。核查 studio/editorial.js 中首稿、修稿、重排提示及 studio/screenproof.js 选稿，完善 studio/editorial-client.js 中的创作说明。
+- [ ] T025 [US2] 在 sofia-production/tests/direction-stage.mjs 和 tests/video-direction.mjs 验证整组补件排除、可选机位试验失败、授权声明不变。更新 studio/shot-library.js 和 studio/editorial.js。
+- [ ] T026 [US3] 使用 V39 构造已完成预演和待审稿任务，用本版分别回放、确认，核对脚本、原回执和记录。覆盖所有可试走模型的三个运镜选择。
+
 ## 顺序和并行
 
 先规格和失败用例，按 US1、US2、US3 验收。T010 可独立执行。涉及发布的工作需先通过回归。每个用户故事的验收可按 quickstart.md 单独进入。
