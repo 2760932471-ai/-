@@ -49,6 +49,8 @@
 - [ ] T025 [US2] 在 sofia-production/tests/direction-stage.mjs 和 tests/video-direction.mjs 验证整组补件排除、可选机位试验失败、授权声明不变。更新 studio/shot-library.js 和 studio/editorial.js。
 - [ ] T026 [US3] 使用 V39 构造已完成预演和待审稿任务，用本版分别回放、确认，核对脚本、原回执和记录。覆盖所有可试走模型的三个运镜选择。
 
+- [ ] T027 [US3] 在 sofia-production/tests/voice.mjs 和 tests/video-direction.mjs 对照新旧导出与预演提示。在 studio/editorial.js 播放副本、studio/voice-film.js 新站内导出中简化重复片头、进度和断行。用实际画布和离线渲染再看一轮。
+
 ## 顺序和并行
 
 先规格和失败用例，按 US1、US2、US3 验收。T010 可独立执行。涉及发布的工作需先通过回归。每个用户故事的验收可按 quickstart.md 单独进入。
