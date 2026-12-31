@@ -20,8 +20,8 @@
 
 ## US3　复核与返工（P1）
 
-- [ ] T010 [P] [US3] 在 sofia-production/tests/voice.mjs 先写 C2 的正常静态、瞬时空白、持续异常、取消与读取失败测试。
-- [ ] T011 [US3] 在 sofia-production/studio/voice-film.js 对站内实际画面抽查、原位重绘与重验，保持原片校验。
+- [x] T010 [P] [US3] 在 sofia-production/tests/voice.mjs 先写 C2 的正常静态、瞬时空白、持续异常、取消与读取失败测试。
+- [x] T011 [US3] 在 sofia-production/studio/voice-film.js 对站内实际画面抽查、原位重绘与重验，保持原片校验。
 - [ ] T012 [US3] 在 sofia-production/tests/video-direction.mjs 核实 C1、C3 自动切换、费用边界、旧版读取和确认稿保护。
 
 ## 发布
@@ -29,6 +29,12 @@
 - [ ] T013 更新 sofia-production/shared.sha256 并核对构建、完整回归、旧版兼容与画面对照，填入 specs/027-video-direction/verification.md。
 - [ ] T014 更新 README.md、sofia-production/README.md、sofia-production/DESIGN.md 与回退说明，核对原站权限、发布与资源。
 - [ ] T015 校验 deliverables/ 内可共享增量，推送 GitHub 并核对远端。
+
+## 视觉导演的补充验收（发布前）
+
+- [ ] T016 [US2] 在 sofia-production/tests/direction-stage.mjs 以不同尺寸、镜次、动作和用户禁用条件验证 B4、B5，包含步幅、脚底接地与取景范围。
+- [ ] T017 [US2] 在 sofia-production/studio/shot-library.js、editorial.js、service.js 选择可用的站内示意，在 sofia-production/studio/shot-preview.js 中基于模型实际范围布光与试走，预演、合成共用画面，旧版与渲染协议不变。
+- [ ] T018 [US2] 在 sofia-production/studio/shot-panels.js 标注适用范围，记录实际镜头与不同产品的验证结果到 specs/027-video-direction/verification.md。
 
 ## 顺序和并行
 
