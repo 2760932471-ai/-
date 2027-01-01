@@ -68,7 +68,17 @@ export function sfProductRange(text,index,choice){
  const families=[...new Set(index.map(r=>r.series).filter(v=>v&&v!=='COMMON'))];
  const explicit=choice&&choice!=='auto'?choice:'';
  const codes=sfAssetCodes(raw).filter(id=>!sfExcludedName(s,s.indexOf(sfNormalize(id))));
- const names=sfExactProducts(raw,index);
+ const names=sfExactProducts(raw,index).filter(r=>{
+  // Personal models often inherit a category as a name. If the same
+  // catalogue contains variants, a broad mention can refer to any of them.
+  // Keep an explicit model reference, quoted name or unique product binding.
+  const tag=sfNormalize(r.name);
+  if(!r.made||!/^\p{Script=Han}+$/u.test(tag)||
+    !index.some(v=>v!==r&&sfNormalize(v.name).endsWith(tag)&&sfNormalize(v.name)!==tag))return true;
+  const before=s.slice(0,s.indexOf(tag)),after=s.slice(before.length+tag.length);
+  if(/(?:我的模型|库里的?|指定|使用|选用|用|只拍|同款|原来那款|模型|[「“"『])$/.test(before)||/^(?:[」”"』]|这款|这个模型)/.test(after))return true;
+  return !/^(?:和|与|或|、|等|及|还有)/.test(after)&&!/(?:和|与|或|、|及|还有)$/.test(before);
+ });
  const exact=[...new Set([...index.filter(r=>codes.includes(r.id)),...names])];
  const products=exact.map(({name,id,sha})=>({id,name,...(sha?{sha}:{})}));
  const unknown=codes.find(id=>!exact.some(v=>v.id===id));
@@ -93,7 +103,8 @@ export function sfProductRange(text,index,choice){
   const [family,re]=r;
   if(!families.includes(family))continue;
   const m=s.match(re);
-  if(m&&!/[a-z0-9]/i.test(m[0])&&!sfExcludedName(s,m.index))named.add(family);
+  if(m&&!/[a-z0-9]/i.test(m[0])&&!sfExcludedName(s,m.index)&&
+    !/^(?:风格|风的|风装修|风搭配|氛围|设计风)/.test(s.slice(m.index+m[0].length)))named.add(family);
  }
  // A quoted catalogue label is explicit even if it is not Latin.
  for(const m of s.matchAll(/[「“"『]([^」”"』]{2,24})[」”"』]的?系列/gu)){
@@ -104,7 +115,11 @@ export function sfProductRange(text,index,choice){
  const actual=[...new Set(exact.filter(r=>r.series!=='COMMON').map(r=>r.series))];
  if(!explicit&&other.size){
   asked=[...other][0];
-  const peers=families.filter(k=>sfOneLetter(asked,k)&&!new RegExp('(?:不要|不用|不选|别用|不是|排除)'+k,'i').test(s));
+  const peers=families.filter(k=>{
+   if(!sfOneLetter(asked,k))return false;
+   const at=s.indexOf(sfNormalize(k));
+   return at<0||!sfExcludedName(s,at);
+  });
   if(named.size||other.size>1||peers.length>1)return problem('ambiguous',asked);
   if(!peers.length||/必须完全一致|完全同名|严格匹配|不得替换|不接受近似/.test(s))return problem('unknown',asked);
   near=peers[0];

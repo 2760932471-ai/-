@@ -115,6 +115,8 @@ function sfVisibleResources(task,stock,brief){
  const ranked=sfRank(stock,subject,{series:task.plan.series});
  const scoped=task.plan.selection;
  const hits=scoped?sfCommissionRows(stock,scoped,subject).slice(0,12):ranked.slice(0,10).map(v=>v.row);
+ if(!scoped&&!hits.length&&task.plan.guidance?.preferred==='remodel'&&!sfConcepts(subject).length)
+  hits.push(...stock.filter(r=>sfAvailableMotion(r,stock,task.plan)).slice(0,10));
  const types=new Set(ranked.map(r=>r.row.type));
  const relevant=sfCraftTypes.filter(([name,rx,family])=>family&&types.has(family)||rx.test(brief)||sfScreen.related(subject,name));
  const focus=hits.map(r=>{

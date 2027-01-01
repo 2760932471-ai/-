@@ -19,6 +19,11 @@ if(!process.argv.includes('--workflow')){
  assert.equal(proof.sfClearanceClaim('经过还得侧身。'),true);
  assert.equal(proof.sfClearanceClaim('要是经过还得侧身，换了就能轻松通行。'),true);
  assert.equal(proof.sfClearanceClaim('如果这样摆就能顺利通行，先试试。'),true);
+ // A model created from an earlier generic request must not reserve an entire category.
+ const shared=[...sample,{...authored,name:'木盒'},{...authored,name:'白色木盒',id:'MAKE-'+'9'.repeat(24)}];
+ assert.equal(range('做一条介绍家里木盒和其他小物件的短视频',null,shared),null);
+ assert.equal(range('用我的模型「木盒」拍一条短视频',null,shared).products[0].id,authored.id);
+ assert.equal(range('用白色木盒拍一条短视频',null,shared).products[0].name,'白色木盒');
  const goal='给刚搬家的年轻人做个家装避坑指南';
  const intent=forms.sfGuideIntent;
  assert.equal(intent(goal).preferred,'remodel');
@@ -26,6 +31,10 @@ if(!process.argv.includes('--workflow')){
  assert.equal(intent('避坑视频，别用改造六步').exclude,'remodel');
  assert.equal(intent('家具选购避坑').preferred,'check');
  assert.equal(intent('家装避坑，只讲静态外形').preferred,'check');
+ assert.equal(intent('家装避坑，不做演示，只要静态展示').preferred,'check');
+ assert.equal(intent('家装避坑，不用演示').preferred,'check');
+ assert.equal(intent('装修避坑，按家居改造六步来写').explicit,true);
+ assert.equal(intent('装修避坑，按双方案对比写'),null);
  assert.equal(intent(goal,{},false).preferred,'check');
  assert.equal(intent(goal,{lengthSeconds:6}).preferred,'check');
  assert.equal(intent('给一个书架拍一段沉浸体验'),null);
@@ -68,6 +77,10 @@ if(!process.argv.includes('--workflow')){
  assert.equal(range('用小云书桌拍片',null,[...sample,authored]).products[0].id,authored.id);
  assert.equal(range('用NinL系列拍片',null,[...sample,{...authored,name:'NinL'}]).products[0].id,authored.id);
  assert.equal(range('用NINI系列，不用ROYAL系列').series,'NINI');
+ assert.equal(range('不要用NINL系列，请用ROYAL系列').series,'ROYAL');
+ assert.equal(range('用 NINL 系列，不要用 NINI 系列').problem,'unknown');
+ assert.equal(range('轻法式风格怎么搭配'),null);
+ assert.equal(range('拍一条轻法式系列的介绍').series,'NINI');
  assert.equal(range('用 NinL 拍一条产品介绍').series,'NINI');
  assert.equal(range('用 NINL 而不是 ROYAL 系列').series,'NINI');
  assert.equal(range('请用「流云」系列').problem,'unknown');
@@ -202,6 +215,12 @@ if(!process.argv.includes('--unit')){
   assert.equal(skip.plan.guidance,undefined);
   const only=await prepare('做一条选购餐椅的避坑视频，只讲静态外形',solo);
   assert.equal(only.plan.guidance.preferred,'check');
+  const general=await prepare('做一条家装避坑指南视频',solo);
+  assert.equal(general.plan.guidance.preferred,'remodel');
+  const noEvidence=await general.run(()=>({candidates:[{...stronger,show:[]}]}));
+  assert.ok(general.posts[0].production.focus.some(v=>v.action?.mode));
+  assert.notEqual(noEvidence.editorial.structure,'remodel');
+  assert.ok(noEvidence.editorial.method.level<3);
   console.log('PASS · recommendation, six steps in actual narration, label-only and user-selected alternatives');
   const demo=['餐椅收好时，椅背后面还挺宽。','吃饭一拉开餐椅，椅背就往后移了。','别只量餐椅推回去时的位置。','把椅背后移的距离也算进去。','在家再拉开餐椅，量量椅背离墙有多远。','要是经过还得侧身，就换个位置再试。'];
   const shots=director(demo);
@@ -270,6 +289,15 @@ if(!process.argv.includes('--unit')){
    assert.equal(former.posts.length,count);
    assert.deepEqual(await read(),archived);
    console.log('PASS · V40 real worker record reopened without changing answers, approved script, receipts or charges');
+   // Only an explicit new submission can use the corrected plan.
+   const restarted=await former.run(p=>p.phase==='write_script'?{candidates:[staged]}:shots,
+    {nonce:uuid(),skill:resumed.formula,research:resumed.research.fingerprint});
+   assert.notEqual(restarted.id,before.id);
+   assert.equal(restarted.editorial.phase,'previs',restarted.editorial.message);
+   assert.ok(restarted.board.shots.every(s=>s.assets[0].startsWith('NINI.')));
+   assert.equal(former.posts.length,count+2);
+   assert.deepEqual(await read(),archived);
+   console.log('PASS · fresh approval reuses the old brief in a separate production and protects the old job');
   }
  }finally{globalThis.fetch=original}
 }

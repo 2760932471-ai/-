@@ -287,11 +287,13 @@ export function sfGuideIntent(text,choice={},canShowChange=true){
  const explicit=!negative&&/家居改造六步|改造六步(?:法|流程)|(?:用|按|采用)六步(?:法|改造)/u.test(want);
  if(!explicit&&(!/避坑|防踩(?:坑|雷)|避雷|别踩(?:坑|雷)|少踩坑|躲坑|避开.{0,5}(?:误区|坑)|防翻车/u.test(want)||
    /沉浸|氛围短片|情节|微电影|故事|自由叙事|倒叙|效果倒叙|使用动线|双方案对比|反转短剧/u.test(want)))return null;
+ const staticOnly=/(?:不(?:用|要|做|需要)|别)(?:拍|做)?(?:演示|演动作|展示动作)|只(?:拍|要|做|展示|讲)(?:静态|静物|外形)/u.test(raw);
  const retail=/选购|购买|怎么买|买前|下单前|怎么选|挑选|选款|辨别|分辨|选材|清单|自测|只(?:看|讲|拍|展示)|不(?:要|用|做)演示|静态|静物/u.test(want);
  const short=choice.lengthSeconds>0&&choice.lengthSeconds<12;
- const change=explicit||!negative&&!short&&canShowChange&&(!retail||/改造|重做|重新布置|换个摆法|调整布局/u.test(want));
+ const change=explicit||!negative&&!staticOnly&&!short&&canShowChange&&(!retail||/改造|重做|重新布置|换个摆法|调整布局/u.test(want));
  const reason=change?'从一个日常麻烦讲起，改一处，再用同一个动作检查效果。':
   negative?'按要求省去改造过程，给出可以现场核对的办法。':
+  staticOnly?'按要求只展示外形，指出现场可以核对的细节。':
   short?'片子较短，集中讲一个容易漏掉的检查。':
   !canShowChange?'现有模型可展示外形，适合指出现场该检查的位置。':
   '重点是选之前怎样辨别，先指出容易漏看的地方，再给出具体检查方法。';
@@ -299,12 +301,15 @@ export function sfGuideIntent(text,choice={},canShowChange=true){
   ...(explicit?{explicit:true}:{}),...(short?{compact:true}:{})};
 }
 
-export function sfProductNotice(v){
+export function sfProductNotice(v,proposed=true){
  if(!v)return '';
  if(v.problem==='conflict')return '「'+v.asked+'」与指定系列不一致。请改选对应系列或调整委托中的产品名。';
  if(v.problem==='ambiguous')return '「'+v.asked+'」可能指多件产品。请指定系列或完整产品名。';
  if(v.problem)return '没有找到「'+v.asked+'」对应的产品。请改选系列或核对资产库里的名称。';
- if(v.match==='near')return '「'+v.asked+'」最接近库内的 '+v.series+'。本次按 '+v.series+' 选材，可改选。';
+ if(v.match==='near'){
+  const subject=v.products?.length?v.products.map(r=>r.name).join('、'):(v.count+' 件可选');
+  return '「'+v.asked+'」最接近库内的 '+v.series+'。'+(proposed?'本次拟用 ':'本次选用 ')+v.series+' · '+subject+(proposed?'，可改选。':'。');
+ }
  if(v.products?.length)return '指定产品　'+v.products.map(r=>r.name).join('、')+(v.series?' · '+v.series:'');
  return '选用 '+v.series+' 系列 · '+v.count+' 件可选';
 }

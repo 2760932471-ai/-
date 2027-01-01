@@ -472,7 +472,7 @@ function sfExportText(j){
   }
  }
  if(j?.continuation)add('沿用原委托',j.former||j.previousGoal?.id,j.continuation.origin,sfDecisionNote(j.continuation));
- if(p?.selection)add('产品范围',sfProductNotice(p.selection),p.selection.match);
+ if(p?.selection)add('产品范围',sfProductNotice(p.selection,false),p.selection.match);
  if(j?.correction)add('原稿选材复核',sfReviewNote(j));
  if(p?.guidance)add('建议写法',sfFormula(p.guidance.preferred)?.name,p.guidance.reason);
  if(j?.editorial?.method){

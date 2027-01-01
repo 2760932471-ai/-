@@ -119,8 +119,8 @@ function sfDirectionPanel(j,onBoard=false){
   return `<dt>${key&&j.script.lines.length>2?(j.textOnly?'关键句':'关键画面'):name}</dt>
   <dd>${esc(ref.words)}${key&&focus?'<small>'+esc(focus)+'</small>':''}</dd>`;
  }).join('')}</dl>
- ${d.method?`<p class="note">建议${esc(sfFormula(d.method.preferred)?.name)}，本稿采用${esc(j.skill?.name||'自由叙事')}。${esc(d.method.reason)}</p>`:''}
- ${j.plan?.selection?`<p class="note">${esc(sfProductNotice(j.plan.selection).replace('，可改选',''))}</p>`:''}
+ ${d.method?`<p class="note">${d.method.preferred!==d.structure?'建议'+esc(sfFormula(d.method.preferred)?.name)+'，本稿采用'+esc(j.skill?.name||'自由叙事')+'。':''}${esc(d.method.reason)}</p>`:''}
+ ${j.plan?.selection?`<p class="note">${esc(sfProductNotice(j.plan.selection,false))}</p>`:''}
  ${adjusted.length?`<p class="note">第 ${esc(adjusted.join('、'))} 镜已换角度，保留原口播和动作。</p>`:''}
  ${shot&&onBoard?`<button class="sf-jump" type="button" data-previs="${esc(shot.index)}">预览关键镜头</button>`:''}
  </details>`;

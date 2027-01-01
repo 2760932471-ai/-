@@ -554,14 +554,15 @@ function sfIdeaReview(task,raw,history,change,made=[],allowRejection=false){
   let method=null;
   if(guide){
    const assessed=sfGuideReview(script.lines,screen?.links,local?d.method?.trace.map(r=>r.words):candidate.arc);
-   const full=assessed.level===3&&(!screen||!screen.pending.length&&!screen.stageUnproven);
+   const verified=!screen||screen.links.length===script.lines.length&&!screen.pending.length&&!screen.stageUnproven;
+   const full=assessed.level===3&&verified&&guide.preferred==='remodel';
    if(structure==='remodel'&&!full&&!guide.explicit&&!local)structure=assessed.level>=2?'check':'custom';
    if(guide.preferred==='remodel'&&full&&!local)structure='remodel';
    const grounded=structure==='remodel'&&full;
    const reason=grounded?'口播讲清原来的做法和麻烦，调整后用同一个动作复核。':
     guide.preferred==='remodel'?'这稿没有完整的前后验证，保留有依据的内容，不把它算作六步改造。':
     guide.reason;
-   method={version:1,preferred:guide.preferred,level:assessed.level,reason,trace:grounded?assessed.trace:[]};
+   method={version:1,preferred:guide.preferred,level:full?3:Math.min(2,assessed.level),reason,trace:grounded?assessed.trace:[]};
   }
   const mood=['experience','story'].includes(insight.brief?.mode);
   // A declared theme, marketing label, title or self-rating earns no
