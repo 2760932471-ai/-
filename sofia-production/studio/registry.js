@@ -277,6 +277,28 @@ export function sfTurnShot(lines,shots,ref){
  }
 }
 
+// Recommendations apply to an open commission. They do not change
+// the legacy production template or grant permission to modify a script.
+export function sfGuideIntent(text,choice={},canShowChange=true){
+ if(choice.free||choice.storyForm||choice.formula&&choice.formula!=='auto'||choice.angle==='experience')return null;
+ const raw=String(text||'').normalize('NFKC').replace(/\s+/gu,'');
+ const negative=/(?:不用|不要|不采用|不想|不套|不按|不走|别用|别按|别套|排除|拒绝)[^，,。！？!?；;]{0,13}(?:六步|拆装|改造)/u.test(raw);
+ const want=raw.replace(/(?:不用|不要|不想|不做|别做|不需要|不采用|别用|拒绝|排除)[^，,。！？!?；;]{0,24}/gu,'');
+ const explicit=!negative&&/家居改造六步|改造六步(?:法|流程)|(?:用|按|采用)六步(?:法|改造)/u.test(want);
+ if(!explicit&&(!/避坑|防踩(?:坑|雷)|避雷|别踩(?:坑|雷)|少踩坑|躲坑|避开.{0,5}(?:误区|坑)|防翻车/u.test(want)||
+   /沉浸|氛围短片|情节|微电影|故事|自由叙事|倒叙|效果倒叙|使用动线|双方案对比|反转短剧/u.test(want)))return null;
+ const retail=/选购|购买|怎么买|买前|下单前|怎么选|挑选|选款|辨别|分辨|选材|清单|自测|只(?:看|讲|拍|展示)|不(?:要|用|做)演示|静态|静物/u.test(want);
+ const short=choice.lengthSeconds>0&&choice.lengthSeconds<12;
+ const change=explicit||!negative&&!short&&canShowChange&&(!retail||/改造|重做|重新布置|换个摆法|调整布局/u.test(want));
+ const reason=change?'从一个日常麻烦讲起，改一处，再用同一个动作检查效果。':
+  negative?'按要求省去改造过程，给出可以现场核对的办法。':
+  short?'片子较短，集中讲一个容易漏掉的检查。':
+  !canShowChange?'现有模型可展示外形，适合指出现场该检查的位置。':
+  '重点是选之前怎样辨别，先指出容易漏看的地方，再给出具体检查方法。';
+ return {version:1,preferred:change?'remodel':'check',reason,...(negative?{exclude:'remodel'}:{}),
+  ...(explicit?{explicit:true}:{}),...(short?{compact:true}:{})};
+}
+
 export function sfProductNotice(v){
  if(!v)return '';
  if(v.problem==='conflict')return '「'+v.asked+'」与指定系列不一致。请改选对应系列或调整委托中的产品名。';

@@ -13,6 +13,45 @@ const sample=[
 const authored={id:'MAKE-'+'8'.repeat(24),series:'COMMON',name:'小云书桌',made:true};
 function range(goal,selection,rows=sample){return catalog.sfProductRange(goal,rows,selection)}
 if(!process.argv.includes('--workflow')){
+{
+ assert.equal(proof.sfClearanceClaim('要是经过还得侧身，就换个位置再试。'),false);
+ assert.equal(proof.sfClearanceClaim('如果经过必须绕行，回家再量一量。'),false);
+ assert.equal(proof.sfClearanceClaim('经过还得侧身。'),true);
+ assert.equal(proof.sfClearanceClaim('要是经过还得侧身，换了就能轻松通行。'),true);
+ assert.equal(proof.sfClearanceClaim('如果这样摆就能顺利通行，先试试。'),true);
+ const goal='给刚搬家的年轻人做个家装避坑指南';
+ const intent=forms.sfGuideIntent;
+ assert.equal(intent(goal).preferred,'remodel');
+ assert.equal(intent('卫浴装修防踩雷').preferred,'remodel');
+ assert.equal(intent('避坑视频，别用改造六步').exclude,'remodel');
+ assert.equal(intent('家具选购避坑').preferred,'check');
+ assert.equal(intent('家装避坑，只讲静态外形').preferred,'check');
+ assert.equal(intent(goal,{},false).preferred,'check');
+ assert.equal(intent(goal,{lengthSeconds:6}).preferred,'check');
+ assert.equal(intent('给一个书架拍一段沉浸体验'),null);
+ assert.equal(intent('装修介绍，别做成避坑指南'),null);
+ assert.equal(intent(goal,{formula:'result'}),null);
+ assert.equal(intent(goal,{free:true}),null);
+ assert.equal(intent(goal,{storyForm:'aida'}),null);
+ assert.equal(intent(goal,{angle:'experience'}),null);
+ const strong=['你把书包放在门后。','门一推就被书包挡住了。','别再把书包塞在门后。','把挂钩挪到另一面墙上。','再推一次门，看看门边碰不碰书包。','要是还会碰，就换个位置再试。'];
+ const structure=proof.sfGuideReview;
+ const ok=structure(strong);
+ assert.equal(ok.level,3);
+ assert.equal(ok.trace.length,6);
+ assert.ok(ok.trace.every((p,i)=>strong[p.line-1].includes(p.words)&&(!i||p.line>=ok.trace[i-1].line)));
+ assert.equal(structure([strong[0]+strong[1],strong[2]+strong[3],strong[4],strong[5]]).level,3);
+ assert.notEqual(structure([strong[0],strong[3],strong[5]]).level,3);
+ assert.notEqual(structure(strong.toReversed()).level,3);
+ const weak=['你喜欢这样的颜色吗？','正面看一遍。','换个角度看一遍。','喜欢就好。'];
+ const label=['传统方案。','暴露痛点。','拆除旧方案。','搭建新方案。','验证功能。','最后展示效果。'];
+ for(const a of [weak,label]){
+  const f=structure(a,[],strong);
+  assert.ok(f.level<2);
+  assert.equal(f.trace.length,0);
+ }
+ console.log('PASS · explicit choices protected, six functions supported by actual words even when captions merge');
+}
  assert.equal(range('这条用ｎｉｎＩ系列拍。').series,'NINI');
  assert.equal(range('这条用nInL系列拍。').match,'near');
  assert.equal(range('这条用nInL系列拍。').series,'NINI');
@@ -138,5 +177,58 @@ if(!process.argv.includes('--unit')){
   assert.ok(cross.board.shots.every(s=>s.assets[0]?.startsWith('NINI.')&&!s.visual.includes(alien)));
   assert.deepEqual(cross.script.lines,lines);
   console.log('PASS · invalid director choice is rebuilt locally from the approved named product without another call');
+  const weak=draft(name,'remodel',['喜欢这种颜色吗？','正面看看餐椅。','换个角度再看一次。','喜欢就好。'],'喜欢就选这把餐椅？');
+  weak.arc=voice;
+  const stronger=draft();
+  const guided=await prepare(request,solo);
+  assert.equal(guided.plan.guidance.preferred,'remodel');
+  assert.equal(guided.plan.formula,'remodel');
+  assert.ok(!guided.plan.manual);
+  const chosen=await guided.run(()=>({candidates:[weak,stronger]}));
+  assert.deepEqual(chosen.script.lines,voice);
+  assert.equal(chosen.editorial.structure,'remodel');
+  assert.equal(chosen.editorial.method.trace.length,6);
+  assert.equal(guided.posts[0].guide.steps.length,6);
+  assert.match(guided.posts[0].system,/同一个动作/);
+  assert.match(chosen.plan.reason,/原|调整|改/);
+  const single=await prepare(request,solo);
+  const rejected=await single.run(()=>({candidates:[weak]}));
+  assert.notEqual(rejected.editorial.structure,'remodel');
+  assert.match(rejected.plan.reason,/核对|没有|依据|不足/);
+  const explicit=await prepare(request,{...solo,formula:'compare'});
+  assert.equal(explicit.plan.formula,'compare');
+  assert.equal(explicit.plan.guidance,undefined);
+  const skip=await prepare(request,{...solo,free:true});
+  assert.equal(skip.plan.guidance,undefined);
+  const only=await prepare('做一条选购餐椅的避坑视频，只讲静态外形',solo);
+  assert.equal(only.plan.guidance.preferred,'check');
+  console.log('PASS · recommendation, six steps in actual narration, label-only and user-selected alternatives');
+  const demo=['餐椅收好时，椅背后面还挺宽。','吃饭一拉开餐椅，椅背就往后移了。','别只量餐椅推回去时的位置。','把椅背后移的距离也算进去。','在家再拉开餐椅，量量椅背离墙有多远。','要是经过还得侧身，就换个位置再试。'];
+  const shots=director(demo);
+  const staged=draft(name,'remodel',demo,'给餐椅留位置，量到哪里才算数？');
+  const pose=['show','open','close','show','open','show'];
+  pose.forEach((p,i)=>{
+   if(p==='show')return;
+   Object.assign(staged.show[i],{mode:'chair',witness:'process'});
+   Object.assign(shots.shots[i],{motion:'chair',pose:p,visual:name+(p==='open'?'向后拉出。':'平移回到原位。')});
+  });
+  const retake=async(first)=>{
+   const run=await prepare(request);
+   const done=await run.run((p,i)=>i===1?{candidates:[first]}:{candidates:[staged],...shots,designs:[]});
+   assert.deepEqual(run.posts.map(p=>p.phase),['write_script','rewrite_and_direct']);
+   assert.deepEqual(run.posts[0].guide,run.posts[1].guide);
+   assert.deepEqual(run.posts[0].product,run.posts[1].product);
+   assert.equal(done.editorial.structure,'remodel',JSON.stringify([done.editorial.method,done.editorial.message,done.editorial.screen?.pending]));
+   assert.equal(done.plan.canFilm,true,JSON.stringify([done.editorial.message,done.board?.shots.map(s=>s.gap),done.editorial.replan]));
+   assert.deepEqual(done.script.lines,demo);
+   assert.equal(done.editorial.receipts.length,2);
+   assert.equal(done.editorial.phase,'previs');
+   assert.ok(done.board.shots.every(s=>s.assets[0].startsWith('NINI.')));
+   assert.ok(done.board.shots.some(s=>s.motion==='chair'));
+   return done;
+  };
+  assert.ok((await retake(wrong)).editorial.combined.initialRejected);
+  assert.equal((await retake(weak)).editorial.rounds.length,1);
+  console.log('PASS · off-range or empty advice is replaced and staged inside the two existing requests');
  }finally{globalThis.fetch=original}
 }

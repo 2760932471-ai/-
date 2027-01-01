@@ -16,9 +16,9 @@
 
 ## US2　避坑题材
 
-- [ ] T007 [US2] 在 sofia-production/tests/video-guidance.mjs 为 B1–B4 增加同题选稿、手选和自动重排回归。
-- [ ] T008 [US2] 在 sofia-production/studio/registry.js、editorial.js 把推荐、六步功能和画面边界传给写稿、重排与分镜。
-- [ ] T009 [US2] 在 sofia-production/studio/screenproof.js、editorial.js 核对具体原话、因果和可拍依据，防止只报标签。通过真实制作流程验证。
+- [x] T007 [US2] 在 sofia-production/tests/video-guidance.mjs 为 B1–B4 增加同题选稿、手选和自动重排回归。
+- [x] T008 [US2] 在 sofia-production/studio/registry.js、editorial.js 把推荐、六步功能和画面边界传给写稿、重排与分镜。
+- [x] T009 [US2] 在 sofia-production/studio/screenproof.js、editorial.js 核对具体原话、因果和可拍依据，防止只报标签。通过真实制作流程验证。
 
 ## US3　无需重填的纠正入口
 

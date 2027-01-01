@@ -163,7 +163,17 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  if(!info.unresolved&&!plan.evidence&&!explicit){
   plan.browser={mode:'reuse',question:info.query,reason:plan.decision.reason};
  }
- info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action,...(plan.duration?[plan.duration]:[]),...(selection?[selection]:[])]));
+ if(book&&!plan.manual&&sfGuideIntent(request,{...body,lengthSeconds:plan.lengthSeconds})){
+  const inventory=sfIndex([...SF_LIBRARY.rows,...made]);
+  const ids=new Set(info.candidates.map(r=>r.id));
+  const range=inventory.filter(r=>ids.size?ids.has(r.id):sfStockInRange(r,selection));
+  const movement=range.some(r=>sfAvailableMotion(r,inventory,{...plan,series:selection?.series||null}));
+  const guide=sfGuideIntent(request,{...body,lengthSeconds:plan.lengthSeconds},movement);
+  plan.guidance=guide;
+  plan.recommend=plan.formula=guide.preferred;
+  plan.recommendReason=plan.reason=guide.reason;
+ }
+ info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action,...(plan.duration?[plan.duration]:[]),...(selection?[selection]:[]),...(plan.guidance?[plan.guidance]:[])]));
  plan.research=info;
  if(sfBriefId(source.id)&&!body.goal)plan.goal=source.excerpt;
  if(book){

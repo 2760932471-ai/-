@@ -324,8 +324,15 @@ export function sfClearanceClaim(text){
  // Shape measurements do not establish passage through an actual room or extra storage capacity.
  const access=/(?:肯定|一定|必然|就能|保证|绝对|比.{1,10}(?:更|还|好)|明显更).{0,15}(?:好转身|转身|通行(?!证)|走动|出入|进出|侧过身|侧着身|侧身|让路|绕行|绕路|错身|够走|容得下|摆得下)|(?:转身|出入|经过|通行|进出|过人|走动).{0,5}(?:(?:必[须需]|[都就还]得|[不无][必需用]).{0,4}(?:侧|绕|挪|转|让|躲|走|过|身)|更(?:容易|方便|轻松|顺畅|困难))|(?:可以|还能|就能|足以|能|可)(?:再|额外)?多(?:摆|放|收纳|塞|装)(?!少|得下吗)/u;
  const guaranteed=/(?:肯定|一定|绝对|保证|就能|才会|再也不|完全不会).{0,4}(?:放得下|放得进|摆得下|装得下|挤占|挡路|堵路)/u;
- return String(text||'').split(/[，,。；;！!\n]/).some(v=>!open.test(v)&&
-  (guaranteed.test(v)||access.test(v)||!advice.test(v)&&(change.test(v)||result.test(v)||cleared.test(v))));
+ // A conditional request to repeat a check does not promise its
+ // outcome. Always evaluate the following clause on its own.
+ return String(text||'').split(/[，,。；;！!\n]/).some((v,i,parts)=>{
+  if(/^\s*(?:要是|如果|若|假如|一旦|万一)/u.test(v)&&
+     !/一定|保证|必然|绝对|肯定|就能|才会|再也不|完全不会/u.test(v)&&
+     /(?:试|量|测|对照|确认|检查|核对|重来|走一遍)/u.test(parts[i+1]||''))return false;
+  return !open.test(v)&&
+  (guaranteed.test(v)||access.test(v)||!advice.test(v)&&(change.test(v)||result.test(v)||cleared.test(v)));
+ });
 }
 
 // The director proposes a duration. In an untimed commission allow
@@ -969,6 +976,64 @@ function sfStoryCycles(lines,links){
 }
 // Free text supplied as a brief is never copied. Only a literal excerpt of
 // the approved line can identify a beat. Ranking does not read this hint.
+// Each narrative role needs actual words in reading order. Hints can
+// identify an excerpt, never award a role, a score, or a production fact.
+export function sfGuideReview(lines,links=[],hints=null){
+ const rows=lines.flatMap((line,i)=>(line.match(/[^，,。！？!?；;\n]+/gu)||[]).map(t=>({line:i+1,words:t.trim()})))
+  .filter(v=>v.words.length>=3);
+ const n=lines.length;
+ const obstacle=/(?:挡|撞|碰|卡住|够不到|拿不到|看不[到见清]|不便|打不开|没法|看漏|漏掉|忽略|少算|漏算|算漏|没算|忘了|占[了去用着]|多占|挤|绕路|侧身|碍事|太[窄高矮低小深]|还剩|却|反而|才发现|只量|看不出|塞不|放不|总得|麻烦在|到不了|移了|后移|后退|往.{0,6}退|容易.{1,8}(?:错|漏)|白跑|重来|遮住|露出来|多走)/u;
+ const stop=/(?:别只|别再|别把|不再|不要|先别|不能只|不算|问题出在|错在|漏了|误把|只看|只按|别照|别急|只算|没算|换掉|拆|撤|取消|放弃|挪开|去掉|移开|少了|拿掉|收起|先把.{1,10}(?:拿|移|挪)|别漏)/u;
+ const change=/(?:换(?:成|到|个|为|一)|挪|改(?:成|到|用|在|为|放|从)|重[新排]|移到|调(?:到|整|低|高|换)|拉到|往.{0,8}(?:挪|移|退)|摆到|放到|装在|挪到|留出|预留|贴出|加上|也算|也量|连同|算进去|算上|补上|标出|画出|标上|往外拉|拉开|摆上|隔开|让出|添上|装上|加一|放进|分开|收进|合并|转过|加进|重新量)/u;
+ const test=/(?:再|重新|按平时|按原|照着|同样|同一|现场|到店|回家|试着|试试|自己|拿着|比一比|量一量|实际|走一|打开|试一).{0,16}(?:量|推|比|拉|摆|放|走|试|开|关|核对|看|碰|挡|对照|伸|转|拿|测|一遍|一次|一趟)|(?:量量|对照|试一试|核对|比一比|试走|走一趟|走一遍|检查|碰不碰|挡不挡|试着|动手试|能不能|够不够|是否还)/u;
+ const outcome=/(?:如果|要是|还是|再|就|才|否则|决定|确认|适合|根据|对照|记下|记住|取决于|留给|选[好对定]|哪[一边种个]|不用|能否|能不能|看.{1,8}(?:还|能|有)|留出|多[宽远高]|为准|按.{1,8}定|合适|不合适|看清|落在|这才|剩下)/u;
+ const pitch=/(?:赶快下单|关注我|值得拥有|记得关注|喜欢就好|看懂了吗|学会了吗|千万别错过|闭眼买|准没错|买它|立刻下单)/u.test(lines.at(-1));
+ const early=rows.filter(r=>r.line<=Math.ceil(n*.6));
+ const issue=early.find(r=>obstacle.test(r.words));
+ const action=rows.find(r=>change.test(r.words)&&!stop.test(r.words));
+ const check=rows.find(r=>test.test(r.words));
+ const same=sfScreen.related(lines.slice(0,Math.ceil(n/2)).join('。'),lines.slice(Math.ceil(n/2)).join('。'));
+ const anchored=!links.length||lines.every((_,i)=>links.some(v=>v.line===i+1&&v.subject));
+ const recurring=links.some(l=>l.subject&&links.some(r=>r.line>l.line&&r.subject===l.subject));
+ const connected=same||recurring;
+ const practical=!!issue&&!!check&&anchored&&connected&&!pitch&&new Set(lines).size===n;
+ const tests=[
+  r=>r.line<=Math.ceil(n/3)&&r.words.length>=4,
+  r=>r.line<=Math.ceil(n*.6)&&obstacle.test(r.words),
+  r=>stop.test(r.words),
+  r=>change.test(r.words)&&!stop.test(r.words),
+  r=>test.test(r.words),
+  r=>r.line>=n-1&&outcome.test(r.words)
+ ];
+ function find(cues){
+  let pos=-1;
+  const trace=[];
+  for(const check of tests){
+   pos=cues.findIndex((r,i)=>i>pos&&check(r));
+   if(pos<0)return [];
+   trace.push(cues[pos]);
+  }
+  return trace;
+ }
+ let trace=[];
+ if(practical&&action){
+  if(Array.isArray(hints)&&hints.length===6){
+   let start=0,offset=0;
+   const quotes=[];
+   for(const words of hints){
+    if(typeof words!=='string'||words.length<3||words.length>32)break;
+    while(start<n&&lines[start].indexOf(words,offset)===-1){start++;offset=0}
+    if(start>=n)break;
+    offset=lines[start].indexOf(words,offset)+words.length;
+    quotes.push({line:start+1,words});
+   }
+   if(quotes.length===6)trace=find(quotes);
+  }
+  if(!trace.length)trace=find(rows);
+ }
+ return {level:trace.length?3:practical?2:!pitch&&check&&connected?1:0,trace};
+}
+
 export function sfAssessStory({lines,goal='',links=[],raw,angle='auto'}){
  const mode=sfViewerPurpose(goal,angle),n=lines.length;
  if(!n)return {brief:null,cycles:0,value:0};
