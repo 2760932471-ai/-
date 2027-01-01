@@ -3,7 +3,7 @@ export default {
   const url=new URL(req.url),p=url.pathname;
   if(p.startsWith('/sofia-media/v1/')&&typeof SF_MEDIA_FILES!=='undefined')return sfPinnedMedia(req,env,url,SF_MEDIA_FILES);
   const human=p.startsWith(sfRoot+'/'),machine=p.startsWith(sfNode+'/'),released=p==='/sofia-run'&&typeof SF_RELEASED_RUN!=='undefined'&&SF_RELEASED_RUN,
-   front=p==='/sofia-film'||!!released||p==='/sofia-motion'&&typeof assets!=='undefined'&&Object.hasOwn(assets,p);
+   front=p==='/sofia-film'||!!released||(p==='/sofia-motion'||/^\/sofia-run-[a-z0-9-]{1,32}$/.test(p))&&typeof assets!=='undefined'&&Object.hasOwn(assets,p);
   if(!human&&!machine&&!front){
    if(p==='/api/goals'&&req.method==='POST'&&req.headers.get('x-workspace-id')==='sofia'){
     try{const response=await sfGoalBridge(req,env,url);if(response)return response}

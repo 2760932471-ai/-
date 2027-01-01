@@ -101,6 +101,10 @@
 .sf-order-options label:has(:disabled){cursor:default}
 .sf-order-options input[type=radio],.sf-order-extras input[type=checkbox]{width:16px;height:16px;flex:none;margin:3px 0 0}
 .sf-order-extras{margin-top:14px}
+.sf-repair-budget:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:8px 0 6px 24px}
+.sf-repair-budget label{font-weight:500;color:var(--dim);margin:0}
+.sf-repair-budget select{max-width:120px;margin:0;min-height:36px;padding:6px 12px;font-weight:600}
+.sf-repair-budget[hidden]{display:none}
 .sf-order-extras .check{margin:10px 0 0;cursor:pointer;gap:8px;line-height:22px}
 .sf-order .note,.sf-order-billing,.sf-order-billing summary{font-size:13px;line-height:20px;color:#535d6d}
 .sf-order-extras .note{padding:2px 0 0 24px}

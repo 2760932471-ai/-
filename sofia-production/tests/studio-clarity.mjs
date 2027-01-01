@@ -35,7 +35,10 @@ try{
  writeFileSync(temp+'/package.json','{"type":"module"}');
  for(const name of Object.keys(files).filter(p=>/^\/[a-zA-Z0-9.-]+\.js$/.test(p))){
   let code=text(name.slice(1));
-  if(name==='/studio.js')code=code.replace('init().catch','await init().catch')+`
+  if(name==='/studio.js')code=code.replace('init().catch','await init().catch')
+   .replace("location.assign('/sofia-film?job='+encodeURIComponent(j.id))","arrivals.push(j.id)")+`
+  export const arrivals=[];
+  export function resetSubmission(){busy=false;sfDelegate=false;sfConsultOnce=false;sfConsultRounds=1;arrivals.length=0}
   const realPost=post;
   export const posted=[];
   export function useSubmission(){post=realPost}
@@ -120,7 +123,8 @@ try{
    const {path,body}=mod.posted.at(-1);
    assert.equal(path,'jobs');
    assert.deepEqual([body.scriptOnly,body.delegate,body.redraft,body.budget,body.render,body.consultOnce,body.model],
-     [only,delegate,delegate,limit,false,limit===3?true:undefined,'B']);
+     [only,delegate,delegate,limit,false,limit>2?true:undefined,'B']);
+   assert.equal(body.consultRounds,limit>3?limit-2:undefined);
    assert.match(get('sf-cost').textContent,new RegExp(limit+' 次'));
   };
   assert(get('sf-review').checked);assert(!get('sf-consult-once'));
@@ -165,14 +169,23 @@ try{
   submit(false,false,1);
   choose('sf-delegate');assert(get('sf-local-sound').checked);assert(!get('sf-consult-once').checked);
   submit(false,true,2);
-  assert.match(get('sf-consult-once').labels[0].textContent,/分镜未通过时再修一次.*可能计费/);
-  assert.match(get('sf-fix-info').textContent,/额外调用模型 1 次。只改画面，保留口播/);
+  assert.match(get('sf-consult-once').labels[0].textContent,/分镜未通过时自动排错.*可能计费/);
+  assert.match(get('sf-fix-info').textContent,/仍有问题才调用模型。只改画面，保留口播/);
   assert.equal(get('submit').textContent,'开始自动制作');
   assert.equal(get('sf-scope-details').open,true);
   assert.match(get('sf-order-scope').textContent,/保留原稿/);
   assert(get('sf-local-sound').checked&&!get('sf-local-info').hidden);
   get('sf-local-sound').click();assert(get('sf-local-info').hidden);
+  assert(get('sf-repair-budget').hidden);
   get('sf-consult-once').click();submit(false,true,3);
+  assert(!get('sf-repair-budget').hidden);
+  assert.equal(get('sf-consult-rounds').value,'1');
+  for(const n of [3,5]){
+   get('sf-consult-rounds').value=String(n);get('sf-consult-rounds').dispatchEvent(new Event('change'));
+   submit(false,true,n+2);
+  }
+  get('sf-consult-once').click();assert(get('sf-repair-budget').hidden);submit(false,true,2);
+  get('sf-consult-once').click();assert.equal(get('sf-consult-rounds').value,'1');submit(false,true,3);
   assert.match(get('sf-order-scope').textContent,/检查结果/);
   assert.equal(get('answer-text').value,'保留正在输入的备注。');
   choose('sf-only');assert(!get('sf-consult-once')&&!get('sf-local-sound'));submit(true,false,1);
@@ -211,6 +224,37 @@ try{
   assert.equal(get('submit').textContent,'开始自动制作');assert(!get('sf-saving').textContent);
   assert.equal(get('answer-text').value,'保留输入');
   assert.match(get('alert').textContent,/模拟校验未通过/);
+  // Exercise the actual form and submit loop. The fake network can
+  // return ready early, a missing receipt, a stale parent or more work.
+  for(const [cap,stop,expected] of [[3,'verified',2],[5,'attempts',5],[3,'missing',1],[3,'foreign',1]]){
+   mod.resetSubmission();mod.mountForm();mod.useSubmission();choose('sf-delegate');
+   get('sf-consult-once').click();
+   get('sf-consult-rounds').value=String(cap);get('sf-consult-rounds').dispatchEvent(new Event('change'));
+   const writes=[];
+   globalThis.fetch=async(path,opt)=>{
+    if(path.includes('/writes/'))return new Response('{}',{status:404});
+    const b=JSON.parse(opt.body);writes.push(b);
+    const round=writes.length-2,source=writes[0].nonce;
+    if(round===1&&stop==='missing')throw Error('disconnected');
+    const r=[{operation:source},...(round>=0?[{operation:source}]:[]),
+      ...writes.slice(2).map(w=>({operation:stop==='foreign'?'unknown':w.nonce}))];
+    return Response.json({id:'sample',revision:1,taskStatus:{handoff:round===-1},
+     editorial:{hash:'same',receipts:r},canConsult:round>=0&&(stop!=='verified'||round<2)});
+   };
+   await get('submit').onclick();
+   assert.equal(writes.length,2+expected,stop);
+   assert.equal(writes[0].budget,2+cap);assert.ok(writes[0].consultKey);
+   assert.equal(writes[1].action,'accept_direction');
+   assert.deepEqual(mod.arrivals,['sample']);
+   for(const [i,b] of writes.slice(2).entries()){
+    assert.equal(b.action,'accept_diagnosis');assert.equal(b.operation,writes[0].nonce);
+    assert.equal(b.budget,1);assert.equal(b.consultKey,writes[0].consultKey);
+    assert.equal(b.round??1,i+1);assert.equal(b.previous,i?writes[i+1].nonce:undefined);
+   }
+   assert.equal(new Set([writes[0],...writes.slice(2)].map(b=>b.nonce)).size,expected+1);
+  }
+  mod.resetSubmission();
+  console.log('PASS · live submit loop with isolated responses, early pass, five claim bound, missing and stale replies');
   const job={board:{version:4},plan:{canFilm:true},scene:{assets:['a']},state:'draft'};
   get('screen').innerHTML='<button data-dive="sf-link">查看</button>'+mod.sfRelayPanel(job);
   const relay=get('sf-link');

@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P27 · 分镜连续性和多轮排错
+
+[操作方法](specs/029-motion-recovery/quickstart.md) · [验收标准](specs/029-motion-recovery/spec.md) · [独立实跑](specs/029-motion-recovery/runner.md) · [验证与回退](specs/029-motion-recovery/verification.md)
+
+- 自动制作会先在本地核对物件、运动方向和前后位置。需要停在终点的动作不会自动折返。一个物件活动时，同框的静态物件可留在原处。已确认的口播保持原文。
+- 制作前可勾选「分镜未通过时自动排错」，再选最多额外调用 1、3 或 5 次。包含写稿与分镜，全程上限分别为 3、5 或 7 次。默认关闭。通过就停，相同错误和相同方案重复出现也停。旧授权不扩额。
+- 指定「家居改造六步」时，脚本需按顺序写出原状、麻烦、撤掉的旧做法、新做法、复验和结果。保留六处原话供核对。其他任务沿用各自的写法。
+- 旧任务只在原稿、回执、版本和资产都可核实时尝试本地接续。沿用原镜头和选材并复验整组，成功后保留旧版本。再次打开旧任务不追加模型费用。
+
+[下载 P27 · V42 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P27-V42.zip) · [校验值](deliverables/SHA256SUMS-P27-V42.txt)
+
 ## P26 · 指定产品和装修避坑视频
 
 [操作方法](specs/028-video-guidance/quickstart.md) · [验收标准](specs/028-video-guidance/spec.md) · [验证与回退](specs/028-video-guidance/verification.md)

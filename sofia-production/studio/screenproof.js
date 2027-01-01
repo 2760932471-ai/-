@@ -482,12 +482,7 @@ function sfActionGoal(task,caption,mode,subject,stock,link){
 // Event order is retained. A forward-and-back clip cannot depict the
 // opposite order. Repeated references to the same position are one goal.
 function sfOrderedActs(text){
- const sides=[];
- for(const m of String(text).matchAll(/打开|拉出|提起|展开|拉开|滑出|伸出|后撤|后移|向外移|拿起|取出|端起|抬起|推开|开门|收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/gu)){
-  const dir=/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/.test(m[0])?0:1;
-  if(sides.at(-1)!==dir)sides.push(dir);
- }
- return sides;
+ return sfActPath(text);
 }
 function sfAcceptPose(g,pose){
  if(!g.direction)return true;
@@ -551,6 +546,7 @@ function sfActionRoutes(task,plan,rows,issues,scope,rebuild=false){
     if(driven&&!edge)return;
     const end=edge?edge[1]:before??0;
     if(g.witness&&g.witness.end!==end)return;
+    if(g.witness?.fromIndex&&(before!==end||edge&&edge[0]!==edge[1]))return;
     effects.push({key,...(edge?{from:edge[0]}:{}),to:end});
    }
    options.push({choice:{s,reason,index:g.index},effects,allowed:true,local:true,cost});
@@ -568,7 +564,7 @@ function sfActionRoutes(task,plan,rows,issues,scope,rebuild=false){
   if(Object.hasOwn(sfPartActs,role)){
    const actual=row.fit?sfKitRoles[row.id]:row.rig;
    const witness=g.witness;
-   const states=witness?(witness.end===1?
+   const states=witness?.fromIndex?(witness.end===1?['hold','show']:['show']):witness?(witness.end===1?
      (rebuild&&before===undefined?['hold','open']:['show','open']):['show','close']):
     g.direction?[g.direction,...(g.direction!=='cycle'&&!g.restricted?['cycle']:[])]:['cycle','open','close'];
    for(const pose of states){
@@ -745,6 +741,32 @@ function sfComparisonTarget(task,g,prior,stock){
      group.get(g.subject)?.some(v=>sfScreen.related(v.caption,cmp[2]))))return;
  return other.name;
 }
+// A result shot immediately after a demonstrated movement may ask to
+// inspect the endpoint. A suggested rig is not an instruction to move it
+// back. Bind to the previous physical actor, not an interchangeable part.
+function sfCarryEndpoint(goals,stock,task){
+ if(!task.editorial?.motionPolicy)return;
+ const goal=[task.plan.goal,...(task.editorial.rounds||[]).filter(r=>!r.automatic).map(r=>r.feedback)].join('。');
+ if(/必须演示|全程|始终|每.{0,3}镜.{0,6}(?:都|运动)|实拍|同步|现场演示/u.test(goal))return;
+ for(let i=1;i<goals.length;i++){
+  const g=goals[i],last=goals[i-1],row=stock.find(r=>r.name===g.subject);
+  if(!row||row.made||!row.sha||!g.subject||g.subject!==last.subject||g.witness||g.kind||g.route||
+    g.direction||g.ordered||sfOrderedActs(g.caption).length||sfFrameNeed(g.caption)!=='still'||
+    /过程|同时|动作|慢慢|接着|又一次|重新|退回|收起|移动|演示|联动|换成|换一/u.test(g.caption)||
+    !/(?:看看|留意|核对|注意|对照|看清|检查|有没有|是否|还剩|能不能|够不够|还会|这时|此时|刚才|上一镜|保持)/u.test(g.caption))continue;
+  const r=last.witness?.rig||last.motion;
+  if(!Object.hasOwn(sfPartActs,r)||row.rig!==r&&(!row.fit||sfKitRoles[row.id]!==r)||
+     g.motion!=='still'&&g.motion!==r)continue;
+  const end=last.witness?.end??(last.direction==='open'?1:last.direction==='close'?0:null);
+  if(end===null)continue;
+  // A round trip ends at rest. Preserve any explicit single-direction
+  // constraint, but only add one if the next cut needs the open endpoint.
+  if(!last.witness&&end===1)last.restricted=true;
+  g.motion='still';g.direction='';
+  g.witness={id:row.id,sha:row.sha,rig:r,by:'rig',end,locked:true,fromIndex:last.index,purpose:'result'};
+ }
+}
+
 function sfFramePlan(task,fragments,made=[],designs=[]){
  const series=task.plan.series,goal=task.plan.goal;
  const rows=sfIndex([...SF_LIBRARY.rows,...made]);
@@ -793,9 +815,19 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
     typeof SF_INSPECTION_ANCHORS!=='undefined'&&SF_INSPECTION_ANCHORS[row.sha]?.rest?.[rig])&&
    !sfConcepts(caption.replace(/(?:柜门|门板|抽屉|滑轨|托盘|首饰盘|餐椅|椅子)/gu,'')).length;
   const agree=tagged&&(component||!hits.type||row?.type===hits.type||sfConcepts(tagged).some(t=>t.type===hits.type));
-  const subject=direct||(agree?tagged:'')||variants[i]?.name||hits.names[0]||'';
+  // A fully named reference in a second clause is still required, but it
+  // cannot perform the first clause's verb. Keep the named model in frame
+  // alongside the linked, verified actor. Never swap two plausible actors.
+  const reference=direct&&direct!==tagged&&stock.find(v=>v.name===direct);
+  const separate=direct&&direct!==tagged&&row&&parts.length===1&&mode===rig&&
+   Object.hasOwn(sfPartActs,rig)&&(row.rig===rig||row.fit&&sfKitRoles[row.id]===rig)&&
+   (reference?reference.rig==='still'&&!reference.fit&&reference.type!==row.type:offered.includes(direct))&&
+   !sfAssetCodes(caption).length&&caption.includes(direct)&&
+   caption.split(/[，,。！？!?；;\n]/u).some(clause=>!clause.includes(direct)&&sfFrameNeed(clause)===rig)&&
+   !sfConcepts(direct).some(x=>x.type===row.type);
+  const subject=separate?tagged:direct||(agree?tagged:'')||variants[i]?.name||hits.names[0]||'';
   const required=[...new Set([...(hits.exact?hits.names:[]),...parts.map(v=>v.subject)
-   .filter(n=>!direct||n===direct||caption.includes(n))])];
+   .filter(n=>separate||!direct||n===direct||caption.includes(n))])];
   const focus=[...new Set([subject,...required].filter(Boolean))];
   const feature=!whole&&(mode==='detail'||/局部|细节|特写|近看|看清/.test(caption));
   const route=mode==='route'||sfScreen.route(caption);
@@ -829,6 +861,7 @@ function sfFramePlan(task,fragments,made=[],designs=[]){
   if(g.counterpart&&changes.has(g.counterpart))g.counterpart=changes.get(g.counterpart);
   for(const key of ['required','focus'])g[key]=g[key].map(n=>changes.get(n)||n);
  }
+ sfCarryEndpoint(goals,stock,task);
  return {goals,stock,general,changes};
 }
 
@@ -1137,7 +1170,12 @@ function sfProofProblem(task,plan,final=false,due=[]){
    else if(g.motion!=='still'&&g.required.includes(g.subject)&&cast.some(r=>r.name===g.subject&&
      (r.rig===g.motion||r.fit&&sfKitRoles[r.id]===g.motion)&&r.id!==driver.id))reason='动作发生在另一个物件上。';
    else if(!sfAcceptPose(g,s.pose))reason='部件运动方向与口播不符。';
-   else if(g.witness)reason=sfEndpoint(g,s,cast);
+   else if(g.witness){
+    reason=sfEndpoint(g,s,cast);
+    const w=g.witness;
+    if(!reason&&w.fromIndex&&(!shots[w.fromIndex-1]?.cast?.some(a=>a.id===w.id&&a.sha===w.sha&&a.to===w.end)||
+       s.actor&&s.pose!=='hold'))reason='检查时须保留前一镜同一物件的终点。';
+   }
    if(!reason&&(((g.mode==='compare'||g.whole)&&s.view!=='wide')||g.mode==='detail'&&s.view!=='detail'))reason='构图没有展示口播要求的范围。';
   }
   if(reason)found.push({index:s.index,reason});

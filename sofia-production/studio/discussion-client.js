@@ -33,8 +33,8 @@ function sfQuestionBox(k){
 }
 function sfForm(k){
  return `<div class="sf10-compose">
- <textarea aria-label="${k?prompts[k]:'补充创作要求'}" rows="2" id="answer-text" maxlength="${SF_PREFERENCES[k]?.max||180}" placeholder="${k?prompts[k]:'补充本条视频想讲的重点…'}">${esc(k==='goal'?choice.goal:question?(k==='duration'?sfChosenDuration():answers()[k])||'':'')}</textarea>
- <div class="sf10-send">${question?'<button type="button" class="btn" id="undo-question">取消修改</button>':''}<small>Enter 发送，Shift + Enter 换行</small><button type="button" class="primary" id="send-answer">${k==='platform'?'确认渠道':'发送 ↑'}</button></div></div>`;
+ <textarea aria-label="${k?prompts[k]:'补充创作要求'}" rows="2" id="answer-text" maxlength="${SF_PREFERENCES[k]?.max||180}" placeholder="${k?prompts[k]:'选填，补充你想讲的重点…'}">${esc(k==='goal'?choice.goal:question?(k==='duration'?sfChosenDuration():answers()[k])||'':'')}</textarea>
+ <div class="sf10-send">${question?'<button type="button" class="btn" id="undo-question">取消修改</button>':''}<small>Enter 发送，Shift + Enter 换行</small><button type="button" class="primary" id="send-answer">${k==='platform'?'确认渠道':k?'发送 ↑':'补充要求'}</button></div></div>`;
 }
 function sfStepItems(j){
  const draft=j?.intake||!j,board=j?.board,active=j?.state,receipt=j?.receipt,failed=active==='failed';
@@ -79,8 +79,9 @@ function sfStepPane(j){
 function sfAttempts(j){
  const history=(j?.attempts||[]).filter(x=>x.id!==j?.id);
  const previous=j?.former?`<a class="btn" href="/?history=${encodeURIComponent(j.former)}#overview/goal/${encodeURIComponent(j.former)}">查看原总控记录</a>`:'';
- const delivered=j?.id&&typeof data!=='undefined'&&data?.released?.basedOn===j.id?
-  sfBubble('<strong>同一委托新增有声试跑</strong><p>'+esc(data.released.title)+'</p><p>原任务和历史进度保留。新片可逐镜核对口播、画面和模型回执。</p><a class="btn primary" href="/sofia-run">查看有声视频</a>'):'';
+ const releases=typeof data==='undefined'?[]:[...data?.editions||[],...(data?.released?[{...data.released,path:'/sofia-run'}]:[])];
+ const delivered=releases.filter(x=>j?.id&&x.basedOn===j.id&&/^\/sofia-run(?:-[a-z0-9-]{1,32})?$/.test(x.path)).map(x=>
+  sfBubble('<strong>同一委托的有声试跑</strong><p>'+esc(x.title)+'</p><p>原任务和历史进度保留。新片可逐镜核对口播、画面和模型回执。</p><a class="btn primary" href="'+esc(x.path)+'">查看有声视频</a>')).join('');
  return delivered+previous+(history.length?`<details class="pad sf10-past"><summary>同一委托的其他记录 · ${history.length}</summary>${history.map(r=>`<a href="${jobPath(r)}">${recent(r.created)} · ${esc(r.issue||filmStatus(r))}</a>`).join('')}</details>`:'');
 }
 function sfTaskLayout(j,chat,work,title){
@@ -284,7 +285,10 @@ async function sfSendAnswer(v){
   if(!value)return warn(SF_LENGTH_HINT);
  }
  if(field!=='goal'&&!sfPreference(field,value))return warn('请填写'+(field==='platform'?'渠道名称':'目标人群')+'，最多 '+SF_PREFERENCES[field].max+' 字。请去掉链接、凭据和联系方式。');
- if(!value)return warn('请填写回答或选择一个选项。');
+ if(!value){
+  if(!nextQuestion())return;
+  return warn('请填写回答或选择一个选项。');
+ }
  const candidate={id:conversation?.id,thread,source:source.id,revision:source.revision,version:conversation?.answers?.length||0,field,value};
  if(JSON.stringify(candidate)!==pendingMessage?.key)pendingMessage={key:JSON.stringify(candidate),id:crypto.randomUUID()};
  busy=true;clearTimeout(timer);$('alert').hidden=true;
@@ -349,7 +353,10 @@ function sfBindAuthor(){
  if($('undo-question'))$('undo-question').onclick=()=>{question='';author()};
  const field=$('answer-text');
  if(channels)refresh();
- field.addEventListener?.('input',()=>{if(combine)refresh()});
+ const optional=!nextQuestion();
+ const syncAnswer=()=>{if(optional)$('send-answer').disabled=!field.value.trim()||!!data.readOnly||busy};
+ syncAnswer();
+ field.addEventListener?.('input',()=>{if(combine)refresh();syncAnswer()});
  if($('other-answer'))$('other-answer').onclick=()=>{
   field.placeholder=selecting==='duration'?'例如 60 秒或 1 分 30 秒（4–90 秒）':nextQuestion()==='platform'?'例如 品牌直播间、线下展会':'例如 有两只猫、准备改造小户型的租客';
   field.focus();
@@ -442,12 +449,14 @@ function sfWatch(n,consult=false){
     if(r.taskStatus?.label&&stage!==r.taskStatus.label){
      since=r.updated||Date.now();stage=r.taskStatus.label;progress=stage;
     }
+    if(r.editorial?.phase==='diagnosing'&&r.editorial.consult?.round)
+     progress='总控复验分镜 · 第 '+r.editorial.consult.round+' / '+r.editorial.consult.max+' 次排错';
     if(r.assembling)progress=r.assembling==='design'?'原稿已保存，正在补设计':'原稿已保存，正在装配并校验';
     // A finished directing POST can race this read. Let the submitting
     // page use the short-lived opt-in key before leaving. A stale tab
     // cannot send anything from this read, even after that grace period.
     if(consult&&r.state==='draft'&&r.taskStatus?.code==='unsupported'&&
-       Date.now()-r.updated<15000&&t<720)return;
+       Date.now()-r.updated<15000&&t<900)return;
     if(r.state!=='writing'||r.recoverable||r.taskStatus?.canResume)go(r);
    }catch{}finally{polling=false}
   }
@@ -514,7 +523,12 @@ function sfExportText(j){
    for(const v of j.assist.faults)add('保留原因','第 '+v.index+' 镜',v.reason);
   }
   for(const q of [...(d.pastConsults||[]),...(d.consult?[d.consult]:[])]){
-   add('单次模型排错',stamp(q.at),q.status,q.from,q.output);
+   add(q.max>1?'模型排错 · 上限 '+q.max+' 次':'单次模型排错',stamp(q.at),q.status,q.from,q.output);
+   for(const step of q.rounds||[]){
+    add('第 '+step.round+' 次排错',stamp(step.at),step.status==='verified'?'整组通过':'未通过',step.sha256);
+    for(const issue of step.issues||[])add('本轮复验',issue.index?'第 '+issue.index+' 镜':'整组',issue.reason);
+   }
+   if(q.stop==='repeated')add('停止原因','同一问题与方案重复，已提前停止。');
    for(const x of q.faults)add('原检查','第 '+x.index+' 镜',x.reason);
    for(const x of q.remaining||[])add('仍未通过','第 '+x.index+' 镜',x.reason);
   }

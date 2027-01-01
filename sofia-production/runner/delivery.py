@@ -54,7 +54,7 @@ def clean(text):
 def trace_words(script, responses, selected=None):
     """Require a complete match in ONE model response. No cherry-picking."""
     for phase,doc in responses:
-        if phase=="direct_approved_script":
+        if phase not in ("write_script","rewrite_and_direct"):
             continue
         takes=doc.get("takes")
         if takes is not None:
@@ -106,8 +106,26 @@ def brief_check(brief,run,book):
     check(not assets.get("personal"),"Unexpected personal asset")
     catalog=assets.get("stock",[])
     names=[v[0] if isinstance(v,list) and v else v for v in catalog]
-    check(len(names)==run["objects"] and sorted(names)==sorted(r["name"] for r in book["rows"]),
-          "Writer did not receive the verified library")
+    approved=book["rows"]
+    selection=run.get("selection") or {}
+    series=selection.get("series")
+    check(len(approved)==run["objects"],"Library size changed")
+    if series:
+        product=brief.get("product") or {}
+        check(series==product.get("series") and selection.get("match")==product.get("matchedBy") and
+              selection.get("products")==product.get("products"),"Product assignment changed")
+        scope=[r for r in approved if r.get("code")==series]
+        check(scope and len(scope)==selection["count"],"Missing required series")
+        approved=[r for r in approved if r.get("code") in (series,"COMMON")]
+    if run.get("formula")=="remodel":
+        guide=brief.get("guide") or {}
+        check(guide.get("explicit") is True and guide.get("preferred")=="remodel" and
+              len(guide.get("steps",[]))==6 and brief.get("structure")=="remodel",
+              "No six-step assignment")
+    check(sorted(names)==sorted(r["name"] for r in approved),
+          "Writer did not receive the complete approved catalogue scope")
+    check(all(r.get("name") in names for r in assets.get("focus",[])),
+          "Unexpected subject outside the catalogue scope")
     return {"matchesAssignment":True,"priorEntries":0,"catalogueNames":len(names),
             "normalizedRequest":digest({k:brief[k] for k in ("goal","audience","platform")})}
 
@@ -117,6 +135,7 @@ def direction_check(generated, data):
     details=[]
     matches=[]
     repairs=data["editorial"].get("repairs") or {}
+    continuity=data["editorial"].get("motionReview",{}).get("fixed",[])
     fixed=repairs.get("fixed") or []
     for shot in data["board"]["shots"]:
         index=shot["index"]
@@ -132,22 +151,26 @@ def direction_check(generated, data):
             matches.append(index)
         revised=[key for key,field in proposed.items() if field!=clean(shot.get(key))]
         reason=next((clean(f["reason"]) for f in fixed if f.get("index")==index and f.get("reason")),"")
+        if index in continuity:
+            reason=(reason+" 按相邻镜头的实际起止位置复核。").strip()
         details.append(dict(index=index,proposal=proposed,revised=revised,reason=reason))
     return dict(proposals=len(generated),matchedVisuals=matches,details=details,
-                repairsUsed=bool(fixed),additionalCalls=repairs.get("extraCalls") if fixed else 0)
+                repairsUsed=bool(fixed or continuity),additionalCalls=sum(
+                    r.get("phase")=="diagnose_board" for r in data["editorial"].get("receipts",[])))
 
 
 def check_sources(root, data, run):
     calls=[]
     responses=[]
     initial=None
-    for item in data["editorial"]["receipts"]:
-        response=read(root/(item["phase"]+"-response.json"))
+    for idx,item in enumerate(data["editorial"]["receipts"]):
+        file=item["phase"]+("-"+str(idx-1) if idx>=2 else "")
+        response=read(root/(file+"-response.json"))
         check(hash_bytes(response["text"].encode())==item["sha256"],"Wrong model output")
         doc=json.loads(response["text"])
         check(isinstance(doc,dict),"Expecting a model response object")
         responses.append((item["phase"],doc))
-        orig=read(root/(item["phase"]+"-input.json"))
+        orig=read(root/(file+"-input.json"))
         check(orig["phase"]==item["phase"] and orig["weights"]==run["weights"] and
               orig["model"]==run["model"],"Wrong dispatch")
         messages=orig["messages"]
@@ -165,14 +188,16 @@ def check_sources(root, data, run):
     check(len({x["request"] for x in calls})==len(calls),"Duplicate model receipt")
     check(initial is not None,"No writer call")
     selector=(data["editorial"].get("combined") or {}).get("take")
-    last=responses[-1][1]
+    last=responses[1][1]
     if "takes" in last:
         check(type(selector) is int and 1<=selector<=len(last["takes"])<=2,"Missing direction index")
         last=last["takes"][selector-1]
         check(set(last)=={"title","idea","shots"},"Ambiguous direction")
     else:
         check(selector is None,"Unexpected direction index")
-    origin=trace_words(data["script"],responses,selector)
+    origin=trace_words(data["script"],responses[:2],selector)
+    if len(responses)>2:
+        last=responses[-1][1]
     shots=last.get("shots")
     generated=shots if isinstance(shots,list) else []
     # Distinguish the model's proposed visual from the final compiler output.
@@ -353,6 +378,16 @@ def finish_report(out,root,board,data,run,render,clip,voice,prior=None,review=No
     script.update(chars=len(text),choice=choice,revision=ed["revision"])
     cues=cues_for(board,data)
     task={k:run[k] for k in ("id","basedOn","goal","platform","audience","at","build")}
+    for key in ("selection","formula","duration","attempts"):
+        if run.get(key) is not None:
+            task[key]=run[key]
+    if run.get("formula")=="remodel":
+        method=ed["method"]
+        check(method.get("level")==3 and len(method.get("trace",[]))==6,
+              "No six-step evidence")
+        script["method"]=method
+    if ed.get("consult"):
+        script["consultations"]=len(ed["consult"]["rounds"])
     if run.get("replayedFrom"):
         task["replayedFrom"]=run["replayedFrom"]
     report=dict(version=1,task=task,script=script,model=check_sources(root,data,run),

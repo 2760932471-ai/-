@@ -1,6 +1,6 @@
 // Only an explicit action grants paid work or a revision. A legacy job
 // with a locked approval can complete its missing local step at zero cost.
-let sfDelegate=false,sfAutoSound=false,sfConsultOnce=false;
+let sfDelegate=false,sfAutoSound=false,sfConsultOnce=false,sfConsultRounds=1;
 const sfLocalRuns=new Set();
 function sfIdeaChoices(){
  const angle=SF_ANGLES.find(a=>a.id===choice.angle);
@@ -35,19 +35,21 @@ function sfSubmitTitle(){
  return scriptOnly?'生成脚本':sfDelegate?'开始自动制作':'生成脚本草稿';
 }
 function sfFee(){
- return !scriptOnly&&sfDelegate?'最多调用模型 '+(sfConsultOnce?3:2)+' 次':'本次调用模型 1 次';
+ return !scriptOnly&&sfDelegate?'最多调用模型 '+(2+(sfConsultOnce?sfConsultRounds:0))+' 次':'本次调用模型 1 次';
 }
 function sfDeliveryOptions(){
  if(scriptOnly||!sfDelegate)return '';
  return `<div class="sf-order-extras">
  <label class="check"><input id="sf-local-sound" type="checkbox" ${sfAutoSound?'checked':''} aria-describedby="sf-local-info">自动配普通话旁白</label>
  <p class="note" id="sf-local-info" ${sfAutoSound?'':'hidden'}>分镜通过后在本机合成，请保持页面打开。首次约下载 62 MB。</p>
- <label class="check"><input id="sf-consult-once" type="checkbox" ${sfConsultOnce?'checked':''} aria-describedby="sf-fix-info">分镜未通过时再修一次 <span class="sf-charge">可能计费</span></label>
- <p class="note" id="sf-fix-info">本机调整后仍有问题，才额外调用模型 1 次。只改画面，保留口播。</p>
+ <label class="check"><input id="sf-consult-once" type="checkbox" ${sfConsultOnce?'checked':''} aria-describedby="sf-fix-info">分镜未通过时自动排错 <span class="sf-charge">可能计费</span></label>
+ <div class="sf-repair-budget" id="sf-repair-budget" ${sfConsultOnce?'':'hidden'}><label for="sf-consult-rounds">最多额外调用</label>
+ <select id="sf-consult-rounds" aria-describedby="sf-fix-info">${[1,3,5].map(n=>'<option value="'+n+'"'+(n===sfConsultRounds?' selected':'')+'>'+n+' 次</option>').join('')}</select></div>
+ <p class="note" id="sf-fix-info">先在本地修正，仍有问题才调用模型。只改画面，保留口播。通过或方案重复就停止。</p>
  </div>`;
 }
 function sfScopeText(){
- const use=scriptOnly?'只写脚本，交稿后结束。':sfDelegate?'本次由总控定稿。第一次调用写脚本，第二次做分镜。如果首稿拍不了，总控可在第二次调用时换稿，并保留原稿。'+(sfConsultOnce?'如需额外修复，本页会向模型提交未通过的分镜和检查结果。':''):'现在只写稿。你确认脚本后，再单独生成分镜。';
+ const use=scriptOnly?'只写脚本，交稿后结束。':sfDelegate?'本次由总控定稿。第一次调用写脚本，第二次做分镜。如果首稿拍不了，总控可在第二次调用时换稿，并保留原稿。'+(sfConsultOnce?'本页最多再调用模型 '+sfConsultRounds+' 次，逐次提交未通过的分镜和检查结果。离开本页后不再发起新一轮。':''):'现在只写稿。你确认脚本后，再单独生成分镜。';
  return `<p>${use}</p><p>本次材料、渠道、人群和你近期作品的摘要将发给所选模型，用于创作和避免重复。按模型实际用量计费。${sfDelegate&&!scriptOnly?'配音在本机完成，无需另外提交文稿。':''}</p>`;
 }
 function sfDraftActions(){
@@ -73,7 +75,16 @@ function sfBindChoices(reset){
  }
  function bindExtras(){
   if($('sf-consult-once'))$('sf-consult-once').onchange=e=>{
-   sfConsultOnce=!!(sfDelegate&&!scriptOnly&&e.target.checked);updateCost();
+   if(busy)return;
+   sfConsultOnce=!!(sfDelegate&&!scriptOnly&&e.target.checked);
+   $('sf-repair-budget').hidden=!sfConsultOnce;
+   if(!sfConsultOnce){sfConsultRounds=1;$('sf-consult-rounds').value='1'}
+   updateCost();
+  };
+  if($('sf-consult-rounds'))$('sf-consult-rounds').onchange=e=>{
+   const cap=Number(e.target.value);
+   if(busy||!sfConsultOnce||!sfDelegate||scriptOnly||![1,3,5].includes(cap))return;
+   sfConsultRounds=cap;updateCost();
   };
   if($('sf-local-sound'))$('sf-local-sound').onchange=e=>{
    sfAutoSound=!!(sfDelegate&&!scriptOnly&&e.target.checked);
@@ -83,7 +94,7 @@ function sfBindChoices(reset){
  for(const id of ['review','delegate','only']){
   if($('sf-'+id))$('sf-'+id).onchange=e=>{
    if(!e.target.checked||busy)return;
-   scriptOnly=id==='only';sfDelegate=id==='delegate';sfConsultOnce=false;
+   scriptOnly=id==='only';sfDelegate=id==='delegate';sfConsultOnce=false;sfConsultRounds=1;
    sfAutoSound=sfDelegate&&!(typeof navigator!=='undefined'&&navigator.connection?.saveData);
    const extras=$('sf-order-options');
    if(extras)extras.innerHTML=sfDeliveryOptions();

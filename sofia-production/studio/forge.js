@@ -165,7 +165,11 @@ function sfShapeLimit(task,name,index){
  if(!task.editorial)return null;
  const shot=task.board.shots[index-1],t=task.intent[index-1];
  if(!shot||!t)return null;
- const primary=t.subject===name;
+ // This check is also used to explain a failed cast. A stock actor
+ // must not inherit the limitations of a passive, newly built prop.
+ const bound=shot.cast?.find(x=>x.id===shot.actor);
+ const primary=bound?!!task.workshop?.rows?.some(r=>r.id===bound.id&&r.name===name):
+  t.subject===name&&!SF_LIBRARY.rows.some(r=>r.name===name);
  // A moving cabinet is allowed to share a shot with a static accessory.
  return sfCreative.scopeLimits(task.plan.goal,task.board.shots,task.intent).byShot.get(index)||
   sfCreative.representation('',shot.visual,primary?t.motion||'still':'still');

@@ -89,6 +89,14 @@ def main():
     fails(lambda:brief_check({**brief,"script":"提前写好"},run,book))
     fails(lambda:brief_check({**brief,"history":[{}]},run,book))
     fails(lambda:brief_check({**brief,"production":{"stock":["床头柜","床头柜"]}},run,book))
+    filtered={"rows":[{"name":"边桌","code":"A"},{"name":"床头柜","code":"COMMON"},{"name":"书桌","code":"B"}]}
+    selected={**run,"objects":3,"selection":{"series":"A","count":1,"match":"exact","products":[]}}
+    prompt={**brief,"product":{"series":"A","matchedBy":"exact","products":[]}}
+    check(brief_check(prompt,selected,filtered)["catalogueNames"]==2,"all and only assigned library rows")
+    fails(lambda:brief_check(prompt,{**selected,"formula":"remodel"},filtered))
+    fails(lambda:brief_check(prompt,run,filtered))
+    fails(lambda:brief_check({**prompt,"production":{"stock":["边桌","书桌"]}},selected,filtered))
+    fails(lambda:brief_check({**prompt,"production":{"stock":["边桌","床头柜"],"focus":[{"name":"书桌"}]}},selected,filtered))
     board=dict(fps=24,frames=48,shots=[
         dict(caption="先看外形。",frames=24,start=0),
         dict(caption="再看细节。",frames=24,start=24)])
@@ -136,6 +144,7 @@ def main():
     fails(lambda:trace_words({**candidate,"lines":[candidate["lines"][0],other["lines"][1]]},cases))
     fails(lambda:trace_words({**candidate,"idea":"另有改动"},cases))
     fails(lambda:trace_words(candidate,[("direct_approved_script",candidate)]))
+    fails(lambda:trace_words(candidate,[("diagnose_board",candidate)]))
     cues=cues_for(board,data)
     check([t["text"] for t in speech_plan(board,data)["transcript"]]==data["script"]["lines"],"cue order")
     check(srt_time(29,24)=="00:00:01,208","timestamp")

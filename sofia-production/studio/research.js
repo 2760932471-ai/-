@@ -163,7 +163,7 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  if(!info.unresolved&&!plan.evidence&&!explicit){
   plan.browser={mode:'reuse',question:info.query,reason:plan.decision.reason};
  }
- if(book&&!plan.manual&&sfGuideIntent(request,{...body,lengthSeconds:plan.lengthSeconds})){
+ if(book&&(!plan.manual||body.formula==='remodel')&&sfGuideIntent(request,{...body,lengthSeconds:plan.lengthSeconds})){
   const inventory=sfIndex([...SF_LIBRARY.rows,...made]);
   const ids=new Set(info.candidates.map(r=>r.id));
   const range=inventory.filter(r=>ids.size?ids.has(r.id):sfStockInRange(r,selection));

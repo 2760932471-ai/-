@@ -231,6 +231,27 @@ if(!process.argv.includes('--unit')){
    Object.assign(staged.show[i],{mode:'chair',witness:'process'});
    Object.assign(shots.shots[i],{motion:'chair',pose:p,visual:name+(p==='open'?'向后拉出。':'平移回到原位。')});
   });
+  const viaSelection=await prepare(request,{formula:'remodel'});
+  assert.equal(viaSelection.plan.guidance.explicit,true);
+  const {title,idea,angleId,storyId}=staged;
+  const beats=demo.map((caption,i)=>({subject:name,caption,mode:staged.show[i].mode,witness:pose[i]==='show'?'appearance':'process'}));
+  const prepared=await viaSelection.run((p,i)=>i===1?{candidates:[
+   {...weak,arc:demo},{title,idea,angleId,storyId,beats,arc:demo}]}:shots);
+  assert.equal(viaSelection.posts[0].delivery,'guided_beats_v1');
+  assert.deepEqual(viaSelection.posts.map(p=>p.phase),['write_script','direct_approved_script']);
+  assert.equal(prepared.editorial.method.level,3,prepared.editorial.message);
+  assert.equal(prepared.editorial.structure,'remodel');
+  assert.equal(prepared.editorial.phase,'previs',prepared.editorial.message);
+  assert.deepEqual(prepared.script.lines,demo);
+  assert.equal(prepared.editorial.method.trace.length,6);
+  assert(prepared.board.shots.some(s=>s.actor&&s.pose==='open'));
+  assert(prepared.board.shots.every(s=>s.cast.every(x=>x.id.startsWith('NINI.'))));
+  const demanded=await prepare(request,{formula:'remodel'});
+  const stopped=await demanded.run(()=>({candidates:[weak],...director(weak.lines)}));
+  assert.equal(stopped.editorial.phase,'unsupported');
+  assert.notEqual(stopped.editorial.method?.level,3);
+  assert(!stopped.board&& !stopped.plan.canFilm);
+  console.log('PASS · explicit six-step assignment, shot assembly, weak fallback cannot claim completion');
   const retake=async(first)=>{
    const run=await prepare(request);
    const done=await run.run((p,i)=>i===1?{candidates:[first]}:{candidates:[staged],...shots,designs:[]});

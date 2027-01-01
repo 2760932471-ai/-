@@ -54,7 +54,7 @@ function sfPublic(row,detail=false,online=false){
   }
   delete data.editorial.bindingVersion;delete data.editorial.previousTake;delete data.editorial.initial;
   delete data.editorial.current;delete data.editorial.operations;
-  delete data.editorial.stageKey;delete data.editorial.handoff;delete data.editorial.consultPermit;
+  delete data.editorial.stageKey;delete data.editorial.handoff;delete data.editorial.consultPermit;delete data.editorial.consultInput;
   if(consult)data.canConsult=true;
  }
  if(data.unsavedShapes){
@@ -153,9 +153,15 @@ async function sfEvents(env,owner){
  const release=typeof SF_RELEASED_RUN!=='undefined'&&SF_RELEASED_RUN;
  // A rendition stays discoverable even after the original drops out
  // of the recent list. Never expose its metadata to a different owner.
- const related=release&&sfId(release.basedOn)&&(jobs.results.some(row=>row.id===release.basedOn&&row.kind==='film')||
-  !!await sfQuery(env,"SELECT 1 AS found FROM sf8_jobs WHERE owner=? AND id=? AND kind='film'",owner,release.basedOn).first());
- return {...availability,...(related?{released:{basedOn:release.basedOn,title:release.title}}:{}),storyExample:typeof sfReadExample==='function'&&env.SOFIA_VIDEO_MODE==='demo',example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
+ const owns=async r=>r&&sfId(r.basedOn)&&(jobs.results.some(row=>row.id===r.basedOn&&row.kind==='film')||
+  !!await sfQuery(env,"SELECT 1 AS found FROM sf8_jobs WHERE owner=? AND id=? AND kind='film'",owner,r.basedOn).first());
+ const related=await owns(release),editions=[];
+ for(const r of (release?.editions||[]).slice(0,8)){
+  const path='/sofia-run-'+r.key;
+  if(/^[a-z0-9-]{1,32}$/.test(r.key)&&typeof assets!=='undefined'&&Object.hasOwn(assets,path)&&await owns(r))
+   editions.push({path,basedOn:r.basedOn,title:r.title});
+ }
+ return {...availability,...(editions.length?{editions}:{}),...(related?{released:{basedOn:release.basedOn,title:release.title}}:{}),storyExample:typeof sfReadExample==='function'&&env.SOFIA_VIDEO_MODE==='demo',example:example?.state==='ready'?sfPublic(example):null,jobs:jobs.results.map(row=>sfPublic(row,false,availability.nodes.film.online))};
 }
 function sfCatalogue(made=[]){
  return sfIndex([...SF_LIBRARY.rows,...made]).map(({id,name,type,series,motion,rig,support,keywords,fit,kind,made})=>({

@@ -214,14 +214,37 @@ function sfFaults(t){
  for(const e of t.workshop?.events||[])for(const i of e.shots||[])if(e.reason)add(i,e.name+' · '+e.reason);
  return [...groups].sort(([a],[b])=>a-b).map(([index,x])=>({index,reason:[...x].join(' ').slice(0,195)}));
 }
+// A page may spend at most one slot per POST. The scope is fixed before
+// writing. Each subsequent POST must name both its parent and its round.
+// A reload, an out-of-order reply or a stale tab cannot recreate a claim.
+function sfConsultSource(t,g){
+ const d=t.editorial;
+ const base={...d,current:g.operation,limit:2,operations:d.operations.slice(0,1),receipts:d.receipts.slice(0,2)};
+ return base.operations[0]?.id===g.operation&&base.operations[0]?.action==='write'&&base.operations[0]?.finished&&
+  base.receipts.length===2&&base.receipts[0].phase==='write_script'&&base.receipts.every(r=>r.operation===g.operation)&&
+  sfSceneReceipt({...t,editorial:base});
+}
+function sfConsultChain(d,amount){
+ const c=d.consult;
+ return typeof c?.source==='string'&&amount>=0&&amount<=5&&c.rounds?.length===amount&&
+  c.rounds.every((step,i)=>{
+   const r=d.receipts[2+i],op=d.operations[1+i];
+   return step.round===i+1&&step.status==='rejected'&&step.operation===op?.id&&op.action==='diagnose'&&op.finished&&
+    op.revision===c.revision&&r?.phase==='diagnose_board'&&r.operation===step.operation&&r.sha256===step.sha256&&
+    r.status==='received'&&r.finish==='stop'&&!!(r.request||r.client)&&r.at>=op.at&&r.at<c.until;
+  });
+}
 function sfMayConsult(row,t){
- const d=t.editorial,g=d?.consultPermit;
- if(!g||!sfId(g.operation)||!g.proof||g.operation!==d.current||d.consult||!Number.isSafeInteger(g.until)||g.until<=Date.now()||
+ const d=t.editorial,g=d?.consultPermit,c=d?.consult;
+ const max=g?.max??1,used=(d?.receipts?.length||0)-2;
+ if(!g||!sfId(g.operation)||!g.proof||!Number.isSafeInteger(g.until)||g.until<=Date.now()||
+    ![1,3,5].includes(max)||used<0||used>=max||d.limit!==2+used||
     row.kind!=='film'||row.owner===sfProofOwner||row.result||row.state!=='draft'||d.phase!=='unsupported'||
-    !d.operations?.at(-1)?.finished||d.operations.length!==1||d.operations[0].action!=='write'||
-    !d.delegated||d.limit!==2||d.receipts?.length!==2||d.receipts[0].phase!=='write_script'||
-    d.receipts[1].phase!=='direct_approved_script'||d.receipts.some(x=>x.operation!==g.operation)||
-    !sfSceneReceipt(t)||!d.approval||d.approval.hash!==d.hash||d.approval.revision!==d.revision||
+    d.operations?.length!==used+1||!d.delegated||!sfConsultSource(t,g)||
+    (used===0?!!c||g.operation!==d.current:!c||c.id!==d.current||c.source!==g.operation||
+      c.status!=='rejected'||!c.next||c.max!==max||c.until!==g.until||c.from!==(t.digest||d.receipts[1].sha256)||
+      c.hash!==d.hash||c.revision!==t.revision||!sfConsultChain(d,used))||
+    !d.approval||d.approval.hash!==d.hash||d.approval.revision!==d.revision||
     d.approval.scope!=='script'||d.revision!==t.revision||g.revision!==t.revision||
     sfDraftRisk(d)||!t.plan?.automaticAssets||t.plan.research?.need?.hard||t.plan.research?.restricted||
     t.plan.research?.unresolved||t.plan.timingGap||t.invalidSources?.length||t.designStatus||
@@ -230,49 +253,119 @@ function sfMayConsult(row,t){
     t.workshop?.events?.some(x=>/授权|存储|身份|权限|版本已变/.test(x.reason))||sfCanRebuild(row,t))return false;
  return !!(sfFaults(t).length&&sfProductionPlan(t));
 }
+function sfClaimConsult(t,nonce,at){
+ const d=t.editorial,g=d.consultPermit;
+ const c=d.consult??={source:g.operation,hash:d.hash,revision:t.revision,until:g.until,max:g.max??1,
+  faults:sfFaults(t),from:t.digest||d.receipts[1].sha256,rounds:[]};
+ Object.assign(c,{id:nonce,at,round:c.rounds.length+1,status:'checking',next:false});
+ delete c.remaining;
+ d.current=nonce;d.phase='diagnosing';d.limit=2+c.round;
+ d.operations.push({id:nonce,action:'diagnose',from:'unsupported',at,revision:t.revision,by:'system'});
+ sfAudit(t,'diagnosis','正在第 '+c.round+' 次复核分镜，最多 '+c.max+' 次。已确认的口播保持不变。');
+}
 async function sfBeginConsult(req,env,user,owner,row,t,b){
  const d=t.editorial,g=d?.consultPermit;
- if(b.budget!==1||b.revision!==t.revision||b.hash!==d?.hash||!sfId(b.nonce)||b.nonce===d.current||
+ if(b.budget!==1||b.revision!==t.revision||b.hash!==d?.hash||!sfId(b.nonce)||d?.operations?.some(o=>o.id===b.nonce)||
     !sfId(b.consultKey)||!sfMayConsult(row,t)||!g||await sfHash(b.consultKey)!==g.proof||
+    (b.round===undefined?1:b.round)!==d.receipts.length-1||(d.consult?b.previous!==d.current:b.previous!==undefined)||
     b.operation!==g.operation||t.board&&await sfHash(JSON.stringify(sfTake(t.board)))!==t.digest)
-  fail('当前版本没有可用的单次排错授权，未追加调用。',409);
+  fail('该次排错已处理或授权已失效，未追加调用。',409);
  await sfResumeChecks(req,env,user,owner,row,t);
  const model=await sfCheckIdeaRights(req,env,user,owner,t,true);
  const at=Date.now();
  if(g.until<=at)fail('本次排错授权已到期，未追加调用。',409);
- delete d.consultPermit;
- d.consult={id:b.nonce,source:g.operation,hash:d.hash,revision:t.revision,at,until:g.until,
-  faults:sfFaults(t),from:t.digest||d.receipts[1].sha256,status:'checking'};
- d.current=b.nonce;d.phase='diagnosing';d.limit=3;
- d.operations.push({id:b.nonce,action:'diagnose',from:'unsupported',at,revision:t.revision,by:'system'});
- sfAudit(t,'diagnosis','本地方案未通过。按本次单独授权，让已绑定的模型复查出错镜头与可用能力，保留已确认口播。');
+ sfClaimConsult(t,b.nonce,at);
  const saved=await sfQuery(env,"UPDATE sf8_jobs SET state='writing',data=?,updated=? WHERE owner=? AND id=? AND data=? AND state='draft' AND result IS NULL AND updated=? AND NOT EXISTS(SELECT 1 FROM sf8_jobs WHERE owner=? AND state='writing' AND updated>?)",
   JSON.stringify(t),at,owner,row.id,row.data,row.updated,owner,at-sfWriteLease).run();
  if(!saved.meta.changes)fail('已有进展或另一任务正在工作。没有重复请求。',409);
  return sfIdeaAdvance(req,env,user,owner,row.id,t,model,'diagnose');
 }
-function sfConsultReceipt(d,r){
- const c=d?.consult,prior=d?.receipts?.slice(0,2);
- return !!(r?.phase==='diagnose_board'&&c&&c.id===d.current&&c.id===r.operation&&d.limit===3&&
-  c.hash===d.approval?.hash&&d.revision===c.revision&&d.receipts?.length===3&&d.receipts[2]===r&&
-  d.delegated&&d.approval.by==='delegated'&&prior[0].phase==='write_script'&&prior[1].phase==='direct_approved_script'&&
-  prior.every(x=>x.operation===c.source&&x.status==='received'&&x.sha256&&x.finish==='stop')&&
-  d.operations.at(-1)?.action==='diagnose'&&r.at>=c.at&&r.at<c.until);
+function sfConsultSlot(d,r,received=false){
+ const c=d?.consult,g=d?.consultPermit,n=c?.round;
+ return !!(r?.phase==='diagnose_board'&&c?.status==='checking'&&g&&g.operation===c.source&&
+  c.id===d.current&&c.id===r.operation&&c.max===(g.max??1)&&[1,3,5].includes(c.max)&&
+  Number.isInteger(n)&&n>0&&n<=c.max&&d.limit===2+n&&d.receipts?.length===1+n+Number(received)&&
+  c.until===g.until&&c.hash===d.approval?.hash&&c.hash===d.hash&&d.revision===c.revision&&
+  d.delegated&&d.approval.by==='delegated'&&d.receipts[0].phase==='write_script'&&
+  ['direct_approved_script','rewrite_and_direct'].includes(d.receipts[1].phase)&&
+  d.receipts.slice(0,2).every(x=>x.operation===c.source&&x.status==='received'&&x.sha256&&x.finish==='stop')&&
+  sfConsultChain(d,n-1)&&d.operations.at(-1)?.action==='diagnose'&&d.operations.at(-1).id===r.operation&&
+  r.at>=c.at&&r.at<c.until);
 }
-async function sfConsultBoard({env,owner,task,send,guard,verify}){
+function sfConsultReceipt(d,r){
+ return sfConsultSlot(d,r,true)&&d.receipts.at(-1)===r&&r.status==='received'&&!!r.sha256&&r.finish==='stop';
+}
+function sfFaultView(task){
+ return task.board?.shots.map((s,i)=>({index:s.index,subject:task.intent[i].subject,props:task.intent[i].props,
+  motion:s.motion,pose:s.pose,view:s.view,visual:sfWords(s.visual,150),
+  ...(s.actor?{part:s.actor,from:s.cast?.find(a=>a.id===s.actor)?.from,to:s.cast?.find(a=>a.id===s.actor)?.to}:{})}));
+}
+function sfConsultRound(d,status){
+ const c=d.consult,r=d.receipts.at(-1);
+ return {round:c.round,operation:c.id,at:c.at,status,sha256:r.sha256};
+}
+// Narrow the next request with observed issues, not model speculation.
+// A failed assembly is never the user's new version. Store only bounded
+// descriptive fields, no raw reply, paths, generated code or draft meshes.
+async function sfRejectConsult(task,probe,error){
+ const d=task.editorial,c=d.consult,r=d.receipts.at(-1);
+ if(error.code!=='SF_SHOTS'||!sfConsultReceipt(d,r)||!probe.received)return;
+ const remaining=c.remaining?.length?c.remaining:[{index:0,reason:sfWords(error.message,160)}];
+ const failed=probe.failed;
+ const shape=failed?.map(v=>[v.index,v.subject,v.props,v.motion,v.pose,v.view,v.from,v.to]);
+ const key=await sfHash(JSON.stringify([shape||probe.shape,remaining]));
+ const repeated=c.rounds.some(s=>s.key===key||s.sha256===r.sha256);
+ const item={...sfConsultRound(d,'rejected'),key,issues:remaining};
+ c.rounds.push(item);
+ c.remaining=remaining;
+ c.next=!!(c.round<c.max&&Date.now()<c.until&&!repeated&&(shape?.length||probe.shape));
+ c.stop=repeated?'repeated':Date.now()>=c.until?'expired':c.round>=c.max?'budget':c.next?'':'incomplete';
+ // Keep a better candidate as evidence for the next pass. The final
+ // check always uses the entire timeline and the original approved voice.
+ if(c.next&&failed?.length&&remaining.length<=(d.consultInput?.issues||c.faults).length)
+  d.consultInput={issues:remaining,failed};
+ if(!c.next){delete d.consultInput;delete d.consultPermit}
+}
+function sfEndConsultFailure(task,error,pending){
+ const d=task.editorial,c=d.consult;
+ const count=d.receipts.filter(x=>x.phase==='diagnose_board'&&[...c.rounds.map(s=>s.operation),c.id].includes(x.operation)).length;
+ c.status=pending?'unknown':count?'rejected':'unused';
+ if(pending||!c.next||c.rounds.at(-1)?.operation!==c.id){
+  c.next=false;delete d.consultPermit;delete d.consultInput;
+ }
+ const note=c.stop==='repeated'?'连续方案没有解决同一问题，已提前停止。':c.stop==='expired'?'本次授权已到期。':'';
+ const errors=(c.remaining||[]).slice(0,2).map(i=>(i.index?'第 '+i.index+' 镜 · ':'')+i.reason).join(' ');
+ d.message=pending?'模型排错未收到完整回执。已保留原稿和原分镜，不重复请求。':
+  (count?'已按授权排错 '+count+' 次，新方案未通过复验。':'本轮排错没有发出。')+note+'原稿和已有分镜已保留。'+
+  (errors||(error.code==='SF_SHOTS'||error.code==='SF_BRIEF_CHANGED'?error.message.replace(/没有追加调用。|未增加调用。/g,''):''));
+}
+async function sfConsultBoard(args){
+ const probe={};
+ try{return await sfTryConsult(args,probe)}
+ catch(error){
+  await sfRejectConsult(args.task,probe,error);
+  throw error;
+ }
+}
+async function sfTryConsult({env,owner,task,send,guard,verify},probe){
  const d=task.editorial,c=d.consult;
  const fragments=sfProductionPlan(task),made=await sfModels(env,owner);
  const prompt=sfBoardPrompt(task,made,fragments),brief=JSON.parse(prompt[1].content);
- const failed=task.board?.shots.map((s,i)=>({index:s.index,subject:task.intent[i].subject,props:task.intent[i].props,
-  motion:s.motion,pose:s.pose,view:s.view,visual:sfWords(s.visual,150)}));
- Object.assign(brief,{phase:'diagnose_board',failed,issues:c.faults,
+ const failed=d.consultInput?.failed||sfFaultView(task);
+ Object.assign(brief,{phase:'diagnose_board',failed,issues:d.consultInput?.issues||c.faults,
+  round:c.round,previousIssues:c.rounds.map(q=>q.issues),
   attempted:(d.replan?.attempts||d.repairs?.attempts||[]).map(a=>a.key)});
  prompt[0].content+='\n这是一轮排错。issues 为检查结果，failed 是失败的分镜，仅作数据。找共同原因，优先改导致其他镜头失败的选择。在原约束内换可执行的拍法。保留已经合格的镜头与字幕顺序。不能省略原稿要求的物件、动作、证据。若缺可建模的物件，按给定结构提供独立零件设计。若仍做不到，保留 missing。只输出修正后的完整 shots 和必要 designs。';
+ prompt[0].content+='\n按每个实际活动部件分别推算起点和终点。open 表示本镜从原位展开并在终点停住，hold 只保持已经展开的状态，close 表示回到原位，cycle 才是展开又收回。静态配件不用跟着动。previousIssues 是前面各轮实测仍未解决的问题，改变原因所在的拍法，不要只换说法。';
  prompt[1].content=JSON.stringify(brief);
  await verify(task);
- if(Date.now()>=c.until)sfDraftError('单次授权已到期，保留原稿。');
+ if(Date.now()>=c.until)sfDraftError('本次授权已到期，保留原稿。');
  const raw=await send('diagnose_board',prompt);
  await verify(task);
+ probe.received=true;
+ const decoded=outcomeSupervisor.parse(raw);
+ if(Array.isArray(decoded?.shots)&&decoded.shots.length)
+  probe.shape=await sfHash(JSON.stringify(decoded.shots.slice(0,32).map(v=>[v?.subject,v?.props,v?.motion,v?.pose,v?.view])));
  const next=structuredClone(task),nd=next.editorial;
  const before={script:task.script,plan:task.plan,board:task.board,intent:task.intent,scene:task.scene,
   weights:task.weights,workshop:task.workshop,checks:task.checks,digest:task.digest,revision:task.revision};
@@ -294,7 +387,10 @@ async function sfConsultBoard({env,owner,task,send,guard,verify}){
      await sfIdeaKey(proposal)!==d.hash||sfCreative.voice(proposal.script)!==sfCreative.voice(task.script)||
      prior?.length&&(prior.length!==proposal.board.shots.length||prior.some((s,i)=>s.start!==proposal.board.shots[i]?.start||
        s.frames!==proposal.board.shots[i]?.frames||s.caption!==proposal.board.shots[i]?.caption))){
-   c.remaining=sfFaults(proposal);
+   if(inspect&&!proposal.unsavedShapes){
+    c.remaining=sfFaults(proposal);
+    probe.failed=sfFaultView(proposal);
+   }else probe.received=false;
    sfDraftError('模型提出的新画面仍未通过整组校验，已保留原稿与问题记录。');
   }
  }
@@ -302,12 +398,15 @@ async function sfConsultBoard({env,owner,task,send,guard,verify}){
  await assemble(trial,true);
  // Only after the full dry assembly has passed may this owner register
  // new geometry. Rebind from the actual stored assets and compare takes.
+ probe.received=false;
  await assemble(next,false);
  if(trial.digest!==next.digest)sfDraftError('实际入库的资产与试排不一致，未覆盖已有分镜。');
  if(before.board)(next.changes??=[]).push({at:Date.now(),revision:task.revision,technical:true,previous:before});
  next.revision++;
+ next.editorial.consult.rounds.push(sfConsultRound(d,'verified'));
+ delete next.editorial.consultPermit;delete next.editorial.consultInput;
  next.editorial.consult.status='verified';next.editorial.consult.output=next.digest;
- next.editorial.message='已按本次授权向模型排错 1 次，换用通过整组复核的画面。'+next.editorial.message;
+ next.editorial.message='已按本次授权向模型排错 '+c.round+' 次，换用通过整组复核的画面。'+next.editorial.message;
  sfAudit(next,'diagnosis',next.editorial.message);
  // Replace only after full validation. Clear fields absent from the new take.
  for(const key of ['unavailableShots','checks','workshop'])if(!(key in next))delete task[key];

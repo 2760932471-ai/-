@@ -13,10 +13,14 @@ def syntax(messages):
     # Constrain object structure and camera vocabulary. No names,
     # ideas, words, assets, set, angles or hand-authored example is supplied.
     brief=json.loads(messages[1]["content"])
-    beats=brief.get("delivery")=="visible_beats_v2"
+    guided=brief.get("delivery")=="guided_beats_v1"
+    beats=brief.get("delivery")=="visible_beats_v2" or guided
     write=brief.get("phase")=="write_script" and (beats or brief.get("evidence")=="observation_v1")
     paired=brief.get("phase")=="rewrite_and_direct" and brief.get("delivery")=="complete_options_v1"
-    if not (write or paired):
+    direct=(brief.get("phase")=="direct_approved_script" and brief.get("arc") or
+            brief.get("phase")=="diagnose_board" and brief.get("segments"))
+    redraft=brief.get("phase")=="rewrite_and_direct" and (brief.get("guide") or {}).get("explicit")
+    if not (write or paired or direct or redraft):
         return {"type":"object","additionalProperties":True}
     def record(props):
         return {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
@@ -35,6 +39,39 @@ def syntax(messages):
         choices=[r["id"] for r in brief.get(key,[])]
         if choices:
             labels[field]={"enum":choices+["custom"]}
+    if direct or redraft:
+        # Constrain field types and count, never which shot shows what.
+        # The same worker validates subject selection, geometry and action.
+        motion={"enum":["still","doors","drawer","chair","tray"]}
+        pose={"enum":["show","open","hold","close","cycle"]}
+        content=dict(phase=phrase(),subject=phrase(),props=array(phrase(),0,2),
+                     visual=phrase(),view=view,move=move,motion=motion,pose=pose,missing=phrase())
+        if direct:
+            size=len(brief["segments"])
+            return record(dict(shots=array(record(content),size,size)))
+        labels["storyId"]={"enum":[brief["structure"]]}
+        cap=16 if (brief.get("duration") or 0)>43 else 6
+        take=record(dict(caption=phrase(),**content))
+        return record(dict(**labels,title=phrase(),idea=phrase(),shots=array(take,2,cap),
+                           arc=array(phrase(),6,6)))
+    if guided and write:
+        # All the verified subjects and each subject's own capabilities
+        # are available. No concrete scene, line, or prescribed action.
+        labels["storyId"]={"enum":[brief["structure"]]}
+        def visible(row):
+            modes=["shape","detail"]
+            if row.get("action"):
+                modes.append(row["action"]["mode"])
+            return record(dict(subject={"enum":[row["name"]]},mode={"enum":modes},
+                witness={"enum":["appearance","process","result","check"]},caption=phrase()))
+        rows=[visible(r) for r in brief["production"]["focus"] if r["visible"]]
+        count=len(brief["guide"]["steps"])
+        if not rows or not count:
+            raise ValueError("missing story evidence")
+        cap=16 if (brief.get("duration") or 0)>43 else 6
+        candidate=record(dict(**labels,title=phrase(),idea=phrase(),beats=array({"oneOf":rows},2,cap),
+                              arc=array(phrase(),count,count)))
+        return record(dict(candidates=array(candidate,2,2)))
     if beats and write:
         def beat(row):
             modes=["shape","detail"]

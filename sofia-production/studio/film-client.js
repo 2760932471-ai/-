@@ -118,14 +118,16 @@ function section(title,body,extra=''){return `<div class="box"><div class="flex 
 function historyCard(limit=36){
  const list=jobs().slice(0,limit);
  const sample=data.example;
- const delivered=data.released&&limit===36?'<a class="job" href="/sofia-run"><div><strong>'+esc(data.released.title)+'</strong><small>原委托独立试跑 · 普通话旁白 · 可查分镜与模型回执</small></div><span>查看制作</span></a>':'';
+ const releases=[...data.editions||[],...(data.released?[{...data.released,path:'/sofia-run'}]:[])];
+ const delivered=limit!==36?'':releases.filter(x=>/^\/sofia-run(?:-[a-z0-9-]{1,32})?$/.test(x.path)).map(x=>
+  '<a class="job" href="'+esc(x.path)+'"><div><strong>'+esc(x.title)+'</strong><small>原委托独立试跑 · 普通话旁白 · 可查分镜与模型回执</small></div><span>查看制作</span></a>').join('');
  const reference=data.storyExample&&limit===36?'<a class="job" href="/sofia-story-example"><div><strong>画面怎样对应口播</strong><small>独立示意样片 · 可下载视频和逐镜稿</small></div><span>看样片 →</span></a>':'';
  if(sample&&limit===36)list.unshift({...sample,skillName:'独立联调 · 云机 Qwen3-8B'});
  return section('制作记录',delivered+reference+(list.length?list.map(j=>`<a class="job" href="${jobPath(j)}"><div><strong>${esc(j.title)}</strong><small>${esc(j.skillName||(j.intake?'视频委托':'浏览器取材'))} · ${recent(j.created)}</small></div>${state(j)}</a>`).join(''):'<p class="muted pad">还没有制作记录。</p>'),limit<36?'<a href="/sofia-film?view=works">全部 →</a>':'');
 }
 let choice,checked,allowGap=false,scriptOnly=false,checking=false,failedPlan='',disposePrevis,composing=false;
 function resetChoice(formula='auto'){
- sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;
+ sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;sfConsultRounds=1;
  choice={formula,angle:SF_ANGLES.find(a=>a.id===qs.get('angle'))?.id||'auto',free:false,sequel:false,automaticAssets:source?.platform==='brief'||qs.get('mode')!=='preset',series:'auto',platform:'',goal:'',audience:'',url:source?.url||'',lookup:false};
  checked=null;failedPlan='';allowGap=false;scriptOnly=false;nonce=crypto.randomUUID();
 }
@@ -207,7 +209,7 @@ function author(){
  sfBindAuthor();
  const reset=()=>{checked=null;failedPlan='';allowGap=false;author()};
  if(dynamic)sfBindChoices(reset);
- if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;reset()};
+ if($('casting'))$('casting').onchange=e=>{choice.automaticAssets=e.target.value==='auto';choice.free=false;delete choice.storyForm;scriptOnly=false;sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;sfConsultRounds=1;reset()};
  if($('retry-plan'))$('retry-plan').onclick=reset;
  app.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{choice.url=plan.research.pages[+b.dataset.page].url;choice.lookup=true;reset()});
  $('source').onchange=e=>{if(!conversation){source=selected(data.sources,e.target.value);const picked=choice.storyForm;resetChoice(choice.formula);if(picked&&choice.automaticAssets)choice.storyForm=picked;question='';author()}};
@@ -227,7 +229,7 @@ function author(){
     author();if(editing&&$(k)){$(k).focus({preventScroll:true});$(k).setSelectionRange(start,end)}},370);
   };
  }
- if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;author()};
+ if($('script-only'))$('script-only').onchange=e=>{scriptOnly=e.target.checked;sfDelegate=false;sfAutoSound=false;sfConsultOnce=false;sfConsultRounds=1;author()};
  if($('gap'))$('gap').onchange=e=>{allowGap=e.target.checked;author()};
  if($('verify'))$('verify').onclick=()=>review(true);
  app.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{
@@ -239,7 +241,7 @@ function author(){
  });
  if(waiting)timer=setTimeout(()=>review(false),6500);
  else if(!nextQuestion()&&dynamic&&!checked&&!failed&&!checking&&!busy&&!data.readOnly)timer=setTimeout(()=>review(false),20);
- $('submit').onclick=()=>enabled&&!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,...(sfDelegate&&!scriptOnly&&sfConsultOnce?{consultOnce:true}:{}),budget:sfDelegate&&!scriptOnly?(sfConsultOnce?3:2):1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
+ $('submit').onclick=()=>enabled&&!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,...(sfDelegate&&!scriptOnly&&sfConsultOnce?{consultOnce:true,...(sfConsultRounds>1?{consultRounds:sfConsultRounds}:{})}:{}),budget:sfDelegate&&!scriptOnly?2+(sfConsultOnce?sfConsultRounds:0):1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
 }
 async function review(dispatch){
  if(busy||checking)return;
@@ -268,7 +270,8 @@ async function post(path,body,text,onReceipt){
  if($('submit'))$('submit').textContent=text;
  // Only this explicit submission can carry the second authorisation.
  // Neither history navigation nor a refresh knows the in-memory key.
- const staged=path==='jobs'&&body.editorial===15&&body.delegate===true&&(body.budget===2||body.consultOnce===true&&body.budget===3);
+ const cap=body.consultOnce===true?(body.consultRounds??1):0;
+ const staged=path==='jobs'&&body.editorial===15&&body.delegate===true&&[0,1,3,5].includes(cap)&&body.budget===2+cap;
  if(staged)body={...body,stageKey:crypto.randomUUID(),...(body.consultOnce===true?{consultKey:crypto.randomUUID()}:{})};
  if(path==='jobs')sfWatch(body.nonce,staged&&body.consultOnce===true);
  try{
@@ -284,13 +287,18 @@ async function post(path,body,text,onReceipt){
     clearInterval(watchWrite);go(j);return;
    }
   }
-  if(staged&&body.consultOnce===true&&body.budget===3&&j.canConsult&&j.editorial?.receipts?.at(-1)?.operation===body.nonce){
-   if($('sf-saving'))$('sf-saving').textContent='本地方案未通过，正在按本次授权复核分镜…';
+  let parent=body.nonce;
+  for(let round=1;staged&&round<=cap&&j.canConsult&&busy;round++){
+   if(j.editorial?.receipts?.at(-1)?.operation!==parent||j.editorial.receipts.length!==round+1)break;
+   const key=crypto.randomUUID();
+   if($('sf-saving'))$('sf-saving').textContent='正在复核分镜，排错第 '+round+' / '+cap+' 次…';
    try{
-    j=await api('jobs/'+j.id+'/script',{action:'accept_diagnosis',nonce:crypto.randomUUID(),
-     operation:body.nonce,consultKey:body.consultKey,hash:j.editorial.hash,revision:j.revision,budget:1});
+    j=await api('jobs/'+j.id+'/script',{action:'accept_diagnosis',nonce:key,
+     operation:body.nonce,consultKey:body.consultKey,hash:j.editorial.hash,revision:j.revision,budget:1,
+     ...(round>1?{round,previous:parent}:{})});
+    parent=key;
    }catch{
-    // The one-shot claim may have been accepted. Only observe the stored state.
+    // The claim may have been accepted. Only observe the stored state.
     clearInterval(watchWrite);go(j);return;
    }
   }

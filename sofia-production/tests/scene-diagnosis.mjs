@@ -35,7 +35,7 @@ const wall={
 async function scenario(config,check){
  const {prior=false,split=false,story=wall,delegate=true}=config;
  const {lines,title,subject,idea,seconds}=story;
- let handler=prior?legacy:live;
+ let handler=config.older?(await import(pathToFileURL(process.env.SF_V41_WORKER))).default:prior?legacy:live;
  const {json,request,env}=fixture({fetch:(...args)=>handler.fetch(...args)});
  const api=(name,b)=>json(base+name,b);
  const sql=(query,...p)=>env.DB.prepare(query).bind(...p);
@@ -58,17 +58,29 @@ async function scenario(config,check){
     const candidate={title,idea,lines,angleId:'conflict',storyId:'custom',seconds,
      logic:{opening:lines[0],proof:lines[1],answer:lines.at(-1)},
      show:lines.map((line,i)=>({line:i+1,anchor:story.anchors[i],subject:i===1?story.solo:subject,mode:'shape'}))};
+    if(story.stages)for(const [k,obj] of Object.entries(story.stages))Object.assign(candidate.show[k],{mode:obj.motion,witness:'process'});
     reply={candidates:[candidate]};
    }else if(['direct_approved_script','diagnose_board'].includes(input.phase)){
     reply={shots:input.segments.map(({index})=>({index,subject:index===2?story.solo:subject,props:[],visual:subject+'。从正面看整体和接缝。',view:'wide',move:'hold',motion:'still',pose:'show',seconds:4}))};
     if(input.phase==='diagnose_board'){
      assert(input.issues.length>0&&input.issues.every(x=>x.index&&x.reason));
-     if(config.unknown)throw Error('Disconnected');
-     reply.designs=config.invalid?[]:[{name:subject,mount:'counter',parts:[
+     if(config.cap){
+      assert.equal(input.round,calls.length-2);
+      assert.equal(input.previousIssues.length,input.round-1);
+     }
+     if(config.unknown||config.drop&&config.drop===input.round)throw Error('Disconnected');
+     reply.designs=config.invalid||config.retry>=input.round?[]:[{name:subject,mount:'counter',parts:[
       ['cy',0,9,0,180,18,180,'walnut'],['cy',0,135,0,16,234,16,'brass'],
       ['bar',0,136,0,-60,221,0,4,'brass'],['bar',0,133,0,65,194,0,4,'brass'],
       ['ball',-60,221,0,21,21,21,'ash'],['ball',65,194,0,21,21,21,'ash'],['ball',0,252,0,26,26,26,'ash']]}];
-     for(const shot of reply.shots)shot.visual=subject+'的轮廓完整入镜，底座与枝杈在同一个画面里。';
+     for(const shot of reply.shots){
+      shot.visual=subject+'的轮廓完整入镜，底座与枝杈在同一个画面里。';
+      if(config.vary)shot.view=['wide','medium','detail'][input.round-1];
+     }
+    }
+    if(story.stages){
+     for(const [k,obj] of Object.entries(story.stages))Object.assign(reply.shots[k],obj);
+     reply.designs=story.designs||[];
     }
    }else throw Error('Unexpected request '+input.phase);
   }
@@ -85,7 +97,7 @@ async function scenario(config,check){
   for(const [field,value] of Object.entries(values))await api('answer',{...refs,id:brief,field,version:count++,message:id(),value});
   const draft={...refs,...values,timingVersion:1,nonce:id(),discussionId:brief,answerCount:count,
    angle:'conflict',free:true,editorial:15,model:model.id,modelRevision:model.revision,employeeRevision:employee.revision,
-   formula:'auto',version:1,confirmed:true,automaticAssets:true,budget:delegate?2:1,delegate,redraft:delegate,...(config.consult?{consultOnce:true,budget:3,consultKey:id()}:{}),...(split?{stageKey:id()}:{})};
+   formula:'auto',version:1,confirmed:true,automaticAssets:true,budget:delegate?2:1,delegate,redraft:delegate,...(config.consult?{consultOnce:true,budget:2+(config.cap||1),consultKey:id(),...(config.cap?{consultRounds:config.cap}:{})}:{}),...(split?{stageKey:id()}:{})};
   const plan=await api('plan',draft);
   const entry={...draft,skill:plan.formula,research:plan.research.fingerprint};
   const job=await api('jobs',entry),path='jobs/'+job.id;
@@ -96,6 +108,9 @@ async function scenario(config,check){
   if(prior&&process.env.SF_V36_WORKER&&saved.offerDesign?.length){
    const {revision,digest,model,offerDesign:names}=saved;
    saved=await api(path+'/design',{revision,digest,confirmed:true,allowDesign:true,names,model:model.id,modelRevision:model.revision});
+  }
+  if(config.older&&config.consult&&saved.canConsult){
+   saved=await api(path+'/script',diagnose(saved,entry));
   }
   const previous=await read();
   handler=live;
@@ -394,3 +409,149 @@ await scenario({story:ledge,split:true,consult:true},async({entry,saved,post,cal
  assert(final.editorial.consult.remaining.some(x=>x.index===2));
  console.log('PASS partial reassembly left the original and catalogue intact');
 });
+
+for(const test of [{cap:3,retry:1,goal:'verified'},{cap:5,retry:5,goal:'repeated'},{cap:3,retry:1,drop:2,goal:'unknown'}]){
+ await scenario({story:piece,split:true,consult:true,...test},async({entry,saved,post,calls,details,read})=>{
+  assert(saved.canConsult);
+  const first=diagnose(saved,entry);
+  assert((await post(first)).ok);
+  const a=await details();
+  assert.equal(a.editorial.consult?.status,'rejected',a.editorial.message);
+  assert.equal(a.canConsult,true,a.editorial.message);
+  assert.equal(a.editorial.consult.rounds.length,1);
+  assert(!a.editorial.consultInput&&!a.editorial.consultPermit);
+  assert.equal(a.digest,saved.digest);
+  assert.deepEqual(a.script,saved.script);
+  const next=()=>({...diagnose(a,entry),round:2,previous:first.nonce});
+  const old=await read();
+  for(const x of [first,diagnose(a,entry),{...next(),previous:id()},{...next(),round:3},{...next(),budget:5},{...next(),nonce:entry.nonce}])
+   await reject(post(x));
+  assert.equal((await read()).data,old.data);
+  assert.equal(calls.length,3);
+  const race=await Promise.all([post(next()),post(next())]);
+  assert.equal(race.filter(x=>x.ok).length,1);
+  const b=await details();
+  assert.equal(calls.length,4);
+  assert.equal(b.canConsult,undefined);
+  assert.deepEqual(b.script,saved.script);
+  assert.equal(b.editorial.hash,saved.editorial.hash);
+  const c=b.editorial.consult;
+  assert.equal(c.max,test.cap);
+  assert.equal(c.round,2);
+  if(test.goal==='verified'){
+   assert.equal(c.status,'verified',b.editorial.message);
+   assert.equal(b.revision,saved.revision+1);assert(b.plan.canFilm);
+   assert.equal(b.changes.at(-1).previous.digest,saved.digest);
+  }else{
+   assert.equal(b.digest,saved.digest);assert(!b.plan.canFilm);
+   assert.equal(test.drop?c.status:c.stop,test.goal,b.editorial.message);
+  }
+  await reject(post({...next(),round:3,previous:c.id}));
+  assert.equal(calls.length,4);
+  console.log('PASS · round-aware single claim, stable voice and early stop · '+test.goal);
+ });
+}
+
+await scenario({story:piece,split:true,cap:3,consult:true,retry:4,vary:true},async({entry,saved,post,calls,details})=>{
+ let previous;
+ const before=await details();
+ for(let round=1;round<=3;round++){
+  const j=await details();
+  assert.ok(j.canConsult,j.editorial.message+' '+j.editorial.consult?.stop);
+  const step={...diagnose(j,entry),round,...(previous?{previous}:{})};
+  assert((await post(step)).ok);
+  previous=step.nonce;
+ }
+ const done=await details();
+ assert.equal(done.editorial.consult.stop,'budget');
+ assert.equal(done.editorial.consult.rounds.length,3);
+ assert.equal(done.canConsult,undefined);
+ assert.deepEqual(done.script,before.script);
+ assert.equal(done.digest,before.digest);
+ await reject(post({...diagnose(done,entry),round:4,previous}));
+ assert.equal(calls.length,5);
+ console.log('PASS · exact opt-in limit, no extra claim');
+});
+if(process.env.SF_V41_WORKER){
+ const name='粉杏弧背餐椅';
+ const prop='浅色织物地毯',wide='加宽织物地毯',props=['圆端餐桌与双层托盘',prop];
+ const movement={designs:[{name:prop,mount:'floor',parts:[
+   ['box',0,6,0,1800,12,1500,'ash'],['box',0,14,0,1760,4,1460,'walnut'],['box',0,18,0,1700,4,1400,'ash']]},
+  {name:wide,mount:'floor',parts:[
+   ['box',0,6,0,2200,12,1800,'ash'],['box',0,14,0,2130,4,1760,'walnut'],['box',0,18,0,2010,4,1670,'ash']]}],title:'给餐椅留位置，量到哪里才算数？',subject:name,solo:name,seconds:24,
+  idea:'看圆端餐桌与双层托盘、浅色织物地毯和餐椅的位置，解释餐区怎样留出通道。',
+  lines:['餐椅收好时，椅背后面还挺宽。','拉出餐椅看看，后脚会不会越过边缘？','别只看餐椅收进去时的位置。','从餐椅后脚的落点，再往外留一点。','再把餐椅拉到刚才的位置。','看看后脚有没有越过地毯。'],
+  anchors:['餐椅收好时','拉出餐椅','餐椅收进去','餐椅后脚','再把餐椅拉到','有没有越过地毯'],
+  stages:{0:{motion:'chair',pose:'close',visual:name+'推回原位。'},1:{motion:'chair',pose:'hold',props,visual:name+'从圆端餐桌与双层托盘边向后拉出，停在就座处。桌子和浅色织物地毯不动。'},
+   2:{motion:'chair',pose:'cycle',visual:name+'向前推回原位。'},
+   3:{motion:'chair',pose:'hold',props,visual:name+'向后拉出，停在上次的位置。保留圆端餐桌与双层托盘和浅色织物地毯。'},
+   4:{motion:'chair',pose:'cycle',visual:name+'拉到之前的位置。'},
+   5:{motion:'chair',pose:'hold',props:[wide],visual:name+'保持上一镜的拉出位置。看餐椅后脚与加宽织物地毯。'}}};
+ await scenario({story:movement,split:true,older:true,consult:true,invalid:true},async({details,post,read,calls,sql})=>{
+  const old=JSON.parse((await read()).data);
+  assert.ok(old.board.shots.some(s=>s.gap?.includes('上一镜动作尚未展开')));
+  const j=await details();
+  assert.equal(calls.length,3);
+  assert.equal(old.editorial.consult?.status,'rejected');
+  assert.ok(j.taskStatus.canRebuild);
+  const set=data=>sql('UPDATE sf8_jobs SET data=? WHERE id=?',JSON.stringify(data),j.id).run();
+  for(const change of [
+    d=>d.editorial.approval.hash='stale',d=>d.editorial.receipts[2].status='pending',
+    d=>d.editorial.consult.from='new-board',d=>d.editorial.receipts[2].operation=id(),
+    d=>d.editorial.receipts[1].sha256='',d=>d.overrides={1:{pose:'hold'}}
+  ]){
+   const clone=structuredClone(old);
+   change(clone);await set(clone);
+   assert(!(await details()).taskStatus.canRebuild);
+   await reject(post(claim(j)));
+   assert.deepEqual(JSON.parse((await read()).data),clone);
+  }
+  await set(old);
+  const key=claim(j),response=await post(key);
+  assert(response.ok);
+  const kept=(await read()).data;
+  assert((await post(key)).ok);
+  assert.equal((await read()).data,kept);
+  await reject(post(claim(j)));
+  const next=await details();
+  assert.equal(next.editorial.phase,'previs',next.editorial.message);
+  assert.equal(next.plan.canFilm,true);
+  assert.deepEqual(next.script,old.script);
+  assert.equal(next.changes.at(-1).previous.digest,old.digest);
+  const current=JSON.parse((await read()).data);
+  const bound=board=>board.shots.map(s=>[s.caption,s.frames,s.cast.map(x=>[x.id,x.sha])]);
+  assert.deepEqual(bound(current.board),bound(old.board));
+  assert(current.editorial.motionReview?.fixed.length);
+  assert.equal(current.editorial.motionReview.extraCalls,0);
+  assert(!current.board.shots.some(s=>s.gap));
+  const active=current.board.shots.slice(-2).map(s=>s.cast.find(a=>a.id==='NINI.X09'));
+  assert.deepEqual(active.map(a=>[a.from,a.to]),[[0,1],[1,1]]);
+  const layer=i=>current.board.shots[i].cast.find(x=>x.mount==='floor').id;
+  assert.equal(layer(1),layer(3));
+  assert.notEqual(layer(3),layer(5));
+  for(const s of current.board.shots.filter(s=>s.cast.length>1)){
+   const flat=s.cast.find(i=>i.mount==='floor');
+   assert.deepEqual(flat.at,[0,0,0]);
+   assert(s.cast.filter(r=>r!==flat).every(r=>r.at[2]>0));
+  }
+  assert.equal(calls.length,3);
+  assert(!next.taskStatus.canRebuild);
+  console.log('PASS · V41 blocked motion resumes with authorized saved assets at no new charge');
+ });
+ // A second clause can name a stationary reference more precisely than
+ // the actor. It must not take over the actor's motion or disappear.
+ const exact={...movement,lines:movement.lines.with(1,'拉出餐椅看看，后脚会不会越过浅色织物地毯的边缘？')};
+ await scenario({story:exact,split:true,consult:true},async({saved,calls,read})=>{
+  const result=JSON.parse((await read()).data);
+  assert.equal(saved.editorial.phase,'previs',saved.editorial.message);
+  assert.equal(calls.length,2);
+  const [first,second]=result.board.shots;
+  const actor=second.cast.find(a=>a.id===first.actor);
+  assert.equal(actor.rig,'chair');
+  assert.deepEqual([actor.from,actor.to],[0,1]);
+  const floor=second.cast.find(a=>a.mount==='floor');
+  assert.equal(floor.id,result.workshop.rows.find(r=>r.name===prop).id);
+  assert.deepEqual([floor.from,floor.to],[0,0]);
+  console.log('PASS · actor and a fully named stationary reference retain different roles');
+ });
+}

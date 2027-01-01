@@ -280,11 +280,11 @@ export function sfTurnShot(lines,shots,ref){
 // Recommendations apply to an open commission. They do not change
 // the legacy production template or grant permission to modify a script.
 export function sfGuideIntent(text,choice={},canShowChange=true){
- if(choice.free||choice.storyForm||choice.formula&&choice.formula!=='auto'||choice.angle==='experience')return null;
+ if(choice.free||choice.storyForm||choice.formula&&!['auto','remodel'].includes(choice.formula)||choice.angle==='experience'&&choice.formula!=='remodel')return null;
  const raw=String(text||'').normalize('NFKC').replace(/\s+/gu,'');
  const negative=/(?:不用|不要|不采用|不想|不套|不按|不走|别用|别按|别套|排除|拒绝)[^，,。！？!?；;]{0,13}(?:六步|拆装|改造)/u.test(raw);
  const want=raw.replace(/(?:不用|不要|不想|不做|别做|不需要|不采用|别用|拒绝|排除)[^，,。！？!?；;]{0,24}/gu,'');
- const explicit=!negative&&/家居改造六步|改造六步(?:法|流程)|(?:用|按|采用)六步(?:法|改造)/u.test(want);
+ const explicit=choice.formula==='remodel'||!negative&&/家居改造六步|改造六步(?:法|流程)|(?:用|按|采用)六步(?:法|改造)/u.test(want);
  if(!explicit&&(!/避坑|防踩(?:坑|雷)|避雷|别踩(?:坑|雷)|少踩坑|躲坑|避开.{0,5}(?:误区|坑)|防翻车/u.test(want)||
    /沉浸|氛围短片|情节|微电影|故事|自由叙事|倒叙|效果倒叙|使用动线|双方案对比|反转短剧/u.test(want)))return null;
  const staticOnly=/(?:不(?:用|要|做|需要)|别)(?:拍|做)?(?:演示|演动作|展示动作)|只(?:拍|要|做|展示|讲)(?:静态|静物|外形)/u.test(raw);

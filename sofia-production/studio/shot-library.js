@@ -256,7 +256,7 @@ const sfMotionClause=t=>{
  if(/(?:拉动|拉开|打开|下翻|推开|关上|合上|拉下|掀开).{0,5}(?:烤箱|烤炉|咖啡机)(?:门|盖)|(?:烤箱门|炉门|水箱盖).{0,6}(?:打开|拉开|拉下|翻开|下翻|合上|关闭|掀开)/.test(rails))return 'unsupported';
  if(/水箱.{0,10}(?:取|上提|提起|抬起|抽|拉|注水)|(?:取出|上提|拉出|拿出).{0,6}水箱|(?:拆除|拆掉|拆下|安装|装回|移走).{0,8}(?:门|隔板|柜|板材|垫板)|冲泡咖啡|磨豆|升降台|折叠桌|推拉门.{0,6}(?:滑|开|合)|转动把手|(?:旋转|转动|移走|挪动|升降)(?:这把|一把|整个|这张|这台)?(?:吧椅|柜体|餐桌|岛台|床|椅子)|(?:吧椅|餐桌|床体|岛台|柜体)(?:自己|缓缓|向后|慢慢|向前)?(?:旋转|挪动|升降|平移)|(?:取出|放入|端走|拿起|拿走|挪走)(?:了|一只|两只)?(?:炖锅|咖啡机|咖啡杯|酒瓶|酒杯|手袋|书本|帽子|锅具)/.test(text.replaceAll('浅鞍旋转吧椅','吧椅')))return 'unsupported';
  if(/(?:提起|拿起|取出|放回|抬起|端起|托起|归位|上提|拿走|提走|取下).{0,8}(?:首饰盘|托盘)|(?:首饰盘|托盘).{0,9}(?:提起|抬起|放回|落下|归位)/.test(text))return 'tray';
- if(/(?:拉开|拉出|推回|移动|收拢|归位).{0,6}(?:餐椅|椅子)|(?:餐椅|椅子).{0,8}(?:滑动|拉开|拉出|推回|归位|向后移|向外移|后撤|后移|移回|向前移)/.test(text))return 'chair';
+ if(/(?:拉开|拉出|推回|移动|收拢|归位|往外拉|向外拉).{0,6}(?:餐椅|椅子)|(?:餐椅|椅子).{0,8}(?:滑动|拉开|拉出|拉到|拉至|往外拉|向外拉|推回|归位|向后移|向外移|后撤|后移|移回|向前移)/.test(text))return 'chair';
  if(/(?:滑轨|抽轨).{0,7}(?:滑出|滑入|拉开|拉出|推回|伸出|收回|复位|合上)|(?:拉出|拉开|推回|伸出|收回|打开|合上).{0,8}(?:滑轨|抽轨)/.test(rails))return 'drawer';
  if(/(?:拉|开|合|关|推).{0,6}抽屉|抽屉.{0,7}(?:滑|拉|打开|合上|关闭|伸|推|开合|复位)/.test(text))return 'drawer';
  if(/(?:开门|关门|启闭|开合|合拢双门|打开双门|双门联动|(?:拉开|展开|推开|打开|合上|关上|关闭).{0,7}(?:门|高柜|橱柜|衣柜|冰箱|冷藏柜|玄关柜|书柜|酒柜|餐边柜)|(?:门板|柜门|双门|两扇门|侧门|高柜|冰箱门|冷藏柜门).{0,8}(?:转开|展开|打开|弹开|拉开|开启|同开|合拢|关上|关闭|外摆|复位))/.test(text))return 'doors';
@@ -364,6 +364,40 @@ function sfBlocking(rows){
  }
  return rows.map(r=>at.find(x=>x.id===r.id));
 }
+// A thin horizontal floor layer can support a composition. Classify it
+// by verified geometry and placement language, never by a SKU. The
+// motion envelope and overlap checks below remain authoritative.
+function sfGroundPlane(cast,shot,index,anchors){
+ if(cast.cast.length<2||cast.assembly||cast.cast.some(v=>v.fit||v.pedestal||v.at[2]!==0))return;
+ const text=[shot.visual,shot.caption,...shot.props||[]].join('。');
+ if(!/(?:地面|地板|地毯|地垫|脚下|铺|底下|放在.{1,12}上|脚.{0,10}(?:边|落点)|边缘|包边|毯边|垫边)/u.test(text)||
+    /(?:并排|分屏|单独摆放|并列展示|放在旁边|不铺)/u.test(text))return;
+ const rows=cast.cast.map(x=>index.find(r=>r.id===x.id));
+ const layers=rows.filter(({dims:[w,d,h],made,mount,rig})=>made&&mount==='floor'&&
+  rig==='still'&&h<=.04&&Math.min(w,d)>=Math.max(.45,15*h));
+ if(layers.length!==1)return;
+ const plane=layers[0],base=rows.filter(r=>r!==plane);
+ if(base.some(r=>r.support!=='地面'&&r.mount!=='floor'))return;
+ const point=sfBlocking(base);
+ if(point.some(x=>x.at[2]||x.pedestal))return;
+ const [w,d,h]=plane.dims.map(v=>Math.ceil(v*1000));
+ if(point.length===1){
+  // A tighter shot may drop the reference object, not move what stays.
+  const prev=anchors.get(point[0].id);
+  if(prev){point[0].at=[prev.x,prev.y,0];point[0].turn=prev.turn}
+ }
+ // Decline a support relation if there is no common footprint.
+ if(!point.every(({at:[x,y]},i)=>Math.abs(x)<w/2+base[i].dims[0]*500-8&&
+    Math.abs(y)<d/2+base[i].dims[1]*500-8))return;
+ const result=cast.cast.map(item=>{
+  if(item.id===plane.id)return {...item,at:[0,0,0],turn:0};
+  const {at:[x,y],turn}=point.find(p=>p.id===item.id);
+  return {...item,at:[x,y,h],turn};
+ });
+ cast.cast=result;
+ for(const p of point)anchors.set(p.id,{x:p.at[0],y:p.at[1],turn:p.turn});
+}
+
 function sfOverlap(cast,index){
  const boxes=cast.map(item=>{
   let [x,y,z]=item.at;
@@ -651,6 +685,20 @@ export function sfResolveTransition({from,target,action='show',explicit=false,lo
  if(!explicit&&frames<24)return {blocked:'原时长内无法连续完成状态变化。'};
  return {from,to,pose:to?'open':'close'};
 }
+// Positions after a verb are not necessarily preconditions. Interpret
+// actions in their own clause, independent of a camera or reference move.
+export function sfActPath(text){
+ const path=[];
+ for(const match of String(text||'').matchAll(/打开|拉出|拉到|拉至|向外拉|往外拉|提起|展开|拉开|滑出|伸出|后撤|后移|向外移|拿起|取出|端起|抬起|推开|开门|收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/gu)){
+  const side=/收回|滑入|移回|向前移|合拢|合上|归位|复位|放回|关闭|关上|关门|推回|落下/u.test(match[0])?0:1;
+  if(path.at(-1)!==side)path.push(side);
+ }
+ return path;
+}
+function sfPartText(t){
+ return String(t||'').replace(/(?:向|往)(?:画面)?(?:左|右|上|下|前|后)(?:侧|方|边)?(?=(?:缓缓|缓慢|慢慢|直线|平稳|水平|逐渐|沿轨道)*(?:拉出|滑出|拉开|推回|移回|拉到|拉至|打开|提起|放回))/gu,'')
+  .replace(/(?:缓慢|缓缓|平稳|慢慢|逐渐|直线|水平|沿轨道)地?(?=拉出|滑出|拉开|推回|移回|拉到|拉至|打开|提起|放回)/gu,'');
+}
 export function sfMotionIntent(shot){
  const closed=new Set(),open=new Set();
  const original=String(shot.visual||'');
@@ -666,11 +714,30 @@ export function sfMotionIntent(shot){
    return parts;
   });
  const cameraFree=visual.replace(/(?:镜头|摄影机|相机|机位)(?:缓慢|缓缓|逐渐|向左|向右|继续|慢慢|平稳地?)?(?:推回|推近|拉开|拉远|横移|平移|移动|推进|回到|滑动|滑出)/g,'');
- const explicit=sfExplicitMotion(cameraFree);
+ const explicit=sfExplicitMotion(sfPartText(cameraFree));
  const rig=shot.motion;
  const observed=(closed.has(rig)&&shot.pose==='close'||open.has(rig)&&['open','hold'].includes(shot.pose))&&
   !explicit&&!shot.lockAction;
  return {closed,open,explicit,projected:{...shot,visual:cameraFree,...(observed?{motion:'still',pose:'show'}:{})}};
+}
+function sfReconcileActor(cast,intent,shot,history){
+ if(!cast.actor||shot.lockAction||cast.gap||cast.motion==='still')return;
+ const visual=sfPartText(intent.projected.visual);
+ const clauses=visual.split(/[，,。！？!?；;\n]/u);
+ const active=clauses.filter(s=>sfExplicitMotion(s)===cast.motion);
+ if(!active.length)return;
+ // Never infer travel from a reference to the last frame.
+ if(active.every(s=>/(?:保持|沿用|维持|仍在|停留在|处于|停在).{0,12}(?:拉出|展开|打开|提起|滑出|伸出)/u.test(s))){
+  cast.pose='hold';return;
+ }
+ if(/(?:不许|不能|禁止|不可|不要|无需|没有|避免|未曾|并未|并不|别再|不得).{0,6}(?:拉|推|滑|开|关|收|合|放|提|抬|移)/u.test(visual))return;
+ const path=sfActPath(clauses.filter(s=>!sfExplicitMotion(s)||sfExplicitMotion(s)===cast.motion).join('。')).join('');
+ const previous=history.get(cast.actor);
+ if(path==='10'){cast.pose='cycle';return}
+ if(path==='01'||path.length>2){cast.gap='单镜无法按指定顺序完成全部动作。';return}
+ const stops=/(?:停在|停留|停住|停下|静止|不动|保持|定格|拉到|拉至|维持|停顿)/u.test(visual);
+ if(path==='1'&&(cast.pose==='hold'||stops)&&previous!==1)cast.pose='open';
+ if(path==='0'&&cast.pose!=='close'&&previous===1)cast.pose='close';
 }
 function sfApplyState(cast,intent,history,index,shot,goal){
  const fixes=[];
@@ -703,7 +770,7 @@ function sfApplyState(cast,intent,history,index,shot,goal){
 export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,frameKitchen=true,positionAware=true,reconcile=false,matchFit}={}){
  const intents=reconcile?shots.map(sfMotionIntent):null;
  const kit=fit&&sfKitchenSet(index,intents?intents.map(x=>x.projected):shots,{goal,series,overrides,positionAware,matchFit});
- const result=[],poses=new Map();
+ const result=[],poses=new Map(),anchors=new Map();
  const hasKitchen=fit&&Object.keys(sfKitRoles).every(id=>index.some(v=>v.id===id&&v.fit));
  for(const shot of shots){
   const prev=result.at(-1);
@@ -719,6 +786,7 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
   const closed=new Set();
   if(intent){
    const previous=new Map(poses);
+   if(!overrides[shot.index])sfReconcileActor(cast,intent,shot,previous);
    const problem=sfApplyState(cast,intent,previous,index,shot,goal);
    if(problem)cast.gap||=problem;
    else if(!cast.gap)for(const [id,state] of previous)poses.set(id,state);
@@ -736,6 +804,7 @@ export function sfCastTimeline(index,shots,{goal,series,overrides={},fit=true,fr
      cast.gap='已有厨房水槽，需与兼容的双炉厨墙搭配。请核对系列、同框配件和动作。';
    }
   }
+  if(intent&&!assembled&&!shot.lockAction&&!overrides[shot.index])sfGroundPlane(cast,shot,index,anchors);
   for(const item of cast.cast){
    const rig=item.fit?item.rig:index.find(x=>x.id===item.id).rig;
    const initial=poses.get(item.id)??(cast.actor===item.id&&['close','hold'].includes(cast.pose)?1:0);
