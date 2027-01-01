@@ -34,6 +34,145 @@ const sfFindFamily=t=>{
 };
 const sfNormalize=t=>String(t||'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
 const sfAssetCodes=t=>[...new Set((String(t||'').toUpperCase().match(/[A-Z]{2,12}\.[A-Z]\d{2,3}(?!\d)/g)||[]))];
+// A catalogue constraint is separate from the decision to continue a series
+// of stories. Inspect exact product names in the visitor's own stock first.
+const sfExcludedName=(s,at)=>/(?:不(?:要|用|选|拍|做|含|是)|别(?:用|选|拍|做)|排除|拒绝|不包括|不要使用|不展示|不要展示)(?:再|使用|选择|展示|选用|用)?[「“"『]*$/u.test(s.slice(Math.max(0,at-12),at));
+function sfExactProducts(text,index){
+ const s=sfNormalize(text);
+ const found=[];
+ for(const row of index){
+  const tag=sfNormalize(row.name);
+  if(!tag||tag.length<2)continue;
+  let at=s.indexOf(tag);
+  while(at!==-1){
+   const word=/^[a-z0-9]+$/.test(tag);
+   if(!sfExcludedName(s,at)&&(!word||!/[a-z0-9]/.test((s[at-1]||'')+(s[at+tag.length]||''))))
+    found.push({row,at,to:at+tag.length});
+   at=s.indexOf(tag,at+tag.length);
+  }
+ }
+ return [...new Set(found.filter(v=>!found.some(other=>other.at<=v.at&&other.to>=v.to&&
+  (other.at<v.at||other.to>v.to))).map(v=>v.row))];
+}
+// Exactly one insertion, deletion, substitution or transposition. A near
+// suggestion is local to a commitment and never becomes an asset alias.
+function sfOneLetter(a,b){
+ if(a.length>b.length)return sfOneLetter(b,a);
+ if(a===b||a.length<3||b.length<4||b.length-a.length>1)return false;
+ let i=0;while(i<a.length&&a[i]===b[i])i++;
+ if(a.length<b.length)return a.slice(i)===b.slice(i+1);
+ return a.slice(i+1)===b.slice(i+1)||a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2);
+}
+export function sfProductRange(text,index,choice){
+ const raw=String(text||'').normalize('NFKC'),s=sfNormalize(raw);
+ const families=[...new Set(index.map(r=>r.series).filter(v=>v&&v!=='COMMON'))];
+ const explicit=choice&&choice!=='auto'?choice:'';
+ const codes=sfAssetCodes(raw).filter(id=>!sfExcludedName(s,s.indexOf(sfNormalize(id))));
+ const names=sfExactProducts(raw,index);
+ const exact=[...new Set([...index.filter(r=>codes.includes(r.id)),...names])];
+ const products=exact.map(({name,id,sha})=>({id,name,...(sha?{sha}:{})}));
+ const unknown=codes.find(id=>!exact.some(v=>v.id===id));
+ const base={version:1,products};
+ const problem=(reason,asked)=>({...base,problem:reason,asked,match:'review'});
+ if(unknown)return problem('unknown',unknown);
+ if(exact.some((r,i)=>exact.some((v,j)=>i!==j&&sfNormalize(r.name)===sfNormalize(v.name))))return problem('ambiguous',exact[0].name);
+ const named=new Set(),other=new Set();
+ let asked='',near='';
+ for(const m of raw.matchAll(/[a-z][a-z0-9_-]{1,24}/gi)){
+  const word=m[0].toUpperCase(),at=m.index;
+  if(sfExcludedName(sfNormalize(raw.slice(0,at)),sfNormalize(raw.slice(0,at)).length))continue;
+  if(exact.some(r=>sfNormalize(r.name)===sfNormalize(word)))continue;
+  if(families.includes(word)){named.add(word);continue}
+  const after=raw.slice(at+m[0].length).trimStart();
+  const labelled=/^[」”"』]?\s*(?:的|这个|这款)?\s*(?:系列|这款产品|这款模型)/u.test(after);
+  const contextual=/(?:指定|选择|选用|使用|用|介绍|主推|拍)\s*[「“"『]?\s*$/.test(raw.slice(0,at))&&
+   /^(?:[」”"』]?\s*(?:拍|制作|做一|而不|就行|[，。！,]|$))/.test(after)&&families.some(k=>sfOneLetter(word,k));
+  if(labelled||contextual)other.add(word);
+ }
+ for(const r of sfFamilies){
+  const [family,re]=r;
+  if(!families.includes(family))continue;
+  const m=s.match(re);
+  if(m&&!/[a-z0-9]/i.test(m[0])&&!sfExcludedName(s,m.index))named.add(family);
+ }
+ // A quoted catalogue label is explicit even if it is not Latin.
+ for(const m of s.matchAll(/[「“"『]([^」”"』]{2,24})[」”"』]的?系列/gu)){
+  const label=m[1];
+  if(!/[\u4e00-\u9fff]/u.test(label)||sfExcludedName(s,m.index)||exact.some(r=>sfNormalize(r.name)===label))continue;
+  if(!sfFindFamily(label))other.add(label);
+ }
+ const actual=[...new Set(exact.filter(r=>r.series!=='COMMON').map(r=>r.series))];
+ if(!explicit&&other.size){
+  asked=[...other][0];
+  const peers=families.filter(k=>sfOneLetter(asked,k)&&!new RegExp('(?:不要|不用|不选|别用|不是|排除)'+k,'i').test(s));
+  if(named.size||other.size>1||peers.length>1)return problem('ambiguous',asked);
+  if(!peers.length||/必须完全一致|完全同名|严格匹配|不得替换|不接受近似/.test(s))return problem('unknown',asked);
+  near=peers[0];
+ }
+ if(!explicit&&named.size>1&&!(actual.length>1&&[...named].every(f=>actual.includes(f))))return problem('ambiguous',[...named].join('、'));
+ const family=explicit||near||(named.size===1?[...named][0]:'')||(actual.length===1?actual[0]:'');
+ if(family&&actual.some(k=>k!==family))return problem('conflict',exact.map(r=>r.name).join('、'));
+ if(!family&&!products.length)return null;
+ return {...base,match:explicit?'manual':near?'near':products.length?'product':'exact',series:family||null,
+  ...(asked?{asked}:{}),count:products.length||index.filter(r=>r.series===family).length};
+}
+// Keep the original words for audit. Send the model only names and the
+// resolved scope. File paths, private ids and asset digests stay local.
+function sfProductBrief(plan){
+ const s=plan.selection;
+ if(!s||s.problem)return {};
+ return {product:{series:s.series,products:s.products.map(p=>p.name),matchedBy:s.match,
+  rule:'按这里核准的产品选材。使用所列完整品名，无指定品名时从同系列中挑合适的实物。通用小件只能辅助。勿把委托里的近似拼写当成另一个品牌或在标题中重复。'}};
+}
+function sfStockInRange(row,s){
+ return !s||row.series==='COMMON'||(s.series?row.series===s.series:s.products.some(p=>p.id===row.id));
+}
+// Check names in both the submitted direction and its resolved models.
+// A successful role lookup alone could replace an explicitly named object.
+export function sfProductProblem(s,index,{text='',subjects=[],ids=null,complete=true}={}){
+ if(!s)return '';
+ if(s.problem)return '指定的产品范围尚未确定。';
+ const mentioned=subjects.filter(x=>typeof x==='string').join('，');
+ const full=[text,mentioned].join('。').normalize('NFKC');
+ const codes=sfAssetCodes(full),names=sfExactProducts(full,index);
+ const shown=ids===null?sfExactProducts(mentioned,index).map(r=>r.id).concat(sfAssetCodes(mentioned)):ids;
+ const known=new Map(index.map(r=>[r.id,r]));
+ const used=new Set([...codes,...names.map(r=>r.id),...shown]);
+ for(const id of used){
+  const item=known.get(id);
+  if(!item||!sfStockInRange(item,s))return '引用了指定范围以外的产品。请从本次产品清单重新选择。';
+ }
+ if(s.series){
+  const familyTokens=new Set(index.map(r=>r.series).filter(k=>k!=='COMMON'));
+  for(const m of full.matchAll(/[A-Za-z][A-Za-z0-9_-]*/g)){
+   const k=m[0].toUpperCase();
+   if(k!==s.series&&(familyTokens.has(k)||k===s.asked&&s.match==='near'||
+      /^\s*(?:这个|的)?系列/.test(full.slice(m.index+m[0].length)))&&!sfExcludedName(full,m.index))
+    return '稿件提到的系列和本次核准的产品不一致。请沿用目录名称。';
+  }
+ }
+ if(!complete)return '';
+ if(s.products.some(p=>!shown.includes(p.id)||p.sha&&known.get(p.id)?.sha!==p.sha))
+  return '没有完整展示指定产品。请保留对应实物，重新安排可见的细节。';
+ if(s.series&&!shown.some(id=>known.get(id)?.series===s.series))
+  return '缺少所选系列的主体。辅助物件不能代替本次指定产品。';
+ return '';
+}
+function sfCommissionRows(index,selection,text){
+ if(!selection||selection.problem)return [];
+ const family=selection.series;
+ const products=selection.products.map(v=>v.id);
+ const candidates=index.filter(r=>products.length?products.includes(r.id):r.series===family);
+ if(products.length)return candidates;
+ const hits=sfRank(candidates,text,{series:family}).map(v=>v.row);
+ if(hits.length||sfConcepts(text).length)return hits;
+ // When only a group is named, give the author actual choices with
+ // different uses. A movement is offered only after a staging check.
+ const seen=new Set();
+ const sorted=candidates.slice().sort((a,b)=>Number(!a.fit&&a.rig==='still')-Number(!b.fit&&b.rig==='still'));
+ return sorted.filter(r=>!seen.has(r.type)&&seen.add(r.type));
+}
+
 const sfRigNames={doors:'双门联动',drawer:'抽屉滑轨',chair:'餐椅平移',tray:'托盘提放',still:'外观展示'};
 const sfClassByCode={
  'NINI.X01':'headwall','NINI.X04':'wall','NINI.X05':'kitchen','NINI.X08':'table','NINI.V01':'vanity',

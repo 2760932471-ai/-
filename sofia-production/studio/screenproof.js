@@ -113,18 +113,19 @@ function sfAvailableMotion(row,inventory,plan){
 function sfVisibleResources(task,stock,brief){
  const subject=sfNormalize(task.plan.goal);
  const ranked=sfRank(stock,subject,{series:task.plan.series});
- const hits=ranked.slice(0,10).map(v=>v.row);
+ const scoped=task.plan.selection;
+ const hits=scoped?sfCommissionRows(stock,scoped,subject).slice(0,12):ranked.slice(0,10).map(v=>v.row);
  const types=new Set(ranked.map(r=>r.row.type));
  const relevant=sfCraftTypes.filter(([name,rx,family])=>family&&types.has(family)||rx.test(brief)||sfScreen.related(subject,name));
  const focus=hits.map(r=>{
   // Key observations by the actual geometry. Old bundles, replaced
   // assemblies, and personal models cannot inherit a name-only match.
-  const traits=typeof SF_VERIFIED_OUTLINES==='undefined'||r.fit||r.made?[]:SF_VERIFIED_OUTLINES[r.sha];
+  const traits=r.made?sfObjectTraits(r.name,[r]):typeof SF_VERIFIED_OUTLINES==='undefined'||r.fit?[]:SF_VERIFIED_OUTLINES[r.sha];
   const action=sfAvailableMotion(r,stock,task.plan);
-  return {name:r.name,source:'库内',...(action?{action}:{}),visible:[r.fit?.label,action&&action.description,
+  return {name:r.name,source:r.made?'我的模型':'库内',...(scoped?{series:r.series}:{}),...(action?{action}:{}),visible:[r.fit?.label,action&&action.description,
     ...Array.isArray(traits)?traits:[]].filter(Boolean)};
  });
- for(const [name] of relevant)focus.push({name,source:'可当场装配的示意件',visible:sfOutlineHint(name)});
+ if(!scoped)for(const [name] of relevant)focus.push({name,source:'可当场装配的示意件',visible:sfOutlineHint(name)});
  return focus;
 }
 // Use only positive geometry witnesses. A name, product category or
@@ -411,9 +412,11 @@ export function sfUnprovenEffect(line){
 
 function sfStoryResources(task,made){
  const brief=sfNormalize([task.plan.goal,task.source.title,task.source.excerpt,task.script?.idea].join(' '));
- const stock=sfIndex(SF_LIBRARY.rows).filter(r=>!task.plan.series||task.plan.series==='auto'||r.series===task.plan.series||r.series==='COMMON');
- return {focus:sfVisibleResources(task,stock,brief),stock:stock.map(r=>[r.name,r.rig,...(r.fit?[r.fit.label]:[])]),shapes:sfCraftTypes.map(r=>r[0]),
-  personal:made.filter(r=>brief.includes(sfNormalize(r.name))).slice(0,12).map(r=>r.name),
+ const scope=task.plan.selection;
+ const personal=made.filter(r=>scope?scope.products.some(p=>p.id===r.id):brief.includes(sfNormalize(r.name))).slice(0,12);
+ const stock=sfIndex([...SF_LIBRARY.rows,...scope?personal:[]]).filter(r=>scope?sfStockInRange(r,scope):!task.plan.series||task.plan.series==='auto'||r.series===task.plan.series||r.series==='COMMON');
+ return {focus:sfVisibleResources(task,stock,brief),stock:stock.map(r=>[r.name,r.rig,...(r.fit?[r.fit.label]:[])]),shapes:scope?[]:sfCraftTypes.map(r=>r[0]),
+  personal:personal.map(r=>r.name),
   available:['静态外观、轮廓、整体与局部','已登记的部件运动','同一角度对照可见差异','可设计普通新静物',...(task.editorial?.directionPolicy===1?['单件落地模型可选现场试走示意，只提示如何检查，不证明通行效果']:[])],
   unavailable:['真人、表情、交互表演、台词对口型','特效、实测、任意可动零件','未经装配验证的环境关系或路线']};
 }
@@ -1136,6 +1139,7 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
  });
  const designs=sfKeepDesigns(result.designs);
  const plan=sfFramePlan(task,fragments,made,designs);
+ const rowsInScope=task.plan.selection?sfIndex([...SF_LIBRARY.rows,...made]):[];
  const approved=[task.plan.goal,task.script.title,task.script.idea,...task.script.lines,...d.rounds.map(v=>v.feedback)].join('，');
  const committed=p=>typeof p==='string'&&!!p&&sfInFrame(approved).includes(sfNormalize(p));
  const issues=new Map(),feedback=new Map();
@@ -1200,7 +1204,11 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
   sfDraftError('原回执或定稿授权不完整，未继续分镜。');
  for(const [i,g] of plan.goals.entries()){
   if(scope&&scope!==g.index)continue;
-  const reason=sfFrameFormat(rows[i],g);
+  const rawShot=rows[i];
+  const reason=sfFrameFormat(rawShot,g)||sfProductProblem(task.plan.selection,rowsInScope,{
+   text:rawShot?.visual,subjects:[rawShot?.subject,...Array.isArray(rawShot?.props)?rawShot.props:[]],
+   ids:Array.isArray(rawShot?.assets)?rawShot.assets:null,complete:false
+  });
   if(reason)reject(g.index,reason);
  }
  const original={shots:rows};
@@ -1240,7 +1248,7 @@ function sfDirectSafely(task,raw,fragments,made,scope=null,legacy=false,input=nu
      !plan.goals.some(v=>v.focus.includes(g.subject)))return null;
     const locked=Array.isArray(s?.props)?s.props.filter(committed):[];
     const required=[...new Set([...g.required,...locked])];
-    const keepVisual=!clean&&reason!=='额外配件与画面不匹配'&&typeof s?.visual==='string';
+    const keepVisual=!clean&&!/指定范围|核准的产品/.test(reason)&&reason!=='额外配件与画面不匹配'&&typeof s?.visual==='string';
     shots[index-1]=sfLayoutFrame({...g,required},keepVisual?s:null,plan.stock,reason);
     if(s?.missing&&shots[index-1])shots[index-1].missing=s.missing;
    }

@@ -167,6 +167,20 @@ function sfBindBoard(task,board){
  for(const failure of task.workshop?.events||[])if(failure.reason)
   for(const n of failure.shots)if(board.shots[n-1])board.shots[n-1].gap='「'+failure.name+'」未入库，'+failure.reason+'。';
  if(task.unavailableShots?.length)for(const i of task.unavailableShots)if(board.shots[i-1])board.shots[i-1].gap||='本镜缺少可执行的画面能力。';
+ if(plan.selection&&board.shots.length){
+  // Recheck the actual cast after mounting, restaging and overrides.
+  const visible=[];
+  for(const [i,s] of board.shots.entries()){
+   const ids=[...new Set([...s.assets,...s.cast.map(c=>c.id)])];
+   const raw=requests[i];
+   const why=sfProductProblem(plan.selection,index,{text:raw.visual,
+    subjects:[raw.subject,...raw.props||[]],ids:[...ids,...raw.assets||[]],complete:false});
+   if(why)s.gap||=why;
+   if(!s.gap)visible.push(...ids);
+  }
+  const issue=sfProductProblem(plan.selection,index,{ids:visible});
+  if(issue&&!board.shots.some(s=>s.gap))board.shots[0].gap=issue;
+ }
  const missing=board.shots.filter(s=>s.gap).map(s=>'第 '+s.index+' 镜');
  const quotes=board.shots.map(s=>s.quote).filter(Boolean);
  const need=plan.research.need;

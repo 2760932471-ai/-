@@ -9,10 +9,10 @@
 
 ## US1　从委托到实际产品
 
-- [ ] T003 [US1] 在 sofia-production/tests/video-guidance.mjs 先以 A1–A4 复现匹配、串选、个人产品和摘要问题。
-- [ ] T004 [US1] 在 sofia-production/studio/research.js、shot-library.js 核对目录、相似名、完整品名、显式和矛盾选择，包含收据校验。
-- [ ] T005 [US1] 在 sofia-production/studio/screenproof.js、editorial.js 过滤脚本选材，补全只有系列名时的观察依据，覆盖重写。
-- [ ] T006 [US1] 在 sofia-production/studio/shot-director.js 验证实际主体与配件，覆盖重编和最终复验。
+- [x] T003 [US1] 在 sofia-production/tests/video-guidance.mjs 先以 A1–A4 复现匹配、串选、个人产品和摘要问题。
+- [x] T004 [US1] 在 sofia-production/studio/research.js、shot-library.js 核对目录、相似名、完整品名、显式和矛盾选择，包含收据校验。
+- [x] T005 [US1] 在 sofia-production/studio/screenproof.js、editorial.js 过滤脚本选材，补全只有系列名时的观察依据，覆盖重写。
+- [x] T006 [US1] 在 sofia-production/studio/shot-director.js 验证实际主体与配件，覆盖重编和最终复验。
 
 ## US2　避坑题材
 

@@ -7,7 +7,7 @@ function sfTopicTerms(t){
  return [...new Set(types.length?types:extra)].filter(x=>!/一个|一条|内容|面向|使用|用户|方案|需要|如何|关于/.test(x)).slice(0,12);
 }
 const sfTopicScore=(s,terms)=>terms.reduce((n,v)=>n+(s.includes(v)?v.length:0),0);
-async function sfResearch(ctx,source,body,made=[]){
+async function sfResearch(ctx,source,body,made=[],selection=null){
  const goal=sfWords(body.goal,180),request=[source.platform==='brief'?source.excerpt:source.title,goal].filter(Boolean).join('，');
  // An inspiration headline supplies a theme. Only the commission can require research.
  const {need,optional}=sfCommission(source.platform==='brief'?request:goal),terms=sfTopicTerms(request);
@@ -16,8 +16,11 @@ async function sfResearch(ctx,source,body,made=[]){
  for(const word of [...terms])for(const alt of variants[word]||[])if(!terms.includes(alt)&&terms.length<12)terms.push(alt);
  const query=terms.join(' ')||request.slice(0,80);
  const routes=[],evidence=[],ideas=[],pages=[],t=Date.now();
- const scope=body.series&&body.series!=='auto'?body.series:sfFindFamily(request);
- const candidates=sfRank(sfIndex([...SF_LIBRARY.rows,...made]),request,{series:scope}).slice(0,6).map(({row,reason})=>({id:row.id,name:row.name,reason,motion:row.motion}));
+ const scope=selection?.series||(body.series&&body.series!=='auto'?body.series:sfFindFamily(request));
+ const inventory=sfIndex([...SF_LIBRARY.rows,...made]);
+ const catalogue=selection?sfCommissionRows(inventory,selection,request).map(row=>({row,reason:selection.products.length?'完整品名或编号':'同组可选产品'})):
+  sfRank(inventory,request,{series:scope});
+ const candidates=catalogue.slice(0,6).map(({row,reason})=>({id:row.id,name:row.name,reason,motion:row.motion}));
  const take=(prefix,channel,list)=>{
   const candidates=[];
   const seen=new Set();
@@ -122,11 +125,14 @@ function sfProofFields(r,info){
 }
 async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  const book=!!(sfBriefId(source.id)||body.automaticAssets===true);
- const info=await sfResearch(ctx,source,body,book?await sfModels(env,owner).catch(()=>[]):[]);
+ const made=book?await sfModels(env,owner):[];
+ const request=[source.platform==='brief'?source.excerpt:'',body.goal].filter(Boolean).join('，');
+ const selection=book?sfProductRange(request,sfIndex([...SF_LIBRARY.rows,...made]),body.series):null;
+ const info=await sfResearch(ctx,source,body,made,selection);
  const target={...source,url:info.url};
- const selection={...body,url:info.url,lookup:info.wants,goal:body.goal||(sfBriefId(source.id)?source.excerpt.slice(0,180):'')};
+ const settings={...body,url:info.url,lookup:info.wants,goal:body.goal||(sfBriefId(source.id)?source.excerpt.slice(0,180):'')};
  if(dispatch&&(!info.url||info.need.local))fail('没有已授权的公开详情页，请先核对来源。',403);
- const plan=await sfCoordinator(env,owner,target,selection,dispatch);
+ const plan=await sfCoordinator(env,owner,target,settings,dispatch);
  if(info.need.local||!info.wants)plan.browser={mode:'reuse',question:info.query,reason:info.need.local?'按委托仅查本空间资料。':'这次是创作委托，可直接写稿。无需为可选问题等待网页。'};
  if(plan.evidence&&!sfProofFields(plan.evidence,info).length){
   info.unusable=info.need.fresh?'正文未同时满足题材、所需依据和'+sfWindowLabel(info.need)+'日期要求。':'正文未匹配本次题材或所需依据'+(info.need.metrics.length?'（'+info.need.metrics.join('、')+'）':'')+'。';
@@ -157,7 +163,7 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
  if(!info.unresolved&&!plan.evidence&&!explicit){
   plan.browser={mode:'reuse',question:info.query,reason:plan.decision.reason};
  }
- info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action,...(plan.duration?[plan.duration]:[])]));
+ info.fingerprint=await sfHash(JSON.stringify([source.id,source.revision,plan.goal,info.evidence,info.ideas,info.url,info.usable,info.missing,info.need,plan.decision.action,...(plan.duration?[plan.duration]:[]),...(selection?[selection]:[])]));
  plan.research=info;
  if(sfBriefId(source.id)&&!body.goal)plan.goal=source.excerpt;
  if(book){
@@ -165,15 +171,16 @@ async function sfDirectPlan(env,owner,ctx,source,body,dispatch=false){
   if(body.formula==='auto'){
    plan.autoStory=true;plan.suggested=plan.formula;
   }
-  const named=sfFindFamily((source.platform==='brief'?source.excerpt:'')+' '+(body.goal||''));
-  plan.series=body.series&&body.series!=='auto'?body.series:named||null;
-  plan.canFilm=true;plan.gap='';
+  if(selection)plan.selection=selection;
+  plan.series=selection?.series||null;
+  plan.canFilm=!selection?.problem;plan.gap=selection?.problem?sfProductNotice(selection):'';
  }
  return plan;
 }
 async function sfSignedPlan(env,owner,ctx,source,body){
  const plan=await sfDirectPlan(env,owner,ctx,source,body);
  const info=plan.research;
+ if(plan.selection?.problem)fail(sfProductNotice(plan.selection),422);
  if(!body.research||body.research!==info.fingerprint)fail('可用资料或来源有变化，请重新核对总控计划。');
  if((body.evidence||null)!==(plan.evidence?.id||null))fail('原文已更新或授权过期，请核对来源。');
  if(plan.browser.mode!=='reuse'&&['queued','rendering'].includes(plan.check?.state)&&!body.allowGap)fail('正在核对原文，可以等候或明确选择保留缺口。');

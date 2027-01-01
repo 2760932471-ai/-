@@ -277,6 +277,16 @@ export function sfTurnShot(lines,shots,ref){
  }
 }
 
+export function sfProductNotice(v){
+ if(!v)return '';
+ if(v.problem==='conflict')return '「'+v.asked+'」与指定系列不一致。请改选对应系列或调整委托中的产品名。';
+ if(v.problem==='ambiguous')return '「'+v.asked+'」可能指多件产品。请指定系列或完整产品名。';
+ if(v.problem)return '没有找到「'+v.asked+'」对应的产品。请改选系列或核对资产库里的名称。';
+ if(v.match==='near')return '「'+v.asked+'」最接近库内的 '+v.series+'。本次按 '+v.series+' 选材，可改选。';
+ if(v.products?.length)return '指定产品　'+v.products.map(r=>r.name).join('、')+(v.series?' · '+v.series:'');
+ return '选用 '+v.series+' 系列 · '+v.count+' 件可选';
+}
+
 export function sfReviewNote(j){
  const s=j.taskStatus,d=j.editorial;
  if(!s)return '';
