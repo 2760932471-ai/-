@@ -22,8 +22,8 @@
 
 ## US3　无需重填的纠正入口
 
-- [ ] T010 [US3] 在 sofia-production/tests/video-guidance.mjs 验证 C1–C3 对旧任务的解释、无副作用接续和费用边界。
-- [ ] T011 [US3] 在 sofia-production/studio/service.js、editorial-client.js、discussion-client.js、film-client.js 显示写稿前匹配和实际选择，保留旧稿、复用委托并核对界面。
+- [x] T010 [US3] 在 sofia-production/tests/video-guidance.mjs 验证 C1–C3 对旧任务的解释、无副作用接续和费用边界。
+- [x] T011 [US3] 在 sofia-production/studio/service.js、editorial-client.js、discussion-client.js、film-client.js 显示写稿前匹配和实际选择，保留旧稿、复用委托并核对界面。
 
 ## 复核与发布
 

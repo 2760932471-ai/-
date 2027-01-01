@@ -8,6 +8,26 @@ const sfId=v=>typeof v==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.
 const sfReadOnly=env=>/^(1|true|yes|on)$/i.test(env.SOFIA_VIDEO_READ_ONLY||'');
 const sfOwner=async visitor=>sfHash('sofia/studio/v1/'+visitor);
 const sfCurrent=(env,owner,id)=>sfQuery(env,'SELECT * FROM sf8_jobs WHERE owner=? AND id=?',owner,id).first();
+// A mismatch on a previously locked film is a read-only diagnosis.
+// Check the actual cast and today's accessible catalogue. Never reinterpret
+// an explicit selection, a personal override, or a delivered version.
+function sfPreviousSelection(row,view,made){
+ if(row.state!=='draft'||row.kind!=='film'||row.result||row.owner===sfProofOwner||
+   !sfId(view.briefId)||view.intake||view.taskStatus?.code!=='unsupported'||
+   view.plan?.selection||view.plan?.series||!view.plan?.automaticAssets||!view.script||
+   view.board?.version!==4||view.production||view.pair||view.acceptedAt||view.textOnly||
+   view.pendingAssembly||view.assembling||view.preview||Object.keys(view.overrides||{}).length)return null;
+ const index=sfIndex([...SF_LIBRARY.rows,...made]);
+ const request=[sfBriefId(view.source?.id)?view.source.excerpt:'',view.plan.goal].filter(Boolean).join('，');
+ const selection=sfProductRange(request,index);
+ if(!selection||selection.problem)return null;
+ const ids=[...new Set(view.board.shots.flatMap(s=>s.assets||[]))];
+ const actual=index.filter(r=>ids.includes(r.id));
+ const incompatible=actual.filter(r=>!sfStockInRange(r,selection));
+ // Missing props or a gap alone don't prove the wrong family was used.
+ if(!incompatible.length)return null;
+ return {version:1,selection,used:incompatible.slice(0,4).map(({name,series})=>({name,series}))};
+}
 function sfPublic(row,detail=false,online=false){
  const data=JSON.parse(row.data);
  const projection=sfCanResolveScene(row,data),rebuild=projection||sfCanRebuild(row,data),refit=!projection&&sfMayReassess(row,data);

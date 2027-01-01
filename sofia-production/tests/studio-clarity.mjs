@@ -48,7 +48,12 @@ try{
    post=(path,body)=>posted.push({path,body});
    author();
   }
-  export {sfDirectionPanel,sfBindIdea,sfRememberSound,sfStartSound,sfRelayPanel,sfBindTask};
+  export function scopeTest(selection){
+   checked.selection=selection;
+   checked.guidance={version:1,preferred:'remodel',reason:'用同一个动作复核。'};
+   author();
+  }
+  export {sfCorrectionLink,sfDirectionPanel,sfBindIdea,sfRememberSound,sfStartSound,sfRelayPanel,sfBindTask};
   `;
   writeFileSync(temp+name,code);
  }
@@ -119,6 +124,33 @@ try{
    assert.match(get('sf-cost').textContent,new RegExp(limit+' 次'));
   };
   assert(get('sf-review').checked);assert(!get('sf-consult-once'));
+  // A match is visible before a paid submission. No alert can enable
+  // the button when a product still needs disambiguation.
+  mod.scopeTest({asked:'NINL',match:'near',products:[],series:'NINI',count:2});
+  const bill=get('submit');
+  const prompt=get('sf-match');
+  assert.equal(prompt.closest('.sf-order'),d.querySelector('.sf-order'));
+  assert.match(prompt.textContent,/NINL.*NINI/);
+  assert.match(prompt.textContent,/家居改造六步.*v1/);
+  assert.equal(bill.disabled,false);
+  const sent=mod.posted.length;
+  get('sf-match').querySelector('[data-dive="series"]').click();
+  assert.equal(mod.posted.length,sent);
+  mod.scopeTest({asked:'<img src=x>',problem:'ambiguous',products:[],match:'review'});
+  assert.equal(get('submit').disabled,true);
+  assert.ok(!get('sf-match').querySelector('img'));
+  assert.match(get('sf-match').textContent,/完整产品名|系列/);
+  const failed={briefId:'12&part=1',correction:{available:true}};
+  const tempDoc=d.createElement('div');
+  tempDoc.innerHTML=mod.sfCorrectionLink(failed);
+  const link=tempDoc.querySelector('a');
+  assert.equal(link.getAttribute('href'),'/sofia-film?brief=12%26part%3D1');
+  assert.equal(mod.sfCorrectionLink({...failed,correction:{available:false}}),'');
+  assert.equal(mod.sfCorrectionLink({...failed,briefId:null}),'');
+  assert.equal(mod.sfCorrectionLink({}),'');
+  assert.equal(mod.posted.length,sent);
+  console.log('PASS catalogue and writing hints on the active confirmation control, safe old brief URL, no unrequested submission');
+  mod.mountForm();
   const form=()=>d.querySelector('.sf-order');
   assert.equal(form().querySelector('legend').textContent,'制作方式');
   assert.equal(form().querySelector('fieldset').querySelectorAll('label').length,3);

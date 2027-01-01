@@ -258,7 +258,7 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  ${plan.autoStory?'<p class="note">数字员工会结合你的委托选择写法，也可自行编排。要固定写法，请在创作设置中指定。</p>':''}
  <p class="note">按已选预设场景制作。</p>`}
  ${!checked&&choice.automaticAssets?'<p id="sf-planning" class="note">'+(failedPlan?'规划未完成。请打开创作设置重试。':'正在核对素材与可用依据…')+'</p>':''}
- ${plan.gap?'<p class="warn">'+esc(plan.gap)+'</p>':''}
+ ${plan.gap&&!plan.selection?.problem?'<p class="warn">'+esc(plan.gap)+'</p>':''}
  ${needs&&!allowGap&&checked?'<p class="warn">请在创作设置中核对来源，或明确选择只写通用草案。</p>':''}
  <p><strong>视频时长</strong>　${esc(sfChosenDuration())}${!answers().duration&&sfChosenDuration()?' · 已从委托带入':''}</p>
  <div class="sf10-answers"><button data-question="platform">改渠道</button><button data-question="audience">改人群</button><button data-question="duration">改时长</button><button data-question="goal">改重点</button><button data-dive="source">选择角度与结构</button></div>`;
@@ -266,7 +266,7 @@ function sfTaskAuthor({plan,material,methods,recommendation,submit,needs,waiting
  ${k?sfQuestionBox(k):sfBubble(summary)}
  ${k?'':submit}
  ${sfAttempts(conversation)}</div>${sfForm(k)}</div>`;
- const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':k==='duration'?'等待确认视频时长':'补充创作重点'):waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':choice.automaticAssets?'请选择制作方式':'确认计划后交给数字员工';
+ const next=k?(k==='platform'?'等待确认渠道':k==='audience'?'等待确认目标人群':k==='duration'?'等待确认视频时长':'补充创作重点'):plan.selection?.problem?'请核对产品范围':waiting?'总控正在核对来源':needs&&!allowGap&&checked?'须核对依据或调整要求':!modelOk?'检查可用模型':choice.automaticAssets?'请选择制作方式':'确认计划后交给数字员工';
  const chat=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong>${next}</strong><small>${brief?'本次委托':'灵感库'} · ${esc(source.title)}</small></div><button type="button" data-dive="source">${conversation?'查看委托':'更换灵感'}</button></div>${stream}`;
  return sfTaskLayout(conversation,chat,options+(k?'<details hidden>'+submit+'</details>':''),'创作设置');
 }
@@ -472,6 +472,15 @@ function sfExportText(j){
   }
  }
  if(j?.continuation)add('沿用原委托',j.former||j.previousGoal?.id,j.continuation.origin,sfDecisionNote(j.continuation));
+ if(p?.selection)add('产品范围',sfProductNotice(p.selection),p.selection.match);
+ if(j?.correction)add('原稿选材复核',sfReviewNote(j));
+ if(p?.guidance)add('建议写法',sfFormula(p.guidance.preferred)?.name,p.guidance.reason);
+ if(j?.editorial?.method){
+  const m=j.editorial.method;
+  add('实际写法',j.skill?.name,m.reason);
+  for(const [i,q] of m.trace.entries())if(j.script?.lines[q.line-1]?.includes(q.words))
+   add('第 '+(i+1)+' 步',sfFormula(m.preferred)?.steps[i],'第 '+q.line+' 段',q.words);
+ }
  if(p?.direction)add('创作方向',p.direction);
  if(p?.decision)add('总控判断',p.decision.action,sfDecisionNote(p.decision));
  if(p?.research?.unusable)add('未采纳的材料',p.research.unusable);

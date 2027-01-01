@@ -312,6 +312,12 @@ export function sfProductNotice(v){
 export function sfReviewNote(j){
  const s=j.taskStatus,d=j.editorial;
  if(!s)return '';
+ if(j.correction&&s.code==='unsupported'){
+  const {selection:v,used,available}=j.correction;
+  const wanted=v.match==='near'?'委托里的「'+v.asked+'」最接近库内的 '+v.series:v.products.length?'指定的是'+v.products.map(p=>p.name).join('、'):'指定的是 '+v.series+' 系列';
+  return wanted+'。原稿却选了 '+used.map(p=>p.series+' 的「'+p.name+'」').join('、')+'，画面没通过检查。原稿和回执都已保留。'+
+   (available?'可沿用原委托、渠道、人群和时长重新策划。查看新计划不收费。':'');
+ }
  if(s.canRebuild)return '我会沿用已确认的口播，重新选择能拍出来的画面，并核对前后镜。你不用修改参数，也不会增加调用。';
  if(s.code==='unsupported'&&j.assist?.reading){
   const note=d?.consult?d.message:'我已核对分镜和可用资产，保留定稿。';

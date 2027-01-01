@@ -85,6 +85,16 @@ async function sfJobDetail(env,row){
  const stills=await sfGetStills(env,row,data.digest);
  const own=data.board?.version===4&&row.owner!==sfProofOwner?await sfModels(env,row.owner).catch(()=>[]):[];
  const made=[...new Map([...own,...data.workshop?.rows||[]].map(r=>[r.id,r])).values()];
+ const correction=sfPreviousSelection(row,data,made);
+ if(correction){
+  const parent=await sfCurrent(env,row.owner,data.briefId);
+  const original=parent?.state==='draft'?JSON.parse(parent.data):null;
+  data.correction={...correction,available:!!(original?.intake&&original.source?.id===data.source?.id&&
+   original.source.revision===data.source.revision&&!data.discussionUnavailable&&!sfReadOnly(env))};
+  data.taskStatus.label='原稿选材与委托不符';
+  data.taskStatus.detail=sfReviewNote(data);
+  data.taskStatus.next=data.correction.available?'沿用委托重新策划':'查看原稿';
+ }
  if(row.state==='draft'&&!sfReadOnly(env)&&row.owner!==sfProofOwner&&data.board?.version===4&&!data.textOnly&&
     !data.preview&&!data.pair&&!data.production&&data.intent&&data.board.shots.some(s=>s.gap)&&
     (data.awaitingStorage||sfAskShapes(data,made,[]).some(n=>!data.workshop?.events.some(e=>e.name===n.name&&e.id)&&

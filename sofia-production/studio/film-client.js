@@ -1,4 +1,4 @@
-import {sfTurnShot,sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference,sfBriefDuration,SF_LENGTH_HINT,sfReviewNote} from './studio-skills.js';
+import {sfTurnShot,sfFormula,sfPlan,SF_SERIES,SF_ANGLES,SF_STORY_FORMS,sfNarrative,SF_PREFERENCES,sfPreference,sfBriefDuration,SF_LENGTH_HINT,sfProductNotice,sfReviewNote} from './studio-skills.js';
 import {sfMount,sfPrevis,sfCastingPlan,sfPageOptions,sfSourceCard,sfShotCard,sfEditShot,sfReadEdit,sfPanelVoice} from './studio-panels.js';
 import {PICS} from './sofia-assets.js';
 const $=id=>document.getElementById(id),app=$('screen'),qs=new URLSearchParams(location.search);
@@ -181,7 +181,7 @@ function author(){
   <p class="note pad">来源　${esc(skill.origin.label)}。${esc(skill.origin.evidence)}。</p><p class="note">${esc(skill.contra)}</p>`}`,tag('脚本公式 · v'+skill.version));
  const scene=plan.scene,cover=scene?.rebuilt?'仅供内部示意':'已验证场景';
  const recommendation=section('总控计划',`${brief?'':`<label class="pad">选材方式<select id="casting"><option value="auto" ${dynamic?'selected':''}>逐镜匹配三维资产</option><option value="preset" ${!dynamic?'selected':''}>沿用旧版预设场景</option></select></label>`}
-  <label class="pad">三维系列<select id="series"><option value="auto">按分镜自动选择</option>${opts(SF_SERIES.map(s=>({id:s.series,name:dynamic?s.series:s.name})),choice.series)}</select></label>
+  <label class="pad">产品系列<select id="series"><option value="auto">${plan.selection?.series&&choice.series==='auto'?esc(plan.selection.series)+' · 按委托匹配':'按委托自动选择'}</option>${opts(SF_SERIES.map(s=>({id:s.series,name:dynamic?s.series:s.name})),choice.series)}</select></label>
   ${dynamic?sfCastingPlan(checked,choice,failed):`<p class="pad">${esc(scene?.name||'缺匹配资产')}</p>`}
   ${scene?`<p class="note">${esc(scene.fix)}</p>`:''}
   ${scene?.rebuilt?`<p class="note pad">${assetLinks(scene.assets)}</p><p class="note">模型按参考图重建，尺寸以实物为准。</p>`:''}
@@ -189,10 +189,11 @@ function author(){
   ${dynamic?'':`<label class="check"><input type="checkbox" id="script-only" ${scriptOnly||!plan.canFilm?'checked':''} ${!plan.canFilm?'disabled':''}>仅写脚本与建议分镜</label>`}
   <div class="line"></div>${dynamic&&!checked?'':scopeNote(plan)}`,tag(dynamic?'自动选材':plan.canFilm?cover:'仅分镜'));
  const modelField=model?`<label class="sf-order-model">创作模型<select id="model">${opts(data.models,model.id)}</select></label>`:'<p class="warn pad">请先<a href="/sofia-openai">绑定个人凭据</a>并测试对话模型。</p>';
- const enabled=modelOk&&!checking&&(!dynamic||checked)&&(!waiting||dynamic&&allowGap)&&(!needs||allowGap);
+ const enabled=modelOk&&!checking&&!plan.selection?.problem&&(!dynamic||checked)&&(!waiting||dynamic&&allowGap)&&(!needs||allowGap);
  const submit=dynamic?`<section class="box sf-order" aria-label="制作设置">
   <div class="sf-order-heading"><h2>制作设置</h2>${modelField}</div>
   ${!data.employee?'<p class="warn pad">短视频脚本员工未启用</p>':data.readOnly?'<p class="warn pad">当前空间只读。</p>':''}
+  ${sfPlanMatch(plan)}
   ${sfDraftActions(plan)}
   <div class="sf-order-end"><div id="sf-saving" role="status"></div>
   <button id="submit" type="button" class="primary" ${enabled?'':'disabled'}>${sfSubmitTitle()}</button></div></section>`:
@@ -238,7 +239,7 @@ function author(){
  });
  if(waiting)timer=setTimeout(()=>review(false),6500);
  else if(!nextQuestion()&&dynamic&&!checked&&!failed&&!checking&&!busy&&!data.readOnly)timer=setTimeout(()=>review(false),20);
- $('submit').onclick=()=>!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,...(sfDelegate&&!scriptOnly&&sfConsultOnce?{consultOnce:true}:{}),budget:sfDelegate&&!scriptOnly?(sfConsultOnce?3:2):1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
+ $('submit').onclick=()=>enabled&&!nextQuestion()&&conversation&&post('jobs',{...taskPlan(),discussionId:conversation.id,answerCount:conversation.answers.length,...(dynamic?{editorial:15,delegate:sfDelegate&&!scriptOnly,redraft:sfDelegate&&!scriptOnly,...(sfDelegate&&!scriptOnly&&sfConsultOnce?{consultOnce:true}:{}),budget:sfDelegate&&!scriptOnly?(sfConsultOnce?3:2):1}:{}),scriptOnly,allowGap,research:plan.research?.fingerprint,evidence:plan.evidence?.id,nonce,confirmed:true,skill:skill.id,version:skill.version,model:model.id,modelRevision:model.revision,employeeRevision:data.employee.revision,render:false},'正在写稿…');
 }
 async function review(dispatch){
  if(busy||checking)return;

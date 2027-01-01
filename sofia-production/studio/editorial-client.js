@@ -12,11 +12,25 @@ function sfIdeaChoices(){
 }
 function sfIdeaSummary(plan){
  const angle=SF_ANGLES.find(a=>a.id===choice.angle);
- const name=sfNarrative(choice.storyForm)?.name||(choice.free?'自由叙事':plan.manual?skill.name:'自动选择');
+ const name=sfNarrative(choice.storyForm)?.name||(choice.free?'自由叙事':plan.manual?skill.name:plan.guidance?skill.name+' · v'+skill.version:'自动选择');
  return `<strong>创作要求</strong><p>${esc(choice.platform)} · ${esc(choice.audience)}</p>
  <details><summary>创作思路</summary><p>${esc(angle?.name||(choice.angle==='custom'?'自由切入':'自动选择角度'))} · ${esc(name)}${choice.sequel?' · 延续系列风格':''}</p>
  ${plan.decision?'<p class="note">总控判断　'+esc(sfDecisionNote(plan.decision))+'</p>':''}</details>`;
 }
+function sfPlanMatch(plan){
+ const v=plan.selection,g=sfFormula(plan.guidance?.preferred);
+ if(!v&&!g)return '';
+ return `<div id="sf-match" class="sf-match" role="status">
+  ${v?`<div><strong>产品范围</strong><span${v.problem?' class="sf-match-issue"':''}>${esc(sfProductNotice(v))}</span>
+  <button type="button" class="sf-jump" data-dive="series">${v.problem?'选择系列':'调整系列'}</button></div>`:''}
+  ${g?`<div><strong>${plan.guidance.explicit?'指定写法':'建议写法'}</strong><span>${esc(g.name)} · v${g.version}<small>${esc(plan.guidance.reason)}</small></span></div>`:''}
+ </div>`;
+}
+function sfCorrectionLink(j){
+ if(!j.correction?.available||!j.briefId||data.readOnly||j.discussionUnavailable)return '';
+ return `<div class="sf10-answers"><a class="btn primary" href="/sofia-film?brief=${encodeURIComponent(j.briefId)}">沿用委托重新策划</a></div>`;
+}
+
 function sfSubmitTitle(){
  return scriptOnly?'生成脚本':sfDelegate?'开始自动制作':'生成脚本草稿';
 }
@@ -83,7 +97,10 @@ function sfDirectionPanel(j,onBoard=false){
  const d=j.editorial,b=d?.brief;
  if(!j.script?.lines||b?.version!==1)return '';
  const labels={open:'创作线索',appeal:'动人之处',decision:'选择依据',experience:'体验脉络',learn:'讲解重点',story:'故事转折'};
- const rows=[[b.opening,'切入'],[b.turn,j.textOnly?'关键句':'关键画面'],[b.ending,'收尾']];
+ const trace=d.method?.trace,form=sfFormula(d.structure);
+ const roles=['原有做法','遇到的麻烦','放弃旧做法','调整方案','再次验证','判断结果'];
+ const six=form?.id==='remodel'&&Array.isArray(trace)&&trace.length===roles.length;
+ const rows=six?trace.map((p,i)=>[p,roles[i]]):[[b.opening,'切入'],[b.turn,j.textOnly?'关键句':'关键画面'],[b.ending,'收尾']];
  const valid=ref=>Number.isInteger(ref?.line)&&typeof ref.words==='string'&&ref.words.length>0&&
   ref.words.length<=64&&j.script.lines[ref.line-1]?.includes(ref.words);
  if(!Object.hasOwn(labels,b.mode)||!rows.every(([ref])=>valid(ref)))return '';
@@ -94,14 +111,16 @@ function sfDirectionPanel(j,onBoard=false){
  const adjusted=staging?.adjusted?.filter(i=>j.board.shots.some(s=>s.index===i&&!s.gap))||[];
  const evidence=d.screen?.links?.find(r=>r.line===b.turn.line);
  const focus=shot?.partFocus?.join('、')||evidence?.observed||evidence?.subject||'';
- return `<details class="sf-direction"><summary>${labels[b.mode]}${shot?' · 第 '+esc(shot.index)+' 镜':''}</summary>
+ return `<details class="sf-direction"><summary>${six?esc(form.name)+' · v'+form.version:labels[b.mode]}${shot?' · 第 '+esc(shot.index)+' 镜':''}</summary>
  <dl>${rows.map(([ref,name],i)=>{
-  if(seen.has(ref.line))return '';
+  if(!six&&seen.has(ref.line))return '';
   seen.add(ref.line);
-  const key=ref.line===b.turn.line;
+  const key=!six&&ref.line===b.turn.line;
   return `<dt>${key&&j.script.lines.length>2?(j.textOnly?'关键句':'关键画面'):name}</dt>
   <dd>${esc(ref.words)}${key&&focus?'<small>'+esc(focus)+'</small>':''}</dd>`;
  }).join('')}</dl>
+ ${d.method?`<p class="note">建议${esc(sfFormula(d.method.preferred)?.name)}，本稿采用${esc(j.skill?.name||'自由叙事')}。${esc(d.method.reason)}</p>`:''}
+ ${j.plan?.selection?`<p class="note">${esc(sfProductNotice(j.plan.selection).replace('，可改选',''))}</p>`:''}
  ${adjusted.length?`<p class="note">第 ${esc(adjusted.join('、'))} 镜已换角度，保留原口播和动作。</p>`:''}
  ${shot&&onBoard?`<button class="sf-jump" type="button" data-previs="${esc(shot.index)}">预览关键镜头</button>`:''}
  </details>`;
@@ -182,7 +201,7 @@ function sfIdeaScreen(j,reload){
  const take=study?j.study:excerpt;
  const dive=excerpt?'试听已保留口播':s.next;
  const approvals=can?`<p class="note">${old?'沿用原分镜，总控在副本上复验，本次不调用模型。':'按此脚本制作分镜和预演，将调用模型 1 次。'}不启用付费渲染。</p>`:'';
- const additions=!data.readOnly&&s.code==='unsupported'&&d?.approval?(j.buildAvailable?
+ const additions=!data.readOnly&&!j.correction&&s.code==='unsupported'&&d?.approval?(j.buildAvailable?
   '<button class="primary" data-build>从已存设计继续装配 · 不调用模型</button>':sfDesignActions(j)):'';
  const audio=can&&d?.hash&&j.plan?.automaticAssets?`<label class="check"><input type="checkbox" id="sf-approve-sound" ${typeof navigator!=='undefined'&&navigator.connection?.saveData?'':'checked'}>自动配普通话旁白</label>
  <p class="note">请保持页面打开。本机配音首次约下载 62 MB。</p>`:'';
@@ -190,8 +209,8 @@ function sfIdeaScreen(j,reload){
  <div class="sf10-answers">
  ${can?'<button type="button" class="primary" data-draft="confirm">确认这版脚本并制作</button>':''}
  <button type="button" data-draft="only">只要脚本</button></div>${sfOpinion(j)}`:'';
- const revisit=take?'<div class="sf10-answers"><button type="button" class="primary" data-dive="sf-previs">'+esc(dive)+'</button></div>':retained?'<button type="button" data-dive="sf-previs">对照原稿和历史预演</button>':'';
- const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(sfReviewNote(j))}</p>${sfUseNote(j)}${revisit}${additions}${actions}`,'目标总控',j.updated);
+ const revisit=take?'<div class="sf10-answers"><button type="button" class="'+(j.correction?'':'primary')+'" data-dive="sf-previs">'+esc(dive)+'</button></div>':retained?'<button type="button" data-dive="sf-previs">对照原稿和历史预演</button>':'';
+ const explain=sfBubble(`<strong>${esc(s.label)}</strong><p>${esc(sfReviewNote(j))}</p>${sfCorrectionLink(j)}${sfUseNote(j)}${revisit}${additions}${actions}`,'目标总控',j.updated);
  const meta=`<div class="sf10-progress"><span class="sf10-dot"></span><div><strong id="sf-stage">${esc(s.label)}</strong><small id="sf-since">${recent(j.updated)} · ${esc(s.owner)}</small></div>
  <button type="button" data-pane="steps">查看步骤详情</button></div>`;
  const receipts=d?.receipts?.length?d.receipts.map(c=>c.status==='pending'&&d.interruption?.late?.operation===c.operation&&d.interruption.late.at===c.at?

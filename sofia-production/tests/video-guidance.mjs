@@ -230,5 +230,46 @@ if(!process.argv.includes('--unit')){
   assert.ok((await retake(wrong)).editorial.combined.initialRejected);
   assert.equal((await retake(weak)).editorial.rounds.length,1);
   console.log('PASS · off-range or empty advice is replaced and staged inside the two existing requests');
+  if(process.env.SF_V40_WORKER){
+   const older=(await import(pathToFileURL(process.env.SF_V40_WORKER))).default;
+   const former=await prepare(request,{},older);
+   assert.equal(former.plan.series,null);
+   const previous=draft(alien,'aida',['一张餐桌，该从哪边看？','从侧边找到桌面的边沿。','再沿着边沿看看桌面的外形。'],'看桌面边沿的形状');
+   previous.idea='从局部观察餐桌的边沿。';
+   const before=await former.run((p,n)=>{
+    if(n===1)return {candidates:[previous]};
+    const board=director(p.segments,alien);
+    board.shots[0].missing='原委托中的系列不在库内，缺少参考样板。';
+    return board;
+   });
+   assert.equal(before.editorial.phase,'unsupported',JSON.stringify([before.editorial.message,before.board?.shots.map(v=>v.assets)]));
+   assert.ok(before.board.shots.some(v=>v.assets.includes('ROYAL.X09')));
+   const count=former.posts.length,path='jobs/'+before.id;
+   const read=async()=>JSON.parse((await former.env.DB.prepare('SELECT data FROM sf8_jobs WHERE id=?').bind(before.id).first()).data);
+   const archived=await read();
+   former.upgrade();
+   const view=await former.api(path);
+   assert.equal(view.taskStatus.code,'unsupported');
+   assert.equal(view.correction.available,true);
+   assert.equal(view.correction.selection.series,'NINI');
+   assert.equal(view.correction.used[0].name,alien);
+   assert.equal(view.taskStatus.canRebuild||false,false);
+   assert.equal(view.correction.used[0].series,'ROYAL');
+   assert.match(forms.sfReviewNote(view),/NINI/);
+   assert.match(forms.sfReviewNote(view),/黑陶石纹餐桌/);
+   assert.deepEqual(view.editorial.receipts,before.editorial.receipts);
+   assert.deepEqual(view.script,before.script);
+   assert.equal(view.plan.canFilm,false);
+   const intake=await former.api('jobs/'+view.briefId);
+   assert.ok(intake.intake);
+   assert.deepEqual(intake.answers.map(v=>v.value),['视频号','准备搬家的家庭','由总控决定']);
+   const resumed=await former.api('plan',former.entry);
+   assert.equal(resumed.selection.series,'NINI');
+   assert.equal(resumed.guidance.preferred,'remodel');
+   assert.notEqual(resumed.research.fingerprint,former.plan.research.fingerprint);
+   assert.equal(former.posts.length,count);
+   assert.deepEqual(await read(),archived);
+   console.log('PASS · V40 real worker record reopened without changing answers, approved script, receipts or charges');
+  }
  }finally{globalThis.fetch=original}
 }
