@@ -27,8 +27,8 @@
 
 ## 复核与发布
 
-- [ ] T012 对照 sofia-production/shared.sha256、独立构建、线上旧版、临时交付及其他空间运行回归，在 specs/028-video-guidance/verification.md 写验收边界。
-- [ ] T013 更新 README.md、sofia-production/README.md，核对原私站、GitHub 和 deliverables 的增量与回退。
+- [x] T012 对照 sofia-production/shared.sha256、独立构建、线上旧版、临时交付及其他空间运行回归，在 specs/028-video-guidance/verification.md 写验收边界。
+- [x] T013 更新 README.md、sofia-production/README.md，核对原私站、GitHub 和 deliverables 的增量与回退。
 
 ## 执行顺序
 

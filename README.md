@@ -1,5 +1,16 @@
 # AI 数字员工协作工作台 · V0.57.15
 
+## P26 · 指定产品和装修避坑视频
+
+[操作方法](specs/028-video-guidance/quickstart.md) · [验收标准](specs/028-video-guidance/spec.md) · [验证与回退](specs/028-video-guidance/verification.md)
+
+- 写稿前可以看到匹配的产品和建议写法。总控先查你能用的产品名和编号，再查系列。外文系列仅差一个字母且指向唯一时，页面列出原词和建议，可在「调整系列」改选。它不会给资产改名。
+- 做装修避坑视频时，如果能拍出改动，优先考虑「家居改造六步 · v1」。口播要说明原来怎么做、麻烦出在哪、改掉什么、如何调整、怎样再试，以及试完怎么判断。选购或静态展示可以改用现场自查。手选写法优先。
+- 选稿时检查口播和画面用的产品，分镜完成后再查实际模型。自动制作可以在原授权内换稿和重排。已由本人确认的口播保留原文。
+- 旧稿因选错系列而受阻时，点「沿用委托重新策划」带回原渠道、人群和时长。查看计划不调用写稿模型。重新开始制作会单独保存新任务，原稿和回执保留。
+
+[下载 P26 · V41 共享源码增量包](https://github.com/2760932471-ai/-/raw/refs/heads/main/deliverables/P26-V41.zip) · [校验值](deliverables/SHA256SUMS-P26-V41.txt)
+
 ## P25 · 从创作思路到关键画面
 
 [操作与同题对照](specs/027-video-direction/quickstart.md) · [验收标准](specs/027-video-direction/spec.md) · [验证与回退](specs/027-video-direction/verification.md)
